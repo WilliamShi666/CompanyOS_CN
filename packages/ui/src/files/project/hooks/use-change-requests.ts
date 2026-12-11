@@ -321,16 +321,24 @@ export function useVersionDiff(
   });
 }
 
+export const changeRequestMergePreviewQuery = (projectId: string, crId: string | null) => ({
+  queryKey: crId
+    ? changeRequestKeys.preview(projectId, crId)
+    : (['project-files', 'change-requests', 'preview', 'idle'] as const),
+  queryFn: () => fetchChangeRequestMergePreview(projectId, crId as string),
+  staleTime: 10_000,
+  // `backendApi.get` already retries transient 502/503/504/network blips.
+  // Disabling React Query retries prevents compounding them into multi-minute
+  // `Checking…` stalls in `/review` when merge-preview fails or times out.
+  retry: false as const,
+});
+
 export function useChangeRequestMergePreview(crId: string | null, enabled = true) {
   const ctx = useProjectContext();
   const projectId = ctx?.projectId ?? '';
   return useQuery<ChangeRequestMergePreview>({
-    queryKey: crId
-      ? changeRequestKeys.preview(projectId, crId)
-      : ['project-files', 'change-requests', 'preview', 'idle'],
-    queryFn: () => fetchChangeRequestMergePreview(projectId, crId as string),
+    ...changeRequestMergePreviewQuery(projectId, crId),
     enabled: Boolean(projectId && crId) && enabled,
-    staleTime: 10_000,
   });
 }
 

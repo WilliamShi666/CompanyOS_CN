@@ -9,6 +9,7 @@ import { QueryClient } from '@tanstack/react-query';
 import type { ChangeRequest } from '../api/change-requests';
 import {
   changeRequestKeys,
+  changeRequestMergePreviewQuery,
   findCachedChangeRequest,
   invalidateAfterChangeRequestWrite,
   invalidateChangeRequestReads,
@@ -209,5 +210,13 @@ describe('invalidateChangeRequestReads', () => {
     qc.setQueryData(summary, { seeded: true });
     invalidateAfterChangeRequestWrite(qc, 'p1');
     expect(qc.getQueryState(summary)?.isInvalidated).toBe(true);
+  });
+});
+
+describe('changeRequestMergePreviewQuery (BUG-01)', () => {
+  test('disables React Query retries so transient preview failures do not stall Checking… across stacked retry waves', () => {
+    const options = changeRequestMergePreviewQuery('p1', 'cr-3');
+    expect(options.retry).toBe(false);
+    expect(options.queryKey).toEqual(changeRequestKeys.preview('p1', 'cr-3'));
   });
 });

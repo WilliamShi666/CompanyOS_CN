@@ -53,7 +53,10 @@ const DEFAULT_OBJECT_FETCH_MAX_BYTES = 64 * 1024 * 1024;
 /** How many missing objects one git command may fault in before it fails. */
 const MAX_FAULTS_PER_COMMAND = 32;
 
-const refreshLocks = new Map<string, { promise: Promise<string>; forced: boolean; epoch: number }>();
+const refreshLocks = new Map<
+  string,
+  { promise: Promise<string>; forced: boolean; freshRefs: ReadonlySet<string> | null; epoch: number }
+>();
 /** When the last whole-mirror fetch landed. Unforced reads fetch again once it is an interval old. */
 const lastRefreshAt = new Map<string, number>();
 /**
@@ -1542,16 +1545,27 @@ async function provenWithoutFetch(project: GitBackedProject, ref: string): Promi
   return (await adoptSharedTipProof(project, repoPath, ref, unmoved)) ? repoPath : null;
 }
 
+function requestedRefreshRefs(opts?: { freshRef?: string; freshRefs?: readonly string[] }): string[] {
+  if (opts?.freshRefs && opts.freshRefs.length > 0) return [...new Set(opts.freshRefs)];
+  if (opts?.freshRef) return [opts.freshRef];
+  return [];
+}
+
 async function lockedRefreshMirror(
   project: GitBackedProject,
   force: MirrorRefresh,
   opts?: { freshRef?: string; freshRefs?: readonly string[]; branchOnly?: boolean },
   epochRetries = 0,
 ): Promise<string> {
-  // A ref-scoped refresh may skip the fetch, so it must not satisfy a caller
-  // that forced a full one: it registers as unforced, and such a caller waits
-  // for it and then runs its own real fetch.
-  const lockForced = !!force && !opts?.freshRef && !(opts?.freshRefs && opts.freshRefs.length > 0);
+  const requestedRefs = requestedRefreshRefs(opts);
+  // A ref-scoped refresh may skip the full mirror fetch, so it must not satisfy
+  // a caller that forced a full one: it registers `forced: false` and records
+  // the exact ref set it is fetching so concurrent ref-scoped callers for a
+  // subset of those refs (e.g. `/review` firing `diff` + `merge-preview`
+  // together) share one remote fetch instead of serializing two identical ones.
+  const lockForced = force === true && requestedRefs.length === 0;
+  const lockFreshRefs =
+    force === true && !opts?.branchOnly && requestedRefs.length > 0 ? new Set(requestedRefs) : null;
   const current = refreshLocks.get(project.projectId);
   // A tip-proof read whose proof stands answers now, not after another
   // caller's fetch. Dev 2026-11-03: a session create spent 5.1 s outside every
@@ -1566,6 +1580,23 @@ async function lockedRefreshMirror(
     if (!force || current.forced) {
       // Timed as git: a request that waits out another caller's fetch shows the wait.
       const repoPath = await timeStage('git', () => current.promise);
+      if (current.epoch === (invalidations.get(project.projectId) ?? 0)) return repoPath;
+      if (epochRetries >= MIRROR_EPOCH_MAX_ATTEMPTS) throw new GitOperationError({ kind: 'busy', message: 'Project mirror changed repeatedly during refresh', gitArgs: [] });
+      return refreshMirror(project, force, opts, epochRetries + 1);
+    }
+    const coveredByInFlightRefs =
+      current.freshRefs !== null &&
+      requestedRefs.length > 0 &&
+      requestedRefs.every((ref) => current.freshRefs!.has(ref));
+    if (coveredByInFlightRefs) {
+      // Share the concurrent ref-scoped fetch when it succeeds; if it fails
+      // (e.g. another caller's credential), fall through and run our own attempt.
+      let repoPath: string;
+      try {
+        repoPath = await timeStage('git', () => current.promise);
+      } catch {
+        return refreshMirror(project, force, opts, epochRetries);
+      }
       if (current.epoch === (invalidations.get(project.projectId) ?? 0)) return repoPath;
       if (epochRetries >= MIRROR_EPOCH_MAX_ATTEMPTS) throw new GitOperationError({ kind: 'busy', message: 'Project mirror changed repeatedly during refresh', gitArgs: [] });
       return refreshMirror(project, force, opts, epochRetries + 1);
@@ -1593,7 +1624,7 @@ async function lockedRefreshMirror(
         refreshLocks.delete(project.projectId);
       }
     });
-  refreshLocks.set(project.projectId, { promise: next, forced: lockForced, epoch });
+  refreshLocks.set(project.projectId, { promise: next, forced: lockForced, freshRefs: lockFreshRefs, epoch });
   return next;
 }
 

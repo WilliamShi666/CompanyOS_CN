@@ -215,8 +215,14 @@ async function computeDiffByRange(
 ): Promise<BranchDiffSummary> {
   const baseBranch = baseRevish.startsWith('refs/heads/') ? baseRevish.slice('refs/heads/'.length) : null;
   const headBranch = headRevish.startsWith('refs/heads/') ? headRevish.slice('refs/heads/'.length) : null;
-  const repoPath = baseBranch && headBranch
-    ? await refreshMirror(project, true, { freshRefs: [baseBranch, headBranch], skipEnsureTrees: true })
+  const diffRefsToFetch =
+    baseBranch && headBranch
+      ? isBranchTipProven(project.projectId, baseBranch)
+        ? [headBranch]
+        : [baseBranch, headBranch]
+      : null;
+  const repoPath = diffRefsToFetch
+    ? await refreshMirror(project, true, { freshRefs: diffRefsToFetch, skipEnsureTrees: true })
     : await refreshMirror(project, true, { skipEnsureTrees: true });
 
   // Resolve the input revs so we can also surface the SHAs and merge base.

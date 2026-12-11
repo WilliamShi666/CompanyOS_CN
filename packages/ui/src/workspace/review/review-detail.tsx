@@ -101,12 +101,16 @@ function ChangeBody({
   onClose,
   conflicts,
   conflictingKeys = [],
+  previewFailed = false,
+  onRetryPreview,
 }: {
   item: Extract<ReviewItem, { kind: 'change' }>;
   actions: ReviewActions;
   onClose: () => void;
   conflicts: string[];
   conflictingKeys?: string[];
+  previewFailed?: boolean;
+  onRetryPreview?: () => void;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const d = item.detail;
@@ -185,6 +189,24 @@ function ChangeBody({
               </Button>
             </ItemActions>
           )}
+        </Item>
+      )}
+
+      {previewFailed && conflicts.length === 0 && (
+        <Item variant="warning" size="sm">
+          <ItemContent>
+            <ItemTitle>Could not verify merge conflicts</ItemTitle>
+            <ItemDescription>
+              The conflict check failed or timed out. Retry the check or try shipping directly.
+            </ItemDescription>
+          </ItemContent>
+          {onRetryPreview ? (
+            <ItemActions>
+              <Button variant="outline" size="sm" onClick={onRetryPreview}>
+                Retry check
+              </Button>
+            </ItemActions>
+          ) : null}
         </Item>
       )}
 
@@ -900,12 +922,16 @@ function KindBody({
   onClose,
   conflicts,
   conflictingKeys,
+  previewFailed,
+  onRetryPreview,
 }: {
   item: ReviewItem;
   actions: ReviewActions;
   onClose: () => void;
   conflicts: string[];
   conflictingKeys: string[];
+  previewFailed?: boolean;
+  onRetryPreview?: () => void;
 }) {
   switch (item.kind) {
     case 'change':
@@ -916,6 +942,8 @@ function KindBody({
           onClose={onClose}
           conflicts={conflicts}
           conflictingKeys={conflictingKeys}
+          previewFailed={previewFailed}
+          onRetryPreview={onRetryPreview}
         />
       );
     case 'approval':
@@ -1022,11 +1050,30 @@ export function ReviewDetail({
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tChange = useTranslations('sessionUi.changeRequest');
   const crId = item.kind === 'change' ? (item.detail.crId ?? null) : null;
-  const mergePreview = useChangeRequestMergePreview(crId, Boolean(crId));
+  const shouldPreview = Boolean(crId) && item.status === 'needs_you';
+  const mergePreview = useChangeRequestMergePreview(crId, shouldPreview);
+  // Shared with `ChangeFacts` and `ChangeFiles` (same query key, zero extra requests).
+  const diff = useChangeRequestDiff(crId);
   // The request itself: the review item does not carry auto-merge or revert.
   const record = useChangeRequest(crId).data?.change_request ?? null;
   const outcome = record ? changeRequestOutcome(record) : null;
   const [composing, setComposing] = useState(false);
+
+  // When the diff has already resolved and proves base is an ancestor of head
+  // (`merge_base === base_sha && base_sha !== head_sha`), the CR is a clean
+  // fast-forward with zero conflicts — no need to keep the button blocked on
+  // `Checking…` if `merge-preview` is still in flight or transiently errored.
+  const diffProvesFastForward = Boolean(
+    !mergePreview.data &&
+      diff.data?.base_sha &&
+      diff.data?.head_sha &&
+      diff.data?.merge_base &&
+      diff.data.merge_base === diff.data.base_sha &&
+      diff.data.base_sha !== diff.data.head_sha,
+  );
+  const checkingConflicts = shouldPreview && mergePreview.isLoading && !diffProvesFastForward;
+  const previewFailed =
+    shouldPreview && Boolean(mergePreview.isError) && !mergePreview.data && !diffProvesFastForward;
 
   const previewHasConflicts = Boolean(
     mergePreview.data && !mergePreview.data.is_up_to_date && !mergePreview.data.can_merge,
@@ -1108,7 +1155,7 @@ export function ReviewDetail({
             onBack={onResolved}
             conflicts={conflicts}
             behindBase={behindBase}
-            checkingConflicts={Boolean(crId) && mergePreview.isLoading}
+            checkingConflicts={checkingConflicts}
             composing={composing}
             setComposing={setComposing}
             revert={revert}
@@ -1151,6 +1198,8 @@ export function ReviewDetail({
                 onClose={onResolved}
                 conflicts={conflicts}
                 conflictingKeys={conflictingKeys}
+                previewFailed={previewFailed}
+                onRetryPreview={() => void mergePreview.refetch?.()}
               />
             </div>
           </section>
