@@ -82,6 +82,14 @@ async function probeActor(
  * the target. Keeping the query-parameter enum intact preserves the request
  * contract; collapsing them here preserves the answer.
  */
+const LEGACY_ACCOUNT_RESOURCE_TYPES: ReadonlySet<string> = new Set([
+  'sandbox',
+  'trigger',
+  'channel',
+  'member',
+  'group',
+]);
+
 function probeObject(scope: unknown, id: unknown): Obj {
   if (scope === 'project' && typeof id === 'string' && id) return { type: 'project', id };
   if (scope === 'workspace' && typeof id === 'string' && id) return { type: 'workspace', id };
@@ -541,8 +549,14 @@ export function registerIamMembersRoutes(): void {
           );
         }
         target = probeObject(scope, id);
-      } else if (scope !== undefined && scope !== 'account' && typeof scope === 'string') {
-        // Caller passed something for resourceType but it's not a valid enum.
+      } else if (
+        scope !== undefined &&
+        scope !== 'account' &&
+        typeof scope === 'string' &&
+        !LEGACY_ACCOUNT_RESOURCE_TYPES.has(scope)
+      ) {
+        // Caller passed something for resourceType that is neither a real scope
+        // nor one of the legacy decorative account scopes accepted by GET /effective.
         return c.json(
           { error: `probes[${i}].resourceType is not a known resource type` },
           400,

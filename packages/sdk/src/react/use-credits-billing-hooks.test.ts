@@ -13,6 +13,7 @@ mock.module('@tanstack/react-query', () => ({
   useQueryClient: () => ({
     invalidateQueries: (filter: unknown) => {
       invalidated.push(filter);
+      return Promise.resolve('invalidated');
     },
   }),
 }));
@@ -31,7 +32,7 @@ mock.module('../core/http/api-client', () => ({
   },
 }));
 
-const { useSetBillingPlan, useAcceptEnterpriseOffer, useBillingPlanPreview } = await import('./use-billing-plan');
+const { useSetBillingPlan, useAcceptEnterpriseOffer, useBillingPlanPreview, useSetEnterpriseDemo } = await import('./use-billing-plan');
 const {
   ADMIN_ENTITLEMENT_OVERRIDE_KEYS,
   useAdminGrantTrial,
@@ -67,6 +68,24 @@ test('useSetBillingPlan posts monthly_usd and invalidates account-state on succe
   hook.onSuccess();
   // A changed plan makes every cached preview stale too.
   expect(invalidated).toEqual([{ queryKey: ['account-state'] }, { queryKey: ['billing-plan-preview'] }]);
+});
+
+test('useSetEnterpriseDemo awaits account-state invalidation across all cached queries before settling', async () => {
+  const hook = useSetEnterpriseDemo() as unknown as {
+    mutationFn: (v: { accountId: string; enabled: boolean }) => Promise<unknown>;
+    onSuccess: () => Promise<unknown> | void;
+  };
+  await hook.mutationFn({ accountId: 'acc-1', enabled: true });
+  expect(requests[0]).toMatchObject({
+    method: 'PUT',
+    path: '/accounts/acc-1/iam/enterprise-demo',
+    body: { enabled: true },
+  });
+
+  const pending = hook.onSuccess();
+  expect(pending).toBeInstanceOf(Promise);
+  await pending;
+  expect(invalidated).toEqual([{ queryKey: ['account-state'], refetchType: 'all' }]);
 });
 
 test('useAdminGrantTrial sends no seats and passes credit_grant', async () => {

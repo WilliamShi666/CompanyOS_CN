@@ -173,6 +173,14 @@ const pending = (): CanResult => ({
   isError: false,
 });
 
+function isValidProbe(probe: PermissionProbeInput): boolean {
+  if (typeof probe.action !== 'string' || probe.action.trim().length === 0) return false;
+  if (probe.resourceType && probe.resourceType !== 'account') {
+    return typeof probe.resourceId === 'string' && probe.resourceId.trim().length > 0;
+  }
+  return true;
+}
+
 /** Everything a target resolves to: the account to ask, and the probe target. */
 function useResolvedTarget(target: CanTarget) {
   const isProject = 'projectId' in target && target.projectId !== undefined;
@@ -184,14 +192,15 @@ function useResolvedTarget(target: CanTarget) {
     : target.resource
       ? { resourceType: target.resource.type, resourceId: target.resource.id }
       : undefined;
-  return { accountId, probeTarget, resolved: !!accountId && (!isProject || !!projectId) };
+  const resourceReady = !target.resource || target.resource.id.trim().length > 0;
+  return { accountId, probeTarget, resolved: !!accountId && (!isProject || !!projectId) && resourceReady };
 }
 
 /** Can this principal perform `action` on this target? */
 export function useCan(target: CanTarget, action: string, options?: CanOptions): CanResult {
   const userId = useProbeUserId(options?.userId);
   const { accountId, probeTarget, resolved } = useResolvedTarget(target);
-  const enabled = resolved && !!userId;
+  const enabled = resolved && !!userId && action.trim().length > 0;
 
   const query = useQuery({
     queryKey: permissionProbeKey(accountId, userId, action, probeTarget),
@@ -231,7 +240,7 @@ export function useCans(
   const probes: PermissionProbeInput[] = actions.map(
     (action) => (probeTarget ? { action, ...probeTarget } : { action }) as PermissionProbeInput,
   );
-  const enabled = resolved && !!userId && probes.length > 0;
+  const enabled = resolved && !!userId && probes.length > 0 && probes.every(isValidProbe);
 
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -274,7 +283,7 @@ export function usePermissionsFor(
   memberUserId: string | undefined,
   probes: PermissionProbeInput[],
 ): CanResult[] {
-  const enabled = !!accountId && !!memberUserId && probes.length > 0;
+  const enabled = !!accountId && !!memberUserId && probes.length > 0 && probes.every(isValidProbe);
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: permissionProbeBatchKey(accountId, memberUserId, probes),

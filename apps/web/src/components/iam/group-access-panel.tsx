@@ -176,19 +176,12 @@ export function GroupAccessPanel({
   });
 
   // Granular permissions from the IAM engine. Each control gates on the action
-  // it actually performs — no single "admin or not" flag.
-  const canManageMembers = usePermission(accountId, 'group.members.manage', {
-    resourceType: 'group',
-    resourceId: groupId,
-  }).allowed;
-  const canEditGroup = usePermission(accountId, 'group.update', {
-    resourceType: 'group',
-    resourceId: groupId,
-  }).allowed;
-  const canDeleteGroup = usePermission(accountId, 'group.delete', {
-    resourceType: 'group',
-    resourceId: groupId,
-  }).allowed;
+  // it actually performs — no single "admin or not" flag. Group management
+  // leaves are account-scoped (`ACCOUNT_ACTIONS`), so probe at account scope
+  // rather than sending a decorative `resourceType: 'group'` target.
+  const canManageMembers = usePermission(accountId, 'group.members.manage').allowed;
+  const canEditGroup = usePermission(accountId, 'group.update').allowed;
+  const canDeleteGroup = usePermission(accountId, 'group.delete').allowed;
   // Same gate the account Roles tab uses — drives the "Create a custom role →"
   // shortcut inside the shared `RoleSelect`.
   const canManageRoles = usePermission(accountId, 'role.create').allowed;

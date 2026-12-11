@@ -36,7 +36,7 @@ import {
   TrashIcon as Trash2,
 } from '@phosphor-icons/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { errorToast, successToast } from '@kortix/ui/toast';
 
@@ -262,6 +262,7 @@ function RolesSection({ accountId, canManage, rbacEnabled }: RolesTabProps) {
   // button never needs a disabled, upsold twin.
   const newRoleButton = canManage && (
     <Button
+      type="button"
       size="sm"
       variant="ghost"
       onClick={() => openCreate(null)}
@@ -667,6 +668,12 @@ function RoleDialog(props: RoleDialogProps) {
   const submitDisabled =
     isPending || !nameValid || (!isEdit && !keyValid) || matrixLoading || matrixError;
 
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitDisabled || isView) return;
+    mutation.mutate();
+  }
+
   return (
     <Sheet open={open} onOpenChange={(o) => !isPending && onOpenChange(o)}>
       {/* A side sheet, not a modal: the capability matrix is long, and the
@@ -690,6 +697,7 @@ function RoleDialog(props: RoleDialogProps) {
           </SheetDescription>
         </SheetHeader>
 
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
         {/* One vertical scroller, no bar: the edges fade while there is more
             to read. `-mx-2 px-2` gives focus rings room inside the clip, and
             `overflow-x-hidden` keeps the sheet from ever scrolling sideways. */}
@@ -815,7 +823,7 @@ function RoleDialog(props: RoleDialogProps) {
             >
               {tI18nComplete.raw('text19766ed6ccb2')}
             </Button>
-            <Button onClick={() => mutation.mutate()} disabled={submitDisabled} className="gap-1.5">
+            <Button type="submit" disabled={submitDisabled} className="gap-1.5">
               {isPending && <Loading className="size-4 shrink-0" />}
               {isEdit
                 ? tI18nComplete.raw('textdd0ae7a5cbcf')
@@ -823,6 +831,7 @@ function RoleDialog(props: RoleDialogProps) {
             </Button>
           </SheetFooter>
         ) : null}
+        </form>
       </SheetContent>
     </Sheet>
   );

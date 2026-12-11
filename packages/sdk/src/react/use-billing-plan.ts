@@ -72,8 +72,7 @@ export function useSetEnterpriseDemo() {
   const queryClient = useQueryClient();
   return useMutation<boolean, Error, { accountId: string; enabled: boolean }>({
     mutationFn: ({ accountId, enabled }) => setEnterpriseDemo(accountId, enabled),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['account-state'] });
-    },
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ['account-state'], refetchType: 'all' }),
   });
 }

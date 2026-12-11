@@ -112,6 +112,20 @@ describe('useCan — account scope', () => {
       'g-1',
     ]);
   });
+
+  test('stays disabled when resource.id or action is empty during hydration', () => {
+    const missingResourceId = useCan(
+      { accountId: 'acc-1', resource: { type: 'project', id: '' } },
+      'project.write',
+      { userId: ME },
+    );
+    expect(seen.at(-1)!.enabled).toBe(false);
+    expect(missingResourceId).toMatchObject({ allowed: false, isLoading: true });
+
+    const emptyAction = useCan({ accountId: 'acc-1' }, '', { userId: ME });
+    expect(seen.at(-1)!.enabled).toBe(false);
+    expect(emptyAction).toMatchObject({ allowed: false, isLoading: true });
+  });
 });
 
 // ── project scope ───────────────────────────────────────────────────────────
@@ -172,6 +186,20 @@ describe('useCans', () => {
     useCans({ accountId: 'acc-1' }, [], { userId: ME });
     expect(seen.at(-1)!.enabled).toBe(false);
   });
+
+  test('never fires when any action is empty or a scoped resource id is empty', () => {
+    const badAction = useCans({ accountId: 'acc-1' }, ['member.read', ''], { userId: ME });
+    expect(seen.at(-1)!.enabled).toBe(false);
+    expect(badAction['member.read']).toMatchObject({ allowed: false, isLoading: true });
+
+    const badResource = useCans(
+      { accountId: 'acc-1', resource: { type: 'project', id: '' } },
+      ['project.read'],
+      { userId: ME },
+    );
+    expect(seen.at(-1)!.enabled).toBe(false);
+    expect(badResource['project.read']).toMatchObject({ allowed: false, isLoading: true });
+  });
 });
 
 describe('usePermissionsFor', () => {
@@ -186,6 +214,18 @@ describe('usePermissionsFor', () => {
     const out = usePermissionsFor('acc-1', 'other-user', probes);
     expect(out.map((r) => r.allowed)).toEqual([false, true]);
     expect(out[1].reason).toBe('super_admin');
+  });
+
+  test('never fires a batch containing an empty action or a project probe missing resourceId', () => {
+    const out = usePermissionsFor('acc-1', 'other-user', [
+      { action: 'project.read', resourceType: 'project', resourceId: '' },
+    ]);
+    expect(seen.at(-1)!.enabled).toBe(false);
+    expect(out).toEqual([{ allowed: false, reason: null, isLoading: true, isError: false }]);
+
+    const emptyActionOut = usePermissionsFor('acc-1', 'other-user', [{ action: '' }]);
+    expect(seen.at(-1)!.enabled).toBe(false);
+    expect(emptyActionOut).toEqual([{ allowed: false, reason: null, isLoading: true, isError: false }]);
   });
 });
 
