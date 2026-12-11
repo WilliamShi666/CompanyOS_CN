@@ -269,15 +269,80 @@ describe('goal record: list, read, health', () => {
     expect(goalHealth({ ...RECORD, state: 'verifying', next_wake_at: null, verification: { ...verification, started_at: '2026-10-21T09:00:00Z' } }, null, NOW).issues).toEqual([]);
   });
 
-  test('getProjectGoalFiles also reads the GOAL.md brief', async () => {
-    serve({}, calls);
+  test('getProjectGoalFiles lists the folder first and reads only existing files with zero 404s', async () => {
+    const statuses: Array<{ path: string; status: number }> = [];
     globalThis.fetch = mock(async (input: unknown) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
-      const path = url.searchParams.get('path');
-      const files: Record<string, string> = { '/Company/Goals/close/GOAL.md': '# Close\n', '/Company/Goals/close/log.md': '# Log\n' };
-      return path && files[path] ? new Response(files[path], { status: 200 }) : new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
+      const path = url.searchParams.get('path') ?? '';
+      if (url.pathname === '/drives/d1/files') {
+        const listings: Record<string, Array<{ path: string; name: string; type: 'file' | 'dir'; size: number; mtime: number; access: 'read' }>> = {
+          '/Company/Goals/close': [
+            { path: '/Company/Goals/close/GOAL.md', name: 'GOAL.md', type: 'file', size: 8, mtime: 1, access: 'read' },
+            { path: '/Company/Goals/close/log.md', name: 'log.md', type: 'file', size: 6, mtime: 1, access: 'read' },
+          ],
+          '/Company/Goals/with-evidence': [
+            { path: '/Company/Goals/with-evidence/GOAL.md', name: 'GOAL.md', type: 'file', size: 8, mtime: 1, access: 'read' },
+            { path: '/Company/Goals/with-evidence/evidence', name: 'evidence', type: 'dir', size: 0, mtime: 1, access: 'read' },
+          ],
+          '/Company/Goals/with-evidence/evidence': [
+            { path: '/Company/Goals/with-evidence/evidence/proof.md', name: 'proof.md', type: 'file', size: 5, mtime: 1, access: 'read' },
+          ],
+          '/Company/Goals/verified': [
+            { path: '/Company/Goals/verified/GOAL.md', name: 'GOAL.md', type: 'file', size: 8, mtime: 1, access: 'read' },
+            { path: '/Company/Goals/verified/log.md', name: 'log.md', type: 'file', size: 6, mtime: 1, access: 'read' },
+            { path: '/Company/Goals/verified/notes.md', name: 'notes.md', type: 'file', size: 8, mtime: 1, access: 'read' },
+            { path: '/Company/Goals/verified/evidence', name: 'evidence', type: 'dir', size: 0, mtime: 1, access: 'read' },
+          ],
+          '/Company/Goals/verified/evidence': [
+            { path: '/Company/Goals/verified/evidence/verification.md', name: 'verification.md', type: 'file', size: 12, mtime: 1, access: 'read' },
+          ],
+        };
+        const entries = listings[path];
+        const status = entries ? 200 : 404;
+        statuses.push({ path: `LIST ${path}`, status });
+        return entries
+          ? new Response(JSON.stringify({ entries, access: 'read' }), { status: 200, headers: { 'content-type': 'application/json' } })
+          : new Response(JSON.stringify({ message: 'Not found' }), { status: 404, headers: { 'content-type': 'application/json' } });
+      }
+      const files: Record<string, string> = {
+        '/Company/Goals/close/GOAL.md': '# Close\n',
+        '/Company/Goals/close/log.md': '# Log\n',
+        '/Company/Goals/with-evidence/GOAL.md': '# Working\n',
+        '/Company/Goals/verified/GOAL.md': '# Verified\n',
+        '/Company/Goals/verified/log.md': '# Log\n',
+        '/Company/Goals/verified/notes.md': '# Notes\n',
+        '/Company/Goals/verified/evidence/verification.md': 'c1 PASS\n',
+      };
+      const status = files[path] ? 200 : 404;
+      statuses.push({ path: `READ ${path}`, status });
+      return files[path]
+        ? new Response(files[path], { status: 200 })
+        : new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
     }) as unknown as typeof fetch;
+
+    // Draft / newly created goal: only GOAL.md and log.md exist — zero 404s for notes.md or evidence/verification.md.
     expect(await getWorkspaceGoalFiles('d1', '/Company/Goals/close')).toEqual({ brief: '# Close\n', log: '# Log\n', notes: null, verification: null });
+    expect(statuses.filter((s) => s.status === 404)).toEqual([]);
+
+    // Active goal with evidence/proof.md but no verification.md yet — still zero 404s.
+    statuses.length = 0;
+    expect(await getWorkspaceGoalFiles('d1', '/Company/Goals/with-evidence')).toEqual({ brief: '# Working\n', log: null, notes: null, verification: null });
+    expect(statuses.filter((s) => s.status === 404)).toEqual([]);
+
+    // Verified goal with notes.md and evidence/verification.md — reads all four cleanly.
+    statuses.length = 0;
+    expect(await getWorkspaceGoalFiles('d1', '/Company/Goals/verified')).toEqual({
+      brief: '# Verified\n',
+      log: '# Log\n',
+      notes: '# Notes\n',
+      verification: 'c1 PASS\n',
+    });
+    expect(statuses.filter((s) => s.status === 404)).toEqual([]);
+
+    // Missing goal folder: returns nulls without issuing per-file content reads.
+    statuses.length = 0;
+    expect(await getWorkspaceGoalFiles('d1', '/Company/Goals/missing')).toEqual({ brief: null, log: null, notes: null, verification: null });
+    expect(statuses.filter((s) => s.path.startsWith('READ '))).toEqual([]);
   });
 });
 
@@ -427,6 +492,17 @@ describe('defaultGoalAgent', () => {
   test('prefers a mode: primary agent over any other', () => {
     expect(defaultGoalAgent({ agents: [agent('helper', { mode: 'subagent' }), agent('loop', { mode: null }), agent('lead')] })).toBe('lead');
     expect(defaultGoalAgent({ agents: [agent('helper', { mode: 'subagent' }), agent('loop', { mode: null })] })).toBe('helper');
+  });
+
+  test('skips agents marked goal_capable: false (e.g. read-only / no-bash agents)', () => {
+    const agents = [
+      agent('mykortix'),
+      agent('triage-ro', { goal_capable: false }),
+      agent('worker', { goal_capable: true }),
+    ];
+    expect(defaultGoalAgent({ default_agent: 'mykortix', agents })).toBe('worker');
+    expect(defaultGoalAgent({ default_agent: 'triage-ro', agents })).toBe('worker');
+    expect(defaultGoalAgent({ default_agent: 'triage-ro', agents: [agent('triage-ro', { goal_capable: false })] })).toBeNull();
   });
 
   test('null when no agent can work a goal', () => {

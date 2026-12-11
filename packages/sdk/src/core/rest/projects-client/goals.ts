@@ -21,7 +21,7 @@ import { appendQuery } from '../../http/url';
 import { generateSessionId } from '../../../platform/session-id';
 import { mintWireMessageId } from '../../session/wire-message-id';
 import type { ResourceBinding } from './manifest-spaces';
-import { readDriveFile } from './drives';
+import { listDriveFiles, readDriveFile } from './drives';
 import { isPrimaryAgent } from './project-agents';
 import type { ProjectConfigSummary } from './projects';
 import { createSessionPrompt } from './sessions';
@@ -666,6 +666,16 @@ export interface ProjectGoalFiles {
 /** The workspace name of {@link ProjectGoalFiles}: the same type. */
 export type WorkspaceGoalFiles = ProjectGoalFiles;
 
+async function listFolderNames(driveId: string, path: string): Promise<Map<string, 'file' | 'dir' | 'symlink'> | null> {
+  try {
+    const entries = await listDriveFiles(driveId, path);
+    return new Map(entries.map((entry) => [entry.name, entry.type]));
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 async function readText(driveId: string, path: string): Promise<string | null> {
   try {
     return await (await readDriveFile(driveId, path)).blob.text();
@@ -675,13 +685,26 @@ async function readText(driveId: string, path: string): Promise<string | null> {
   }
 }
 
-/** A goal folder's text files. A missing file is null. */
+/**
+ * A goal folder's text files. Lists the folder first so optional or not-yet-created
+ * files (`notes.md`, `evidence/verification.md`) are never fetched with 404 requests.
+ */
 export async function getWorkspaceGoalFiles(driveId: string, folder: string): Promise<ProjectGoalFiles> {
+  const root = await listFolderNames(driveId, folder);
+  if (!root) return { brief: null, log: null, notes: null, verification: null };
+
+  const readVerification = async (): Promise<string | null> => {
+    if (root.get('evidence') !== 'dir') return null;
+    const evidence = await listFolderNames(driveId, `${folder}/evidence`);
+    if (evidence?.get('verification.md') !== 'file') return null;
+    return readText(driveId, `${folder}/evidence/verification.md`);
+  };
+
   const [brief, log, notes, verification] = await Promise.all([
-    readText(driveId, `${folder}/GOAL.md`),
-    readText(driveId, `${folder}/log.md`),
-    readText(driveId, `${folder}/notes.md`),
-    readText(driveId, `${folder}/evidence/verification.md`),
+    root.get('GOAL.md') === 'file' ? readText(driveId, `${folder}/GOAL.md`) : Promise.resolve(null),
+    root.get('log.md') === 'file' ? readText(driveId, `${folder}/log.md`) : Promise.resolve(null),
+    root.get('notes.md') === 'file' ? readText(driveId, `${folder}/notes.md`) : Promise.resolve(null),
+    readVerification(),
   ]);
   return { brief, log, notes, verification };
 }
@@ -759,7 +782,7 @@ const NO_FILES_SANDBOXES = new Set(['mykortix', 'meta']);
  * if it can. Omitted: the project's default agent, else the first enabled,
  * visible agent that can. Throws when none can.
  */
-type GoalAgentCandidate = Pick<ProjectConfigSummary['agents'][number], 'name' | 'mode' | 'enabled' | 'hidden' | 'platform' | 'sandbox'>;
+type GoalAgentCandidate = Pick<ProjectConfigSummary['agents'][number], 'name' | 'mode' | 'enabled' | 'hidden' | 'platform' | 'sandbox' | 'goal_capable'>;
 
 /** The project config fields that decide which agent works a goal. */
 export interface GoalAgentConfig {
@@ -769,7 +792,12 @@ export interface GoalAgentConfig {
 
 function goalAgents(config: GoalAgentConfig): GoalAgentCandidate[] {
   return (config.agents ?? []).filter(
-    (a) => a.enabled !== false && !a.platform && !NO_FILES_SANDBOXES.has(a.sandbox ?? '') && !NO_FILES_SANDBOXES.has(a.name),
+    (a) =>
+      a.enabled !== false &&
+      !a.platform &&
+      a.goal_capable !== false &&
+      !NO_FILES_SANDBOXES.has(a.sandbox ?? '') &&
+      !NO_FILES_SANDBOXES.has(a.name),
   );
 }
 

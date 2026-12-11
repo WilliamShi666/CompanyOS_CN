@@ -99,11 +99,15 @@ let filesResult: QueryShape<FilesData> = { data: undefined, isError: false, erro
 let eventsResult: QueryShape<{ events: ProjectGoalEvent[] }> = { data: { events: [] }, isError: false, error: null, isPending: false, refetch: async () => undefined };
 const sessionNames = new Map<string, string>();
 
+const goalFilesCalls: Array<ProjectGoal | null> = [];
 const realSdkReact = await import('@kortix/sdk/react');
 mock.module('@kortix/sdk/react', () => ({
   ...realSdkReact,
   useProjectGoal: () => goalResult,
-  useProjectGoalFiles: () => filesResult,
+  useProjectGoalFiles: (_projectId: string, goal: ProjectGoal | null) => {
+    goalFilesCalls.push(goal);
+    return filesResult;
+  },
   useProjectGoalEvents: () => eventsResult,
   useProjectGoals: () => ({ data: [] as ProjectGoal[] }),
   useProjectSession: (_projectId: string, sessionId: string) => ({ data: sessionNames.has(sessionId) ? { name: sessionNames.get(sessionId) } : undefined }),
@@ -243,6 +247,7 @@ afterEach(() => {
   controlCalls.length = 0;
   controlDeferred = null;
   routerPushes.length = 0;
+  goalFilesCalls.length = 0;
 });
 
 // --- the page: title, criteria, rail, controls ---
@@ -336,6 +341,47 @@ describe('GoalDetail — the page', () => {
     expect(html).toContain('goals.notFound'); // EmptyState drops its data-testid, the title is the pin
     expect(html).toContain('goals.back');
     expect(html).not.toContain('data-testid="goal-properties"');
+  });
+
+  test('owner_lost banner surfaces the concrete owner session error and Restart control', () => {
+    const lost = goalFixture({
+      blockedReason: 'owner_lost',
+      health: { state: 'attention', issues: ['blocked'] },
+      record: record({ state: 'draft', blocked_reason: 'owner_lost', next_wake_at: null }),
+      capabilities: capabilities({ pause: false, resume: false, restart: true, answer: false }),
+    });
+    const html = renderPage({
+      goal: lost,
+      events: [
+        event({
+          id: 'e-blocked',
+          kind: 'blocked',
+          actor_kind: 'platform',
+          actor_id: null,
+          from_state: 'draft',
+          to_state: 'draft',
+          message: 'The owner session failed: sandbox provisioning failed.',
+          data: { reason: 'owner_lost', error: 'sandbox provisioning failed' },
+        }),
+      ],
+    });
+    expect(html).toContain('data-testid="goal-blocked"');
+    expect(html).toContain('data-reason="owner_lost"');
+    const bannerStart = html.indexOf('data-testid="goal-blocked"');
+    const activityStart = html.indexOf('data-testid="goal-activity"');
+    expect(html.slice(bannerStart, activityStart)).toContain('sandbox provisioning failed');
+    expect(html).toContain('data-testid="goal-restart"');
+  });
+
+  test('does not fetch Drive goal files while the goal is still blocked on setup', () => {
+    goalFilesCalls.length = 0;
+    const settingUp = goalFixture({
+      blockedReason: 'setup',
+      health: { state: 'attention', issues: ['blocked'] },
+      record: record({ state: 'draft', blocked_reason: 'setup', next_wake_at: null }),
+    });
+    renderPage({ goal: settingUp });
+    expect(goalFilesCalls).toEqual([null]);
   });
 });
 

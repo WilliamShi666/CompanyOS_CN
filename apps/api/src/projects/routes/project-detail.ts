@@ -18,6 +18,7 @@ import {
   loadProjectForUser,
 } from '../lib/access';
 import { loadProjectDetailConfig } from '../lib/project-detail-config';
+import { agentHasGoalShell } from '../goals/rules';
 import { ProjectSchema, projectsApp } from '../lib/app';
 import { normalizeString, serializeProject, serializeProjectGitConnection } from '../lib/serializers';
 import { MANIFEST_PROJECT_NAME_KEY, commitProjectName } from '../lib/manifest-project-name';
@@ -165,14 +166,20 @@ export function registerProjectDetailRoutes(): void {
       // a large project it was 84 KB of a 208 KB body that every project page
       // loads (2026-11-04). The summary below, and `manifest_raw` for the
       // agent editor, are what the readers use.
-      const { manifest: _parsedManifest, ...wireConfig } = config;
+      const { manifest: parsedManifest, ...wireConfig } = config;
+      const wireConfigWithGoalCapability = {
+        ...wireConfig,
+        agents: wireConfig.agents.map((agent) =>
+          agentHasGoalShell(parsedManifest, agent.name) ? agent : { ...agent, goal_capable: false },
+        ),
+      };
       return c.json({
         project: serializeProject(loaded.row, {
           projectRole: loaded.projectRole,
           effectiveRole: loaded.effectiveRole,
         }),
         git_connection: serializeProjectGitConnection(await getProjectGitConnection(projectId)),
-        config: wireConfig,
+        config: wireConfigWithGoalCapability,
         file_count,
         files,
       });

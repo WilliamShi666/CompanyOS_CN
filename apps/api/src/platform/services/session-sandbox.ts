@@ -1838,12 +1838,18 @@ async function failSessionSandboxProvisioning(
   // Decoupled from the sandbox write above: even if the sandbox row update
   // failed or raced, the session row must transition to `failed` with the
   // error so the UI never stays stuck in `provisioning` / `Thinking`.
-  await transitionSession('fail', sandbox.sandboxId, { error: userMessage }).catch((sessionErr) =>
+  const sessionFailed = await transitionSession('fail', sandbox.sandboxId, { error: userMessage }).catch((sessionErr) => {
     logger.error(
       `[session-sandbox] ${sandbox.sandboxId} failed but its session row was not marked failed (stuck-sessions stops it after its TTL):`,
       { error: sessionErr instanceof Error ? sessionErr.message : String(sessionErr) },
-    ),
-  );
+    );
+    return false;
+  });
+  if (sessionFailed) {
+    void import('../../projects/goals/reconcile')
+      .then(({ notifyGoalOwnerSessionFailed }) => notifyGoalOwnerSessionFailed(sandbox.sandboxId, userMessage))
+      .catch(() => {});
+  }
 
   // Wake any waiting prompt delivery immediately so it observes the terminal
   // failure instead of sleeping until its poll tick.

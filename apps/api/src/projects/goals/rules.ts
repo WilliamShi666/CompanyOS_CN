@@ -236,6 +236,60 @@ export function goalSlug(text: string): string {
 /** Agents that have no Files cannot work a goal. */
 export const NO_FILES_AGENTS = new Set(['mykortix', 'meta']);
 
+/** Every action of a permission rule is `deny`: the tool is off. */
+function isBlanketDeny(rule: unknown): boolean {
+  if (rule === 'deny') return true;
+  if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return false;
+  const actions = Object.values(rule as Record<string, unknown>);
+  return actions.length > 0 && actions.every((action) => action === 'deny');
+}
+
+/**
+ * Whether `agentName` in a parsed `kortix.yaml` manifest has the `bash` tool
+ * needed to run `kortix goals` CLI commands (`transition active`, `progress`,
+ * `verify`, `verdict`). Returns `true` when the manifest or agent block is
+ * absent (fail-open so unparsed/legacy configs keep working).
+ */
+export function agentHasGoalShell(manifest: Record<string, unknown> | null | undefined, agentName: string): boolean {
+  const agents = manifest?.agents;
+  if (!agents || typeof agents !== 'object' || Array.isArray(agents)) return true;
+  const block = (agents as Record<string, unknown>)[agentName];
+  if (!block || typeof block !== 'object' || Array.isArray(block)) return true;
+  const record = block as Record<string, unknown>;
+  const tools = record.tools;
+  if (tools === 'none') return false;
+  if (Array.isArray(tools)) {
+    const names = tools.filter((t): t is string => typeof t === 'string');
+    if (!names.includes('*') && !names.includes('bash')) return false;
+  } else if (tools && typeof tools === 'object') {
+    const exclude = (tools as { exclude?: unknown }).exclude;
+    if (Array.isArray(exclude) && exclude.includes('bash')) return false;
+  }
+  const permission = record.permission;
+  if (permission === 'deny') return false;
+  if (permission && typeof permission === 'object' && !Array.isArray(permission)) {
+    if (isBlanketDeny((permission as Record<string, unknown>).bash)) return false;
+  }
+  return true;
+}
+
+/** Actionable 422 message when an agent lacks `bash` to drive `kortix goals`; null when capable. */
+export function goalAgentShellError(manifest: Record<string, unknown> | null | undefined, agentName: string): string | null {
+  return agentHasGoalShell(manifest, agentName)
+    ? null
+    : `${agentName} cannot work a goal: it has no bash tool to run \`kortix goals\`. Pick an agent with bash enabled.`;
+}
+
+const OWNER_ERROR_MAX_CHARS = 400;
+
+/** Human-readable `blocked` event message preserving the concrete owner session failure reason. */
+export function formatOwnerLostMessage(health: 'failed' | 'missing', sessionError?: string | null): string {
+  if (health === 'missing') return 'The owner session is gone and no successor took over.';
+  const detail = sessionError?.trim();
+  if (!detail) return 'The owner session failed and nothing wakes a successor.';
+  return `The owner session failed: ${detail.slice(0, OWNER_ERROR_MAX_CHARS)}`;
+}
+
 interface GoalAgentCandidate {
   name: string;
   mode?: string | null;
@@ -246,15 +300,20 @@ interface GoalAgentCandidate {
 
 /**
  * The agents that can work a goal, in the order to try them when none is
- * named: the project's default if it has Files (My Kortix does not), then
- * primary agents, then the rest. The caller authorizes each in turn and keeps
- * the first it may run.
+ * named: the project's default if it has Files and bash (My Kortix has no
+ * Files; read-only agents have no bash), then primary agents, then the rest.
+ * The caller authorizes each in turn and keeps the first it may run.
  */
 export function goalAgentCandidates(
-  config: { default_agent?: string | null; agents?: readonly GoalAgentCandidate[] } | null | undefined,
+  config: { default_agent?: string | null; agents?: readonly GoalAgentCandidate[]; manifest?: Record<string, unknown> | null } | null | undefined,
 ): string[] {
   const fits = (config?.agents ?? []).filter(
-    (a) => a.enabled !== false && !a.platform && !NO_FILES_AGENTS.has(a.name) && !NO_FILES_AGENTS.has(a.sandbox ?? ''),
+    (a) =>
+      a.enabled !== false &&
+      !a.platform &&
+      !NO_FILES_AGENTS.has(a.name) &&
+      !NO_FILES_AGENTS.has(a.sandbox ?? '') &&
+      agentHasGoalShell(config?.manifest, a.name),
   );
   const rank = (a: GoalAgentCandidate) => (a.name === config?.default_agent ? 0 : a.mode?.trim().toLowerCase() === 'primary' ? 1 : 2);
   return [...fits].sort((x, y) => rank(x) - rank(y)).map((a) => a.name);

@@ -126,10 +126,15 @@ async function allocateSessionRuntimeAsync(input: AllocateSessionRuntimeInput): 
       // Merge, never re-write `input.sessionMetadata`: that snapshot was
       // taken before allocation started, so writing it back drops anything
       // committed since — the generated title, the start timeline. The session is terminal here, so nothing retries.
-      await transitionSession('fail', input.sessionId, {
+      const failed = await transitionSession('fail', input.sessionId, {
         error: message,
         metadata: { provisioning_error: message },
       });
+      if (failed) {
+        void import('../goals/reconcile')
+          .then(({ notifyGoalOwnerSessionFailed }) => notifyGoalOwnerSessionFailed(input.sessionId, message))
+          .catch(() => {});
+      }
     } catch (markErr) {
       console.error(`[projects] Failed to mark session ${input.sessionId} failed:`, markErr);
     }

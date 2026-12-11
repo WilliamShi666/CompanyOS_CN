@@ -2117,10 +2117,15 @@ async function provisionCreatedSession(params: {
       // provisioning fails the row may already carry a generated title
       // or the start timeline. A session deleted meanwhile
       // keeps its tombstone.
-      await transitionSession('fail', sessionId, {
+      const failed = await transitionSession('fail', sessionId, {
         error: message,
         metadata: { provisioning_error: message },
       });
+      if (failed) {
+        void import('../goals/reconcile')
+          .then(({ notifyGoalOwnerSessionFailed }) => notifyGoalOwnerSessionFailed(sessionId, message))
+          .catch(() => {});
+      }
     } catch (markErr) {
       console.error(`[projects] Failed to mark session ${sessionId} failed:`, markErr);
     }

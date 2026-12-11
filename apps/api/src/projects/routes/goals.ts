@@ -44,7 +44,7 @@ import type { AppEnv } from '../../types';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { resolveAndAuthorizeAgent } from '../lib/agent-access';
 import { projectsApp } from '../lib/app';
-import { NO_FILES_AGENTS, isBoundGoal, isGoalManager, goalAgentCandidates, type GoalActor } from '../goals/rules';
+import { NO_FILES_AGENTS, goalAgentShellError, isBoundGoal, isGoalManager, goalAgentCandidates, type GoalActor } from '../goals/rules';
 import { serializeGoal, serializeGoalError, serializeGoalEvent } from '../goals/serialize';
 import * as goals from '../goals/service';
 import { GoalError, getGoal, listGoalEvents, listGoals, type GoalRow } from '../goals/store';
@@ -244,10 +244,15 @@ export function registerGoalRoutes(): void {
       // A goal with its own owner session (the Goals page kind) needs the flag; one bound to its chat does not.
       if (!scope.flagOn && !body.here) return requireFeatureFlag(c, loaded.row.metadata, 'goals')!;
       await assertProjectCapability(c, loaded.userId, loaded.row.accountId, loaded.row.projectId, PROJECT_ACTIONS.PROJECT_SESSION_START);
+      const agentConfig = await goals.goalAgentConfig(loaded.row);
       let resolved = await resolveAndAuthorizeAgent(c, loaded, loaded.row.projectId, body.agent ?? null);
-      // No agent named and the default has no Files (My Kortix): the first agent the caller may run that has them.
-      if (!body.agent && (!resolved.agentName || NO_FILES_AGENTS.has(resolved.agentName))) {
-        for (const name of goalAgentCandidates(await goals.goalAgentConfig(loaded.row))) {
+      // No agent named and the default has no Files (My Kortix) or no bash tool: the first agent the caller may run that has both.
+      const defaultUnusable =
+        !resolved.agentName ||
+        NO_FILES_AGENTS.has(resolved.agentName) ||
+        Boolean(goalAgentShellError(agentConfig?.manifest, resolved.agentName));
+      if (!body.agent && defaultUnusable) {
+        for (const name of goalAgentCandidates(agentConfig)) {
           const tried = await resolveAndAuthorizeAgent(c, loaded, loaded.row.projectId, name).catch(() => null);
           if (tried?.agentName) {
             resolved = tried;
@@ -256,8 +261,10 @@ export function registerGoalRoutes(): void {
         }
       }
       const agent = resolved.agentName ?? body.agent ?? null;
-      if (!agent) return c.json({ error: 'goal_invalid' as const, message: 'This project has no agent with Files that you may run. Add one, or name it in `agent`.' }, 422);
+      if (!agent) return c.json({ error: 'goal_invalid' as const, message: 'This project has no agent with Files and bash that you may run. Add one, or name it in `agent`.' }, 422);
       if (NO_FILES_AGENTS.has(agent)) return c.json({ error: 'goal_invalid' as const, message: `${agent} cannot work a goal: it has no Files. Pick another agent.` }, 422);
+      const shellError = goalAgentShellError(agentConfig?.manifest, agent);
+      if (shellError) return c.json({ error: 'goal_invalid' as const, message: shellError }, 422);
       try {
         const row = await goals.createGoal({ project: loaded.row, actor: scope.actor }, { ...body, agent });
         return c.json({ goal: serializeGoal(row, scope.actor) }, 201);
@@ -331,10 +338,13 @@ export function registerGoalRoutes(): void {
     handler(
       goalWrite(EditGoalRequestSchema, goals.editGoal, async (c, scope, body) => {
         // The agent a goal runs is an authorization decision: a person may point a goal only at
-        // an agent they may run, and one with Files. The same two gates `POST /goals` applies.
+        // an agent they may run, and one with Files and bash. The same gates `POST /goals` applies.
         const agent = typeof body.agent === 'string' ? body.agent.trim() : '';
         if (!agent) return;
         if (NO_FILES_AGENTS.has(agent)) return c.json({ error: 'goal_invalid' as const, message: `${agent} cannot work a goal: it has no Files. Pick another agent.` }, 422);
+        const agentConfig = await goals.goalAgentConfig(scope.loaded.row);
+        const shellError = goalAgentShellError(agentConfig?.manifest, agent);
+        if (shellError) return c.json({ error: 'goal_invalid' as const, message: shellError }, 422);
         const resolved = await resolveAndAuthorizeAgent(c, scope.loaded, scope.loaded.row.projectId, agent).catch(() => null);
         if (resolved?.agentName !== agent) return c.json({ error: 'goal_forbidden' as const, message: `You may not run the ${agent} agent.` }, 403);
       }),

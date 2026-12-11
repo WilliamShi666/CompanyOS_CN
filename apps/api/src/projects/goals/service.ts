@@ -41,6 +41,7 @@ import {
   rescheduleHeartbeat,
   sessionExists,
   sessionHealth,
+  sessionHealthDetail,
   setHeartbeatEnabled,
 } from './effects';
 import { notifyGoal } from './notify';
@@ -50,6 +51,7 @@ import {
   chaseBounds,
   criteriaTextsValid,
   evidencePathError,
+  formatOwnerLostMessage,
   freshCriteria,
   goalSlug,
   goalWakePrompt,
@@ -65,6 +67,7 @@ import {
   type GoalActor,
 } from './rules';
 import {
+  appendGoalEvent,
   GoalError,
   getGoal,
   goalFolderTaken,
@@ -296,6 +299,20 @@ export async function createGoal(
   return invalid('Could not reserve a folder for the goal. Try again.');
 }
 
+/** Record a deduped setup failure event so a stalled setup surfaces why it failed instead of staying silent. */
+async function recordSetupFailure(goal: GoalRow, step: string, detail: string): Promise<void> {
+  const trimmed = detail.trim().slice(0, 400) || 'unknown error';
+  const digest = createHash('sha256').update(`${step}:${trimmed}`).digest('hex').slice(0, 12);
+  await appendGoalEvent(goal, {
+    kind: 'setup_failed',
+    actorKind: 'platform',
+    actorId: null,
+    message: `Goal setup failed during ${step}: ${trimmed}`,
+    data: { step, error: trimmed },
+    dedupeKey: `setup_failed:${step}:${digest}`,
+  }).catch(() => {});
+}
+
 /** Run every create step not yet done, in order. Each is safe to repeat. Returns the row as it ends. */
 export async function finishGoalSetup(project: ProjectRow, goal: GoalRow): Promise<GoalRow> {
   if (goal.blockedReason !== 'setup') return goal;
@@ -318,6 +335,7 @@ export async function finishGoalSetup(project: ProjectRow, goal: GoalRow): Promi
         });
         if ('error' in made) {
           logger.warn('[goals] owner session not created', { goal_id: goal.goalId, status: made.status, error: made.error });
+          await recordSetupFailure(goal, 'session', made.error);
           return goal;
         }
       }
@@ -339,6 +357,7 @@ export async function finishGoalSetup(project: ProjectRow, goal: GoalRow): Promi
         });
         if ('error' in hb) {
           logger.warn('[goals] heartbeat not created', { goal_id: goal.goalId, error: hb.error });
+          await recordSetupFailure(goal, 'heartbeat', hb.error);
           return reread(goal);
         }
         // A concurrent setup (a retry, the reconciler) may install first: keep one heartbeat.
@@ -372,12 +391,40 @@ export async function finishGoalSetup(project: ProjectRow, goal: GoalRow): Promi
         text: firstPromptText(goal),
         key: `goal-start:${goal.goalId}`,
       });
-      if (!queued) return goal;
+      if (!queued) {
+        await recordSetupFailure(goal, 'prompt', 'Could not queue the initial goal prompt.');
+        return goal;
+      }
       await mark('prompt');
     }
   } catch (error) {
-    logger.warn('[goals] setup step failed', { goal_id: goal.goalId, error: error instanceof Error ? error.message : String(error) });
+    const message = error instanceof Error ? error.message : String(error);
+    logger.warn('[goals] setup step failed', { goal_id: goal.goalId, error: message });
+    await recordSetupFailure(goal, 'setup', message);
     return (await getGoal(goal.projectId, goal.goalId)) ?? goal;
+  }
+  // If the owner session already failed or disappeared before setup finished,
+  // surface `owner_lost` immediately instead of emitting a misleading `setup_finished`.
+  const ownerStatus = await sessionHealthDetail(ownerId);
+  if (ownerStatus.health !== 'ok') {
+    const failedHealth: 'failed' | 'missing' = ownerStatus.health;
+    const detail = failedHealth === 'failed' ? ownerStatus.error?.trim().slice(0, 400) || null : null;
+    const lost = await writeGoal(goal.projectId, goal.goalId, (row) =>
+      row.blockedReason === 'owner_lost'
+        ? { unchanged: true }
+        : {
+            patch: { blockedReason: 'owner_lost' },
+            keepRevision: true,
+            event: ev(
+              { kind: 'platform' },
+              'blocked',
+              formatOwnerLostMessage(failedHealth, detail),
+              { reason: 'owner_lost', ...(detail ? { error: detail } : {}) },
+            ),
+          },
+    );
+    await applyHeartbeat(lost.row);
+    return lost.row;
   }
   const done = await writeGoal(goal.projectId, goal.goalId, (row) =>
     row.blockedReason === 'setup'

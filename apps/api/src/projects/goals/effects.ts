@@ -184,16 +184,21 @@ export async function readHeartbeat(projectId: string, id: string): Promise<{ en
   return row ? { enabled: row.enabled === true, nextFireAt: row.nextFireAt, sessionId: row.sessionId } : null;
 }
 
-/** A session's status for recovery decisions: `missing` when the row is gone or deleted. */
-export async function sessionHealth(sessionId: string): Promise<'ok' | 'failed' | 'missing'> {
+/** A session's status and last error for recovery decisions: `missing` when the row is gone or deleted. */
+export async function sessionHealthDetail(sessionId: string): Promise<{ health: 'ok' | 'failed' | 'missing'; error: string | null }> {
   const [row] = await db
-    .select({ status: projectSessions.status, metadata: projectSessions.metadata })
+    .select({ status: projectSessions.status, metadata: projectSessions.metadata, error: projectSessions.error })
     .from(projectSessions)
     .where(eq(projectSessions.sessionId, sessionId))
     .limit(1);
-  if (!row) return 'missing';
-  if (typeof (row.metadata as Record<string, unknown> | null)?.deletedAt === 'string') return 'missing';
-  return row.status === 'failed' ? 'failed' : 'ok';
+  if (!row) return { health: 'missing', error: null };
+  if (typeof (row.metadata as Record<string, unknown> | null)?.deletedAt === 'string') return { health: 'missing', error: null };
+  return { health: row.status === 'failed' ? 'failed' : 'ok', error: row.error ?? null };
+}
+
+/** A session's status for recovery decisions: `missing` when the row is gone or deleted. */
+export async function sessionHealth(sessionId: string): Promise<'ok' | 'failed' | 'missing'> {
+  return (await sessionHealthDetail(sessionId)).health;
 }
 
 export async function sessionExists(sessionId: string): Promise<boolean> {

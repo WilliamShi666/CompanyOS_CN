@@ -477,9 +477,15 @@ export async function markCommandFailed(
     // tombstone in its own UPDATE, so a stale dead-letter cannot clobber a
     // concurrent transition or touch a deleted session.
     try {
-      await transitionSession('fail', row.sessionId, {
-        error: `prompt delivery dead-lettered: ${error}`.slice(0, 1000),
+      const failMessage = `prompt delivery dead-lettered: ${error}`.slice(0, 1000);
+      const parked = await transitionSession('fail', row.sessionId, {
+        error: failMessage,
       });
+      if (parked) {
+        void import('../goals/reconcile')
+          .then(({ notifyGoalOwnerSessionFailed }) => notifyGoalOwnerSessionFailed(row.sessionId!, failMessage))
+          .catch(() => {});
+      }
     } catch (err) {
       console.warn('[session-lifecycle] failed to park session after dead-letter', {
         sessionId: row.sessionId,

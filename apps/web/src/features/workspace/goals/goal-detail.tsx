@@ -17,8 +17,8 @@ import {
   useGoalPerson,
 } from '@kortix/ui/workspace';
 import { useTranslations } from '@/i18n/use-translations';
-import { ApiError, type ProjectGoal } from '@kortix/sdk';
-import { useProjectGoal, useProjectGoalFiles, useProjectGoals } from '@kortix/sdk/react';
+import { ApiError, type ProjectGoal, type ProjectGoalEvent } from '@kortix/sdk';
+import { useProjectGoal, useProjectGoalEvents, useProjectGoalFiles, useProjectGoals } from '@kortix/sdk/react';
 import { CheckCircleIcon, CircleIcon, WarningIcon } from '@phosphor-icons/react';
 import { withoutTitle } from './goal-log';
 import { GoalShareModal } from './goal-share-modal';
@@ -102,7 +102,8 @@ function GoalPage({ projectId, goalId }: { projectId: string; goalId: string }) 
   const query = useProjectGoal(projectId, goalId);
   const goal = query.data ?? null;
   const status = query.error instanceof ApiError ? query.error.status : null;
-  const files = useProjectGoalFiles(projectId, goal);
+  // Do not read Drive files while setup has not finished writing the goal folder yet.
+  const files = useProjectGoalFiles(projectId, goal?.blockedReason === 'setup' ? null : goal);
   const actions = useGoalActions(projectId);
   const [sharing, setSharing] = useState(false);
 
@@ -152,10 +153,22 @@ function goalDescription(brief: string | null): string {
     .trim();
 }
 
+function blockedFailureDetail(blockedReason: ProjectGoal['blockedReason'], events: readonly ProjectGoalEvent[]): string | null {
+  if (!blockedReason) return null;
+  const targetKind = blockedReason === 'setup' ? 'setup_failed' : 'blocked';
+  const match = events.find((e) => {
+    if (e.kind !== targetKind) return false;
+    if (targetKind === 'blocked' && e.data?.reason && e.data.reason !== blockedReason) return false;
+    return typeof e.data?.error === 'string' && e.data.error.trim().length > 0;
+  });
+  return typeof match?.data?.error === 'string' ? match.data.error.trim() : null;
+}
+
 function GoalMain({ projectId, goal, brief, files, actions }: { projectId: string; goal: ProjectGoal; brief: string | null; files: GoalFilesData | null; actions: GoalActions }) {
   const t = useTranslations('goals');
   const issueText = useGoalIssueText();
   const nextStep = useGoalBlockedNextStep();
+  const eventsQuery = useProjectGoalEvents(projectId, goal.goalId);
   const record = goal.record;
   const paused = goalPaused(goal);
   const open = goal.health.state !== 'closed';
@@ -163,6 +176,7 @@ function GoalMain({ projectId, goal, brief, files, actions }: { projectId: strin
   const issues = open && !paused ? goal.health.issues.filter((issue) => issue !== 'blocked') : [];
   const description = goalDescription(brief);
   const counts = goalCriteriaStatus(goal);
+  const blockedDetail = open ? blockedFailureDetail(goal.blockedReason, eventsQuery.data?.events ?? []) : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-10">
@@ -175,7 +189,7 @@ function GoalMain({ projectId, goal, brief, files, actions }: { projectId: strin
 
       {open && goal.blockedReason ? (
         <BannerAlert variant="warning" data-testid="goal-blocked" data-reason={goal.blockedReason}><BannerAlertMedia><WarningIcon /></BannerAlertMedia><BannerAlertTitle>{t('blockedTitle')}</BannerAlertTitle><BannerAlertDescription>
-          {`${issueText('blocked', goal)} ${nextStep(goal) ?? ''}`.trim()}
+          {[issueText('blocked', goal), blockedDetail, nextStep(goal)].filter(Boolean).join(' ')}
         </BannerAlertDescription><BannerAlertActions>{<BlockedAction goal={goal} actions={actions} />}</BannerAlertActions></BannerAlert>
       ) : null}
 

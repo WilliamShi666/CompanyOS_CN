@@ -442,6 +442,8 @@ export interface ProjectConfigSummary {
     platform?: boolean;
     /** Agent-specific sandbox template. null or absent inherits the project default. */
     sandbox?: string | null;
+    /** Whether the agent has the shell (`bash`) tool required to work a goal via `kortix goals`. Absent on older servers (treated as true). */
+    goal_capable?: boolean;
     /** The space from `kortix.yaml` `agents.<name>.space`. Grouping only.
      *  null/absent is Project-wide (see `groupBySpace`). */
     space?: string | null;

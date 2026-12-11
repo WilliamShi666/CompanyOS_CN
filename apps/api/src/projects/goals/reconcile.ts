@@ -20,11 +20,12 @@ import { eq } from 'drizzle-orm';
 import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import type { ProjectRow } from '../lib/serializers';
-import { goalEffects, readHeartbeat, sessionHealth } from './effects';
+import { goalEffects, readHeartbeat, sessionHealth, sessionHealthDetail } from './effects';
 import { notifyGoal } from './notify';
-import { isBoundGoal, isOpenState, utcDay } from './rules';
+import { formatOwnerLostMessage, isBoundGoal, isOpenState, utcDay } from './rules';
+export { formatOwnerLostMessage };
 import { applyHeartbeat, dropHeartbeat, finishGoalSetup, heartbeatWanted, moveHeartbeat } from './service';
-import { appendGoalEvent, dbNow, forgetGoalPrompts, goalsToReconcile, pendingGoalPrompts, writeGoal, type GoalRow } from './store';
+import { appendGoalEvent, dbNow, forgetGoalPrompts, goalOfSession, goalsToReconcile, pendingGoalPrompts, writeGoal, type GoalRow } from './store';
 import { projectsView } from '../../workspaces/rows';
 
 export const GOAL_RECONCILE_BATCH = 50;
@@ -60,6 +61,73 @@ async function heartbeatDrift(goal: GoalRow): Promise<string | null> {
   if (wanted && !(hb.enabled && hb.nextFireAt)) return 'heartbeat is off while the goal runs';
   if (!wanted && hb.enabled && hb.nextFireAt) return 'heartbeat is on while the goal should not wake';
   return null;
+}
+
+const OWNER_ERROR_MAX_CHARS = 400;
+
+/** Whether a failure of `sessionId` should immediately block this goal as `owner_lost`. */
+export function shouldBlockOnOwnerFailure(
+  goal: Pick<GoalRow, 'state' | 'pausedAt' | 'blockedReason' | 'ownerSessionId' | 'setup'>,
+  sessionId: string,
+): boolean {
+  if (goal.ownerSessionId !== sessionId) return false;
+  if (!isOpenState(goal.state)) return false;
+  if (goal.pausedAt) return false;
+  if (goal.blockedReason === 'owner_lost') return false;
+  // A bound goal has no successor even while active; any other open goal whose
+  // heartbeat is off (draft, setup, waiting_on_user, session_cap) has nothing
+  // to wake a successor either.
+  if (isBoundGoal(goal)) return true;
+  return !heartbeatWanted(goal as GoalRow);
+}
+
+/** Mark an open goal `owner_lost` with the concrete session failure reason, disable its heartbeat, and notify once. */
+export async function markGoalOwnerLost(
+  goal: GoalRow,
+  input: { health: 'failed' | 'missing'; sessionError?: string | null; now: Date },
+): Promise<{ row: GoalRow; changed: boolean }> {
+  const detail = input.health === 'failed' ? input.sessionError?.trim().slice(0, OWNER_ERROR_MAX_CHARS) || null : null;
+  const message = formatOwnerLostMessage(input.health, detail);
+  const lost = await writeGoal(goal.projectId, goal.goalId, (row) =>
+    row.blockedReason === 'owner_lost'
+      ? { unchanged: true }
+      : {
+          patch: { blockedReason: 'owner_lost' },
+          keepRevision: true,
+          event: {
+            kind: 'blocked',
+            actorKind: 'platform',
+            actorId: null,
+            message,
+            data: { reason: 'owner_lost', ...(detail ? { error: detail } : {}) },
+          },
+        },
+  );
+  if (!lost.changed) return { row: lost.row, changed: false };
+  // Nothing may fire into the lost owner: the heartbeat goes off until a restart.
+  await applyHeartbeat(lost.row);
+  const notice = isBoundGoal(lost.row)
+    ? detail
+      ? `Its chat stopped working (${detail}). Restart the chat: the goal picks up again.`
+      : 'Its chat stopped working. Restart the chat: the goal picks up again.'
+    : detail
+      ? `Its owner session stopped working (${detail}). Restart the goal to give it a new owner.`
+      : 'Its owner session stopped working. Restart the goal to give it a new owner.';
+  await notifyGoal(lost.row, 'blocked', notice, input.now);
+  return { row: lost.row, changed: true };
+}
+
+/**
+ * Called right after `transitionSession('fail', sessionId, ...)` commits:
+ * immediately blocks a draft/setup/waiting/bound/session-capped goal whose
+ * owner session just failed, instead of leaving it silent until the 60 s
+ * reconciler tick.
+ */
+export async function notifyGoalOwnerSessionFailed(sessionId: string, sessionError?: string | null): Promise<boolean> {
+  const goal = await goalOfSession(sessionId);
+  if (!goal || !shouldBlockOnOwnerFailure(goal, sessionId)) return false;
+  const { changed } = await markGoalOwnerLost(goal, { health: 'failed', sessionError, now: new Date() });
+  return changed;
 }
 
 export async function reconcileGoal(goal: GoalRow, now: Date, result: GoalReconcileResult): Promise<void> {
@@ -104,20 +172,13 @@ export async function reconcileGoal(goal: GoalRow, now: Date, result: GoalReconc
     result.unblocked += 1;
   }
   if (goal.ownerSessionId && goal.blockedReason !== 'owner_lost' && !goal.pausedAt) {
-    const health = await sessionHealth(goal.ownerSessionId);
+    const { health, error: sessionError } = await sessionHealthDetail(goal.ownerSessionId);
     // A failed owner keeps its heartbeat: the next fire starts a successor. A
     // deleted one has nothing to hand over from. A failed owner of a goal whose
     // heartbeat is off (a draft, a goal waiting on a person) never gets a
     // successor either: nothing fires. Both block until a person restarts it.
-    if (health === 'missing' || (health === 'failed' && isOpenState(goal.state) && !heartbeatWanted(goal))) {
-      const lost = await writeGoal(goal.projectId, goal.goalId, (row) =>
-        row.blockedReason === 'owner_lost'
-          ? { unchanged: true }
-          : { patch: { blockedReason: 'owner_lost' }, keepRevision: true, event: { kind: 'blocked', actorKind: 'platform', actorId: null, message: health === 'missing' ? 'The owner session is gone and no successor took over.' : 'The owner session failed and nothing wakes a successor.', data: { reason: 'owner_lost' } } },
-      );
-      // Nothing may fire into the lost owner: the heartbeat goes off until a restart.
-      await applyHeartbeat(lost.row);
-      await notifyGoal(lost.row, 'blocked', isBoundGoal(lost.row) ? 'Its chat stopped working. Restart the chat: the goal picks up again.' : 'Its owner session stopped working. Restart the goal to give it a new owner.', now);
+    if (health === 'missing' || (health === 'failed' && shouldBlockOnOwnerFailure(goal, goal.ownerSessionId))) {
+      await markGoalOwnerLost(goal, { health, sessionError, now });
       result.ownerLost += 1;
       return;
     }
