@@ -152,7 +152,28 @@ export interface RuntimeProjectionBoardSnapshot {
   errorCode?: string | null;
   liveness?: AgentLivenessState | null;
   sandboxStatus?: string | null;
+  sandboxUpdatedAt?: Date | string | null;
   sandboxHeartbeatAt?: Date | string | null;
+  imageStepState?: string | null;
+  provisioningMessage?: string | null;
+  failureCategory?: string | null;
+}
+
+function provisioningActionLabel(
+  runtimeProjection: RuntimeProjectionBoardSnapshot | undefined,
+): string | null {
+  switch (runtimeProjection?.imageStepState) {
+    case 'waiting_for_build':
+      return 'Waiting for workspace image build';
+    case 'building':
+      return 'Building workspace image';
+    case 'copying_to_region':
+      return 'Copying workspace image';
+    case 'waiting_for_provider':
+      return 'Waiting for sandbox image';
+    default:
+      return asNonEmptyString(runtimeProjection?.provisioningMessage);
+  }
 }
 
 function asObject(value: unknown): Record<string, unknown> | null {
@@ -250,6 +271,12 @@ export function deriveSessionBoard(input: {
   else if (lastEnded?.endReason === 'completed' && excerpt) state = 'completed';
   else state = 'idle';
 
+  const isProvisioning =
+    row.status === 'provisioning' ||
+    row.status === 'queued' ||
+    row.status === 'branching' ||
+    (row.status !== 'failed' && runtimeProjection?.sandboxStatus === 'provisioning');
+
   const stamped = metaString(row.metadata, 'last_activity_at');
   const stampedHeartbeat = metaString(row.metadata, 'turn_heartbeat_at');
   // Dual-clock invariant: `last_activity_at` reads the newest progress signal
@@ -268,6 +295,7 @@ export function deriveSessionBoard(input: {
     runtimeProjection?.capturedAt ?? null,
     runtimeProjection?.updatedAt ?? null,
     runtimeProjection?.sandboxHeartbeatAt ?? null,
+    isProvisioning ? runtimeProjection?.sandboxUpdatedAt ?? null : null,
     isWorking ? row.updatedAt ?? null : null,
   ]);
 
@@ -284,8 +312,6 @@ export function deriveSessionBoard(input: {
     asNonEmptyString(runtimeProjection?.currentAction) ??
     metaString(row.metadata, 'current_action');
 
-  const isProvisioning =
-    row.status === 'provisioning' || row.status === 'queued' || row.status === 'branching';
   const oomLive =
     isOomSignal(runtimeProjection?.exitCode, null, runtimeProjection?.errorCode) ||
     (latestTurn && latestTurn.state !== 'ended'
@@ -296,8 +322,11 @@ export function deriveSessionBoard(input: {
     (isOomSignal(lastEnded?.exitCode, lastEnded?.errorName, lastEnded?.errorCode) ||
       (latestTurn?.state === 'ended' &&
         isOomSignal(latestTurn.exitCode, latestTurn.errorName, latestTurn.errorCode)));
+  const neverRanProvisionFailure =
+    row.status === 'failed' && !lastEnded && !latestTurn && !runtimeProjection?.capturedAt;
   const runtimeGoneEnded =
     !isWorking &&
+    !neverRanProvisionFailure &&
     (lastEnded?.endReason === 'runtime_gone' ||
       (!lastEnded && latestTurn?.state === 'ended' && latestTurn.endReason === 'runtime_gone') ||
       runtimeProjection?.sandboxStatus === 'error');
@@ -319,7 +348,12 @@ export function deriveSessionBoard(input: {
   } else if (attention) {
     liveness = 'waiting_approval';
   } else if (isWorking) {
-    if (isProvisioning && working?.pending_delivery && !latestTurn?.acceptedAt) {
+    const awaitingFirstTurn =
+      isProvisioning &&
+      !latestTurn?.acceptedAt &&
+      (!latestTurn || latestTurn.state === 'delivering') &&
+      !runtimeProjection?.capturedAt;
+    if (awaitingFirstTurn) {
       liveness = 'starting';
     } else {
       const nowMs = input.nowMs ?? Date.now();
@@ -341,6 +375,7 @@ export function deriveSessionBoard(input: {
       lastEnded?.errorName ??
       latestTurn?.errorName ??
       runtimeProjection?.errorCode ??
+      runtimeProjection?.failureCategory ??
       metaString(row.metadata, 'error_code') ??
       null;
   } else if (
@@ -355,6 +390,7 @@ export function deriveSessionBoard(input: {
   }
 
   const activeForTools = liveness === 'working' || liveness === 'waiting_approval' || liveness === 'stalled';
+  const startingAction = liveness === 'starting' ? provisioningActionLabel(runtimeProjection) : null;
 
   return {
     board_state: state,
@@ -366,7 +402,7 @@ export function deriveSessionBoard(input: {
     team_lead_session_id: sessionTeamLead(row.metadata),
     inbound: sessionInbound(row.metadata),
     liveness,
-    current_action: activeForTools ? rawCurrentAction : null,
+    current_action: activeForTools ? rawCurrentAction : startingAction,
     current_tool: activeForTools ? rawCurrentTool : null,
     harness,
     error_code: errorCode,
@@ -584,6 +620,7 @@ export function extractRuntimeProjectionSnapshot(input: {
   } | null;
   sbx?: {
     status?: string | null;
+    updatedAt?: Date | null;
     metadata?: unknown;
   } | null;
 }): RuntimeProjectionBoardSnapshot | null {
@@ -595,6 +632,7 @@ export function extractRuntimeProjectionSnapshot(input: {
   const selectedAgent = selectMultiAgentNode(sessionId, proj, multiAgent);
   const activeTool = asObject(proj?.active_tool);
   const sbxMeta = asObject(sbx?.metadata);
+  const imageStep = asObject(sbxMeta?.imageStep);
 
   const currentTool =
     asNonEmptyString(proj?.current_tool) ??
@@ -645,7 +683,11 @@ export function extractRuntimeProjectionSnapshot(input: {
     errorCode,
     liveness,
     sandboxStatus: sbx?.status ?? null,
+    sandboxUpdatedAt: sbx?.updatedAt ?? null,
     sandboxHeartbeatAt,
+    imageStepState: asNonEmptyString(imageStep?.state),
+    provisioningMessage: asNonEmptyString(sbxMeta?.provisioningMessage),
+    failureCategory: asNonEmptyString(sbxMeta?.failureCategory),
   };
 }
 
@@ -662,6 +704,7 @@ export async function readRuntimeSnapshots(sessionIds: string[]): Promise<Map<st
     db.select({
       sessionId: sessionSandboxes.sessionId,
       status: sessionSandboxes.status,
+      updatedAt: sessionSandboxes.updatedAt,
       metadata: sessionSandboxes.metadata,
     }).from(sessionSandboxes).where(inArray(sessionSandboxes.sessionId, sessionIds)),
   ]);

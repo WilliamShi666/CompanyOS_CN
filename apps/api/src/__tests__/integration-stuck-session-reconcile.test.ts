@@ -27,6 +27,8 @@ const PROJECT_ID = '00000000-0000-4000-a000-000000009302';
 const SANDBOX_STOPPED = '00000000-0000-4000-a000-000000009303';
 const SANDBOX_ACTIVE = '00000000-0000-4000-a000-000000009304';
 const SANDBOX_ACTIVE_DELETED = '00000000-0000-4000-a000-000000009305';
+const SANDBOX_PROV_HEARTBEAT = '00000000-0000-4000-a000-000000009306';
+const SANDBOX_PROV_ABANDONED = '00000000-0000-4000-a000-000000009307';
 
 // Sessions covering the full decision matrix. *_STUCK should be reconciled to
 // 'stopped'; *_KEEP should be left exactly as seeded.
@@ -43,10 +45,16 @@ const S_WITHIN_TTL_KEEP = 'keep-within-ttl';
 // deleted session pointing at a live box. This must be reaped even though an
 // active box would normally exclude it (that's the provider reaper's job).
 const S_DELETED_ACTIVE_BOX_STUCK = 'stuck-deleted-active-box';
+// BUG-03: live image build keeps session_sandboxes.updated_at fresh via
+// startImageBuildHeartbeat even when project_sessions.updated_at ages past the
+// idle TTL; an abandoned provisioning row whose sandbox updated_at is also
+// stale must still be reconciled to 'stopped'.
+const S_LIVE_PROV_BUILD_KEEP = 'keep-live-provisioning-build';
+const S_ABANDONED_PROV_STUCK = 'stuck-abandoned-provisioning';
 const ALL_SESSIONS = [
   S_NO_BOX_STUCK, S_STOPPED_BOX_STUCK, S_ACTIVE_BOX_KEEP,
   S_RECENT_USAGE_KEEP, S_INFLIGHT_TURN_KEEP, S_WITHIN_TTL_KEEP,
-  S_DELETED_ACTIVE_BOX_STUCK,
+  S_DELETED_ACTIVE_BOX_STUCK, S_LIVE_PROV_BUILD_KEEP, S_ABANDONED_PROV_STUCK,
 ];
 
 let testDb: Database | null = null;
@@ -68,7 +76,9 @@ async function cleanup() {
     .update(projectSessions)
     .set({ metadata: sql`coalesce(${projectSessions.metadata}, '{}'::jsonb) || '{"deletedAt":"cleanup"}'::jsonb` })
     .where(inArray(projectSessions.sessionId, ALL_SESSIONS));
-  await d.delete(sessionSandboxes).where(inArray(sessionSandboxes.sandboxId, [SANDBOX_STOPPED, SANDBOX_ACTIVE, SANDBOX_ACTIVE_DELETED]));
+  await d.delete(sessionSandboxes).where(inArray(sessionSandboxes.sandboxId, [
+    SANDBOX_STOPPED, SANDBOX_ACTIVE, SANDBOX_ACTIVE_DELETED, SANDBOX_PROV_HEARTBEAT, SANDBOX_PROV_ABANDONED,
+  ]));
   await d.delete(projectSessions).where(inArray(projectSessions.sessionId, ALL_SESSIONS));
   await d.delete(projects).where(eq(projects.projectId, PROJECT_ID));
   await d.delete(accounts).where(eq(accounts.accountId, ACCOUNT_ID));
@@ -98,6 +108,8 @@ async function seed(now: Date) {
       ...sess(S_DELETED_ACTIVE_BOX_STUCK, 'running', old),
       metadata: { deletedAt: old.toISOString(), deletedBy: 'user-1' },
     },
+    sess(S_LIVE_PROV_BUILD_KEEP, 'provisioning', old),
+    sess(S_ABANDONED_PROV_STUCK, 'provisioning', old),
   ]);
 
   // A stopped box behind one stuck session (must NOT keep it alive); an ACTIVE
@@ -108,6 +120,26 @@ async function seed(now: Date) {
     { sandboxId: SANDBOX_STOPPED, sessionId: S_STOPPED_BOX_STUCK, accountId: ACCOUNT_ID, projectId: PROJECT_ID, status: 'stopped', externalId: 'ext-stopped' },
     { sandboxId: SANDBOX_ACTIVE, sessionId: S_ACTIVE_BOX_KEEP, accountId: ACCOUNT_ID, projectId: PROJECT_ID, status: 'active', externalId: 'ext-active' },
     { sandboxId: SANDBOX_ACTIVE_DELETED, sessionId: S_DELETED_ACTIVE_BOX_STUCK, accountId: ACCOUNT_ID, projectId: PROJECT_ID, status: 'active', externalId: 'ext-active-deleted' },
+    {
+      sandboxId: SANDBOX_PROV_HEARTBEAT,
+      sessionId: S_LIVE_PROV_BUILD_KEEP,
+      accountId: ACCOUNT_ID,
+      projectId: PROJECT_ID,
+      status: 'provisioning',
+      externalId: null,
+      updatedAt: minsAgo(now, 2),
+      metadata: { initStatus: 'pending', imageStep: { state: 'waiting_for_build', image: 'kortix-default-synth', since: old.toISOString() } },
+    },
+    {
+      sandboxId: SANDBOX_PROV_ABANDONED,
+      sessionId: S_ABANDONED_PROV_STUCK,
+      accountId: ACCOUNT_ID,
+      projectId: PROJECT_ID,
+      status: 'provisioning',
+      externalId: null,
+      updatedAt: old,
+      metadata: { initStatus: 'pending' },
+    },
   ]);
 
   // Recent LLM usage → meaningful activity within the TTL window.
@@ -143,16 +175,19 @@ describe('reconcileStuckActiveSessions (real DB)', () => {
     // Deleted-but-resurrected session: metadata.deletedAt bypasses the
     // active-sandbox-row exclusion, so it's reaped too.
     expect(await statusOf(S_DELETED_ACTIVE_BOX_STUCK)).toBe('stopped');
+    // Abandoned provisioning sandbox (no heartbeat within cutoff) is still reaped.
+    expect(await statusOf(S_ABANDONED_PROV_STUCK)).toBe('stopped');
 
-    // Everything with a live box / recent activity / in-flight turn / within TTL
-    // is untouched.
+    // Everything with a live box / live provisioning heartbeat / recent activity /
+    // in-flight turn / within TTL is untouched.
     expect(await statusOf(S_ACTIVE_BOX_KEEP)).toBe('running');
+    expect(await statusOf(S_LIVE_PROV_BUILD_KEEP)).toBe('provisioning');
     expect(await statusOf(S_RECENT_USAGE_KEEP)).toBe('running');
     expect(await statusOf(S_INFLIGHT_TURN_KEEP)).toBe('running');
     expect(await statusOf(S_WITHIN_TTL_KEEP)).toBe('provisioning');
 
-    // Reported exactly the three it changed.
-    expect(result.reconciled).toBe(3);
+    // Reported exactly the four it changed.
+    expect(result.reconciled).toBe(4);
     expect(result.errors).toBe(0);
   });
 

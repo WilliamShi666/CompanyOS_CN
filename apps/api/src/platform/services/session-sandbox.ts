@@ -13,8 +13,9 @@ import { type EnvironmentNetwork, parseResidentialProxy } from '@kortix/shared/s
  * path in sandbox-cloud.ts.
  */
 
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { projectSessions, sessionSandboxes } from '@kortix/db';
+import { PROVISIONING_SESSION_STATUSES } from '../../projects/lib/session-status';
 import { isMyKortixAgentName, isMyKortixSandboxSlug, MY_KORTIX_SANDBOX_SLUG } from '@kortix/shared';
 import type { SessionDriveMounts } from '../../drives/service';
 import { db } from '../../shared/db';
@@ -847,8 +848,37 @@ export function resolveProviderCreateSnapshot(
   return providerName === 'cn-e2b' ? (image.externalTemplateId ?? image.snapshotName) : image.snapshotName;
 }
 
-/** Keep a live image-build row's `updated_at` fresh inside `STALE_PENDING_PROVISIONING_MS` (10 min). */
-const IMAGE_BUILD_HEARTBEAT_MS = 3 * 60 * 1000;
+/**
+ * Keep a live image-build sandbox row and its provisioning session row fresh
+ * inside both `STALE_STARTED_PROVISIONING_MS` (5 min) and the stuck-session
+ * auto-stop cutoff so long cold builds are never prematurely flipped to `stopped`.
+ */
+const IMAGE_BUILD_HEARTBEAT_MS = 2 * 60 * 1000;
+
+export async function pulseImageBuildHeartbeat(sandboxId: string, now = new Date()): Promise<void> {
+  await Promise.all([
+    db
+      .update(sessionSandboxes)
+      .set({ updatedAt: now })
+      .where(
+        and(
+          eq(sessionSandboxes.sandboxId, sandboxId),
+          eq(sessionSandboxes.status, 'provisioning'),
+          isNull(sessionSandboxes.externalId),
+        ),
+      ),
+    db
+      .update(projectSessions)
+      .set({ updatedAt: now })
+      .where(
+        and(
+          eq(projectSessions.sessionId, sandboxId),
+          inArray(projectSessions.status, [...PROVISIONING_SESSION_STATUSES]),
+          sql`(${projectSessions.metadata}->>'deletedAt') is null`,
+        ),
+      ),
+  ]);
+}
 
 function startImageBuildHeartbeat(sandboxId: string): () => void {
   let stopped = false;
@@ -856,16 +886,7 @@ function startImageBuildHeartbeat(sandboxId: string): () => void {
   const schedule = () => {
     if (stopped) return;
     timer = setTimeout(() => {
-      void db
-        .update(sessionSandboxes)
-        .set({ updatedAt: new Date() })
-        .where(
-          and(
-            eq(sessionSandboxes.sandboxId, sandboxId),
-            eq(sessionSandboxes.status, 'provisioning'),
-            isNull(sessionSandboxes.externalId),
-          ),
-        )
+      void pulseImageBuildHeartbeat(sandboxId)
         .catch(() => {})
         .finally(schedule);
     }, IMAGE_BUILD_HEARTBEAT_MS);
@@ -1788,20 +1809,27 @@ async function failSessionSandboxProvisioning(
 
   try {
     const snapshot = sandbox.metadata as Record<string, unknown> | null;
+    const failPatch = sandboxInitMetadataPatch(snapshot, {
+      ...buildSandboxInitFailureMetadata(
+        snapshot,
+        bgErr,
+        state.lastProvisionAttempt,
+        false,
+        state.lastProvisionMaxAttempts,
+      ),
+      imageStep: null,
+      errorMessage: userMessage,
+      lastProvisioningError: bgMessage.slice(0, 500),
+      ...(failureCategory ? { failureCategory } : {}),
+      failureTransient,
+    });
     await transitionSandbox('failProvisioning', sandbox.sandboxId, {
-      metadata: sandboxInitMetadataPatch(snapshot, {
-        ...buildSandboxInitFailureMetadata(
-          snapshot,
-          bgErr,
-          state.lastProvisionAttempt,
-          false,
-          state.lastProvisionMaxAttempts,
-        ),
-        errorMessage: userMessage,
-        lastProvisioningError: bgMessage.slice(0, 500),
-        ...(failureCategory ? { failureCategory } : {}),
-        failureTransient,
-      }),
+      metadata: {
+        // Clear any pre-created `delivering` initial-prompt turn record so an
+        // errored sandbox never retains zombie turn state.
+        strip: [...failPatch.strip, 'activeTurns'],
+        merge: failPatch.merge,
+      },
     });
   } catch (markErr) {
     console.error(`[session-sandbox] Failed to mark sandbox ${sandbox.sandboxId} as error:`, markErr);

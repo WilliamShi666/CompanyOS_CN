@@ -52,6 +52,7 @@ export async function reconcileStuckActiveSessions(
   now = new Date(),
 ): Promise<{ candidates: number; reconciled: number; billingClosed: number; errors: number }> {
   const cutoff = new Date(now.getTime() - stuckSessionCutoffMs());
+  const cutoffIso = cutoff.toISOString();
 
   const candidates = await db
     .select({ sessionId: projectSessions.sessionId })
@@ -61,11 +62,18 @@ export async function reconcileStuckActiveSessions(
         inArray(projectSessions.status, [...ACTIVE_SESSION_STATUSES]),
         lt(projectSessions.updatedAt, cutoff),
         or(
-          sql`not exists (select 1 from ${sessionSandboxes} sb where sb.session_id = ${qualifiedColumn(projectSessions.sessionId)} and sb.status = 'active')`,
+          sql`not exists (
+            select 1 from ${sessionSandboxes} sb
+            where sb.session_id = ${qualifiedColumn(projectSessions.sessionId)}
+              and (
+                sb.status = 'active'
+                or (sb.status = 'provisioning' and sb.updated_at >= ${cutoffIso}::timestamptz)
+              )
+          )`,
           sql`(${projectSessions.metadata}->>'deletedAt') is not null`,
         ),
         sql`not exists (select 1 from ${chatTurnStreams} t where t.session_id = ${qualifiedColumn(projectSessions.sessionId)} and t.finalized = false)`,
-        sql`not exists (select 1 from ${usageEvents} u where u.session_id = ${qualifiedColumn(projectSessions.sessionId)} and u.created_at > ${cutoff.toISOString()})`,
+        sql`not exists (select 1 from ${usageEvents} u where u.session_id = ${qualifiedColumn(projectSessions.sessionId)} and u.created_at > ${cutoffIso})`,
       ),
     )
     // Oldest-stuck first: an unordered LIMIT is how a row stays outside every

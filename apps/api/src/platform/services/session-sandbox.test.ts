@@ -85,6 +85,13 @@ let providerCreateErrors: Record<string, string | undefined> = {};
 let providerCreateErrorLimits: Record<string, number | undefined> = {};
 let imageRequests: Array<Record<string, unknown>> = [];
 let imageResolutionError: Error | null = null;
+let imageResolutionHook: ((opts: Record<string, unknown>) => Promise<{
+  snapshotName: string;
+  slug: string;
+  contentHash: string;
+  isDefault: boolean;
+  built: boolean;
+}>) | null = null;
 let sandboxFailUpdateError: Error | null = null;
 let imageResolutionQueue: Array<{
   snapshotName: string;
@@ -299,6 +306,7 @@ mock.module('./provider-balancer', () => ({
 
 const ensureSandboxImageMock = async (_gitProject: unknown, opts: Record<string, unknown>) => {
   imageRequests.push(opts);
+  if (imageResolutionHook) return imageResolutionHook(opts);
   if (imageResolutionError) {
     const err = imageResolutionError;
     imageResolutionError = null;
@@ -469,7 +477,7 @@ mock.module('../../drives/service', () => ({
   refreshDriveNotes: async () => {},
 }));
 
-const { provisionSessionSandbox } = await import('./session-sandbox');
+const { provisionSessionSandbox, pulseImageBuildHeartbeat } = await import('./session-sandbox');
 const { SecretGrantResolutionError } = await import('../../projects/lib/secret-grant');
 
 function waitFor(setResolver: (resolve: () => void) => void, timeoutMs = 2000): Promise<void> {
@@ -508,6 +516,7 @@ beforeEach(() => {
   providerCreateErrorLimits = {};
   imageRequests = [];
   imageResolutionError = null;
+  imageResolutionHook = null;
   sandboxFailUpdateError = null;
   imageResolutionQueue = [];
   standardImageDeleteCalls = [];
@@ -1431,7 +1440,9 @@ describe('BUG-02 repro: background snapshot build failure exits Thinking/Waking 
   test('session still transitions to failed even if the sandbox row error update fails', async () => {
     const snapshotErr = new Error('build-context upload failed after 3/3 attempt(s): The operation timed out.');
     snapshotErr.name = 'SnapshotBuildError';
-    imageResolutionError = snapshotErr;
+    imageResolutionHook = async () => {
+      throw snapshotErr;
+    };
     sandboxFailUpdateError = new Error('synthetic db hiccup on sandbox update');
 
     const failedEvent = waitFor((resolve) => {
@@ -1445,5 +1456,155 @@ describe('BUG-02 repro: background snapshot build failure exits Thinking/Waking 
     );
     expect(sessionFail).toBeTruthy();
     expect(String(sessionFail?.updates.error ?? '')).toMatch(/sandbox image/i);
+  });
+});
+
+describe('BUG-03 repro: concurrent 3-child deepseek-harness Swarm provisioning', () => {
+  test('3 concurrent child sessions waiting on a shared cold image build all activate and transition to running once the build finishes', async () => {
+    const childIds = [
+      '00000000-0000-4000-a000-00000000d501',
+      '00000000-0000-4000-a000-00000000d502',
+      '00000000-0000-4000-a000-00000000d503',
+    ] as const;
+    let releaseBuild!: () => void;
+    let waitingCount = 0;
+    let allWaiting!: () => void;
+    const threeWaiting = new Promise<void>((resolve) => {
+      allWaiting = resolve;
+    });
+    const sharedBuild = new Promise<void>((resolve) => {
+      releaseBuild = resolve;
+    });
+    imageResolutionHook = async () => {
+      waitingCount += 1;
+      if (waitingCount === childIds.length) allWaiting();
+      await sharedBuild;
+      return {
+        snapshotName: 'kortix-default-shared-synth',
+        slug: 'default',
+        contentHash: 'hash-shared-synth',
+        built: true,
+        isDefault: true,
+      };
+    };
+
+    let doneCount = 0;
+    let allDone!: () => void;
+    const threeDone = new Promise<void>((resolve) => {
+      allDone = resolve;
+    });
+    onProviderEvent = () => {
+      doneCount += 1;
+      if (doneCount === childIds.length) allDone();
+    };
+
+    await Promise.all(
+      childIds.map((sandboxId, idx) =>
+        provisionSessionSandbox({
+          ...baseOpts(),
+          sandboxId,
+          agentName: 'growth-studio',
+          initialTurn: {
+            token: `turn-child-${idx + 1}`,
+            messageId: `msg_child_${idx + 1}`,
+            startedAtMs: Date.now(),
+          },
+        }),
+      ),
+    );
+
+    await threeWaiting;
+    releaseBuild();
+    await threeDone;
+
+    expect(providerCreateCalls).toBe(3);
+    const activeWrites = updateCalls.filter(
+      (c) => c.table === sessionSandboxes && c.updates.status === 'active',
+    );
+    expect(activeWrites).toHaveLength(3);
+    const runningWrites = updateCalls.filter(
+      (c) => c.table === projectSessions && c.updates.status === 'running',
+    );
+    expect(runningWrites).toHaveLength(3);
+  });
+
+  test('3 concurrent child sessions failing on a shared SnapshotBuildError strip stale activeTurns and clear imageStep while failing cleanly', async () => {
+    const childIds = [
+      '00000000-0000-4000-a000-00000000d601',
+      '00000000-0000-4000-a000-00000000d602',
+      '00000000-0000-4000-a000-00000000d603',
+    ] as const;
+    const snapshotErr = new Error('build-context upload failed after 3/3 attempt(s): The operation timed out.');
+    snapshotErr.name = 'SnapshotBuildError';
+    imageResolutionHook = async () => {
+      throw snapshotErr;
+    };
+
+    let doneCount = 0;
+    let allDone!: () => void;
+    const threeDone = new Promise<void>((resolve) => {
+      allDone = resolve;
+    });
+    onProviderEvent = () => {
+      doneCount += 1;
+      if (doneCount === childIds.length) allDone();
+    };
+
+    await Promise.all(
+      childIds.map((sandboxId, idx) =>
+        provisionSessionSandbox({
+          ...baseOpts(),
+          sandboxId,
+          agentName: 'growth-studio',
+          initialTurn: {
+            token: `turn-fail-${idx + 1}`,
+            messageId: `msg_fail_${idx + 1}`,
+            startedAtMs: Date.now(),
+          },
+        }),
+      ),
+    );
+
+    await threeDone;
+
+    const sandboxFails = updateCalls.filter(
+      (c) => c.table === sessionSandboxes && c.updates.status === 'error',
+    );
+    expect(sandboxFails).toHaveLength(3);
+    for (const failCall of sandboxFails) {
+      expect(mergedMetadata(failCall.updates)).toMatchObject({
+        failureTransient: false,
+        imageStep: null,
+      });
+      // Must strip pre-created `activeTurns` so no zombie `delivering` turn lingers on an errored sandbox.
+      const compiled = compile(failCall.updates.metadata);
+      expect(compiled.sql.includes('activeTurns') || compiled.params.includes('activeTurns')).toBe(true);
+    }
+
+    const sessionFails = updateCalls.filter(
+      (c) => c.table === projectSessions && c.updates.status === 'failed',
+    );
+    expect(sessionFails).toHaveLength(3);
+  });
+
+  test('pulseImageBuildHeartbeat refreshes both session_sandboxes.updated_at and provisioning project_sessions.updated_at', async () => {
+    const now = new Date('2026-12-11T10:52:00.000Z');
+    await pulseImageBuildHeartbeat(SANDBOX_ID, now);
+
+    const sandboxTouch = updateCalls.find(
+      (c) => c.table === sessionSandboxes && c.updates.updatedAt === now,
+    );
+    expect(sandboxTouch).toBeTruthy();
+    expect(sandboxTouch?.sql).toContain('external_id');
+    expect(sandboxTouch?.params).toContain(SANDBOX_ID);
+    expect(sandboxTouch?.params).toContain('provisioning');
+
+    const sessionTouch = updateCalls.find(
+      (c) => c.table === projectSessions && c.updates.updatedAt === now,
+    );
+    expect(sessionTouch).toBeTruthy();
+    expect(sessionTouch?.sql).toContain('deletedAt');
+    expect(sessionTouch?.params).toContain(SANDBOX_ID);
+    expect(sessionTouch?.params).toContain('provisioning');
   });
 });

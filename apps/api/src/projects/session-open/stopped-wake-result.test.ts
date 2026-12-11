@@ -20,7 +20,7 @@
 import type { sessionSandboxes } from '@kortix/db';
 import { describe, expect, test } from 'bun:test';
 import { stoppedWakeResult } from './index';
-import { sessionStartFailureFromSandbox } from './stopped-wake-result';
+import { sessionStartFailureFromSandbox, staleProvisioningReason } from './stopped-wake-result';
 import { SANDBOX_PROVIDER_STORAGE_FULL_MESSAGE } from '../../platform/services/sandbox-provisioning-error';
 
 const FAILED_AT = new Date('2026-08-26T03:37:09.000Z');
@@ -249,5 +249,38 @@ describe('sessionStartFailureFromSandbox — a full provider storage quota', () 
       message: SANDBOX_PROVIDER_STORAGE_FULL_MESSAGE,
       retryable: true,
     });
+  });
+});
+
+describe('staleProvisioningReason — live image-build heartbeat keeps retrying builds alive', () => {
+  test('retrying row with fresh updatedAt heartbeat is not declared stale_provisioning_lost when initUpdatedAt is > 5m old', () => {
+    const nowMs = Date.parse('2026-12-11T11:00:00.000Z');
+    const row = {
+      ...stoppedRow({
+        initStatus: 'retrying',
+        initUpdatedAt: new Date(nowMs - 6 * 60_000).toISOString(),
+        imageStep: { state: 'waiting_for_build', image: 'kortix-default-synthetic', since: new Date(nowMs - 6 * 60_000).toISOString() },
+      }),
+      status: 'provisioning' as const,
+      externalId: null,
+      createdAt: new Date(nowMs - 8 * 60_000),
+      updatedAt: new Date(nowMs - 90_000), // refreshed by image-build heartbeat
+    };
+    expect(staleProvisioningReason(row, nowMs)).toBeNull();
+  });
+
+  test('abandoned retrying row with both stale initUpdatedAt and stale updatedAt still returns stale_provisioning_lost', () => {
+    const nowMs = Date.parse('2026-12-11T11:00:00.000Z');
+    const row = {
+      ...stoppedRow({
+        initStatus: 'retrying',
+        initUpdatedAt: new Date(nowMs - 6 * 60_000).toISOString(),
+      }),
+      status: 'provisioning' as const,
+      externalId: null,
+      createdAt: new Date(nowMs - 8 * 60_000),
+      updatedAt: new Date(nowMs - 6 * 60_000),
+    };
+    expect(staleProvisioningReason(row, nowMs)).toBe('stale_provisioning_lost');
   });
 });

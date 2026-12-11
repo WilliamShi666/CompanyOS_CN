@@ -85,8 +85,10 @@ export function staleProvisioningReason(
   }
 
   if (initStatus === 'provisioning' || initStatus === 'retrying') {
-    const initUpdatedAtMs = parseTimestampMs(metadata.initUpdatedAt) ?? rowUpdatedAtMs;
-    return nowMs - initUpdatedAtMs > STALE_STARTED_PROVISIONING_MS
+    const initUpdatedAtMs = parseTimestampMs(metadata.initUpdatedAt);
+    const freshestMs =
+      initUpdatedAtMs !== null ? Math.max(initUpdatedAtMs, rowUpdatedAtMs) : rowUpdatedAtMs;
+    return nowMs - freshestMs > STALE_STARTED_PROVISIONING_MS
       ? 'stale_provisioning_lost'
       : null;
   }

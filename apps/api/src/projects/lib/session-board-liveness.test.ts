@@ -524,3 +524,127 @@ describe('P0 #5: nested multi_agent.agents snapshot parsing & kortix.control.mul
     }
   });
 });
+
+describe('BUG-03 repro: concurrent Swarm child sessions waiting on workspace image build stay starting', () => {
+  test('3 concurrent deepseek-harness children with initial_prompt delivering turns wait 6m on image build without stalling quiet', () => {
+    const sixMinMs = 6 * 60_000;
+    const handles = ['deck-seed', 'docs-launch', 'roi-page'] as const;
+
+    for (const [idx, handle] of handles.entries()) {
+      const childId = `22222222-2222-4222-8222-00000000000${idx + 1}`;
+      const snap = extractRuntimeProjectionSnapshot({
+        sessionId: childId,
+        projRow: null,
+        sbx: {
+          status: 'provisioning',
+          updatedAt: new Date(NOW_MS - 30_000),
+          metadata: {
+            initStatus: 'pending',
+            imageStep: {
+              state: 'waiting_for_build',
+              image: 'kortix-default-synthetic123',
+              since: isoMinus(sixMinMs),
+            },
+            activeTurns: {
+              [`turn-${handle}`]: {
+                token: `turn-${handle}`,
+                state: 'delivering',
+                messageId: `msg_${handle}`,
+                startedAtMs: NOW_MS - sixMinMs,
+                runtimeSessionId: null,
+              },
+            },
+          },
+        },
+      });
+
+      // `deriveSessionWorking` projects a pre-created `delivering` boot turn with
+      // `pending_delivery: false` and a non-null `turn_token`.
+      const board = deriveSessionBoard({
+        row: {
+          sessionId: childId,
+          status: 'provisioning',
+          harness: 'deepseek-harness',
+          updatedAt: new Date(NOW_MS - sixMinMs),
+          metadata: { agent_handle: handle },
+        } as never,
+        working: {
+          state: 'working',
+          since: isoMinus(sixMinMs),
+          turn_token: `turn-${handle}`,
+          pending_delivery: false,
+        },
+        attention: null,
+        lastEnded: undefined,
+        latestTurn: undefined,
+        runtimeProjection: snap ?? undefined,
+        nowMs: NOW_MS,
+      });
+
+      expect(board.liveness).toBe('starting');
+      expect(board.board_state).toBe('working');
+      expect(board.current_action).toBe('Waiting for workspace image build');
+      expect(board.current_tool).toBeNull();
+      expect(board.harness).toBe('deepseek-harness');
+      expect(board.last_activity_at).toBe(isoMinus(30_000));
+    }
+  });
+
+  test('active sandbox provisioning still stays starting when session row status lags behind sandbox status', () => {
+    const sixMinMs = 6 * 60_000;
+    const snap = extractRuntimeProjectionSnapshot({
+      sessionId: '33333333-3333-4333-8333-000000000001',
+      projRow: null,
+      sbx: {
+        status: 'provisioning',
+        updatedAt: new Date(NOW_MS - 15_000),
+        metadata: {
+          initStatus: 'pending',
+          imageStep: { state: 'building', image: 'kortix-default-synthetic123', since: isoMinus(sixMinMs) },
+        },
+      },
+    });
+
+    const board = deriveSessionBoard({
+      row: row({ agent_handle: 'roi-page' }, { harness: 'deepseek-harness', status: 'stopped', updatedAt: new Date(NOW_MS - sixMinMs) }),
+      working: { state: 'working', since: isoMinus(sixMinMs), turn_token: 'turn-boot', pending_delivery: false },
+      attention: null,
+      lastEnded: undefined,
+      runtimeProjection: snap ?? undefined,
+      nowMs: NOW_MS,
+    });
+
+    expect(board.liveness).toBe('starting');
+    expect(board.current_action).toBe('Building workspace image');
+  });
+
+  test('never-started child whose provisioning failed terminally reports failed with failureCategory instead of crashed/stalled', () => {
+    const snap = extractRuntimeProjectionSnapshot({
+      sessionId: '44444444-4444-4444-8444-000000000001',
+      projRow: null,
+      sbx: {
+        status: 'error',
+        updatedAt: new Date(NOW_MS - 5_000),
+        metadata: {
+          initStatus: 'failed',
+          failureCategory: 'sandbox-provider',
+          failureTransient: false,
+        },
+      },
+    });
+
+    const board = deriveSessionBoard({
+      row: row({ agent_handle: 'deck-seed' }, { harness: 'deepseek-harness', status: 'failed' }),
+      working: { state: 'idle', since: null, turn_token: null, pending_delivery: false },
+      attention: null,
+      lastEnded: undefined,
+      latestTurn: undefined,
+      runtimeProjection: snap ?? undefined,
+      nowMs: NOW_MS,
+    });
+
+    expect(board.liveness).toBe('failed');
+    expect(board.board_state).toBe('failed');
+    expect(board.error_code).toBe('sandbox-provider');
+  });
+});
