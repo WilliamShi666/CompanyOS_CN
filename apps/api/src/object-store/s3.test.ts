@@ -260,3 +260,111 @@ describe('ObjectStore.checksum / getBytes / lockMode', () => {
     expect(await store.lockMode()).toBeNull();
   });
 });
+
+describe('ObjectStore — Supabase Storage loopback SigV4 host mismatch', () => {
+  /** Minimal S3 server that rejects any request whose Host header differs from `acceptedHost`. */
+  function startHostValidatingS3(acceptedHost: 'localhost' | '127.0.0.1' | 'neither') {
+    const objects = new Map<string, Buffer>();
+    const requests: Array<{ method: string; host: string; path: string; status: number }> = [];
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(req) {
+        const url = new URL(req.url);
+        const host = req.headers.get('host') ?? '';
+        const expected = `${acceptedHost}:${server.port}`;
+        if (acceptedHost === 'neither' || host !== expected) {
+          requests.push({ method: req.method, host, path: url.pathname, status: 403 });
+          if (req.method === 'HEAD') return new Response(null, { status: 403 });
+          return new Response(
+            '<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code><Message>Host mismatch</Message></Error>',
+            { status: 403, headers: { 'content-type': 'application/xml' } },
+          );
+        }
+        const key = url.pathname;
+        if (req.method === 'HEAD') {
+          const hit = objects.get(key);
+          const status = hit ? 200 : 404;
+          requests.push({ method: req.method, host, path: key, status });
+          return hit
+            ? new Response(null, { status: 200, headers: { 'content-length': String(hit.byteLength), etag: '"e1"' } })
+            : new Response(null, { status: 404 });
+        }
+        if (req.method === 'PUT') {
+          const buf = Buffer.from(await req.arrayBuffer());
+          objects.set(key, buf);
+          requests.push({ method: req.method, host, path: key, status: 200 });
+          return new Response(null, { status: 200, headers: { etag: '"e1"' } });
+        }
+        requests.push({ method: req.method, host, path: key, status: 404 });
+        return new Response(null, { status: 404 });
+      },
+    });
+    return { server, objects, requests };
+  }
+
+  test('switches 127.0.0.1 -> localhost on 403 HEAD UnknownError and memoizes for subsequent writes and presigns', async () => {
+    const { server, requests } = startHostValidatingS3('localhost');
+    try {
+      const store = new ObjectStore(() => ({
+        name: 'config archive',
+        bucket: 'kortix-config-releases',
+        region: 'local',
+        endpoint: `http://127.0.0.1:${server.port}/storage/v1/s3`,
+        forcePathStyle: true,
+        accessKeyId: 'test-key',
+        secretAccessKey: 'test-secret',
+      }));
+      const key = 'config-releases/projects/00000000-0000-4000-8000-000000000001/trees/a.tar.gz';
+      expect(await store.putIfAbsent({ key, body: Buffer.from('archive-v1'), contentType: 'application/gzip' })).toBe('created');
+      expect(await store.putIfAbsent({ key, body: Buffer.from('archive-v2'), contentType: 'application/gzip' })).toBe('exists');
+      const signed = await store.presignDownload(key, 900);
+      expect(signed.url).toStartWith(`http://localhost:${server.port}/storage/v1/s3/kortix-config-releases/`);
+      // Only the very first HEAD hit 127.0.0.1 and got 403; every later call used localhost directly.
+      expect(requests.filter((r) => r.status === 403)).toHaveLength(1);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('switches localhost -> 127.0.0.1 when Storage validates against 127.0.0.1', async () => {
+    const { server, requests } = startHostValidatingS3('127.0.0.1');
+    try {
+      const store = new ObjectStore(() => ({
+        name: 'config archive',
+        bucket: 'kortix-config-releases',
+        region: 'local',
+        endpoint: `http://localhost:${server.port}/storage/v1/s3`,
+        forcePathStyle: true,
+        accessKeyId: 'test-key',
+        secretAccessKey: 'test-secret',
+      }));
+      const key = 'config-releases/projects/00000000-0000-4000-8000-000000000001/trees/b.tar.gz';
+      expect(await store.putIfAbsent({ key, body: Buffer.from('archive-v1'), contentType: 'application/gzip' })).toBe('created');
+      expect(requests.filter((r) => r.status === 403)).toHaveLength(1);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('propagates 403 when both loopback hosts reject the signature (bad credentials)', async () => {
+    const { server, requests } = startHostValidatingS3('neither');
+    try {
+      const store = new ObjectStore(() => ({
+        name: 'config archive',
+        bucket: 'kortix-config-releases',
+        region: 'local',
+        endpoint: `http://127.0.0.1:${server.port}/storage/v1/s3`,
+        forcePathStyle: true,
+        accessKeyId: 'wrong-key',
+        secretAccessKey: 'wrong-secret',
+      }));
+      await expect(
+        store.putIfAbsent({ key: 'k.tar.gz', body: Buffer.from('x'), contentType: 'application/gzip' }),
+      ).rejects.toThrow();
+      expect(requests.filter((r) => r.status === 403)).toHaveLength(2);
+    } finally {
+      server.stop(true);
+    }
+  });
+});

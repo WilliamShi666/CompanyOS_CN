@@ -92,6 +92,31 @@ export function publishOnceMode(endpoint: string | undefined): PublishOnceMode {
 }
 
 /**
+ * The peer loopback endpoint for a local Supabase Storage S3 endpoint
+ * (`127.0.0.1` <-> `localhost`), or null for any other endpoint.
+ *
+ * Supabase Storage validates SigV4 against the exact hostname in its
+ * `STORAGE_PUBLIC_URL` (e.g. `http://localhost:13740`). Calling the same
+ * local port via `127.0.0.1` (or vice versa) answers `403
+ * SignatureDoesNotMatch` (deserialized as `UnknownError` on `HEAD`).
+ */
+export function alternateSupabaseLoopbackEndpoint(endpoint: string | undefined): string | null {
+  if (publishOnceMode(endpoint) !== 'head-then-put') return null;
+  const raw = (endpoint ?? '').trim();
+  if (!raw) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.hostname === '127.0.0.1') parsed.hostname = 'localhost';
+  else if (parsed.hostname === 'localhost') parsed.hostname = '127.0.0.1';
+  else return null;
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+/**
  * Where the CONSUMER downloads from, derived from the store settings. Pure so
  * the three cases are unit-testable without a client:
  *   - custom public endpoint (MinIO behind a tunnel, self-host): that
@@ -129,13 +154,23 @@ function isMissing(err: unknown): boolean {
   return name === 'NotFound' || name === 'NoSuchKey' || httpStatus(err) === 404;
 }
 
+function isSupabaseLoopbackSigMismatch(err: unknown): boolean {
+  if (httpStatus(err) !== 403) return false;
+  const name = errorName(err);
+  const code = (err as { Code?: string })?.Code ?? '';
+  return name === 'SignatureDoesNotMatch' || code === 'SignatureDoesNotMatch' || name === 'Unknown' || name === 'Forbidden';
+}
+
 /** The body of one object: bytes in hand, or a file that is read whole. */
 export type ObjectBody = string | Buffer | { path: string; bytes: number };
 
 export class ObjectStore {
   private apiClient: S3Client | null = null;
   private presigningClient: S3Client | null = null;
+  private configuredEndpoint = '';
+  private resolvedEndpoint = '';
   private modeLogged = false;
+  private loopbackSwitchLogged = false;
 
   /**
    * `target` is re-read on every call so a setting change (tests, hot config)
@@ -184,7 +219,12 @@ export class ObjectStore {
   /** The client the API reads and writes with (its own network path). */
   client(): S3Client {
     if (this.overrides.client) return this.overrides.client;
-    if (!this.apiClient) this.apiClient = this.build((this.target().endpoint ?? '').trim());
+    const configured = (this.target().endpoint ?? '').trim();
+    if (!this.apiClient || this.configuredEndpoint !== configured) {
+      this.configuredEndpoint = configured;
+      this.resolvedEndpoint = configured;
+      this.apiClient = this.build(configured);
+    }
     return this.apiClient;
   }
 
@@ -216,7 +256,46 @@ export class ObjectStore {
   reset(): void {
     this.apiClient = null;
     this.presigningClient = null;
+    this.configuredEndpoint = '';
+    this.resolvedEndpoint = '';
     this.modeLogged = false;
+    this.loopbackSwitchLogged = false;
+  }
+
+  private adoptLoopbackClient(altClient: S3Client, configured: string, alt: string): void {
+    this.apiClient = altClient;
+    this.configuredEndpoint = configured;
+    this.resolvedEndpoint = alt;
+    if (!this.loopbackSwitchLogged) {
+      this.loopbackSwitchLogged = true;
+      console.log(
+        `[object-store] ${this.target().name} switched loopback endpoint ${configured} -> ${alt} (Supabase Storage SigV4 host match)`,
+      );
+    }
+  }
+
+  private async run<T>(op: (client: S3Client) => Promise<T>): Promise<T> {
+    const client = this.client();
+    try {
+      return await op(client);
+    } catch (err) {
+      if (this.overrides.client || !isSupabaseLoopbackSigMismatch(err)) throw err;
+      const configured = (this.target().endpoint ?? '').trim();
+      const alt = alternateSupabaseLoopbackEndpoint(configured);
+      if (!alt || this.resolvedEndpoint === alt) throw err;
+      const altClient = this.build(alt);
+      try {
+        const res = await op(altClient);
+        this.adoptLoopbackClient(altClient, configured, alt);
+        return res;
+      } catch (altErr) {
+        if (isMissing(altErr)) {
+          this.adoptLoopbackClient(altClient, configured, alt);
+          throw altErr;
+        }
+        throw err;
+      }
+    }
   }
 
   private logMode(): void {
@@ -264,15 +343,17 @@ export class ObjectStore {
     if (!conditional && (await this.head(input.key))) return 'exists';
     const { Body, ContentLength } = await this.resolveBody(input.body);
     try {
-      await this.client().send(
-        new PutObjectCommand({
-          Bucket: this.bucket,
-          Key: input.key,
-          Body,
-          ContentLength,
-          ContentType: input.contentType,
-          ...(conditional ? { IfNoneMatch: '*' } : {}),
-        }),
+      await this.run((client) =>
+        client.send(
+          new PutObjectCommand({
+            Bucket: this.bucket,
+            Key: input.key,
+            Body,
+            ContentLength,
+            ContentType: input.contentType,
+            ...(conditional ? { IfNoneMatch: '*' } : {}),
+          }),
+        ),
       );
       return 'created';
     } catch (err) {
@@ -298,20 +379,22 @@ export class ObjectStore {
     const conditional = this.publishOnce() === 'if-none-match';
     if (!conditional && (await this.head(input.key))) return 'exists';
     try {
-      await this.client().send(
-        new PutObjectCommand({
-          Bucket: this.bucket,
-          Key: input.key,
-          Body: input.body,
-          ContentType: input.contentType,
-          ObjectLockMode: input.mode,
-          ObjectLockRetainUntilDate: input.retainUntil,
-          // AWS S3 only: the audit archive bucket policy denies a put without SSE-KMS. An
-          // S3-compatible endpoint (MinIO for local runs) usually has no KMS configured.
-          ...((this.target().endpoint ?? '').trim() ? {} : { ServerSideEncryption: 'aws:kms' as const }),
-          ChecksumSHA256: createHash('sha256').update(input.body).digest('base64'),
-          ...(conditional ? { IfNoneMatch: '*' } : {}),
-        }),
+      await this.run((client) =>
+        client.send(
+          new PutObjectCommand({
+            Bucket: this.bucket,
+            Key: input.key,
+            Body: input.body,
+            ContentType: input.contentType,
+            ObjectLockMode: input.mode,
+            ObjectLockRetainUntilDate: input.retainUntil,
+            // AWS S3 only: the audit archive bucket policy denies a put without SSE-KMS. An
+            // S3-compatible endpoint (MinIO for local runs) usually has no KMS configured.
+            ...((this.target().endpoint ?? '').trim() ? {} : { ServerSideEncryption: 'aws:kms' as const }),
+            ChecksumSHA256: createHash('sha256').update(input.body).digest('base64'),
+            ...(conditional ? { IfNoneMatch: '*' } : {}),
+          }),
+        ),
       );
       return 'created';
     } catch (err) {
@@ -322,13 +405,17 @@ export class ObjectStore {
 
   /** Write (or overwrite) one object. Server-side encryption is the bucket default. */
   async put(key: string, body: string | Uint8Array, contentType: string): Promise<void> {
-    await this.client().send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType }));
+    await this.run((client) =>
+      client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType })),
+    );
   }
 
   /** The SHA-256 (base64) S3 stored for the object, or null when it does not exist. */
   async checksum(key: string): Promise<string | null> {
     try {
-      const res = await this.client().send(new HeadObjectCommand({ Bucket: this.bucket, Key: key, ChecksumMode: 'ENABLED' }));
+      const res = await this.run((client) =>
+        client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key, ChecksumMode: 'ENABLED' })),
+      );
       return res.ChecksumSHA256 ?? null;
     } catch (err) {
       if (isMissing(err)) return null;
@@ -339,7 +426,7 @@ export class ObjectStore {
   /** One object's bytes, or null when it is missing. `maxBytes` refuses a larger object before its body is read. */
   async getBytes(key: string, opts: { maxBytes?: number } = {}): Promise<Uint8Array | null> {
     try {
-      const res = await this.client().send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      const res = await this.run((client) => client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key })));
       if (opts.maxBytes !== undefined && (res.ContentLength ?? 0) > opts.maxBytes) {
         res.Body?.transformToWebStream().cancel().catch(() => undefined);
         throw new Error(`object too large: ${key}: ${res.ContentLength} > ${opts.maxBytes} bytes`);
@@ -354,7 +441,7 @@ export class ObjectStore {
   /** The bucket's default Object Lock mode; null when the bucket has no Object Lock configuration. */
   async lockMode(): Promise<ObjectLockMode | null> {
     try {
-      const res = await this.client().send(new GetObjectLockConfigurationCommand({ Bucket: this.bucket }));
+      const res = await this.run((client) => client.send(new GetObjectLockConfigurationCommand({ Bucket: this.bucket })));
       const mode = res.ObjectLockConfiguration?.Rule?.DefaultRetention?.Mode;
       return mode === 'COMPLIANCE' || mode === 'GOVERNANCE' ? mode : null;
     } catch (err) {
@@ -365,7 +452,7 @@ export class ObjectStore {
 
   async head(key: string): Promise<{ bytes: number; etag: string | null } | null> {
     try {
-      const res = await this.client().send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+      const res = await this.run((client) => client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key })));
       return { bytes: res.ContentLength ?? 0, etag: res.ETag ?? null };
     } catch (err) {
       if (isMissing(err)) return null;
@@ -375,7 +462,7 @@ export class ObjectStore {
 
   async getText(key: string): Promise<string | null> {
     try {
-      const res = await this.client().send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      const res = await this.run((client) => client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key })));
       return res.Body ? await res.Body.transformToString() : '';
     } catch (err) {
       if (isMissing(err)) return null;
@@ -399,8 +486,10 @@ export class ObjectStore {
     const found: ObjectSummary[] = [];
     let token: string | undefined;
     for (let page = 0; page < maxPages; page++) {
-      const res = await this.client().send(
-        new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, MaxKeys: pageSize, ContinuationToken: token }),
+      const res = await this.run((client) =>
+        client.send(
+          new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, MaxKeys: pageSize, ContinuationToken: token }),
+        ),
       );
       for (const item of res.Contents ?? []) {
         if (item.Key) found.push({ key: item.Key, bytes: item.Size ?? 0, lastModified: item.LastModified ?? null });
@@ -416,8 +505,10 @@ export class ObjectStore {
     let deleted = 0;
     for (let i = 0; i < keys.length; i += 1000) {
       const batch = keys.slice(i, i + 1000);
-      const res = await this.client().send(
-        new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: batch.map((Key) => ({ Key })) } }),
+      const res = await this.run((client) =>
+        client.send(
+          new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: batch.map((Key) => ({ Key })) } }),
+        ),
       );
       deleted += res.Deleted?.length ?? 0;
     }

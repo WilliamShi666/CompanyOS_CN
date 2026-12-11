@@ -2,6 +2,21 @@ import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
 let dbHarness: string | null = 'pi';
 let piBundleCalls = 0;
+let selectedCompileCalls = 0;
+let fullCompileCalls = 0;
+let mockManifestRaw: Record<string, unknown> = {};
+let warnMessages: Array<{ msg: string; meta?: unknown }> = [];
+
+const realLogger = await import('../../lib/logger');
+mock.module('../../lib/logger', () => ({
+  ...realLogger,
+  logger: {
+    ...realLogger.logger,
+    warn: (msg: string, meta?: unknown) => {
+      warnMessages.push({ msg, meta });
+    },
+  },
+}));
 
 const realDb = await import('../../shared/db');
 mock.module('../../shared/db', () => ({
@@ -32,7 +47,9 @@ mock.module('../../shared/db', () => ({
   },
 }));
 
+const realPiBundle = await import('../../pi-packages/bundle');
 mock.module('../../pi-packages/bundle', () => ({
+  ...realPiBundle,
   piPackageBundleForSession: async () => {
     piBundleCalls++;
     return {
@@ -56,16 +73,21 @@ mock.module('./compile-agent-config', () => ({
     _r: unknown,
     opts?: { onManifest?: (raw: Record<string, unknown>) => void },
   ) => {
-    opts?.onManifest?.({});
+    fullCompileCalls++;
+    opts?.onManifest?.(mockManifestRaw);
     return null;
   },
   resolveSelectedAgentConfigForSession: async (
     _p: unknown,
-    _a: unknown,
+    agentName: string,
     _r: unknown,
     opts?: { onManifest?: (raw: Record<string, unknown>) => void },
   ) => {
-    opts?.onManifest?.({});
+    selectedCompileCalls++;
+    opts?.onManifest?.(mockManifestRaw);
+    if (agentName === 'mykortix') {
+      throw new realCompile.CompileAgentConfigError('Agent "mykortix" is not declared.', agentName);
+    }
     return null;
   },
 }));
@@ -135,6 +157,10 @@ const BASE_ARGS = {
 describe('buildSessionSandboxEnvVars — Finding #10 policyRead before piPackagesRead', () => {
   beforeEach(() => {
     piBundleCalls = 0;
+    selectedCompileCalls = 0;
+    fullCompileCalls = 0;
+    mockManifestRaw = {};
+    warnMessages = [];
   });
 
   test('skips pi package S3 bundle read when input.harness is omitted and DB harness !== pi', async () => {
@@ -151,5 +177,24 @@ describe('buildSessionSandboxEnvVars — Finding #10 policyRead before piPackage
     expect(piBundleCalls).toBe(1);
     expect(env.KORTIX_HARNESS).toBe('pi');
     expect(env.KORTIX_PI_PACKAGES_BUNDLE_URL).toBe('https://bucket.example/bundle.tar.gz');
+  });
+
+  test('My Kortix reads workspace environment from kortix.yaml without throwing Agent "mykortix" is not declared', async () => {
+    dbHarness = 'pi';
+    mockManifestRaw = {
+      env: { required: ['SYNTHETIC_REQUIRED_SECRET'] },
+    };
+    const env = await buildSessionSandboxEnvVars({
+      ...BASE_ARGS,
+      agentName: 'mykortix',
+      platformMetaAgent: true,
+    });
+    expect(selectedCompileCalls).toBe(0);
+    expect(fullCompileCalls).toBe(1);
+    expect(
+      warnMessages.filter((w) => w.msg.includes('My Kortix could not read the workspace environment')),
+    ).toEqual([]);
+    expect(env.KORTIX_META_AGENT).toBe('1');
+    expect(env.KORTIX_COMPILED_AGENT_CONFIG).toBeTruthy();
   });
 });

@@ -95,8 +95,11 @@ const ERROR_SELF_HEAL_CAP_MS = 30_000;
  * those keep the fail-safe and the mount retry exactly as before.
  */
 function isFinalGoneError(error: unknown): boolean {
-  const status = (error as { status?: number } | null | undefined)?.status;
-  return status === 404 || status === 410;
+  const err = error as { status?: number; code?: unknown } | null | undefined;
+  if (err?.status === 404 || err?.status === 410) return true;
+  // A workspace served from git deterministically refuses config-volume routes
+  // (`/config/export`, `/config/versions`) with 409 `config_volume_off`.
+  return err?.status === 409 && err?.code === 'config_volume_off';
 }
 
 function errorSelfHealRefetchInterval(query: {

@@ -349,6 +349,20 @@ describe('errorSelfHealRefetchInterval', () => {
     ).toBe(false);
   });
 
+  test('a 409 config_volume_off refusal stands down on both self-heal and mount retry', () => {
+    const err = { status: 409, code: 'config_volume_off' };
+    expect(
+      intervalFor({ status: 'error', data: undefined, errorUpdateCount: 1, error: err }),
+    ).toBe(false);
+    const retryOnMount = contract('inventory').retryOnMount as (query: unknown) => boolean;
+    expect(retryOnMount({ state: { error: err } })).toBe(false);
+    // An unrelated 409 (e.g. transient conflict) keeps existing retry behavior.
+    expect(
+      intervalFor({ status: 'error', data: undefined, errorUpdateCount: 1, error: { status: 409, code: 'other' } }),
+    ).toBe(2_000);
+    expect(retryOnMount({ state: { error: { status: 409, code: 'other' } } })).toBe(true);
+  });
+
   test('every non-directory tier carries it; the directory tier keeps its own poll', () => {
     for (const tier of ['live', 'config', 'inventory', 'volatile'] as FreshnessTier[]) {
       expect(typeof contract(tier).refetchInterval).toBe('function');

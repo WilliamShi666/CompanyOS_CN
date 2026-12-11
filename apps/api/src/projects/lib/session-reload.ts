@@ -33,6 +33,7 @@
 
 import { and, eq } from 'drizzle-orm';
 import { projectSessions, sessionSandboxes } from '@kortix/db';
+import { isMyKortixAgentName } from '@kortix/shared';
 import { db } from '../../shared/db';
 import { SANDBOX_SERVICE_PORT } from './sandbox-env-transport';
 import { logger } from '../../lib/logger';
@@ -48,6 +49,7 @@ import {
   resolveCompiledAgentConfigForSession,
   resolveSelectedAgentConfigForSession,
 } from './compile-agent-config';
+import { buildMyKortixConfig } from './my-kortix-agent';
 import { recordDaemonConfigReport } from '../../config-releases/quarantine';
 import { pushSessionAgentConfigToSandbox } from './sandbox-env-sync';
 import {
@@ -649,6 +651,7 @@ export async function latestAgentConfigEtag(
               .limit(1)
           : Promise.resolve([]),
       ]);
+      if (isMyKortixAgentName(session?.agentName)) return buildMyKortixConfig();
       if (!project?.defaultBranch) return null;
       const gitProject: GitBackedProject & { metadata: unknown } = {
         projectId: input.projectId,

@@ -62,7 +62,7 @@ import {
   platformConfig,
   stripTrailingSlashes,
 } from '@kortix/sdk';
-import { contract, qk, useConfigExport } from '@kortix/sdk/react';
+import { contract, qk, useConfigExport, useFeatureFlag } from '@kortix/sdk/react';
 import {
   CaretDownIcon,
   CheckIcon,
@@ -706,7 +706,8 @@ function ConfigExportSection({
 }) {
   const t = useI18nTranslations('configExport');
   const locale = useLocale();
-  const exportState = useConfigExport(projectId);
+  const configVolume = useFeatureFlag(projectId, 'config_volume').enabled;
+  const exportState = useConfigExport(projectId, { enabled: configVolume });
   const state = exportState.data;
   const { refetch } = exportState;
   // A queued or retrying export changes on the server within a run: read it
