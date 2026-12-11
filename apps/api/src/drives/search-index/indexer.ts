@@ -43,6 +43,8 @@ import {
 } from './store';
 
 export const DRIVE_INDEX_PASS_MS = configuredTimeoutMs('KORTIX_DRIVE_INDEX_MS', 20_000, 2_000);
+/** WAN-tolerant volume-head lookup budget for background indexing (replaces tight 10s default). */
+export const DRIVE_INDEX_HEAD_TIMEOUT_MS = configuredTimeoutMs('KORTIX_DRIVE_VOLUME_HEAD_TIMEOUT_MS', 20_000, 1_000);
 /** A drive's head is compared at most this often. */
 const RECHECK_MS = configuredTimeoutMs('KORTIX_DRIVE_INDEX_RECHECK_MS', 60_000, 1_000);
 const DRIVES_PER_PASS = 8;
@@ -126,7 +128,7 @@ export async function indexDrive(drive: DriveRow): Promise<DriveIndexResult> {
   // The commit to read at; null reads a shared volume live.
   let at: string | null;
   try {
-    ({ token: head, commit: at } = await driveVolumeHead(volume, AbortSignal.timeout(10_000)));
+    ({ token: head, commit: at } = await driveVolumeHead(volume, AbortSignal.timeout(DRIVE_INDEX_HEAD_TIMEOUT_MS)));
   } catch (err) {
     if (!isMissingVolume(err)) throw err;
     await markIndexChecked(drive.driveId);

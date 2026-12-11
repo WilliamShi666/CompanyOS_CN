@@ -56,10 +56,16 @@ export interface TelnyxAccount {
 /** What `provisionTelnyxAccount` found or made at boot, for a server configured with a key only (self-host). */
 let provisionedManaged: Omit<TelnyxAccount, 'apiKey'> | null = null;
 
+/** True when a configured Telnyx API key is non-empty and not an undecrypted dotenvx placeholder. */
+export function isUsableTelnyxApiKey(apiKey: string | undefined | null): boolean {
+  const trimmed = apiKey?.trim();
+  return Boolean(trimmed) && !trimmed!.startsWith('encrypted:');
+}
+
 /** Kortix's own account (or a self-host operator's), or null when the server has no carrier. */
 export function managedTelnyxAccount(): TelnyxAccount | null {
-  const apiKey = config.TELNYX_API_KEY;
-  if (!apiKey) return null;
+  const apiKey = config.TELNYX_API_KEY?.trim();
+  if (!isUsableTelnyxApiKey(apiKey)) return null;
   const messagingProfileId = config.TELNYX_MESSAGING_PROFILE_ID || provisionedManaged?.messagingProfileId;
   const callControlAppId = config.TELNYX_CALL_CONTROL_APP_ID || provisionedManaged?.callControlAppId;
   if (!messagingProfileId || !callControlAppId) return null;
@@ -574,8 +580,8 @@ export async function provisionTelnyxAccount(apiKey: string, name: string, webho
  * own profile and app (`kortix-<host>`) and reads the webhook key.
  */
 export async function ensureManagedTelnyxAccount(origin: string): Promise<string[]> {
-  const apiKey = config.TELNYX_API_KEY;
-  if (!apiKey) return [];
+  const apiKey = config.TELNYX_API_KEY?.trim();
+  if (!isUsableTelnyxApiKey(apiKey)) return [];
   const url = `${origin.replace(/\/+$/, '')}/v1/webhooks/phone/telnyx`;
   if (!config.TELNYX_MESSAGING_PROFILE_ID || !config.TELNYX_CALL_CONTROL_APP_ID) {
     const host = new URL(origin).hostname.replace(/[^a-z0-9.-]/gi, '').slice(0, 60) || 'self-host';

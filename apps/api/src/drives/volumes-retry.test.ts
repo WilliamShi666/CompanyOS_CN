@@ -3,6 +3,7 @@ import { afterAll, afterEach, expect, mock, spyOn, test } from 'bun:test';
 let statuses: number[] = [];
 /** The body code per upstream answer; absent answers send the opaque-503 default `storage_unavailable`. */
 let codes: string[] = [];
+let throwsQueue: Array<Error | null> = [];
 let calls = 0;
 // Spread the real module: a hand-listed stub loses every export added later.
 const realPlatinum = await import('../shared/platinum');
@@ -12,6 +13,8 @@ mock.module('../shared/platinum', () => ({
   platinumRegionControlPlane: () => null,
   platinumFetch: async () => {
     calls++;
+    const err = throwsQueue.shift();
+    if (err) throw err;
     return Response.json(
       { id: 'synthetic-volume', code: codes.shift() ?? 'storage_unavailable' },
       { status: statuses.shift() ?? 200 },
@@ -21,7 +24,7 @@ mock.module('../shared/platinum', () => ({
 const { getDriveVolume, deleteDriveVolume, openDriveVolume, DriveStorageError } = await import('./volumes');
 const VOLUME = { name: 'synthetic-volume', region: null, unfenced: true as const };
 const sleep = spyOn(Bun, 'sleep').mockResolvedValue(undefined);
-afterEach(() => { calls = 0; statuses = []; codes = []; sleep.mockClear(); });
+afterEach(() => { calls = 0; statuses = []; codes = []; throwsQueue = []; sleep.mockClear(); });
 afterAll(() => sleep.mockRestore());
 
 test('a volume read recovers from two transient storage 503s', async () => {
@@ -88,5 +91,23 @@ test('aborting during a write replay backoff stops the next storage request', as
   sleep.mockImplementationOnce(async () => { controller.abort(); });
   const result = openDriveVolume(VOLUME, controller.signal).catch((error: unknown) => error);
   expect(await result).toBeInstanceOf(DriveStorageError);
+  expect(calls).toBe(1);
+});
+
+test('a volume GET recovers from a single transient socket reset when caller signal is still active', async () => {
+  const socketErr = Object.assign(new TypeError('ECONNRESET'), { code: 'ECONNRESET' });
+  throwsQueue = [socketErr, null];
+  statuses = [200];
+  const result = await getDriveVolume(VOLUME);
+  expect(result.id).toBe('synthetic-volume');
+  expect(calls).toBe(2);
+});
+
+test('a volume GET does not retry a TimeoutError whose budget is already spent', async () => {
+  const timeoutErr = Object.assign(new Error('platinum GET /v1/volumes/synthetic-volume timed out after caller-provided budget'), {
+    name: 'TimeoutError',
+  });
+  throwsQueue = [timeoutErr];
+  await expect(getDriveVolume(VOLUME)).rejects.toBeInstanceOf(DriveStorageError);
   expect(calls).toBe(1);
 });

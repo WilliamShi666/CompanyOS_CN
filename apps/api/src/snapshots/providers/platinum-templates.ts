@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { platinumJson, platinumJsonResponse, isPlatinumConfigured } from '../../shared/platinum';
+import { configuredTimeoutMs } from '../../shared/with-timeout';
 import type { BuildLogTap } from './index';
 import { classifyPlatinumPollError, httpStatusFromMessage, isTerminalPollError, retryAfterMsFromError } from './platinum-poll-classify';
 import { exponentialBackoffMs } from '../../shared/backoff';
@@ -128,6 +129,13 @@ export class PlatinumTemplateListingError extends Error {
 
 /** Page size we request; the server default is also 50 (see module header). */
 const TEMPLATES_PAGE_SIZE = 50;
+/** Per-page timeout for `GET /v1/templates` (wider than the 20s default for slow cross-region WAN links). */
+export const TEMPLATES_LIST_TIMEOUT_MS = configuredTimeoutMs(
+  'KORTIX_PLATINUM_TEMPLATE_LIST_TIMEOUT_MS',
+  30_000,
+  1_000,
+);
+const TEMPLATES_LIST_RETRY_MS = 1_000;
 /** Hard page cap so an API bug (an ignored/broken cursor) can NEVER spin forever.
  *  Hitting it with full, still-advancing pages is a listing FAILURE (throw), not
  *  an exhausted/absent list. The cap is a safety net, not a size limit: the
@@ -141,9 +149,21 @@ async function fetchTemplatePage(
   name?: string,
 ): Promise<PlatinumTemplate[]> {
   const nameParam = name === undefined ? '' : `&name=${encodeURIComponent(name)}`;
-  const rows = await client.json<PlatinumTemplate[]>(
-    `/v1/templates?limit=${TEMPLATES_PAGE_SIZE}&offset=${offset}${nameParam}`,
-  );
+  const path = `/v1/templates?limit=${TEMPLATES_PAGE_SIZE}&offset=${offset}${nameParam}`;
+  let rows: PlatinumTemplate[];
+  try {
+    rows = await client.json<PlatinumTemplate[]>(path, {
+      signal: AbortSignal.timeout(TEMPLATES_LIST_TIMEOUT_MS),
+    });
+  } catch (err) {
+    // One bounded retry for a transient WAN timeout or socket reset on an idempotent GET.
+    // Auth errors (401/403) and HTTP status errors (4xx/5xx) propagate immediately.
+    if (classifyPlatinumPollError(err) !== 'transient-transport') throw err;
+    await Bun.sleep(TEMPLATES_LIST_RETRY_MS);
+    rows = await client.json<PlatinumTemplate[]>(path, {
+      signal: AbortSignal.timeout(TEMPLATES_LIST_TIMEOUT_MS),
+    });
+  }
   if (!Array.isArray(rows)) {
     throw new PlatinumTemplateListingError(`expected an array page, got ${typeof rows}`);
   }

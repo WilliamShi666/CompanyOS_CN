@@ -66,7 +66,7 @@ interface AlertDevice {
   health: DeviceHealth;
 }
 
-async function watchedDevices(now: number, latestVersion: string | null, accountId?: string): Promise<AlertDevice[]> {
+async function watchedDevices(now: number, accountId?: string): Promise<AlertDevice[]> {
   const rows = await db
     .select({
       deviceId: captureDevices.deviceId,
@@ -86,6 +86,9 @@ async function watchedDevices(now: number, latestVersion: string | null, account
         ...(accountId ? [eq(captureDevices.accountId, accountId)] : []),
       ),
     );
+  // Skip the external GitHub release manifest fetch when no Capture devices are enrolled.
+  if (rows.length === 0) return [];
+  const latestVersion = await latestCaptureVersion(now);
   const notRecordingAfterMs = config.KORTIX_CAPTURE_ALERT_AFTER_MINUTES * 60_000;
   return rows.map((row) => ({
     deviceId: row.deviceId,
@@ -139,7 +142,7 @@ export interface HealthTickResult {
 export async function runCaptureHealthTick(now = Date.now(), accountId?: string): Promise<HealthTickResult> {
   const result: HealthTickResult = { alerted: 0, recovered: 0 };
   const alertAfterMs = config.KORTIX_CAPTURE_ALERT_AFTER_MINUTES * 60_000;
-  const devices = await watchedDevices(now, await latestCaptureVersion(now), accountId);
+  const devices = await watchedDevices(now, accountId);
   const byId = new Map(devices.map((d) => [d.deviceId, d]));
   const managers = new Map<string, Promise<string[]>>();
   const managersOf = (accountId: string) => {

@@ -10,6 +10,7 @@ import { logger } from '../lib/logger';
 import { driveConflicts, drives, sessionSandboxes } from '@kortix/db';
 import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { db } from '../shared/db';
+import { configuredTimeoutMs } from '../shared/with-timeout';
 import { conflictOriginal } from './access';
 import { createDriveBackoff } from './backoff';
 import { noteDriveIndexDue } from './search-index/due';
@@ -22,6 +23,8 @@ import { type DriveVolume, getDriveVolume, isKortixInternalPath, isMissingVolume
 // alone through another replica wait for a write or a mount seen here.
 const recentWrites = new Map<string, number>();
 const RECENT_MS = 15 * 60_000;
+/** WAN-tolerant head lookup budget for background conflict scans (replaces tight 5s default). */
+export const CONFLICT_SCAN_HEAD_TIMEOUT_MS = configuredTimeoutMs('KORTIX_DRIVE_VOLUME_HEAD_TIMEOUT_MS', 20_000, 1_000);
 
 export function noteDriveWrite(driveId: string): void {
   noteDriveIndexDue(driveId);
@@ -56,7 +59,7 @@ export async function scanDriveConflicts(drive: DriveRow): Promise<string[]> {
   if (!drive.platinumVolumeId) return [];
   let head: string | null;
   try {
-    const info = await getDriveVolume(driveVolume(drive), AbortSignal.timeout(5_000));
+    const info = await getDriveVolume(driveVolume(drive), AbortSignal.timeout(CONFLICT_SCAN_HEAD_TIMEOUT_MS));
     // A shared volume is live: nothing merges, so storage makes no conflict
     // copy to find, and a conflict found while it was a block volume can no
     // longer be resolved by a merge. Close the open ones (their copies stay as

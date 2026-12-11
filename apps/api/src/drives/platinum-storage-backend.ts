@@ -195,8 +195,25 @@ export class PlatinumDriveStorageBackend implements DriveStorageBackend {
     const origin = volume ? volumeOrigin(volume) : undefined;
     const resendable = !(init.body instanceof ReadableStream);
     let res: Response;
+    const isRetryableGetSocketError = (err: unknown): boolean => {
+      if (method !== 'GET' || !resendable || init.signal?.aborted) return false;
+      const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
+      // A TimeoutError or AbortError has already spent its budget; retry only fast socket/DNS resets.
+      if (name === 'TimeoutError' || name === 'AbortError') return false;
+      return typeof code === 'string' && !code.startsWith('ERR_INVALID');
+    };
+    const sendWithGetSocketRetry = async (): Promise<Response> => {
+      try {
+        return await platinumFetch(path, init, origin);
+      } catch (err) {
+        if (!isRetryableGetSocketError(err)) throw err;
+        await Bun.sleep(500);
+        init.signal?.throwIfAborted();
+        return await platinumFetch(path, init, origin);
+      }
+    };
     try {
-      res = await platinumFetch(path, init, origin);
+      res = await sendWithGetSocketRetry();
       for (const delay of [2_000, 3_000]) {
         if (res.status !== 503 || !resendable || init.signal?.aborted) break;
         if (method !== 'GET') {

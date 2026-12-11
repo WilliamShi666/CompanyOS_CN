@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import {
   canonicalProviderForAicodewithModel,
   clearAicodewithModelsCache,
@@ -284,6 +284,45 @@ describe('loadAicodewithCatalogModels', () => {
     });
     expect(networkFail['aicodewith/claude-opus-5-5']).toBeDefined();
     expect(networkFail['aicodewith/kimi-k3.1-pro']).toBeDefined();
+  });
+
+  test('logs actionable error detail on timeout/network failure and backs off retries while keeping last-known-good cache (BUG-09)', async () => {
+    const { logger } = await import('../../lib/logger');
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      answer = () => Response.json(modelsPayload(['claude-fable-5-2']));
+      await loadAicodewithCatalogModels({ apiKey: 'key-backoff', fetchImpl: fakeFetch, now: 0 });
+      expect(calls).toHaveLength(1);
+
+      let failCalls = 0;
+      const timeoutFetch = async () => {
+        failCalls += 1;
+        throw Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' });
+      };
+
+      // After TTL (300s): retries once, logs actionable error alongside status: null, keeps cached live list.
+      const firstFail = await loadAicodewithCatalogModels({ apiKey: 'key-backoff', fetchImpl: timeoutFetch, now: 400_000 });
+      expect(Object.keys(firstFail)).toEqual(['aicodewith/claude-fable-5-2']);
+      expect(failCalls).toBe(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[1]).toMatchObject({
+        status: null,
+        kept: true,
+        error: expect.stringContaining('timeout'),
+      });
+
+      // Within 60s failure cooldown: serves cached list WITHOUT hammering /v1/models or logging again.
+      const duringCooldown = await loadAicodewithCatalogModels({ apiKey: 'key-backoff', fetchImpl: timeoutFetch, now: 430_000 });
+      expect(Object.keys(duringCooldown)).toEqual(['aicodewith/claude-fable-5-2']);
+      expect(failCalls).toBe(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+
+      // After 60s failure cooldown: retries again.
+      await loadAicodewithCatalogModels({ apiKey: 'key-backoff', fetchImpl: timeoutFetch, now: 461_000 });
+      expect(failCalls).toBe(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

@@ -125,8 +125,12 @@ mock.module('../lib/logger', () => ({
   },
 }));
 
-const { runConflictScan, scanDriveConflicts } = await import('./conflicts');
+const { CONFLICT_SCAN_HEAD_TIMEOUT_MS, runConflictScan, scanDriveConflicts } = await import('./conflicts');
 const { createDriveBackoff } = await import('./backoff');
+
+test('conflict scan uses a WAN-tolerant volume head timeout (>= 20s)', () => {
+  expect(CONFLICT_SCAN_HEAD_TIMEOUT_MS).toBeGreaterThanOrEqual(20_000);
+});
 
 test('a drive whose scan fails backs off: later passes skip it and do not warn again', async () => {
   await runConflictScan(); // pass 1: d1 times out, d2 succeeds

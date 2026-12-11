@@ -1,5 +1,6 @@
 import { hydrateEnvironmentSecret } from '@kortix/shared';
 import { z } from '@hono/zod-openapi';
+import { buildDotenvxWarning, sanitizeEncryptedEnv } from './config-encrypted-env';
 import { SLACK_BOT_SCOPES } from './channels/slack-manifest';
 import {
   DEFAULT_LLM_GATEWAY_FALLBACK_POLICIES,
@@ -1368,7 +1369,14 @@ export function parseAllowedProviders(
 }
 
 function validateEnv(): z.infer<typeof envSchema> {
-  const result = envSchema.safeParse(process.env);
+  const schemaKeys = new Set(Object.keys(envSchema.shape));
+  const rawBillingFlag = process.env.KORTIX_BILLING_INTERNAL_ENABLED;
+  const billingOnRaw =
+    rawBillingFlag !== undefined &&
+    !rawBillingFlag.startsWith('encrypted:') &&
+    ['true', '1', 'yes', 'on'].includes(rawBillingFlag.trim().toLowerCase());
+  const { sanitized, encryptedSchemaKeys } = sanitizeEncryptedEnv(process.env, schemaKeys, billingOnRaw);
+  const result = envSchema.safeParse(sanitized);
 
   const issues: EnvIssue[] = [];
 
@@ -1377,33 +1385,13 @@ function validateEnv(): z.infer<typeof envSchema> {
     for (const issue of result.error.issues) {
       const varName = issue.path.join('.');
       // zod 4 words a missing variable as "Invalid input: expected string, received undefined".
-      const missing = issue.code === 'invalid_type' && process.env[varName] === undefined;
+      const missing = issue.code === 'invalid_type' && sanitized[varName] === undefined;
       issues.push({ var: varName, message: missing ? 'Required' : issue.message, level: 'error' });
     }
   }
 
-  // ── Values dotenvx did not decrypt ─────────────────────────────────────
-  // With no private key, dotenvx leaves `encrypted:…` in place and still exits
-  // 0. The schema then fails with an unrelated-looking message ("Must be a
-  // valid HTTP(S) URL"), so name the real cause. A warning only: it never
-  // decides whether the server starts.
-  const stillEncrypted = Object.keys(process.env)
-    .filter((name) => process.env[name]?.startsWith('encrypted:'))
-    .sort();
-  if (stillEncrypted.length > 0) {
-    const shown = stillEncrypted.slice(0, 3).join(', ');
-    const more = stillEncrypted.length > 3 ? ` and ${stillEncrypted.length - 3} more` : '';
-    issues.push({
-      var: 'dotenvx',
-      message:
-        `${stillEncrypted.length} value(s) are still encrypted (${shown}${more}): no dotenvx private key was found. ` +
-        'Run `dotenvx armor login` (dotenvx 2.7.1 or newer), or set DOTENV_PRIVATE_KEY, or restore apps/api/.env.keys.',
-      level: 'warn',
-    });
-  }
-
-  // Use raw values for conditional checks (schema may have failed)
-  const raw = result.success ? result.data : (process.env as Record<string, string | undefined>);
+  // Use sanitized values for conditional checks (schema may have failed)
+  const raw = result.success ? result.data : (sanitized as Record<string, string | undefined>);
 
   // ── Conditional: sandbox provider credentials ───────────────────────────
   // On the managed cloud (billing on) a missing provider key is a hard error —
@@ -1586,6 +1574,19 @@ function validateEnv(): z.infer<typeof envSchema> {
     });
   }
 
+  // ── Values dotenvx did not decrypt ─────────────────────────────────────
+  // With no private key, dotenvx leaves `encrypted:…` in place and still exits
+  // 0. In self-hosted mode, ignore non-API vars (NEXT_PUBLIC_*) and unused
+  // optional secrets; warn only when required/active API keys stay encrypted.
+  const dotenvxWarning = buildDotenvxWarning(
+    encryptedSchemaKeys,
+    new Set(issues.map((i) => i.var)),
+    billingOn,
+  );
+  if (dotenvxWarning) {
+    issues.push(dotenvxWarning);
+  }
+
   // ── Print results ─────────────────────────────────────────────────────
   const errors = issues.filter((i) => i.level === 'error');
   const warnings = issues.filter((i) => i.level === 'warn');
@@ -1615,7 +1616,7 @@ function validateEnv(): z.infer<typeof envSchema> {
     console.error('\x1b[31m' + '='.repeat(70) + '\x1b[0m');
     console.error('');
     console.error(
-      stillEncrypted.length > 0
+      dotenvxWarning !== null
         ? '\x1b[31m  Values were never decrypted: fix the dotenvx warning above first, then restart.\x1b[0m'
         : '\x1b[31m  Fix the above in your .env file and restart.\x1b[0m',
     );

@@ -8,6 +8,7 @@ import type {
   CatalogReasoningOption,
 } from '@kortix/llm-catalog';
 import { logger } from '../../lib/logger';
+import { configuredTimeoutMs } from '../../shared/with-timeout';
 import { runtimeModelCatalog } from '../models/runtime-catalog';
 import {
   AICODEWITH_CATALOG_MODELS,
@@ -21,7 +22,12 @@ import {
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 const TTL_MS = 5 * 60_000;
-const FETCH_TIMEOUT_MS = 5_000;
+const FAILURE_RETRY_MS = 60_000;
+export const AICODEWITH_MODELS_TIMEOUT_MS = configuredTimeoutMs(
+  'KORTIX_AICODEWITH_MODELS_TIMEOUT_MS',
+  15_000,
+  1_000,
+);
 const MODEL_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/;
 
 const NON_CHAT_PREFIXES = [
@@ -77,6 +83,7 @@ interface CacheEntry {
   baseUrl: string;
   at: number;
   ids: readonly string[];
+  nextRetryAt?: number;
 }
 
 const MAX_CACHE_ENTRIES = 128;
@@ -541,7 +548,7 @@ async function fetchAicodewithModelIds(
     method: 'GET',
     headers,
     redirect: 'manual',
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: AbortSignal.timeout(AICODEWITH_MODELS_TIMEOUT_MS),
   });
   if (!res.ok) {
     throw new AicodewithModelsError(`AICodeWith /v1/models returned HTTP ${res.status}`, res.status);
@@ -596,7 +603,7 @@ export async function loadAicodewithCatalogModels(options?: {
   const cacheKey = cacheKeyFor(baseUrl, apiKey);
 
   const hit = cache.get(cacheKey);
-  if (hit && now - hit.at < TTL_MS) {
+  if (hit && (now - hit.at < TTL_MS || (hit.nextRetryAt !== undefined && now < hit.nextRetryAt))) {
     return enrichAicodewithCatalogFromIds(hit.ids, { baseUrl, catalog: options?.catalog });
   }
 
@@ -604,6 +611,7 @@ export async function loadAicodewithCatalogModels(options?: {
     const ids = await fetchAicodewithModelIds(baseUrl, apiKey, fetchImpl);
     if (ids.length === 0) {
       logger.warn('[aicodewith-models] /v1/models returned no chat models', { kept: Boolean(hit) });
+      if (hit) hit.nextRetryAt = now + FAILURE_RETRY_MS;
       return hit
         ? enrichAicodewithCatalogFromIds(hit.ids, { baseUrl, catalog: options?.catalog })
         : fallbackCatalog(baseUrl, options?.catalog);
@@ -613,9 +621,17 @@ export async function loadAicodewithCatalogModels(options?: {
   } catch (err) {
     const status = err instanceof AicodewithModelsError ? err.status : null;
     const rejected = status === 401 || status === 403;
+    const error =
+      err instanceof Error
+        ? err.name === 'TimeoutError'
+          ? `timeout after ${AICODEWITH_MODELS_TIMEOUT_MS}ms`
+          : err.message
+        : String(err);
     if (rejected) cache.delete(cacheKey);
+    else if (hit) hit.nextRetryAt = now + FAILURE_RETRY_MS;
     logger.warn('[aicodewith-models] /v1/models failed', {
       status,
+      error,
       kept: !rejected && Boolean(hit),
     });
     if (!rejected && hit) {
