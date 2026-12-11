@@ -272,6 +272,9 @@ export function useSessionLogOlder(
  * live-only, so the user message frame was never seen.
  * Unmounting drops the log and cancels a pending retry.
  */
+const loadSessionLogPageForSync: LoadSessionLogPage = (projectId, sessionId, query, signal) =>
+  loadSessionLogPage(projectId, sessionId, { ...query, missing_ok: true }, signal);
+
 export function useSessionLogSync(
   projectId: string,
   sessionId: string,
@@ -294,7 +297,7 @@ export function useSessionLogSync(
     revision?: number;
   },
 ): SessionLogSyncState {
-  const loader = options.loader === undefined ? loadSessionLogPage : options.loader;
+  const loader = options.loader === undefined ? loadSessionLogPageForSync : options.loader;
   const joinStream = options.joinStream ?? openSessionStream;
   const schedule = options.schedule ?? scheduleRetry;
   const readSchedule = options.readSchedule;

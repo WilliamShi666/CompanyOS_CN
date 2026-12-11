@@ -1145,6 +1145,7 @@ export async function getSessionLogPage(
     if ((error as { status?: unknown } | null)?.status === 404) return null;
     throw error;
   }
+  if ((page as { code?: unknown } | null)?.code === 'session_log_missing') return null;
   if (!isSessionLogPage(page)) throw new Error('The response is not a session log page');
   return page;
 }

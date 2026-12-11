@@ -52,6 +52,12 @@ export interface SessionLogPageQuery {
    * says which. Ignored with `before_seq`.
    */
   live?: boolean;
+  /**
+   * Ask the API to answer HTTP 200 `{ missing: true, code: 'session_log_missing' }` instead of
+   * 404 when the session exists and has no stored log yet. Nonexistent or unauthorized sessions
+   * still answer 404/403.
+   */
+  missing_ok?: boolean;
 }
 
 /** Fetches one page. The answer is validated by the caller, so it is `unknown` here. */
@@ -69,6 +75,7 @@ export const loadSessionLogPage: LoadSessionLogPage = async (projectId, sessionI
   if (query.before_seq !== undefined) search.set('before_seq', String(query.before_seq));
   if (query.limit !== undefined) search.set('limit', String(query.limit));
   if (query.live) search.set('live', '1');
+  if (query.missing_ok) search.set('missing_ok', '1');
   const qs = search.toString();
   const response = await backendApi.get<unknown>(
     `/workspaces/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/log${qs ? `?${qs}` : ''}`,
@@ -150,6 +157,9 @@ export async function readSessionLog(
   try {
     const page = await Promise.race([load(projectId, sessionId, query, request.signal), expired]);
     if (page === EXPIRED) return { answer: null, retryAfterMs: null };
+    if ((page as { code?: unknown } | null)?.code === SESSION_LOG_MISSING_CODE) {
+      return { answer: 'missing', retryAfterMs: null };
+    }
     return { answer: isSessionLogPage(page) ? page : null, retryAfterMs: null };
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === SESSION_LOG_MISSING_CODE) return { answer: 'missing', retryAfterMs: null };

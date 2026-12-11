@@ -78,6 +78,10 @@ const MAX_RAW_BYTES = 16 * 1024 * 1024;
 const params = z.object({ workspaceId: z.string(), sessionId: z.string() });
 const blobParams = params.extend({ sha256: z.string().regex(/^[0-9a-f]{64}$/) });
 const BlobRefSchema = z.object({ ref: z.string().nullable() });
+const SessionLogMissingResponseSchema = z.object({
+  missing: z.literal(true),
+  code: z.literal('session_log_missing'),
+});
 const TOO_LARGE = 'Session-log attachments must be 50 MiB or smaller';
 /**
  * Uploads one replica buffers at once. Each holds its body (up to 50 MiB) and Storage's copy, so 4 bound
@@ -500,10 +504,13 @@ export function registerSessionLogRoutes(): void {
           before_seq: z.string().optional(),
           limit: z.string().optional(),
           live: z.string().optional().openapi({ description: '`1` or `true`: the running box\'s page when it answers (`source: box`).' }),
+          missing_ok: z.string().optional().openapi({
+            description: '`1` or `true`: return 200 `{ missing: true, code: "session_log_missing" }` instead of 404 when the session exists and has no stored log yet.',
+          }),
         }),
       },
       responses: {
-        200: json(SessionLogPageSchema, 'One page of the session log'),
+        200: json(z.union([SessionLogPageSchema, SessionLogMissingResponseSchema]), 'One page of the session log, or missing marker when missing_ok=1'),
         ...errors(400, 403, 404, 429),
       },
     }),
@@ -548,7 +555,15 @@ export function registerSessionLogRoutes(): void {
       const page = await readSessionLogPage({ sessionId, threadId, beforeSeq, limit: limit.value });
       // The code tells a client this API serves the log and the session has nothing saved (a new
       // session): it stays on the log and reads it again at the next turn end (`useSessionLogSync`).
-      if (!page) return c.json({ error: 'No session log for this session', code: 'session_log_missing' }, 404);
+      // Web/SDK sync pollers pass `missing_ok=1` so valid sessions without a log yet answer 200
+      // instead of spamming HTTP 404s; nonexistent/unauthorized sessions still fail closed in
+      // `sessionReadGate` above, and default callers (CLI, MCP, older SDKs) keep the 404 contract.
+      if (!page) {
+        if (query.missing_ok === '1' || query.missing_ok === 'true') {
+          return c.json({ missing: true as const, code: 'session_log_missing' as const }, 200);
+        }
+        return c.json({ error: 'No session log for this session', code: 'session_log_missing' }, 404);
+      }
       if (page === 'unknown_thread') return c.json({ error: 'Unknown thread' }, 404);
       await emitCrossSessionLogAudit(gate.crossSessionAudit);
       return c.json({ ...page, source: 'store' as const }, 200);

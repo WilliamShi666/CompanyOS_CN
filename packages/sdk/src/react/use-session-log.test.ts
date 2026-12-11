@@ -1090,6 +1090,25 @@ describe('useSessionLogSync: negotiation, the first page and the stream', () => 
     expect(timers).toEqual([]);
   });
 
+  test('200 session_log_missing (missing_ok=1) transitions missing -> v2 on backoff without any 404 throw', async () => {
+    let calls = 0;
+    let stored = false;
+    const state = mount({
+      loader: async () => {
+        calls++;
+        return stored ? v1Page() : { missing: true, code: 'session_log_missing' };
+      },
+    });
+    await flush();
+    expect(state.dialect).toBe('missing');
+    expect(timers.map((t) => t.ms)).toEqual([3_000]);
+    stored = true;
+    await runTimers();
+    expect(calls).toBe(2);
+    expect(state.dialect).toBe('v2');
+    expect(timers).toEqual([]);
+  });
+
   test('unmount cancels a pending timed retry', async () => {
     mount({ loader: async () => { throw failure(500); } });
     await flush();

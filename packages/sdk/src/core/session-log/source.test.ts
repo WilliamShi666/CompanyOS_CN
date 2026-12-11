@@ -2,7 +2,13 @@ import { afterEach, describe, expect, mock, test } from 'bun:test';
 import { configureKortix } from '../http/config';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fetchSessionLogPage, loadSessionLogPage, readSessionLog, SESSION_LOG_FIRST_PAGE_LIMIT, SESSION_LOG_READ_DEADLINE_MS } from './source';
+import {
+  fetchSessionLogPage,
+  loadSessionLogPage,
+  readSessionLog,
+  SESSION_LOG_FIRST_PAGE_LIMIT,
+  SESSION_LOG_READ_DEADLINE_MS,
+} from './source';
 import type { SessionLog } from './types';
 
 const log: SessionLog = JSON.parse(readFileSync(join(import.meta.dir, '../../../../api-contract/src/__tests__/fixtures/session-log/golden21.v2.json'), 'utf8'));
@@ -35,6 +41,30 @@ describe('loadSessionLogPage: GET /v1/workspaces/:p/sessions/:s/log', () => {
   test('a 404 (no stored log, or an unknown thread) reads as no page: the session stays on v1', async () => {
     serve(404, { error: 'No session log for this session' });
     expect(await fetchSessionLogPage(loadSessionLogPage, 'p', 's', { limit: SESSION_LOG_FIRST_PAGE_LIMIT })).toBeNull();
+  });
+
+  test('loadSessionLogPage with missing_ok sends missing_ok=1 and readSessionLog maps 200 session_log_missing to missing without a 404', async () => {
+    const urls = serve(200, { missing: true, code: 'session_log_missing' });
+    const read = await readSessionLog(loadSessionLogPage, 'proj 1', 'kses_1', {
+      limit: SESSION_LOG_FIRST_PAGE_LIMIT,
+      missing_ok: true,
+    });
+    expect(read).toEqual({ answer: 'missing', retryAfterMs: null });
+    expect(urls).toEqual(['http://test.local/v1/workspaces/proj%201/sessions/kses_1/log?limit=40&missing_ok=1']);
+  });
+
+  test('readSessionLog still maps legacy 404 session_log_missing to missing and genuine 404 to failed (null)', async () => {
+    serve(404, { error: 'No session log for this session', code: 'session_log_missing' });
+    expect(await readSessionLog(loadSessionLogPage, 'p', 's', { limit: SESSION_LOG_FIRST_PAGE_LIMIT, missing_ok: true })).toEqual({
+      answer: 'missing',
+      retryAfterMs: null,
+    });
+
+    serve(404, { error: 'Not found' });
+    expect(await readSessionLog(loadSessionLogPage, 'p', 's', { limit: SESSION_LOG_FIRST_PAGE_LIMIT, missing_ok: true })).toEqual({
+      answer: null,
+      retryAfterMs: null,
+    });
   });
 
   test('a response whose body stalls after the headers is a failed read at the deadline, and the request is aborted', async () => {
