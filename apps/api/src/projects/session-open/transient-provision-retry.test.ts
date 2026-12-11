@@ -107,5 +107,12 @@ describe('a transient provision failure on wake', () => {
       'platinum POST /v1/sandboxes -> 400 {"error":"ram_mb=4096 exceeds your plan\'s per-sandbox limit","code":"spec_over_tier_cap"}',
     );
     expect(await retryTransientProvisionFailure(ARGS, refused, at(3_600_000), deps)).toBeNull();
+
+    // An exhausted snapshot build upload timeout already ran its own retries
+    // and must NOT be retried silently by /start in Waking/Thinking.
+    const snapshotTimeout = failedWakeRow(
+      'build-context upload failed after 3/3 attempt(s): The operation timed out.',
+    );
+    expect(await retryTransientProvisionFailure(ARGS, snapshotTimeout, at(1_000), deps)).toBeNull();
   });
 });

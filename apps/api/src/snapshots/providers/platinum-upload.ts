@@ -1,4 +1,5 @@
 import { config } from '../../config';
+import { retainActiveTmpPath, touchActiveTmpPath } from '../tmp-reaper';
 import { httpStatusFromMessage } from './platinum-poll-classify';
 import { assertSafePresignedUploadUrl, parseUploadHostAllowlist, sanitizeUrlForLog } from './upload-url-guard';
 
@@ -6,7 +7,11 @@ const UPLOAD_ATTEMPTS = 3;
 const DEFAULT_UPLOAD_MIN_TIMEOUT_MS = 10 * 60_000;
 const UPLOAD_MIN_TIMEOUT_FLOOR_MS = 60_000;
 const UPLOAD_MIN_TIMEOUT_CEIL_MS = 60 * 60_000;
-const UPLOAD_TIMEOUT_MS_PER_GIB = 60_000;
+// Scale per-attempt timeout assuming a conservative ~145 KiB/s cross-region WAN
+// uplink (120 min/GiB: ~15 min for 128 MiB, ~30 min for 256 MiB, capped at 60 min).
+// The previous 60_000 ms/GiB assumed 17 MiB/s and left even 500 MiB contexts at
+// the 10 min floor, causing premature timeouts on slow WAN links.
+const UPLOAD_TIMEOUT_MS_PER_GIB = 120 * 60_000;
 
 /** Minimum per-attempt S3 upload timeout; overridable via KORTIX_PLATINUM_UPLOAD_MIN_TIMEOUT_MS for slow uplinks. */
 export function uploadMinTimeoutMs(): number {
@@ -19,6 +24,41 @@ export function uploadMinTimeoutMs(): number {
     return Math.floor(raw);
   }
   return DEFAULT_UPLOAD_MIN_TIMEOUT_MS;
+}
+
+/**
+ * Per-attempt S3 upload timeout for a context archive of `sizeBytes`.
+ * Floored at `minTimeoutMs` (default `uploadMinTimeoutMs()`, 10 min) and capped
+ * at `UPLOAD_MIN_TIMEOUT_CEIL_MS` (60 min) so large contexts over slow uplinks
+ * are not aborted prematurely while wedged transfers remain bounded.
+ */
+export function uploadAttemptTimeoutMs(
+  sizeBytes: number,
+  minTimeoutMs: number = uploadMinTimeoutMs(),
+): number {
+  const safeBytes = Number.isFinite(sizeBytes) && sizeBytes > 0 ? sizeBytes : 0;
+  const scaled = Math.ceil((safeBytes / 1024 ** 3) * UPLOAD_TIMEOUT_MS_PER_GIB);
+  return Math.min(UPLOAD_MIN_TIMEOUT_CEIL_MS, Math.max(minTimeoutMs, scaled));
+}
+
+/**
+ * Thrown when `uploadWithRetry` gives up. `exhausted` is true when all
+ * `UPLOAD_ATTEMPTS` retryable attempts ran and failed, so outer build retry
+ * loops (`PlatinumAdapter.buildSnapshot`) do not multiply 3 upload attempts
+ * into 3x3=9 multi-hour upload cycles.
+ */
+export class BuildContextUploadError extends Error {
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  readonly exhausted: boolean;
+
+  constructor(attempt: number, maxAttempts: number, detail: string, exhausted: boolean) {
+    super(`build-context upload failed after ${attempt}/${maxAttempts} attempt(s): ${detail}`);
+    this.name = 'BuildContextUploadError';
+    this.attempt = attempt;
+    this.maxAttempts = maxAttempts;
+    this.exhausted = exhausted;
+  }
 }
 
 /** 408 (S3 idle-timeout), our own AbortSignal timeout, and 5xx are transient
@@ -72,49 +112,61 @@ export async function uploadWithRetry(
   /** The pause before attempt N+1 is `retryBaseMs * N`. A test lowers it. */
   retryBaseMs = 2_000,
 ): Promise<string> {
-  const sizeBytes = Bun.file(tarPath).size;
-  const timeoutMs = Math.max(
-    uploadMinTimeoutMs(),
-    Math.ceil((sizeBytes / 1024 ** 3) * UPLOAD_TIMEOUT_MS_PER_GIB),
-  );
-  for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt++) {
-    try {
-      const { upload_url, context_s3_key } = await presignFn();
-      // PHASE 2: validate the presigned URL BEFORE streaming the context —
-      // https-only outside local-dev, no loopback/link-local/private/multicast
-      // SSRF targets, and origin-pinned when an allowlist is configured. An
-      // invalid URL is NOT retryable (a fresh presign returns the same origin).
-      let safeUrl: URL;
+  // Pin tarPath against tmp-reaper across all retry attempts and refresh its
+  // mtime periodically so neither this process nor a sibling process sharing
+  // /tmp can unlink the archive between retries.
+  const releaseTmpPin = retainActiveTmpPath(tarPath);
+  try {
+    const sizeBytes = Bun.file(tarPath).size;
+    const timeoutMs = uploadAttemptTimeoutMs(sizeBytes);
+    for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt++) {
       try {
-        safeUrl = assertSafePresignedUploadUrl(upload_url, guardOpts);
-      } catch (guardErr) {
-        // Wrap as a terminal (non-retryable) error — the sanitized message
-        // never carries the presign signature.
-        throw new UploadUrlRejectedError(guardErr instanceof Error ? guardErr.message : String(guardErr));
+        await touchActiveTmpPath(tarPath);
+        const { upload_url, context_s3_key } = await presignFn();
+        // PHASE 2: validate the presigned URL BEFORE streaming the context —
+        // https-only outside local-dev, no loopback/link-local/private/multicast
+        // SSRF targets, and origin-pinned when an allowlist is configured. An
+        // invalid URL is NOT retryable (a fresh presign returns the same origin).
+        let safeUrl: URL;
+        try {
+          safeUrl = assertSafePresignedUploadUrl(upload_url, guardOpts);
+        } catch (guardErr) {
+          // Wrap as a terminal (non-retryable) error — the sanitized message
+          // never carries the presign signature.
+          throw new UploadUrlRejectedError(guardErr instanceof Error ? guardErr.message : String(guardErr));
+        }
+        const put = await fetch(safeUrl, {
+          method: 'PUT',
+          body: Bun.file(tarPath),
+          signal: AbortSignal.timeout(timeoutMs),
+          // Refuse a 30x bounce of the signed PUT to a different origin.
+          redirect: 'error',
+        });
+        if (put.ok) return context_s3_key;
+        // Log only the sanitized URL (query/signature stripped).
+        throw new Error(
+          `build-context S3 upload -> ${put.status} ${(await put.text().catch(() => '')).slice(0, 200)} (${sanitizeUrlForLog(upload_url)})`,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const retryable = isRetryableUploadError(err);
+        if (!retryable || attempt === UPLOAD_ATTEMPTS) {
+          throw new BuildContextUploadError(
+            attempt,
+            UPLOAD_ATTEMPTS,
+            msg,
+            retryable && attempt === UPLOAD_ATTEMPTS,
+          );
+        }
+        console.warn(`[snapshots] platinum build-context upload attempt ${attempt}/${UPLOAD_ATTEMPTS} failed — re-presigning + retrying: ${msg.slice(0, 160)}`);
+        await new Promise((r) => setTimeout(r, retryBaseMs * attempt));
       }
-      const put = await fetch(safeUrl, {
-        method: 'PUT',
-        body: Bun.file(tarPath),
-        signal: AbortSignal.timeout(timeoutMs),
-        // Refuse a 30x bounce of the signed PUT to a different origin.
-        redirect: 'error',
-      });
-      if (put.ok) return context_s3_key;
-      // Log only the sanitized URL (query/signature stripped).
-      throw new Error(
-        `build-context S3 upload -> ${put.status} ${(await put.text().catch(() => '')).slice(0, 200)} (${sanitizeUrlForLog(upload_url)})`,
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!isRetryableUploadError(err) || attempt === UPLOAD_ATTEMPTS) {
-        throw new Error(`build-context upload failed after ${attempt}/${UPLOAD_ATTEMPTS} attempt(s): ${msg}`);
-      }
-      console.warn(`[snapshots] platinum build-context upload attempt ${attempt}/${UPLOAD_ATTEMPTS} failed — re-presigning + retrying: ${msg.slice(0, 160)}`);
-      await new Promise((r) => setTimeout(r, retryBaseMs * attempt));
     }
+    // Unreachable: the loop above always returns or throws by UPLOAD_ATTEMPTS.
+    throw new Error('build-context upload failed');
+  } finally {
+    releaseTmpPin();
   }
-  // Unreachable: the loop above always returns or throws by UPLOAD_ATTEMPTS.
-  throw new Error('build-context upload failed');
 }
 
 /** A presigned upload URL that failed the security guard — terminal, never

@@ -74,7 +74,7 @@ import { resolveLlmGatewayBaseUrl } from '../../llm-gateway/sandbox-base-url';
 import { RuntimeIdentityConflictError } from '../../projects/runtime-identity-error';
 import { instanceStampMetadata } from '../../projects/instance-scope';
 import { withTimeout, configuredTimeoutMs } from '../../shared/with-timeout';
-import { classifySandboxProvisioningFailure } from './sandbox-provisioning-error';
+import { classifySandboxProvisioningFailure, isSnapshotBuildFailure } from './sandbox-provisioning-error';
 import { myKortixSessionGrant, recordProvisionTiming } from '../../projects/surface';
 import { devTunnelStamp } from '../dev-tunnel-stamp';
 import { resolveSessionOnBehalfOf } from '../../projects/lib/on-behalf-of';
@@ -847,6 +847,40 @@ export function resolveProviderCreateSnapshot(
   return providerName === 'cn-e2b' ? (image.externalTemplateId ?? image.snapshotName) : image.snapshotName;
 }
 
+/** Keep a live image-build row's `updated_at` fresh inside `STALE_PENDING_PROVISIONING_MS` (10 min). */
+const IMAGE_BUILD_HEARTBEAT_MS = 3 * 60 * 1000;
+
+function startImageBuildHeartbeat(sandboxId: string): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const schedule = () => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      void db
+        .update(sessionSandboxes)
+        .set({ updatedAt: new Date() })
+        .where(
+          and(
+            eq(sessionSandboxes.sandboxId, sandboxId),
+            eq(sessionSandboxes.status, 'provisioning'),
+            isNull(sessionSandboxes.externalId),
+          ),
+        )
+        .catch(() => {})
+        .finally(schedule);
+    }, IMAGE_BUILD_HEARTBEAT_MS);
+    timer.unref?.();
+  };
+  schedule();
+  return () => {
+    stopped = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+}
+
 /** Resolve (or build) the boot image for this attempt and record it on `state`. */
 async function resolveAttemptImage(
   ctx: SessionProvisionContext,
@@ -860,13 +894,18 @@ async function resolveAttemptImage(
   // it is never read on this path. The first attempt consumes the promise we
   // kicked off in parallel with the token round-trip; heal-retries re-resolve
   // from scratch (the prior snapshot was just deleted).
+  const stopHeartbeat = startImageBuildHeartbeat(sandbox.sandboxId);
   let image: EnsureSandboxImageResult;
-  if (state.firstImagePromise) {
-    image = await state.firstImagePromise;
-    state.firstImagePromise = null;
-  } else {
-    const gitProject = await ctx.resolveGitProject();
-    image = await ctx.resolveImage(gitProject, state.providerName);
+  try {
+    if (state.firstImagePromise) {
+      image = await state.firstImagePromise;
+      state.firstImagePromise = null;
+    } else {
+      const gitProject = await ctx.resolveGitProject();
+      image = await ctx.resolveImage(gitProject, state.providerName);
+    }
+  } finally {
+    stopHeartbeat();
   }
   state.imageInfo = {
     snapshotName: image.snapshotName,
@@ -1704,8 +1743,14 @@ async function failSessionSandboxProvisioning(
   // for Platinum and future providers.
   // A project with drives runs on Platinum only: when Platinum cannot be
   // reached at all, say that, instead of a generic provider failure.
+  // Never reclassify an exhausted snapshot image build as a transient Platinum
+  // outage: its own retries already ran, and marking it transient traps `/start`
+  // in an automatic Waking/Thinking retry loop.
   const platinumUnreachable =
-    ctx.drivesRequirePlatinum && !ctx.drivesSyncAllowed && PLATINUM_UNREACHABLE.test(bgMessage);
+    !isSnapshotBuildFailure(bgErr) &&
+    ctx.drivesRequirePlatinum &&
+    !ctx.drivesSyncAllowed &&
+    PLATINUM_UNREACHABLE.test(bgMessage);
   const failure = classifySandboxProvisioningFailure(
     platinumUnreachable
       ? new Error(
@@ -1758,14 +1803,38 @@ async function failSessionSandboxProvisioning(
         failureTransient,
       }),
     });
-    await transitionSession('fail', sandbox.sandboxId, { error: userMessage }).catch((sessionErr) =>
-      logger.error(
-        `[session-sandbox] ${sandbox.sandboxId} failed but its session row was not marked failed (stuck-sessions stops it after its TTL):`,
-        { error: sessionErr instanceof Error ? sessionErr.message : String(sessionErr) },
-      ),
-    );
   } catch (markErr) {
     console.error(`[session-sandbox] Failed to mark sandbox ${sandbox.sandboxId} as error:`, markErr);
+  }
+
+  // Decoupled from the sandbox write above: even if the sandbox row update
+  // failed or raced, the session row must transition to `failed` with the
+  // error so the UI never stays stuck in `provisioning` / `Thinking`.
+  await transitionSession('fail', sandbox.sandboxId, { error: userMessage }).catch((sessionErr) =>
+    logger.error(
+      `[session-sandbox] ${sandbox.sandboxId} failed but its session row was not marked failed (stuck-sessions stops it after its TTL):`,
+      { error: sessionErr instanceof Error ? sessionErr.message : String(sessionErr) },
+    ),
+  );
+
+  // Wake any waiting prompt delivery immediately so it observes the terminal
+  // failure instead of sleeping until its poll tick.
+  signalSessionRuntimeActive(sandbox.sandboxId);
+
+  // For a terminal (non-transient) provisioning failure, immediately dead-letter
+  // queued inbox prompts on this failed session with the actionable error so the
+  // session UI exits `Thinking` instead of parking them for 10+ minutes.
+  if (!failureTransient) {
+    await import('../../projects/session-lifecycle/command-transitions')
+      .then(({ deadLetterPromptsOfFailedSession }) =>
+        deadLetterPromptsOfFailedSession(sandbox.sandboxId, userMessage),
+      )
+      .catch((deadLetterErr) =>
+        logger.warn('[session-sandbox] failed to close queued prompts after terminal provisioning failure', {
+          sandboxId: sandbox.sandboxId,
+          error: deadLetterErr instanceof Error ? deadLetterErr.message : String(deadLetterErr),
+        }),
+      );
   }
   // Tell the originating channel (Slack, Teams, Telegram) so it shows the
   // friendly reason now instead of a stranded ⏳ until the 30-min GC.

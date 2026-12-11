@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   stageAgentBinaryGz,
   DEFAULT_CPU,
@@ -22,10 +22,11 @@ import {
 } from '../build-context';
 import { SANDBOX_SPEC_LIMITS } from '../dockerfile-layer';
 import { tarBuildContext } from '../staging-tar';
+import { retainActiveTmpPath } from '../tmp-reaper';
 import { normalizeExistingProviderState } from './state';
 import { productionPlatinumClient, findTemplateByName, findTemplateById, paginateTemplates, fetchAllTemplates, lookupTemplatesNamed, waitForActive, requireExternalTemplateId, isPlatinumAuthFailure, PlatinumTemplateBuildFailedError, PLATINUM_BUILD_FAILED_RE } from './platinum-templates';
 import type { PlatinumClient, PlatinumTemplate } from './platinum-templates';
-import { uploadWithRetry, templateInUseCount } from './platinum-upload';
+import { BuildContextUploadError, uploadWithRetry, templateInUseCount } from './platinum-upload';
 export { PlatinumTemplateListingError, PlatinumTemplateBuildFailedError, summarizePlatinumBuildFailure, findTemplateByName, waitForActive, requireExternalTemplateId } from './platinum-templates';
 export { uploadWithRetry } from './platinum-upload';
 import type {
@@ -157,6 +158,9 @@ export function isRetryablePlatinumBuildError(err: unknown): boolean {
   // non-retryable even if a raw ENOSPC/too_big message happens to also contain
   // one of the transient substrings matched below (e.g. "network").
   if (isPlatinumSizeCapBuildFailure(err)) return false;
+  // `uploadWithRetry` already ran all UPLOAD_ATTEMPTS presign + PUT cycles;
+  // retrying the whole build here would multiply into 3x3=9 multi-hour uploads.
+  if (err instanceof BuildContextUploadError && err.exhausted) return false;
   // An explicit `state: failed` is a genuine build error. It now carries the
   // build log's failing lines, which can contain any of the transient
   // substrings below ("no such file", "timeout", "network") — so it must be
@@ -228,7 +232,10 @@ const NAMED_LOOKUP_CONCURRENCY = 6;
 export class PlatinumAdapter implements SandboxProviderAdapter {
   readonly id = 'platinum' as const;
 
-  constructor(private readonly client: PlatinumClient = productionPlatinumClient) {}
+  constructor(
+    private readonly client: PlatinumClient = productionPlatinumClient,
+    private readonly retryBaseMs = 2_000,
+  ) {}
 
   isConfigured(): boolean {
     return this.client.isConfigured();
@@ -254,7 +261,7 @@ export class PlatinumAdapter implements SandboxProviderAdapter {
         console.warn(
           `[snapshots] platinum build attempt ${attempt}/${BUILD_ATTEMPTS} for ${input.snapshotName} failed — re-staging + retrying: ${msg.slice(0, 120)}`,
         );
-        await new Promise((r) => setTimeout(r, 2_000 * attempt));
+        await new Promise((r) => setTimeout(r, this.retryBaseMs * attempt));
       }
     }
     throw lastErr;
@@ -277,6 +284,8 @@ export class PlatinumAdapter implements SandboxProviderAdapter {
       '..',
       `${input.snapshotName.replace(/[^a-zA-Z0-9_.-]/g, '_')}-${randomUUID()}.tar.gz`,
     );
+    const releaseContextPin = retainActiveTmpPath(ctx.contextDir);
+    const releaseTarPin = retainActiveTmpPath(tarPath);
     try {
       await tarBuildContext(ctx.contextDir, tarPath);
 
@@ -306,6 +315,8 @@ export class PlatinumAdapter implements SandboxProviderAdapter {
           '/v1/templates/from-build/presign', { method: 'POST', body: JSON.stringify(region) },
         ),
         tarPath,
+        undefined,
+        this.retryBaseMs,
       );
 
       const diskGb = Math.min(input.spec.diskGb ?? DEFAULT_DISK_GB, SANDBOX_SPEC_LIMITS.disk.max);
@@ -362,6 +373,8 @@ export class PlatinumAdapter implements SandboxProviderAdapter {
       // passes through unchanged.
       throw isPlatinumSizeCapBuildFailure(err) ? new PlatinumSizeCapBuildError(input.snapshotName, err) : err;
     } finally {
+      releaseTarPin();
+      releaseContextPin();
       await rm(ctx.contextDir, { recursive: true, force: true }).catch(() => {});
       await rm(tarPath, { force: true }).catch(() => {});
     }
@@ -381,6 +394,8 @@ export class PlatinumAdapter implements SandboxProviderAdapter {
     opts: { region?: string } = {},
   ): Promise<BuildSnapshotResult> {
     const { gzPath, cleanup } = await stageAgentBinaryGz();
+    const releaseSwapDirPin = retainActiveTmpPath(dirname(gzPath));
+    const releaseGzPin = retainActiveTmpPath(gzPath);
     try {
       // uploadWithRetry — streamed + retried on transient S3 failure; see buildOnce.
       // Platinum patches in the SOURCE template's region, on a host that reads
@@ -391,6 +406,8 @@ export class PlatinumAdapter implements SandboxProviderAdapter {
           { method: 'POST', body: JSON.stringify(platinumRegionBody(opts.region)) },
         ),
         gzPath,
+        undefined,
+        this.retryBaseMs,
       );
       // Platinum's GENERAL file-patch primitive: patch our one changed file (the
       // kortix-agent binary) into the predecessor's rootfs — no rebuild. The guest
@@ -412,6 +429,8 @@ export class PlatinumAdapter implements SandboxProviderAdapter {
       // FIX-B: return the exact patched-template id (same contract as buildSnapshot).
       return { externalTemplateId: externalId };
     } finally {
+      releaseGzPin();
+      releaseSwapDirPin();
       await cleanup();
     }
   }

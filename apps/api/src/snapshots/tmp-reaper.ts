@@ -13,13 +13,82 @@
 // whose mtime is older than MAX_AGE. Tree-thread scratch directories are
 // long-lived: tree-jobs.ts owns their cleanup on thread stop and process exit.
 
-import { readdir, stat, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, stat, rm, utimes } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { logger } from '../lib/logger';
 
 const PREFIX = 'kortix-';
 const MAX_AGE_MS = 30 * 60 * 1000; // older than this ⇒ abandoned
+const DEFAULT_HEARTBEAT_MS = 5 * 60 * 1000; // refresh mtime well inside MAX_AGE_MS
+
+// In-process pin counts for active build contexts and tarballs. Prevents this
+// process's reaper sweep from removing a path while a build or upload retry is
+// still using it, even when slow uplinks push wall-clock time past MAX_AGE_MS.
+const activeTmpPathCounts = new Map<string, number>();
+
+/** Refresh a temp path's mtime so sibling processes sharing /tmp also see it as active. */
+export async function touchActiveTmpPath(path: string): Promise<void> {
+  const now = new Date();
+  await utimes(path, now, now).catch(() => {});
+}
+
+/**
+ * Pin a temp file or directory as actively in use by an in-flight snapshot
+ * build or upload. While retained:
+ *  - `runTmpReaperSweep()` in this process skips it regardless of mtime;
+ *  - a periodic `.unref()`ed `utimes` heartbeat refreshes its on-disk mtime so
+ *    any other process sweeping the same `/tmp` also treats it as live.
+ *
+ * Call the returned idempotent release function in `finally` once all attempts
+ * finish so genuinely abandoned files remain reclaimable.
+ */
+export function retainActiveTmpPath(
+  path: string,
+  opts: { heartbeatMs?: number } = {},
+): () => void {
+  const key = resolve(path);
+  activeTmpPathCounts.set(key, (activeTmpPathCounts.get(key) ?? 0) + 1);
+  void touchActiveTmpPath(key);
+
+  const heartbeatMs = opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+  let released = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const schedule = () => {
+    if (released || heartbeatMs <= 0) return;
+    timer = setTimeout(() => {
+      void touchActiveTmpPath(key).finally(schedule);
+    }, heartbeatMs);
+    timer.unref?.();
+  };
+  schedule();
+
+  return () => {
+    if (released) return;
+    released = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    const next = (activeTmpPathCounts.get(key) ?? 1) - 1;
+    if (next <= 0) activeTmpPathCounts.delete(key);
+    else activeTmpPathCounts.set(key, next);
+  };
+}
+
+/** Pin one or more temp paths for the duration of `run`, releasing them in `finally`. */
+export async function withActiveTmpPaths<T>(
+  paths: readonly string[],
+  run: () => Promise<T>,
+  opts: { heartbeatMs?: number } = {},
+): Promise<T> {
+  const releases = paths.map((p) => retainActiveTmpPath(p, opts));
+  try {
+    return await run();
+  } finally {
+    for (const release of releases) release();
+  }
+}
 
 /** One sweep. replica/tmp-reaper.ts runs it every 10 min on every replica. */
 export async function runTmpReaperSweep(): Promise<void> {
@@ -38,6 +107,7 @@ export async function runTmpReaperSweep(): Promise<void> {
     // TreeJobs removes it on stop and sweeps folders left by dead processes.
     if (name.startsWith('kortix-tree-thread-')) continue;
     const path = join(dir, name);
+    if (activeTmpPathCounts.has(resolve(path))) continue;
     try {
       const s = await stat(path);
       if (now - s.mtimeMs < MAX_AGE_MS) continue; // leave in-flight contexts alone

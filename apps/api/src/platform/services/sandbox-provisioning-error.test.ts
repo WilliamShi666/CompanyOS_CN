@@ -184,4 +184,25 @@ describe('classifySandboxProvisioningFailure', () => {
     expect(SNAPSHOT_TOO_LARGE_MESSAGE).toMatch(/retrying will not help/i);
     expect(SNAPSHOT_TOO_LARGE_MESSAGE).not.toMatch(/try again/i);
   });
+
+  test('BUG-02 repro: exhausted snapshot build / upload timeout is non-transient with explicit image build failure copy', () => {
+    const err = new Error(
+      'build-context upload failed after 3/3 attempt(s): The operation timed out.',
+    );
+    err.name = 'SnapshotBuildError';
+
+    const result = classifySandboxProvisioningFailure(err);
+    expect(result.category).toBe('sandbox-provider');
+    expect(result.transient).toBe(false);
+    expect(result.userMessage).toMatch(/sandbox image/i);
+    expect(result.userMessage).toMatch(/restart/i);
+
+    const err503 = new Error(
+      'build-context upload failed after 3/3 attempt(s): build-context S3 upload -> 503 Slow Down',
+    );
+    err503.name = 'SnapshotBuildError';
+    const result503 = classifySandboxProvisioningFailure(err503);
+    expect(result503.transient).toBe(false);
+    expect(result503.userMessage).toMatch(/sandbox image/i);
+  });
 });

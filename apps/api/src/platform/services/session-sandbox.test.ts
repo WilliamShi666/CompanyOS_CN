@@ -34,8 +34,9 @@
 // can leak mocks/cached module instances across files. See the same caveat
 // documented in ../../projects/sandbox-reaper.test.ts.
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import { projectSessions, sessionSandboxes } from '@kortix/db';
+import { projectSessions, sessionLifecycleCommands, sessionSandboxes } from '@kortix/db';
 import { PgDialect } from 'drizzle-orm/pg-core';
+import { armSessionRuntimeActive } from '../../projects/session-lifecycle/runtime-active-signal';
 import * as realComputeMetering from '../../billing/services/compute-metering';
 import * as realAgents from '../../projects/agents';
 import { PROVISIONING_SESSION_STATUSES } from '../../projects/lib/session-status';
@@ -83,6 +84,8 @@ let providerNamesRequested: string[] = [];
 let providerCreateErrors: Record<string, string | undefined> = {};
 let providerCreateErrorLimits: Record<string, number | undefined> = {};
 let imageRequests: Array<Record<string, unknown>> = [];
+let imageResolutionError: Error | null = null;
+let sandboxFailUpdateError: Error | null = null;
 let imageResolutionQueue: Array<{
   snapshotName: string;
   slug: string;
@@ -181,6 +184,11 @@ mock.module('../../shared/db', () => ({
         where: (condition: unknown) => {
           const { sql, params } = compile(condition);
           updateCalls.push({ table, updates, sql, params });
+          if (sandboxFailUpdateError && table === sessionSandboxes && updates.status === 'error') {
+            const err = sandboxFailUpdateError;
+            sandboxFailUpdateError = null;
+            return { returning: async () => { throw err; } } as never;
+          }
           const isSessionSandboxesFinish =
             table === sessionSandboxes && 'externalId' in updates && 'config' in updates;
           if (isSessionSandboxesFinish) {
@@ -291,6 +299,11 @@ mock.module('./provider-balancer', () => ({
 
 const ensureSandboxImageMock = async (_gitProject: unknown, opts: Record<string, unknown>) => {
   imageRequests.push(opts);
+  if (imageResolutionError) {
+    const err = imageResolutionError;
+    imageResolutionError = null;
+    throw err;
+  }
   const queued = imageResolutionQueue.shift();
   if (queued) return queued;
   return {
@@ -428,13 +441,17 @@ mock.module('./workspace-volume', () => ({
 const realDriveService = await import('../../drives/service');
 // Held before the mock: the mock rewrites the module's live exports.
 const realSessionVolumeMounts = realDriveService.sessionVolumeMounts;
+const realSessionDriveMountEnabled = realDriveService.sessionDriveMountEnabled;
 type BootedMount = { subdir: string };
 let drivePlanForTest: Awaited<ReturnType<typeof realSessionVolumeMounts>> | null = null;
+let driveMountEnabledForTest: boolean | null = null;
 let bootRecords: Array<{ sessionId: string; externalId: string; subdirs: string[]; writesBefore: number; writesAfter: number }> = [];
 let keptOnRecord: ((booted: readonly BootedMount[]) => readonly BootedMount[]) | null = null;
 let recordRefusal: Error | null = null;
 mock.module('../../drives/service', () => ({
   ...realDriveService,
+  sessionDriveMountEnabled: () =>
+    driveMountEnabledForTest ?? realSessionDriveMountEnabled(),
   sessionVolumeMounts: async (input: Parameters<typeof realSessionVolumeMounts>[0]) => drivePlanForTest ?? realSessionVolumeMounts(input),
   recordBootedBox: async <T,>(
     sessionId: string,
@@ -490,6 +507,8 @@ beforeEach(() => {
   providerCreateErrors = {};
   providerCreateErrorLimits = {};
   imageRequests = [];
+  imageResolutionError = null;
+  sandboxFailUpdateError = null;
   imageResolutionQueue = [];
   standardImageDeleteCalls = [];
   accountTokenCreateCalls = [];
@@ -502,6 +521,7 @@ beforeEach(() => {
   accountBoundary = null;
   workspaceVolumeForTest = null;
   drivePlanForTest = null;
+  driveMountEnabledForTest = null;
   bootRecords = [];
   keptOnRecord = null;
   recordRefusal = null;
@@ -1357,5 +1377,73 @@ describe('provisionSessionSandbox — native drive records do not enable sync', 
     expect(mergedMetadata(activation?.updates)).not.toHaveProperty('driveSync');
     expect(providerCreateOpts[0]?.envVars).not.toHaveProperty('KORTIX_DRIVE_SYNC');
     expect(bootRecords).toMatchObject([{ subdirs: mounts.map((mount) => mount.subdir) }]);
+  });
+});
+
+describe('BUG-02 repro: background snapshot build failure exits Thinking/Waking cleanly', () => {
+  test('SnapshotBuildError timeout on a Platinum drives workspace transitions session to terminal failed, wakes waiters, and dead-letters queued prompts', async () => {
+    driveMountEnabledForTest = true;
+    const snapshotErr = new Error(
+      'build-context upload failed after 3/3 attempt(s): The operation timed out.',
+    );
+    snapshotErr.name = 'SnapshotBuildError';
+    imageResolutionError = snapshotErr;
+
+    const armed = armSessionRuntimeActive(SANDBOX_ID);
+    const failedEvent = waitFor((resolve) => {
+      onProviderEvent = resolve;
+    });
+    try {
+      await provisionSessionSandbox(baseOpts());
+      await failedEvent;
+
+      // 1. Sandbox row is marked error with failureTransient: false so /start does NOT loop in Waking.
+      const sandboxFail = updateCalls.find(
+        (c) => c.table === sessionSandboxes && c.updates.status === 'error',
+      );
+      expect(sandboxFail).toBeTruthy();
+      expect(mergedMetadata(sandboxFail?.updates)).toMatchObject({
+        failureTransient: false,
+      });
+      expect(String(mergedMetadata(sandboxFail?.updates).errorMessage ?? '')).toMatch(/sandbox image/i);
+
+      // 2. Session row transitions to 'failed' with the explicit user-facing error.
+      const sessionFail = updateCalls.find(
+        (c) => c.table === projectSessions && c.updates.status === 'failed',
+      );
+      expect(sessionFail).toBeTruthy();
+      expect(String(sessionFail?.updates.error ?? '')).toMatch(/sandbox image/i);
+
+      // 3. Waiting prompt delivery is signalled immediately rather than sleeping until poll timeout.
+      expect(await armed.wait(50)).toBe(true);
+
+      // 4. Queued inbox prompts on the failed session are dead-lettered immediately with the error.
+      const deadLetterCall = updateCalls.find(
+        (c) => c.table === sessionLifecycleCommands && c.updates.status === 'dead_lettered',
+      );
+      expect(deadLetterCall).toBeTruthy();
+      expect(String(deadLetterCall?.updates.lastError ?? '')).toMatch(/sandbox image/i);
+    } finally {
+      armed.cancel();
+    }
+  });
+
+  test('session still transitions to failed even if the sandbox row error update fails', async () => {
+    const snapshotErr = new Error('build-context upload failed after 3/3 attempt(s): The operation timed out.');
+    snapshotErr.name = 'SnapshotBuildError';
+    imageResolutionError = snapshotErr;
+    sandboxFailUpdateError = new Error('synthetic db hiccup on sandbox update');
+
+    const failedEvent = waitFor((resolve) => {
+      onProviderEvent = resolve;
+    });
+    await provisionSessionSandbox(baseOpts());
+    await failedEvent;
+
+    const sessionFail = updateCalls.find(
+      (c) => c.table === projectSessions && c.updates.status === 'failed',
+    );
+    expect(sessionFail).toBeTruthy();
+    expect(String(sessionFail?.updates.error ?? '')).toMatch(/sandbox image/i);
   });
 });

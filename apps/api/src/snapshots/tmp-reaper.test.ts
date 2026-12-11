@@ -14,7 +14,7 @@ mock.module('../projects/git/mirror', () => ({
   refreshMirror: async () => '',
   runGitBuffer: async () => ({ stdout: Buffer.alloc(0), stderr: '' }),
 }));
-const { runTmpReaperSweep } = await import('./tmp-reaper');
+const { retainActiveTmpPath, runTmpReaperSweep } = await import('./tmp-reaper');
 
 const originalTmpdir = process.env.TMPDIR;
 let root: string | undefined;
@@ -62,4 +62,35 @@ test('an idle tree thread can archive after temp reaping, while stale build cont
   expect((await stat(unrelated)).isDirectory()).toBe(true);
   await jobs.close();
   expect(await stat(scratch).catch(() => null)).toBeNull();
+});
+
+test('retainActiveTmpPath pins nested/shared active tarballs against sweeping and releases cleanly on refcount 0', async () => {
+  root = await mkdtemp(join(tmpdir(), 'tmp-reaper-pin-test-'));
+  process.env.TMPDIR = root;
+  const tarFile = join(root, 'kortix-default-synthetic.tar.gz');
+  await writeFile(tarFile, 'synthetic-tar');
+  const stale = new Date(Date.now() - 35 * 60 * 1000);
+
+  const releaseA = retainActiveTmpPath(tarFile, { heartbeatMs: 0 });
+  const releaseB = retainActiveTmpPath(tarFile, { heartbeatMs: 0 });
+  try {
+    await utimes(tarFile, stale, stale);
+    await runTmpReaperSweep();
+    expect((await stat(tarFile)).isFile()).toBe(true);
+
+    // Releasing only one nested retain keeps the file pinned.
+    releaseA();
+    releaseA(); // idempotent double-release must not decrement twice
+    await utimes(tarFile, stale, stale);
+    await runTmpReaperSweep();
+    expect((await stat(tarFile)).isFile()).toBe(true);
+  } finally {
+    releaseA();
+    releaseB();
+  }
+
+  // Once all retainers release, an aged file is reclaimed normally.
+  await utimes(tarFile, stale, stale);
+  await runTmpReaperSweep();
+  expect(await stat(tarFile).catch(() => null)).toBeNull();
 });

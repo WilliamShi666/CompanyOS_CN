@@ -64,6 +64,18 @@ export const SNAPSHOT_TOO_LARGE_MESSAGE =
   "This project's sandbox image is larger than the provider allows, so no session can start on it. " +
   'Slim the image down — retrying will not help.';
 
+export const SNAPSHOT_BUILD_FAILURE_MESSAGE =
+  'The sandbox image build failed after multiple attempts. Restart the session to try again.';
+
+const SNAPSHOT_BUILD_FAILURE_PATTERN = /build-context upload failed after \d+\/\d+ attempt/i;
+
+/** True when `error` is an exhausted snapshot image build / upload failure. */
+export function isSnapshotBuildFailure(error: unknown): boolean {
+  if (error instanceof Error && error.name === 'SnapshotBuildError') return true;
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  return SNAPSHOT_BUILD_FAILURE_PATTERN.test(rawMessage);
+}
+
 /**
  * The project's custom sandbox image is over the provider's snapshot ceiling.
  *
@@ -196,6 +208,13 @@ export function classifySandboxProvisioningFailure(error: unknown): SandboxProvi
   // worse than no message.
   if (SNAPSHOT_TOO_LARGE_PATTERN.test(rawMessage)) {
     return failure('snapshot-too-large', rawMessage);
+  }
+
+  // An exhausted snapshot build already ran its own upload/build retries.
+  // Marking it transient causes `/start` to silently re-run 6 more multi-minute
+  // builds in Waking/Thinking instead of surfacing an actionable failure card.
+  if (isSnapshotBuildFailure(error)) {
+    return failure('sandbox-provider', rawMessage, SNAPSHOT_BUILD_FAILURE_MESSAGE, false);
   }
 
   if (isCapacity) {

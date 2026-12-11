@@ -561,12 +561,15 @@ export const FAILED_SESSION_PROMPT_ERROR = "the session's machine could not be r
  * and a `running` row belongs to a drain that settles it under its lease.
  * A session that is only stopped keeps its queue: its next prompt wakes the box.
  */
-export async function deadLetterPromptsOfFailedSession(sessionId: string): Promise<number> {
+export async function deadLetterPromptsOfFailedSession(
+  sessionId: string,
+  errorMessage: string = FAILED_SESSION_PROMPT_ERROR,
+): Promise<number> {
   const closed = await db
     .update(sessionLifecycleCommands)
     .set({
       status: 'dead_lettered',
-      lastError: FAILED_SESSION_PROMPT_ERROR,
+      lastError: errorMessage,
       lockedBy: null,
       lockedUntil: null,
       updatedAt: new Date(),
@@ -594,7 +597,7 @@ export async function deadLetterPromptsOfFailedSession(sessionId: string): Promi
   // A trigger's runtime row shows the failure instead of "queued", once per slug.
   const slugs = new Map(closed.filter((r) => r.triggerSlug).map((r) => [r.triggerSlug!, r.projectId]));
   for (const [slug, projectId] of slugs) {
-    await markTriggerRuntimeDeliveryFailed({ projectId, slug, when: new Date(), error: FAILED_SESSION_PROMPT_ERROR })
+    await markTriggerRuntimeDeliveryFailed({ projectId, slug, when: new Date(), error: errorMessage })
       .catch(() => {});
   }
   return closed.length;
