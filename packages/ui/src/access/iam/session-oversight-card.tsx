@@ -12,8 +12,8 @@
 // A bare `SettingsRow` — mount it inside a `SettingsRowGroup`, like
 // `MfaRequiredCard`. Both directions confirm first: turning it on exposes
 // private work, turning it off takes access away from admins. The switch never
-// moves optimistically; the query invalidation after the mutation lands is
-// what moves it.
+// moves optimistically; the confirmed server response writes the cache and
+// invalidates the query so every consumer updates immediately.
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -22,10 +22,12 @@ import { ConfirmDialog } from '../../primitives/confirm-dialog';
 import Loading from '../../primitives/loading';
 import { SettingsRow } from '../../primitives/settings-row';
 import { Skeleton } from '../../primitives/skeleton';
+import { STATUS_TEXT } from '../../primitives/status';
 import { Switch } from '../../primitives/switch';
 import { errorToast, successToast } from '../../primitives/toast';
 import { useTranslations } from '../../i18n';
-import { getSessionOversight, setSessionOversight } from '@kortix/sdk';
+import { cn } from '../../lib/utils';
+import { getSessionOversight, setSessionOversight, type SessionOversightStatus } from '@kortix/sdk';
 
 export const sessionOversightQueryKey = (accountId: string) =>
   ['iam-session-oversight', accountId] as const;
@@ -34,6 +36,7 @@ export function SessionOversightCard({ accountId }: { accountId: string }) {
   const t = useTranslations('sessionOversight');
   const queryClient = useQueryClient();
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const statusQuery = useQuery({
     queryKey: sessionOversightQueryKey(accountId),
@@ -43,23 +46,36 @@ export function SessionOversightCard({ accountId }: { accountId: string }) {
 
   const flipMutation = useMutation({
     mutationFn: (enabled: boolean) => setSessionOversight(accountId, enabled),
+    onMutate: () => {
+      setConfirmError(null);
+    },
     onSuccess: (res) => {
+      queryClient.setQueryData<SessionOversightStatus>(sessionOversightQueryKey(accountId), (prev) => ({
+        enabled: res.enabled,
+        can_change: prev?.can_change ?? true,
+      }));
+      void queryClient.invalidateQueries({ queryKey: sessionOversightQueryKey(accountId) });
       successToast(res.enabled ? t.raw('enabledToast') : t.raw('disabledToast'));
-      queryClient.invalidateQueries({ queryKey: sessionOversightQueryKey(accountId) });
+      setConfirmError(null);
       setConfirmOpen(false);
     },
-    onError: (err: Error) => errorToast(err.message || t.raw('failedToast')),
+    onError: (err: Error) => {
+      const message = err.message || t.raw('failedToast');
+      setConfirmError(message);
+      errorToast(message);
+    },
   });
 
-  const enabled = statusQuery.data?.enabled ?? false;
-  const canChange = statusQuery.data?.can_change ?? false;
+  const status = statusQuery.data;
+  const enabled = status?.enabled ?? false;
+  const canChange = status?.can_change ?? false;
 
   return (
     <>
       <SettingsRow
         data-settings-search-id="security-oversight"
         label={t.raw('label')}
-        description={canChange ? t.raw('description') : t.raw('ownerOnlyDescription')}
+        description={status && !canChange ? t.raw('ownerOnlyDescription') : t.raw('description')}
       >
         {statusQuery.isLoading ? (
           <Skeleton className="h-5 w-9 shrink-0 rounded-full" />
@@ -68,7 +84,10 @@ export function SessionOversightCard({ accountId }: { accountId: string }) {
             {flipMutation.isPending ? <Loading className="size-3.5 shrink-0" /> : null}
             <Switch
               checked={enabled}
-              onCheckedChange={() => setConfirmOpen(true)}
+              onCheckedChange={() => {
+                setConfirmError(null);
+                setConfirmOpen(true);
+              }}
               disabled={!canChange || flipMutation.isPending}
               aria-label={t.raw('label')}
               className="shrink-0"
@@ -80,10 +99,22 @@ export function SessionOversightCard({ accountId }: { accountId: string }) {
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={(v) => {
-          if (!flipMutation.isPending) setConfirmOpen(v);
+          if (!flipMutation.isPending) {
+            setConfirmError(null);
+            setConfirmOpen(v);
+          }
         }}
         title={enabled ? t.raw('disableTitle') : t.raw('enableTitle')}
-        description={enabled ? t.raw('disableDescription') : t.raw('enableDescription')}
+        description={
+          <>
+            {enabled ? t.raw('disableDescription') : t.raw('enableDescription')}
+            {confirmError ? (
+              <span role="alert" className={cn('mt-2 block text-xs', STATUS_TEXT.destructive)}>
+                {confirmError}
+              </span>
+            ) : null}
+          </>
+        }
         confirmLabel={enabled ? t.raw('disableConfirm') : t.raw('enableConfirm')}
         confirmVariant={enabled ? 'default' : 'destructive'}
         isPending={flipMutation.isPending}

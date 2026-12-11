@@ -330,6 +330,7 @@ const oversightAuditedAt = new Map<string, number>();
 
 async function recordOversightSessionRead(input: {
   accountId: string;
+  projectId: string;
   userId: string;
   sessionId: string;
   ownerId: string | null;
@@ -345,6 +346,8 @@ async function recordOversightSessionRead(input: {
   oversightAuditedAt.set(key, now);
   await recordAuditEvent({
     accountId: input.accountId,
+    projectId: input.projectId,
+    sessionId: input.sessionId,
     actorUserId: input.userId,
     action: 'project.admin_oversight_session_read',
     resourceType: 'project_session',
@@ -381,6 +384,7 @@ async function myKortixPersonRead(
   if (!(await hasAccountSessionOversight(personId, loaded.row.accountId))) return false;
   await recordOversightSessionRead({
     accountId: loaded.row.accountId,
+    projectId: loaded.row.projectId,
     userId: personId,
     sessionId: row.sessionId,
     ownerId: row.createdBy ?? null,
@@ -609,6 +613,7 @@ async function sessionReadAccess(
     if (visible) {
       await recordOversightSessionRead({
         accountId: loaded.row.accountId,
+        projectId: loaded.row.projectId,
         userId: loaded.userId,
         sessionId,
         ownerId: row.createdBy ?? null,
