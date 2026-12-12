@@ -43,7 +43,7 @@ import {
 import { EmptyState } from '../../../primitives/empty-state';
 import { useProjectManifestHealth } from '../../../internal/lib/manifest-health';
 import { useProjectCans } from '../../../internal/lib/use-project-can';
-import { REVIEW_CONTROL_ACTIONS, changeRequestControlsFrom } from '@kortix/sdk';
+import { REVIEW_CONTROL_ACTIONS, changeRequestControlsFrom, isSuggestionReviewStale } from '@kortix/sdk';
 import {
   ArrowCounterClockwiseIcon,
   CheckIcon,
@@ -90,6 +90,7 @@ interface ChangeRequestDetailDialogProps {
 
 export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }: ChangeRequestDetailDialogProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tChange = useTranslations('sessionUi.changeRequest');
   const router = useUiRouter();
   const open = crId !== null;
   const detailQuery = useChangeRequest(crId);
@@ -147,6 +148,10 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
     mergeError?.code === 'MERGE_CONFLICT' && isCurrentError
       ? (mergeError.data?.conflicts ?? [])
       : null;
+  // The suggestion is not the one the person reviewed (a write joined it, or the accept
+  // named no revision): nothing merged, and the merge hook reads it and its diff again.
+  // The sentence stays above the new diff until the next accept.
+  const reviewStale = isCurrentError && isSuggestionReviewStale(mergeError);
 
   const previewHasConflicts = Boolean(
     cr?.status === 'open' && preview && !preview.is_up_to_date && !preview.can_merge,
@@ -174,6 +179,7 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
       // Recoverable blocks render in the dialog. Everything else stays a toast.
       onError: (err) => {
         const code = (err as { code?: string })?.code;
+        if (isSuggestionReviewStale(err)) return;
         if (code !== 'MANIFEST_INVALID' && code !== 'MERGE_CONFLICT') errorToast(err.message);
       },
     });
@@ -341,6 +347,12 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
                   ))}
                 </ul>
               </BannerAlertDescription></BannerAlert>
+            )}
+
+            {reviewStale && (
+              <BannerAlert variant="warning">
+                <BannerAlertDescription>{tChange('suggestionChanged')}</BannerAlertDescription>
+              </BannerAlert>
             )}
 
             {alreadyApplied && (

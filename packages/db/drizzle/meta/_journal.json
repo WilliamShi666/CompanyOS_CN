@@ -2185,6 +2185,34 @@
       "when": 1796996370241,
       "tag": "20261211141344_password_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 312,
+      "version": "7",
+      "when": 1797004885000,
+      "tag": "20261211160125_artifact_edit_user_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 313,
+      "version": "7",
+      "when": 1797008126968,
+      "tag": "20261211165526_tunnel_setup_token_last_used",
+      "breakpoints": true
+    },
+    {
+      "idx": 314,
+      "version": "7",
+      "when": 1797010374851,
+      "tag": "20261211173255_agent_chat_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 315,
+      "version": "7",
+      "when": 1797019654665,
+      "tag": "20261211200734_artifact_canvas_type",
+      "breakpoints": true
     }
   ]
 }

@@ -22,14 +22,16 @@ import { connectorConnections, connectorActions, connectorPolicies, connectorPol
  */
 import { and, eq, inArray, isNotNull, notExists, or, sql } from 'drizzle-orm';
 import { getImpersonationContext } from '../shared/impersonation';
-import { parseYamlText } from '@kortix/manifest-schema';
+import { POLICY_SETS_UNSUPPORTED_PROVIDERS, parseYamlText } from '@kortix/manifest-schema';
 import { hasEmailInboxes, loadSlackInstall, purgeLegacyEmailState } from '../channels/install-store';
 import { assertAllowedEndpointUrl, assertAllowedSourceAddress } from '../shared/source-address-guard';
 import { safeEgressFetch, UnsafeEgressError } from '../shared/ssrf-guard';
 import { configuredTimeoutMs, withTimeout } from '../shared/with-timeout';
 import { config } from '../config';
 import {
+  type ConnectorPolicySetSpec,
   type ConnectorSpec,
+  extractAgentOwnPolicySets,
   extractConnectors,
   manifestHashForConnector,
 } from '../projects/connectors';
@@ -51,6 +53,9 @@ import { captureAccountProductEvent } from '../iam/account-analytics';
 import { gateTriggerSetup, reconcileEventSubscriptions } from '../projects/surface';
 import { recordAuditEvent } from '../shared/audit';
 import { db } from '../shared/db';
+import { resolveFeatureFlag } from '../feature-flags/registry';
+import { logger } from '../lib/logger';
+import { AGENT_ACCESS_SCOPE, auditAgentAccessSync, reconcileAgentConnectorAccess } from './agent-access';
 import { isUniqueViolation } from '../shared/postgres-errors';
 import { ensureChannelConnectorDeclared, removeChannelConnectorDeclared } from './channel-manifest';
 import { synthesizeChannelConnectors } from './channel-materialize';
@@ -500,6 +505,8 @@ export interface SyncOptions {
   /** The periodic sweep: reuse the last manifest read while the default
    *  branch has not moved (see `readManifest`). */
   reuseManifestAtTip?: boolean;
+  /** Called by the periodic sweep: an access reconcile that changes rows logs `[agent-access-sync] drift repaired`. */
+  sweep?: boolean;
 }
 
 /** Connectors whose catalogs load at once: a project with many MCP servers
@@ -647,6 +654,12 @@ async function syncProjectConnectorsFenced(
   const computerSpecs = await existingComputerConnectorSpecs(projectId, declaredSpecs);
   // The Kortix API is a connector in every project (`kortix`), declared or not.
   declaredSpecs = withPlatformConnectors(declaredSpecs);
+  // Each agent's own set, inline in its block (AD41), is stored beside the connector's sets as `@<agent>`.
+  if (manifest) {
+    const own = extractAgentOwnPolicySets(manifest);
+    errors.push(...own.errors.map((e) => ({ slug: e.slug, error: e.error })));
+    declaredSpecs = withAgentOwnPolicySets(declaredSpecs, own.sets);
+  }
   const specs = [...declaredSpecs, ...channelSpecs, ...computerSpecs];
   // The summary must agree with `connectors ls` (KRTX-2669): the list applies
   // two hiding predicates (`hideMachinelessComputers` and `hideSupersededSlack`,
@@ -865,6 +878,9 @@ async function syncProjectConnectorsFenced(
     });
   }
 
+  // With path_access on, the agents' YAML is the access rows (A1.5): after the connector rows above exist.
+  if (manifest && resolveFeatureFlag(row.metadata, 'path_access')) await reconcileAccessFromManifest(projectId, accountId, manifest, fence, opts);
+
   // After the connector rows above exist: an event trigger resolves its connector row.
   // The periodic sweep also retries `error` / `needs_connection` subscriptions here.
   if (triggerSpecs) await reconcileEventSubscriptions(projectId, accountId, triggerSpecs);
@@ -902,6 +918,26 @@ async function syncProjectConnectorsFenced(
   }
 
   return { synced, errors };
+}
+
+/**
+ * `reconcileAgentConnectorAccess` under the sync's fence (scope
+ * `agent-access`): only with a readable manifest, never on a read that only
+ * materializes. A change records one audit event; on the periodic sweep it
+ * also logs `[agent-access-sync] drift repaired` (a row changed outside YAML).
+ */
+async function reconcileAccessFromManifest(projectId: string, accountId: string, manifest: ParsedManifest, fence: ConnectorSyncFence, opts: SyncOptions): Promise<void> {
+  const agents = manifest.raw.agents;
+  const result = await withConnectorSyncWrite(fence, AGENT_ACCESS_SCOPE, (tx) =>
+    reconcileAgentConnectorAccess(tx, {
+      projectId,
+      agents: agents && typeof agents === 'object' && !Array.isArray(agents) ? (agents as Record<string, unknown>) : {},
+      connectors: manifest.raw.connectors,
+    }),
+  );
+  if (!result || result.changed.length === 0) return;
+  await auditAgentAccessSync(projectId, accountId, result);
+  if (opts.sweep) logger.warn('[agent-access-sync] drift repaired', { projectId, inserted: result.inserted, deleted: result.deleted, pairs: result.changed.length });
 }
 
 /**
@@ -1310,6 +1346,25 @@ export function withPlatformConnectors(declared: ConnectorSpec[]): ConnectorSpec
   });
   const slugs = new Set<string>(PLATFORM_CONNECTORS.map((c) => c.slug));
   return [...declared.filter((spec) => !slugs.has(spec.slug)), ...platform];
+}
+
+/**
+ * Add the agents' own sets (`extractAgentOwnPolicySets`, AD41) to the
+ * connectors they name, after the connector's declared sets: the sync writes
+ * each as one `connector_policy_sets` row named `@<agent>`, in the same
+ * transaction as the declared sets, and deletes it when the inline set or
+ * its agent goes. A platform connector's renamed tools apply to their rules
+ * too. A `channel` or `computer` connector carries no set (the validator
+ * refuses one there): the agent's grant names a set it does not find, and
+ * the gateway blocks the agent on it. With no own set, `declared` itself.
+ */
+export function withAgentOwnPolicySets(declared: ConnectorSpec[], own: ReadonlyMap<string, ConnectorPolicySetSpec[]>): ConnectorSpec[] {
+  if (own.size === 0) return declared;
+  return declared.map((spec) => {
+    const sets = own.get(spec.slug);
+    if (!sets?.length || (POLICY_SETS_UNSUPPORTED_PROVIDERS as readonly string[]).includes(spec.provider)) return spec;
+    return { ...spec, policySets: [...(spec.policySets ?? []), ...sets.map((set) => ({ ...set, policies: renamedRules(spec.slug, set.policies) }))] };
+  });
 }
 
 function computerConnectorSpec(input: {

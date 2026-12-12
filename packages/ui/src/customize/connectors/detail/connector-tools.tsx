@@ -17,6 +17,7 @@ import {
   setConnectorSensitive,
   upsertConnectorPolicySet,
 } from '@kortix/sdk';
+import { useFeatureFlag } from '@kortix/sdk/react';
 import {
   CaretRightIcon,
   LockIcon,
@@ -65,7 +66,7 @@ import {
   summarizeToolDecisions,
   toolChoice,
 } from '../tools/tool-policy';
-import { connectorPoliciesKey, supportsPolicySets } from '../tools/policy-sets';
+import { agentBlockFile, connectorPoliciesKey, isAgentOwnStoredSet, supportsPolicySets } from '../tools/policy-sets';
 import { groupByKortixTopic } from '../tools/kortix-topics';
 import { ToolPolicyControl } from '../tools/tool-policy-control';
 import { CatalogNoMatch } from '../../shared/catalog/catalog-empty-state';
@@ -212,6 +213,11 @@ export function ConnectorTools({
   // An agent's page edits the agent's set: the one it has, else its own, made on the first save.
   const agentSet = agent ? (agent.ruleSet ?? agent.ownSet ?? agentRuleSetName(agent.name)) : null;
   const agentSetExists = agent ? agent.ruleSets.includes(agentSet!) : true;
+  const pathAccess = useFeatureFlag(projectId, 'path_access').enabled;
+  // Rules only the agent's YAML block writes, shown read-only: its own set
+  // inline there (`@<agent>`), and, with path access on, a first own set
+  // (giving it to the agent is an access change, refused with 409 then).
+  const inYaml = agent !== undefined && (isAgentOwnStoredSet(agentSet, agent.name) || (pathAccess && agent.ruleSet !== agentSet));
   const [policySet, setPolicySet] = useState<string | null>(agentSet);
   const onPolicySet = useCallback((next: string | null) => setPolicySet(next), []);
   const scope: PolicyScope = policySet ? 'set' : 'base';
@@ -401,11 +407,11 @@ export function ConnectorTools({
   });
 
   const busy = writePolicies.isPending || sensitiveMutation.isPending;
-  const frozen = !canWrite;
+  const frozen = !canWrite || inYaml;
 
   // A click changes the draft; Save writes every change in one request.
   const stage = (paths: readonly string[], choice: PolicyChoice) => {
-    if (paths.length === 0) return;
+    if (paths.length === 0 || frozen) return;
     const changed = new Set(pending?.changed ?? []);
     for (const path of paths) changed.add(path);
     setDraft({
@@ -533,8 +539,14 @@ export function ConnectorTools({
         />
       ) : null}
 
+      {agent && inYaml ? (
+        <p className="text-muted-foreground text-xs text-pretty" data-testid="agent-rules-in-yaml">
+          {t('toolsAgentRulesInYaml', { agent: agent.label, file: agentBlockFile(agent.name, pathAccess) })}
+        </p>
+      ) : null}
+
       {/* A set other agents share: a change here changes them too, so say so. */}
-      {agent?.ruleSet && agent.ruleSet !== (agent.ownSet ?? agentRuleSetName(agent.name)) ? (
+      {agent?.ruleSet && agent.ruleSet !== (agent.ownSet ?? agentRuleSetName(agent.name)) && !isAgentOwnStoredSet(agent.ruleSet, agent.name) ? (
         <p className="text-muted-foreground text-xs text-pretty" data-testid="agent-rules-scope">
           {t('toolsAgentSharedSet', { agent: agent.label, set: agent.ruleSet })}
         </p>

@@ -206,7 +206,7 @@ The frame pool: `ensureFrame` creates a parked frame, `claimFrame` (`key`, `slot
 
 Source: `src/artifacts/index.ts`. Kortix Artifacts in any host: the frame policy and link parsing (server-safe), the pooled page frame, and the session views. Artifact frames share the `@kortix/ui/apps` frame pool; their keys start with `ARTIFACT_FRAME_PREFIX`.
 
-Props: `ArtifactFrame`: `frameKey` (`artifactFrameKey(artifact, version)`), `src`, `title`, `preview` (no input), `className`. `ShowArtifactCard`: `url`, `fallback` (drawn when the viewer cannot open it). `ArtifactPanelPreview`: `url`, `onClose`.
+Props: `ArtifactFrame`: `frameKey` (`artifactFrameKey(artifact, version)`), `src`, `title`, `preview` (no input), `className`. `ShowArtifactCard`: `url`, `fallback` (drawn when the viewer cannot open it). `ArtifactPanelPreview`: `url`, `onClose`. `ArtifactPptxView`: `viewUrl`, `entry`, optional `revision`, `className`, and `presenterRef`. Pass a ref to an `ArtifactPptxPresenter` and call its `present()` method from a user action to open the deck fullscreen, one slide at a time.
 
 ```tsx
 import { parseArtifactUrl } from '@kortix/ui/artifacts';

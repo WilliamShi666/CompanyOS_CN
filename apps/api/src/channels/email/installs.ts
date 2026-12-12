@@ -173,6 +173,16 @@ export async function listEmailInboxAccounts(projectId: string): Promise<EmailIn
     );
 }
 
+/** A shared inbox is listed to every member; a private one to its owner only. */
+export function emailInboxVisibleTo(account: EmailInboxAccount, userId: string): boolean {
+  return account.ownerType === 'project' || account.ownerId === userId;
+}
+
+/** The first inbox the caller can see, in the same order as the inbox list. */
+export async function loadDefaultVisibleEmailInboxAccount(projectId: string, userId: string): Promise<EmailInboxAccount | null> {
+  return (await listEmailInboxAccounts(projectId)).find((a) => emailInboxVisibleTo(a, userId)) ?? null;
+}
+
 export async function loadEmailInboxAccount(
   projectId: string,
   connectionId: string,

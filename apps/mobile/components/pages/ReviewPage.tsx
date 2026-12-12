@@ -78,10 +78,11 @@ import {
   REVIEW_SEGMENTS,
   formatReviewAge,
   reviewItemTone,
+  reviewVerdictError,
   reviewVerdictToast,
   type ReviewTone,
 } from '@/lib/review/review-meta';
-import { planReviewVerdict } from '@/lib/review/review-verdict';
+import { planReviewVerdict, type ReviewedAccept } from '@/lib/review/review-verdict';
 import { reviewKeys, useReviewItems, useReviewVerdict } from '@/lib/review/use-review';
 import { THEME } from '@/lib/utils/theme';
 import { sessionDisplayTitle } from '@/lib/session/session-list';
@@ -152,12 +153,14 @@ export function ReviewPage({
     },
     onError: (failure) => {
       haptics.warning();
-      toast.error((failure as Error)?.message ?? 'The review action failed');
+      toast.error(reviewVerdictError(failure));
     },
   });
   const sendVerdict = React.useCallback(
-    (item: ReviewItem, verdict: ReviewVerdict, text?: string) => {
-      const plan = planReviewVerdict(item.id, verdict, text);
+    // `reviewed`: what the swipe captured (the revision of the diff the card
+    // showed). The deck sends it after the Undo window, unchanged.
+    (item: ReviewItem, verdict: ReviewVerdict, text?: string, reviewed?: ReviewedAccept) => {
+      const plan = planReviewVerdict(item.id, verdict, text, reviewed);
       if (!plan) return Promise.resolve();
       // Settles once the list holds the result (useReviewVerdict's onSuccess
       // writes it); the deck keeps the card hidden until then. Errors toast

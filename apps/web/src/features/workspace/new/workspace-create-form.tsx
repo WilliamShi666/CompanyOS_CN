@@ -134,7 +134,7 @@ export function WorkspaceCreateForm({
 }) {
   const t = useTranslations('newWorkspace');
   const tWorkspaces = useTranslations('workspaces.create');
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const searchParams = useSearchParams();
   const router = useRouter();
   const connectComputer = connectComputerProp || searchParams?.get('connect') === 'computer';
@@ -163,13 +163,16 @@ export function WorkspaceCreateForm({
     ...(initialSource ? { source: initialSource } : {}),
   }));
   const [touched, setTouched] = useState(false);
-  // Seed a friendly default name once, after mount — not in the `useState`
-  // initializer, because a random value there differs between the server
-  // render and the client's first render (a hydration mismatch). A name the
-  // user already has is never replaced.
+  // Seed the owner's default name (`suggestWorkspaceName`, KRTX-5734) once the
+  // signed-in person is known — not in the `useState` initializer, because the
+  // server render has no user (a hydration mismatch). Seeded once: a name the
+  // user typed or cleared is never replaced.
+  const nameSeeded = useRef(false);
   useEffect(() => {
-    setState((current) => (current.name ? current : { ...current, name: suggestWorkspaceName() }));
-  }, []);
+    if (authLoading || nameSeeded.current) return;
+    nameSeeded.current = true;
+    setState((current) => (current.name ? current : { ...current, name: suggestWorkspaceName(user?.user_metadata) }));
+  }, [authLoading, user]);
   const reduceMotion = useReducedMotion();
   // One source for "is the icon column open" — the animation, the a11y
   // attributes and the inert gate all read the same value.

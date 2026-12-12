@@ -551,6 +551,7 @@ const BLOCK_ORDER_V3: readonly string[] = [
   'connectors',
   'connectors_required',
   'policy_sets',
+  'accounts',
   'secrets',
   'apps',
   'kortix_permissions',

@@ -44,6 +44,8 @@ export interface UiStrings {
   cancel: string;
   /** Screen-reader label of the Dialog and Sheet close button. */
   close: string;
+  /** A phone menu sheet's Back, from a submenu to its parent. */
+  back: string;
   /** CommandDialog screen-reader title. */
   commandPaletteTitle: string;
   /** CommandDialog screen-reader description. */
@@ -54,6 +56,7 @@ export const defaultUiStrings: UiStrings = {
   confirm: 'Confirm',
   cancel: 'Cancel',
   close: 'Close',
+  back: 'Back',
   commandPaletteTitle: 'Command Palette',
   commandPaletteDescription: 'Search for a command to run...',
 };
@@ -392,6 +395,16 @@ export type UpdateUiViewerMetadata = (patch: Record<string, unknown>) => Promise
  * optional: without it, the UI hides the control that opens it.
  */
 export interface UiHostComponents {
+  /**
+   * An agent's Kortix Apps (the editor's Apps row) with its grant. Without it,
+   * the agent editor dialog links to the full page for Apps.
+   */
+  AgentAppsView?: React.ComponentType<{
+    projectId: string;
+    agentName: string;
+    grant: import('../customize/shared/agent-resource-scope').AgentGrant;
+    needsAppRead: boolean;
+  }>;
   /**
    * Lists, connects and removes the viewer's own accounts for one pooled
    * provider in a project. Without it, the "connect your account" controls are hidden.

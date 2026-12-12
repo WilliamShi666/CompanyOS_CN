@@ -4,7 +4,16 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { inviteWorkspaceMember, listWorkspaces, pickerProviderList, restoreWorkspace, setupWorkspace } from '@kortix/sdk';
+import {
+  getChangeRequestDiffWithRevision,
+  inviteWorkspaceMember,
+  listWorkspaces,
+  pickerProviderList,
+  restoreWorkspace,
+  setupWorkspace,
+  type ChangeRequestDiffResponse,
+  type ChangeRequestDiffWithRevision,
+} from '@kortix/sdk';
 import { composerModelList, offeredModelCount } from '@/lib/session/model-picker';
 import {
   keepPreviousData,
@@ -35,7 +44,6 @@ import {
   deleteProjectSecret,
   deleteProjectTrigger,
   fireProjectTrigger,
-  getChangeRequestDiff,
   getChangeRequestMergePreview,
   getProject,
   getProjectDetail,
@@ -81,7 +89,7 @@ import {
   type ProjectSession,
   type UpdateProjectTriggerInput,
 } from './projects-client';
-import { invalidateReviewItems } from '@/lib/review/use-review';
+import { changeRequestDiffKey, invalidateReviewItems } from '@/lib/review/use-review';
 import { filterTriggerAgents, flattenTriggerModelCatalog } from './trigger-picker-options';
 import { workspaceRowsFromServed } from './switcher';
 import { triggersPollInterval } from './trigger-poll';
@@ -143,7 +151,7 @@ export const projectKeys = {
   sessionChangeRequests: (projectId: string | null | undefined, sessionId: string | null | undefined) =>
     ['change-requests', projectId, 'session', sessionId] as const,
   changeRequestDiff: (projectId: string | null | undefined, crId: string | null | undefined) =>
-    ['change-request-diff', projectId, crId] as const,
+    changeRequestDiffKey(projectId, crId),
   changeRequestMergePreview: (
     projectId: string | null | undefined,
     crId: string | null | undefined
@@ -840,12 +848,22 @@ function invalidateChangeWorld(queryClient: ReturnType<typeof useQueryClient>, p
   queryClient.invalidateQueries({ queryKey: projectKeys.projectSessions(projectId) });
 }
 
-export function useChangeRequestDiff(projectId: string | null, crId: string | null) {
-  return useQuery({
+/** Readers get the diff; the cache entry keeps the revision an accept names. */
+const selectDiff = (read: ChangeRequestDiffWithRevision): ChangeRequestDiffResponse => read.diff;
+
+/**
+ * A change request's diff. The SDK reads the change request before the diff,
+ * so the revision it pairs is never newer than the diff on screen;
+ * `useReviewVerdict` sends it with an accept (`reviewedRevision`). `headRef`:
+ * a git one reads the diff alone, as before.
+ */
+export function useChangeRequestDiff(projectId: string | null, crId: string | null, headRef?: string) {
+  return useQuery<ChangeRequestDiffWithRevision, Error, ChangeRequestDiffResponse>({
     queryKey: projectKeys.changeRequestDiff(projectId, crId),
-    queryFn: () => getChangeRequestDiff(projectId!, crId!),
+    queryFn: () => getChangeRequestDiffWithRevision(projectId!, crId!, headRef ? { head_ref: headRef } : undefined),
     enabled: !!projectId && !!crId,
     staleTime: 15_000,
+    select: selectDiff,
   });
 }
 

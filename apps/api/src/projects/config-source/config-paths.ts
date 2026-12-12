@@ -110,6 +110,18 @@ export function isContentPath(path: string): boolean {
 }
 
 /**
+ * True for workspace content ({@link isContentPath}), or a folder whose every
+ * path is content (`memory`, `apps/<slug>`), in any form (a leading `/` or
+ * `./`, a trailing `/`). No config level opens it ({@link levelOpensPath}
+ * says no to it too): the test of a view-mode session's config versions
+ * (projects/routes/config-versions.ts).
+ */
+export function isWorkspaceContent(path: string): boolean {
+  const p = path.split('/').filter((segment) => segment !== '' && segment !== '.').join('/');
+  return isContentPath(p) || isContentPath(`${p}/child`);
+}
+
+/**
  * The class of `path` under `rules`, or null when no reader needs it. It does
  * not look at {@link isContentPath}: the caller decides what a content path
  * with a class means.
@@ -130,6 +142,27 @@ export function configPathClass(path: string, rules: ConfigPathRules = {}): Conf
 /** True when `path` is a config path: it has a class and is not content. */
 export function isConfigPath(path: string, rules: ConfigPathRules = {}): boolean {
   return !isContentPath(path) && configPathClass(path, rules) !== null;
+}
+
+/**
+ * Whether a config level may open `path` to a reader without
+ * `project.file.read` (a config grant, or the role rule of a member): a
+ * config path under `rules` ({@link isConfigPath}, the test check 1 of the
+ * config write path refuses a new path by), or a folder that holds config
+ * paths only (a folder the manifest references). Every other path of the
+ * config volume (`docs/open.md`, which the manifest does not name) is the
+ * project folder's (`/Project`, where the project folder import copies every
+ * path that is no config path), and so is workspace content: no level opens
+ * it. `rules`: the served manifest's (`levelReadRules`,
+ * lib/config-volume-head.ts). Any form of path (a leading `/` or `./`, a
+ * trailing `/`). The one test of the Files tree (projects/config-tree.ts),
+ * the raw file routes' gate and read scope (lib/http-project-access.ts,
+ * lib/project-resources.ts) and every history read in view mode
+ * (lib/workspace-git-access.ts `viewHistoryHides`).
+ */
+export function levelOpensPath(path: string, rules: ConfigPathRules): boolean {
+  const p = path.split('/').filter((segment) => segment !== '' && segment !== '.').join('/');
+  return p !== '' && (isConfigPath(p, rules) || isConfigPath(`${p}/child`, rules));
 }
 
 function table(value: unknown): Record<string, unknown> | null {
@@ -156,6 +189,21 @@ export function repositorySpecs(raw: Record<string, unknown>): Array<{ provider:
     const spec = referencePath(t?.spec);
     return spec ? [{ provider: typeof t?.provider === 'string' ? t.provider : null, spec }] : [];
   });
+}
+
+/**
+ * The agents of a merged manifest document (`raw`) by the file each names as
+ * its `prompt_file` (a repository path, as {@link configReferences} reads it):
+ * file → agent names. That file is its agent's for the write decision (AD20,
+ * AD28), wherever it lives.
+ */
+export function promptFileAgents(raw: Record<string, unknown>): Map<string, string[]> {
+  const owners = new Map<string, string[]>();
+  for (const [name, entry] of Object.entries(table(raw.agents) ?? {})) {
+    const file = referencePath(table(entry)?.prompt_file);
+    if (file) owners.set(file, [...(owners.get(file) ?? []), name]);
+  }
+  return owners;
 }
 
 /**

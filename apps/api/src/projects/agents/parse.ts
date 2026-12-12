@@ -14,9 +14,13 @@ import {
   resolveGrantSet,
   isKortixPermissionGroup,
   SLUG_RE,
+  agentOwnPolicySetName,
+  isTable,
   type GrantSetV2,
 } from '@kortix/manifest-schema';
 import { readAgentBlockV2 } from '../lib/agent-config-v2';
+import { canonicalJson } from '../trigger-events/canonical-json';
+import { canonicalConnectorAlias } from '../../shared/connector-alias';
 import { agentRunCommand } from './program';
 import { projectBuiltinAgents } from '../lib/my-kortix-agent';
 import {
@@ -303,7 +307,8 @@ function parseAgentEntry(name: string, block: unknown, filename: string, environ
       })
     : kortixRaw;
 
-  const policySets = readAgentPolicySets(row.policy_sets);
+  const policySets = readAgentPolicySets(row.policy_sets, name);
+  const policyDigests = readAgentPolicyDigests(row.policy_sets, row.accounts);
   return {
     ok: true,
     spec: {
@@ -314,6 +319,7 @@ function parseAgentEntry(name: string, block: unknown, filename: string, environ
       connectors: toGrantSet(connectorsResolved),
       connectorsRequired,
       ...(policySets ? { policySets } : {}),
+      ...(policyDigests ? { policyDigests } : {}),
       permissions: toGrantSet(kortixResolved),
       // `secrets` maps onto AgentSpec's `env`, which secret scoping
       // (sessions.ts, `agentMayUseEnv`) consumes.
@@ -341,8 +347,14 @@ export const ALL_CONNECTORS_POLICY_SET_KEY = '*';
  * A malformed value becomes the set name `''`, which no connector defines, so
  * the gateway blocks that connector for the agent. A malformed map blocks
  * every connector (`*`). `kortix validate` and the CR gate name the problem.
+ *
+ * The agent's own set written inline (a table, AD41) becomes `@<agent>`
+ * (`agentOwnPolicySetName`), the name the connector sync stores it under
+ * (`extractAgentOwnPolicySets`), so the gateway reads it as any set. A table
+ * that does not parse is still named `@<agent>`: the sync stores no row for
+ * it, and the gateway blocks the connector for the agent (fail closed).
  */
-export function readAgentPolicySets(raw: unknown): Record<string, string> | undefined {
+export function readAgentPolicySets(raw: unknown, agent: string): Record<string, string> | undefined {
   if (raw === undefined || raw === null) return undefined;
   const out: Record<string, string> = Object.create(null);
   if (typeof raw !== 'object' || Array.isArray(raw)) {
@@ -351,9 +363,39 @@ export function readAgentPolicySets(raw: unknown): Record<string, string> | unde
     return out;
   }
   for (const [slug, value] of Object.entries(raw as Record<string, unknown>)) {
-    out[slug.trim()] = typeof value === 'string' ? value.trim() : '';
+    out[slug.trim()] = typeof value === 'string' ? value.trim() : isTable(value) ? agentOwnPolicySetName(agent) : '';
   }
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Canonical connector slug → a digest of what an agent's block says of its
+ * rules there beyond a set name: its own set written inline
+ * (`policy_sets.<slug>: { … }`, AD41) and its `accounts.<slug>` list (AD42).
+ * Both spellings of one connector (`email`, `kortix_email`) go into one
+ * digest, and a respelling is no change. A malformed `accounts` map is the
+ * key `*`. Undefined when the block has neither, so every other grant is
+ * unchanged.
+ *
+ * The grant ceiling compares it (`changedPolicySet`): an edit of an inline
+ * rule, its description or an account is a rule-set change, as a set swap
+ * is. A name alone (`@<agent>`) would hide it.
+ */
+export function readAgentPolicyDigests(policySets: unknown, accounts: unknown): Record<string, string> | undefined {
+  const parts = new Map<string, string[]>();
+  const add = (slug: string, kind: string, value: unknown) => parts.set(slug, [...(parts.get(slug) ?? []), canonicalJson([kind, value])]);
+  if (isTable(policySets)) {
+    for (const [key, value] of Object.entries(policySets)) if (isTable(value)) add(canonicalConnectorAlias(key.trim()), 'policy_set', value);
+  }
+  if (isTable(accounts)) {
+    for (const [key, value] of Object.entries(accounts)) add(canonicalConnectorAlias(key.trim()), 'accounts', value);
+  } else if (accounts !== undefined && accounts !== null) {
+    add(ALL_CONNECTORS_POLICY_SET_KEY, 'accounts', accounts);
+  }
+  if (parts.size === 0) return undefined;
+  const out: Record<string, string> = Object.create(null);
+  for (const [slug, values] of parts) out[slug] = createHash('sha256').update(values.sort().join('\n')).digest('hex');
+  return out;
 }
 
 /** `resolveGrantSet` returns `'none'` as its own sentinel; `AgentSpec`'s grant

@@ -9,7 +9,7 @@
  * heartbeat; a successor session becomes the owner.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { accountMembers, accounts, projectGoalEvents, projectGoals, projectSessions, projectTriggerRuntime, projects } from '@kortix/db';
+import { accountMembers, accounts, projectGoalEvents, projectGoals, projectSessions, projectTriggerRuntime, projects, sessionLifecycleCommands } from '@kortix/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { insertIntoView } from './helpers/compat-views';
 
@@ -27,6 +27,8 @@ const { wakeGoalForMergedChangeRequest } = await import('../projects/lib/goal-wa
 const { fireGitTrigger } = await import('../projects/lib/trigger-fire');
 const { GoalError, getGoal } = await import('../projects/goals/store');
 const { goalWakePrompt, nextUtcMidnight } = await import('../projects/goals/rules');
+const { drainSessionLifecycleQueue } = await import('../projects/session-lifecycle/drain');
+const { enqueueContinueSessionCommand } = await import('../projects/session-lifecycle/store');
 type GoalActor = import('../projects/goals/rules').GoalActor;
 type ProjectRow = import('../projects/lib/serializers').ProjectRow;
 
@@ -673,6 +675,24 @@ describe('people', () => {
     const again = await goals.waitGoal(ctx(owner), goal.goalId, { revision: back.revision, question: 'Which currency?' });
     const paused = await goals.pauseGoal(ctx(ana), goal.goalId, { revision: again.revision });
     expect((await refusal(goals.activateGoal(ctx(owner), goal.goalId, { revision: paused.revision, reason: 'x' }))).status).toBe(409);
+  });
+
+  test('a queued resume fenced by stop does not fail the owner session', async () => {
+    const goal = await activeGoal();
+    const sessionId = goal.ownerSessionId!;
+    const stopped = await goals.stopGoal(ctx(ana), goal.goalId, { revision: goal.revision });
+    const idempotencyKey = `goal-resume:${goal.goalId}:fenced`;
+    const { row } = await enqueueContinueSessionCommand({
+      source: 'system:goal', projectId: PROJECT, accountId: ACCOUNT, sessionId,
+      actorUserId: ANA, idempotencyKey, text: `${goalWakePrompt(goal.boxFolder, goal.goalId)} A person resumed the goal.`,
+    });
+
+    expect(await drainSessionLifecycleQueue({ idempotencyKey, burst: false })).toMatchObject({ failed: 1 });
+    const [command] = await db.select().from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.commandId, row.commandId));
+    expect(command).toMatchObject({ status: 'dead_lettered', lastError: expect.stringContaining('The goal is stopped') });
+    const [session] = await db.select({ status: projectSessions.status }).from(projectSessions).where(eq(projectSessions.sessionId, sessionId));
+    expect(session?.status).toBe('queued');
+    expect(await goals.restartGoal(ctx(ana), goal.goalId, { revision: stopped.revision })).toMatchObject({ state: 'active', ownerSessionId: sessionId });
   });
 
   test('a stop retry on a stopped goal finishes the cleanup and answers with the goal', async () => {

@@ -79,9 +79,10 @@ export interface ProjectHomeSendOptions extends ComposerOptions {
  * With `onboarding`, a project that is not onboarded yet shows the setup
  * wizard instead (`home/workspace-onboarding-wizard.tsx`): profile, model,
  * apps. Nothing starts a session while it is open. Finishing stamps the
- * project onboarded and opens the first chat with "Onboard me" in the
- * composer, for the person to send (the `kortix-onboarding` skill runs from
- * there).
+ * project onboarded and opens the first chat, which sends "Onboard me" by
+ * itself once a model can run it (the `kortix-onboarding` skill runs from
+ * there). With no model yet, the kickoff waits in the composer under the
+ * Connect rows.
  *
  * This component owns the composer's WIRING — which sandbox, which agent, what
  * a send carries, what a prefill does. Everything it renders is a component of
@@ -274,15 +275,19 @@ function ProjectHomeView({
     !onboarded &&
     ONBOARDING_ACTIONS.some((action) => onboardingCans[action]?.isLoading);
   // The wizard's exit: the project is stamped (the wizard waited for it), so
-  // open the first chat, the sidebar row and the address, with the kickoff
-  // (or a prompt that arrived meanwhile) in the composer for the person to send. Drawn as the first chat from
-  // this render on, before the address catches up.
+  // open the first chat, the sidebar row and the address. The kickoff sends
+  // itself once a model can run it (`'when-ready'`); a prompt that arrived
+  // meanwhile stays in the composer for the person to send. Drawn as the first
+  // chat from this render on, before the address catches up. Not `started`:
+  // another tab or member finished first and the onboarding runs there, so
+  // this one stays on the plain home (the stamp ends the wizard).
   const [wizardFinished, setWizardFinished] = useState(false);
-  const finishOnboarding = useCallback(() => {
+  const finishOnboarding = useCallback((started: boolean) => {
+    if (!started) return;
     useFirstChatStore.getState().start(projectId);
     setWizardFinished(true);
     // A prompt that arrived while the wizard was open (`?q=`) wins over the kickoff.
-    setPrefill((pending) => pending ?? { text: tFirstChat('kickoff'), id: Date.now() });
+    setPrefill((pending) => pending ?? { text: tFirstChat('kickoff'), id: Date.now(), submit: 'when-ready' });
     router.replace(firstChatHref(projectId));
   }, [projectId, router, tFirstChat]);
   // Bridge only the router transition. Once the URL catches up, later

@@ -12,6 +12,7 @@
  * reads the request itself, so it shows the live state, not the reply's.
  */
 
+import { isSuggestionReviewStale } from '@kortix/sdk';
 import { CaretDownIcon, GitMergeIcon, GitPullRequestIcon } from '@phosphor-icons/react';
 
 import { useLocale, useTranslations } from '../../i18n';
@@ -81,7 +82,9 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
   const onMerge = () =>
     merge.mutate(cr.cr_id, {
       onSuccess: () => successToast(t('mergedToast', { number: cr.number })),
-      onError: (error) => errorToast(error.message || t('mergeFailed')),
+      // Not the suggestion this card showed: nothing merged, and the hook reads it again.
+      onError: (error) =>
+        errorToast(isSuggestionReviewStale(error) ? t('suggestionChanged') : error.message || t('mergeFailed')),
     });
   const onClose = () =>
     close.mutate(cr.cr_id, {

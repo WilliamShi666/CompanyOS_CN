@@ -256,7 +256,8 @@ export function requiredManifestActions(
     }
     required.add(SECTION_ACTION.get(section) ?? UNLISTED_SECTION_ACTION);
   }
-  if (agentFieldChanged(before.agents, after.agents, 'policy_sets')) required.add('project.connector.write');
+  // An agent's rules: its set names or inline sets, and the accounts it runs as with their sets (AD42), by content.
+  if (agentFieldChanged(before.agents, after.agents, 'policy_sets') || agentFieldChanged(before.agents, after.agents, 'accounts')) required.add('project.connector.write');
   // Moving an agent onto another environment can change what its sandbox reaches.
   if (agentFieldChanged(before.agents, after.agents, 'environment')) required.add('project.sandbox.write');
   if (keysRemoved(before.skills, after.skills)) required.add('project.agent.write');
@@ -580,7 +581,7 @@ export function ownFileAgents(origins: Record<string, string> | undefined, manif
 }
 
 /**
- * Does any agent's `field` differ (`policy_sets`, `environment`)? An agent
+ * Does any agent's `field` differ (`policy_sets`, `accounts`, `environment`)? An agent
  * added or removed with the field set counts: deleting an agent and declaring
  * it again must not move it onto the base rules (the same rule as
  * `changedPolicySet` in iam/agent-grant-ceiling.ts).

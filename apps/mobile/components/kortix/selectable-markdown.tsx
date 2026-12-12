@@ -48,6 +48,8 @@ import {
   Text as RNText,
   LogBox,
   Platform,
+  useWindowDimensions,
+  type StyleProp,
   type TextProps,
 } from 'react-native';
 import Animated, { Easing, Keyframe } from 'react-native-reanimated';
@@ -123,6 +125,8 @@ interface SelectableMarkdownTextProps {
    * Sandbox images load either way.
    */
   remoteImages?: MarkdownRemoteImages;
+  /** Whether openui fences can render interactive message UI. */
+  allowGenui?: boolean;
   /**
    * The colour behind the text, when it is not the page background (a sheet,
    * a card). Tables fill with it, and their edge fades start from it.
@@ -257,6 +261,22 @@ const listRule =
     </View>
   );
 
+function ListMarker({ count, start, color, style, text }: {
+  count: number | null;
+  start: number;
+  color: string;
+  style: StyleProp<TextStyle>;
+  text: string;
+}) {
+  const { fontScale } = useWindowDimensions();
+  const width = count !== null ? orderedListGutter(count, start, fontScale) : web(6);
+  return (
+    <RNText accessible={false} numberOfLines={1} style={[style, { width, color }]}>
+      {text}
+    </RNText>
+  );
+}
+
 const createMarkdownRules = (isDark: boolean) => {
   const palette = markdownPalette(isDark);
   return {
@@ -334,19 +354,15 @@ const createMarkdownRules = (isDark: boolean) => {
       const list = parent[0];
       const rawStart = Number(list?.attributes?.start);
       const start = Number.isFinite(rawStart) ? rawStart : 1;
-      const gutter = ordered ? orderedListGutter(list?.children.length ?? 1, start) : web(6);
       return (
         <View key={node.key} style={{ flexDirection: 'row' }}>
-          <RNText
-            accessible={false}
-            style={[
-              styles.list_item_marker,
-              { width: gutter, color: ordered ? palette.orderedMarker : palette.bulletMarker },
-              ordered ? styles.ordered_list_marker : null,
-            ]}
-          >
-            {ordered ? `${start + node.index}${node.markup ?? '.'}` : '•'}
-          </RNText>
+          <ListMarker
+            count={ordered ? list.children.length : null}
+            start={start}
+            color={ordered ? palette.orderedMarker : palette.bulletMarker}
+            style={ordered ? [styles.list_item_marker, styles.ordered_list_marker] : styles.list_item_marker}
+            text={ordered ? `${start + node.index}${node.markup ?? '.'}` : '•'}
+          />
           <View style={{ flex: 1, minWidth: 0 }}>{stack(node.children, children, 'list')}</View>
         </View>
       );
@@ -415,13 +431,11 @@ const heading = (palette: MarkdownPalette, size: { fontSize: number; lineHeight:
 const createMarkdownStyles = (isDark: boolean) => {
   const palette = markdownPalette(isDark);
   return StyleSheet.create({
-    // `.kortix-markdown text-[15px]` + paragraph `text-foreground/95 leading-relaxed font-medium`.
     body: {
       color: palette.text,
-      fontSize: TYPE.body.fontSize,
-      lineHeight: TYPE.body.lineHeight,
-      fontFamily: FONT_FAMILY.medium,
-      fontWeight: '500',
+      ...TYPE.body,
+      fontFamily: FONT_FAMILY.regular,
+      fontWeight: '400',
     },
     text: {},
     textgroup: {},
@@ -456,10 +470,9 @@ const createMarkdownStyles = (isDark: boolean) => {
     // `tracking-wide` = 0.025em.
     heading6: { ...heading(palette, TYPE.base), letterSpacing: 0.4 },
     list_item_marker: {
-      fontSize: TYPE.body.fontSize,
-      lineHeight: TYPE.body.lineHeight,
-      fontFamily: FONT_FAMILY.medium,
-      fontWeight: '500',
+      ...TYPE.body,
+      fontFamily: FONT_FAMILY.regular,
+      fontWeight: '400',
       textAlign: 'right',
       paddingRight: 4,
     },
@@ -649,7 +662,7 @@ function MarkdownBlocks({ text, isDark, isStreaming }: { text: string; isDark: b
  * the `UITextView` native view, a double tap opens a selection sheet instead.
  */
 export const SelectableMarkdownText: React.FC<SelectableMarkdownTextProps> = memo(
-  function SelectableMarkdownText({ children, isDark: isDarkProp, isStreaming, remoteImages = 'placeholder', surface }: SelectableMarkdownTextProps) {
+  function SelectableMarkdownText({ children, isDark: isDarkProp, isStreaming, remoteImages = 'placeholder', allowGenui = true, surface }: SelectableMarkdownTextProps) {
     const { colorScheme } = useColorScheme();
     const isDark = isDarkProp ?? colorScheme === 'dark';
     // A generative-UI fallback sits inside its message: the message's double tap covers it.
@@ -662,13 +675,15 @@ export const SelectableMarkdownText: React.FC<SelectableMarkdownTextProps> = mem
     return (
       <MarkdownImagesContext.Provider value={remoteImages}>
         <MarkdownSurfaceContext.Provider value={surface}>
-          {Platform.OS === 'ios' && !IOS_TEXT_VIEW && isOutermost ? (
-            <IOSSelectableMarkdown text={text} isDark={isDark}>
+          <GenuiRoutingContext.Provider value={isOutermost && allowGenui}>
+            {Platform.OS === 'ios' && !IOS_TEXT_VIEW && isOutermost ? (
+              <IOSSelectableMarkdown text={text} isDark={isDark}>
+                <MarkdownBlocks text={text} isDark={isDark} isStreaming={isStreaming} />
+              </IOSSelectableMarkdown>
+            ) : (
               <MarkdownBlocks text={text} isDark={isDark} isStreaming={isStreaming} />
-            </IOSSelectableMarkdown>
-          ) : (
-            <MarkdownBlocks text={text} isDark={isDark} isStreaming={isStreaming} />
-          )}
+            )}
+          </GenuiRoutingContext.Provider>
         </MarkdownSurfaceContext.Provider>
       </MarkdownImagesContext.Provider>
     );

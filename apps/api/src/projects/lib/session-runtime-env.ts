@@ -29,6 +29,8 @@ export interface SessionRuntimeEnvInput {
   requiredSecrets?: string[];
   /** The session row's `repository_access`: `repos` reach the box only with it. */
   repositoryAccess?: boolean;
+  /** View mode decided `repositoryAccess` (owner decision M1): `repos_skipped` says git is admin-only. */
+  repositoryAccessByView?: boolean;
   /** The prebuilt bundle of those packages (apps/api/src/pi-packages/bundle.ts); null when not built. */
   piPackagesBundle?: { digest: string; url: string; fallbackUrl: string } | null;
 }
@@ -64,6 +66,14 @@ export function auditRelayEnvPassthrough(
   return forwarded;
 }
 
+/** Why a session's box got no clone of the `repos` its environment declares (`KORTIX_WORKSPACE_SETUP.repos_skipped`). */
+export const REPOS_SKIPPED_REASON = 'the agent has no project.gitops.read, or the person who started the session cannot read the files';
+
+/** {@link REPOS_SKIPPED_REASON} when view mode decided it (owner decision M1): git is admin-only, and no grant changes it. */
+export const REPOS_SKIPPED_VIEW_REASON =
+  'git is admin-only while Drive-style access is on, so a session gets no clone of the workspace repository. ' +
+  'Read and change files with `kortix config pull` and `kortix config push`, or in Files';
+
 /**
  * `KORTIX_WORKSPACE_SETUP`: what kortixd prepares in the background after the session
  * starts (apps/kortix-sandbox-agent-server/src/harness/shared/workspace-setup.ts). Base64
@@ -76,7 +86,7 @@ function workspaceSetupEnv(input: SessionRuntimeEnvInput): Record<string, string
   const body = {
     version: 1,
     repos: access ? spec.repos : [],
-    ...(!access && spec.repos.length ? { repos_skipped: 'the agent has no project.gitops.read, or the person who started the session cannot read the files' } : {}),
+    ...(!access && spec.repos.length ? { repos_skipped: input.repositoryAccessByView ? REPOS_SKIPPED_VIEW_REASON : REPOS_SKIPPED_REASON } : {}),
     setup: spec.setup,
   };
   return { KORTIX_WORKSPACE_SETUP: Buffer.from(JSON.stringify(body), 'utf8').toString('base64') };

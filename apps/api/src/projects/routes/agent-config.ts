@@ -25,6 +25,8 @@ import { ignoredAgentSettings } from '@kortix/api-contract/runtime-relay';
 import {
   AGENT_TITLE_MAX_LENGTH,
   EVERY_GRANT,
+  MAX_AGENT_ACCOUNTS_PER_CONNECTOR,
+  MAX_RULES_PER_POLICY_SET,
   type ManifestIssue,
   isManifestSyntaxError,
   SLUG_RE,
@@ -100,6 +102,14 @@ const AgentToolsSchema = z.union([
   z.object({ exclude: z.array(z.string().min(1).max(200)).max(500) }).strict(),
 ]);
 
+// An agent's own rule set inline (AD41). Its rules are checked by the manifest validator, as a declared set's.
+const AgentInlinePolicySetSchema = z
+  .object({
+    description: z.string().optional(),
+    policies: z.array(z.record(z.string(), z.unknown())).max(MAX_RULES_PER_POLICY_SET),
+  })
+  .strict();
+
 // The agent's grants and settings (`block`); its behavior rides in `behavior`.
 const AgentBlockSchema = z
   .object({
@@ -117,9 +127,15 @@ const AgentBlockSchema = z
     connectors_required: z.array(z.string().trim().min(1).max(200)).max(500).optional(),
     // Deprecated request alias. The handler normalizes it before serialization.
     connectors_personal: z.array(z.string().min(1).max(200)).max(500).optional(),
-    // Connector slug → policy set name. A PUT that omits it keeps the declared
-    // value; a PUT that changes it needs project.connector.write too.
-    policy_sets: z.record(z.string().min(1).max(128), z.string().max(64)).optional(),
+    // Connector slug → policy set name, or the agent's own set inline
+    // (`{ description, policies }`, AD41). A PUT that omits it keeps the
+    // declared value; one that sends it back unchanged writes it unchanged; one
+    // that changes it (a name, or an inline rule or description) needs
+    // project.connector.write too. The manifest validator checks each value.
+    policy_sets: z.record(z.string().min(1).max(128), z.union([z.string().max(64), AgentInlinePolicySetSchema])).optional(),
+    // Connector slug → the accounts the agent runs as (AD42; no effect yet).
+    // Kept, sent back and changed as `policy_sets` is, with the same check.
+    accounts: z.record(z.string().min(1).max(128), z.array(z.record(z.string(), z.unknown())).max(MAX_AGENT_ACCOUNTS_PER_CONNECTOR)).optional(),
     secrets: GrantSetSchema.optional(),
     skills: ExcludableGrantSetSchema.optional(),
     // Kortix Apps (by slug) this agent may open when restricted/private (§2.5).
@@ -280,7 +296,7 @@ export function registerAgentConfigRoutes(): void {
       const agentName = c.req.param('agentName');
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
 
       // The manifest read stays forced: a GET right after a PUT may land on
       // another replica, and the editor must read back what was saved. It proves the default branch
@@ -400,7 +416,7 @@ export function registerAgentConfigRoutes(): void {
       const projectId = workspaceIdParam(c);
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
       await assertProjectCapability(
         c,
         loaded.userId,
@@ -541,7 +557,7 @@ export function registerAgentConfigRoutes(): void {
       const agentName = c.req.param('agentName');
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
       // `project.agent.write`; with `path_access` on, read on the agent's file (the save decides: config-write-gate.ts).
       await assertConfigWriteGate(c, loaded, 'agent', () => [agentTreePath(agentName)]);
 
@@ -655,9 +671,10 @@ export function registerAgentConfigRoutes(): void {
         }
       }
 
-      // `policy_sets: {}` clears the agent's sets: write no key at all.
+      // `policy_sets: {}` or `accounts: {}` clears them: write no key at all.
       const writtenBlock = (edit.raw.agents as Record<string, Record<string, unknown>> | undefined)?.[agentName];
       if (writtenBlock) dropEmptyPolicySets(writtenBlock);
+      if (writtenBlock?.accounts && typeof writtenBlock.accounts === 'object' && Object.keys(writtenBlock.accounts).length === 0) delete writtenBlock.accounts;
       // `tools` omitted is every tool, the one grant that defaults open: write
       // it so the file says what the agent holds.
       if (writtenBlock && writtenBlock.tools === undefined) writtenBlock.tools = EVERY_GRANT;
@@ -675,7 +692,7 @@ export function registerAgentConfigRoutes(): void {
       // and holds an agent's change that fails one for a person (202, Config
       // Volume Plan P4.4).
       const checkedByStore = isVolumeVersion(manifest.commit);
-      // Changing which policy set an agent runs under is a rule edit.
+      // Changing which policy set an agent runs under is a rule edit: a name, an inline set's content, or its accounts (`changedPolicySet`).
       const grantBefore = grantsByAgent(extractAgents(manifest)).get(agentName);
       const grantAfter = grantsByAgent(parsedCheck).get(agentName);
       if (!checkedByStore && grantAfter && changedPolicySet(grantBefore, grantAfter) !== null) {

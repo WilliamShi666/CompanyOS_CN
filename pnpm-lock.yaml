@@ -53,6 +53,7 @@ overrides:
   tinypool@<2.1.2: 2.1.2
   vitest>vite: 7.3.7
   html2pdf.js@>=0.0.0 <0.14.0: 0.14.0
+  pptxgenjs@4.0.1>image-size: 2.0.4
   flatted@>=3.0.0 <3.4.2: 3.4.2
   socket.io-parser@>=4.0.0 <4.2.6: 4.2.6
   path-to-regexp@>=6.0.0 <6.3.0: 6.3.0
@@ -1327,6 +1328,9 @@ importers:
       pptx-react-viewer:
         specifier: ^1.15.0
         version: 1.25.5(fast-xml-parser@5.12.1)(framer-motion@12.43.0)(i18next@26.4.2)(jspdf@4.2.1)(jszip@3.10.2)(lucide-react@1.61.0)(react-dom@19.3.0)(react-i18next@17.0.14)(react-icons@5.7.0)(react@19.3.0)
+      pptxgenjs:
+        specifier: 4.0.1
+        version: 4.0.1
       react:
         specifier: ^19.2.0
         version: 19.3.0
@@ -14690,6 +14694,12 @@ packages:
     dependencies:
       undici-types: 6.21.0
 
+  /@types/node@22.20.8:
+    resolution: {integrity: sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA==}
+    dependencies:
+      undici-types: 6.21.0
+    dev: false
+
   /@types/node@24.19.2:
     resolution: {integrity: sha512-93d49wCWJkCyN87MxLpNN6KXPCwFw7bVUg79mGUV1OS40JGWwVCr8n61DXCSqz7CV6/VfPkb7xec7uP2M+QHWQ==}
     dependencies:
@@ -22192,6 +22202,10 @@ packages:
       - supports-color
     dev: false
 
+  /https@1.0.0:
+    resolution: {integrity: sha512-4EC57ddXrkaF0x83Oj8sM6SLQHAWXw90Skqu2M4AEWENZ3F02dFJE/GARA8igO79tcgYqGrD7ae4f5L3um2lgg==}
+    dev: false
+
   /human-signals@2.1.0:
     resolution: {integrity: sha512-B4FFZ6q/T2jhhksgkbEW3HBvWIfDW85snkQgawt07S7J5QXTk6BkNV+0yAeZrM5QpMAdYlocGoljn0sJ/WQkFw==}
     engines: {node: '>=10.17.0'}
@@ -26375,6 +26389,15 @@ packages:
       - bufferutil
       - supports-color
       - utf-8-validate
+    dev: false
+
+  /pptxgenjs@4.0.1:
+    resolution: {integrity: sha512-TeJISr8wouAuXw4C1F/mC33xbZs/FuEG6nH9FG1Zj+nuPcGMP5YRHl6X+j3HSUnS1f3at6k75ZZXPMZlA5Lj9A==}
+    dependencies:
+      '@types/node': 22.20.8
+      https: 1.0.0
+      image-size: 2.0.4
+      jszip: 3.10.2
     dev: false
 
   /preact@10.29.8:

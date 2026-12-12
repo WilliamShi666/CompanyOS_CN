@@ -20,6 +20,7 @@ import { contract, qk } from '@kortix/sdk/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
+import { ruleSetsForAgent } from '../connectors/tools/policy-sets';
 import { levelOfSet, presetSetName, type AccessLevel } from './access-level';
 import { useAgentConnectorAccess, useConnectorAccess, useSaveConnectorAccess } from './use-connector-access';
 
@@ -49,7 +50,7 @@ export interface ConnectionRow {
   siblings: number;
   /** Every account the agent holds on this connector, as saved: what a change rewrites. */
   held: HeldAccount[];
-  /** The connector's rule sets. */
+  /** The connector's rule sets this agent may run under: the shared ones and its own `@<agent>`. */
   ruleSets: readonly string[];
 }
 
@@ -91,7 +92,8 @@ function rowsOf(agent: string, connector: AccessConnector, cell: Cell, byId: Map
       isDefault: false,
       siblings: 0,
       held,
-      ruleSets: connector.policy_sets,
+      // Another agent's own set (`@<agent>`) is never this agent's to run under.
+      ruleSets: ruleSetsForAgent(connector.policy_sets, agent),
       ...extra,
     };
   };

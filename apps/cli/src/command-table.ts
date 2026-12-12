@@ -128,6 +128,13 @@ export const TIERS: readonly CommandTier[] = [
             args: '[session-id]',
             blurb: "Talk to a session's agent (REPL or --prompt)",
           },
+          // kortix board post|history (chat.ts). kortix chat post|send|history routes to the same code.
+          {
+            name: 'board',
+            args: 'post | history | remind | suggest',
+            blurb: "An agent's chat with a person: post to it from the agent's session, read it, set a reminder on it, suggest a task",
+            featureFlag: 'kortix_bot',
+          },
           {
             name: 'tasks',
             args: '[<lead>] <subcommand>',
@@ -286,6 +293,12 @@ export const TIERS: readonly CommandTier[] = [
             featureFlag: 'goals',
           },
           {
+            name: 'bots',
+            args: 'tasks <subcommand>',
+            blurb: 'Your tasks with your agents: tasks ls, add, done, archive',
+            featureFlag: 'kortix_bot',
+          },
+          {
             name: 'evals',
             args: '<subcommand>',
             blurb: 'Run agents on Harbor-format tasks and score them: init, suites, tasks, run, jobs, show, compare, rerun, cancel',
@@ -295,6 +308,12 @@ export const TIERS: readonly CommandTier[] = [
             name: 'artifacts',
             args: '<subcommand>',
             blurb: 'Share docs and pages: publish, ls, share, versions, pull',
+          },
+          {
+            name: 'canvas',
+            args: '<subcommand>',
+            blurb: 'Read and change a canvas with ops, and claim its tasks: get, new, ops, board, sticky, image, connect, move, rm, task',
+            featureFlag: 'canvas',
           },
           {
             name: 'spaces',

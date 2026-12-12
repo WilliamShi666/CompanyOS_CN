@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { PLAN_FIRST_REFUSALS, planFirstGate, planSteps, taskPlan, updatePlan } from '@/harness/pi/extensions/task-plan'
+import { PAUSED_NOTE, PLAN_FIRST_REFUSALS, SCHEDULE_RULE, planFirstGate, planSteps, scheduleBody, scheduleReminder, taskPlan, updatePlan } from '@/harness/pi/extensions/task-plan'
+import { setWakeUp } from '@/harness/pi/extensions/follow-through'
 import { subagentContextFrom } from '@/harness/pi/cloud-subagent'
 
 describe('update_plan', () => {
@@ -71,5 +72,105 @@ describe('plan first', () => {
     expect(handlers.get('tool_call')!({ toolName: 'bash', input: {} } as never)).toMatchObject({ block: true })
     expect(handlers.get('tool_call')!({ toolName: 'update_plan', input: {} } as never)).toBeUndefined()
     expect(handlers.get('tool_call')!({ toolName: 'bash', input: {} } as never)).toBeUndefined()
+  })
+})
+
+describe('schedule', () => {
+  function extension(reminders: boolean, plane: Parameters<typeof scheduleReminder>[0] = null) {
+    const handlers = new Map<string, (event: never) => unknown>()
+    const tools: Array<{ name: string; execute: (id: string, params: unknown, signal?: AbortSignal) => Promise<{ details: { ok: boolean } }> }> = []
+    const pi = { on: (name: string, fn: (event: never) => unknown) => handlers.set(name, fn), registerTool: (tool: (typeof tools)[number]) => tools.push(tool) }
+    ;(taskPlan({ controlPlane: () => plane, reminders }) as unknown as { factory: (api: unknown) => void }).factory(pi)
+    handlers.get('session_start')!({} as never)
+    const prompt = (handlers.get('before_agent_start')!({ systemPrompt: 'base' } as never) as { systemPrompt: string }).systemPrompt
+    return { tools: tools.map((tool) => tool.name), prompt, tool: (name: string) => tools.find((tool) => tool.name === name)! }
+  }
+
+  test('registered with its rule only while reminders is on', () => {
+    const on = extension(true)
+    expect(on.tools).toEqual(['update_plan', 'schedule'])
+    expect(on.prompt.endsWith(SCHEDULE_RULE)).toBe(true)
+    expect(SCHEDULE_RULE).toContain("set the current step to 'Send the reminder'")
+    expect(SCHEDULE_RULE).toContain('ONE line')
+    expect(SCHEDULE_RULE).toContain('Never give a UTC clock time')
+    const off = extension(false)
+    expect(off.tools).toEqual(['update_plan'])
+    expect(off.prompt).not.toContain('schedule')
+  })
+
+  test('the body: the note as the prompt and exactly one of in, at, every or cron', () => {
+    expect(scheduleBody({ note: ' Remind them to call the vendor ', in: '30s' })).toEqual({ body: { prompt: 'Remind them to call the vendor', in: '30s' } })
+    expect(scheduleBody({ note: 'Weekly list', cron: '0 15 * * 5', timezone: 'Europe/Berlin' })).toEqual({ body: { prompt: 'Weekly list', cron: '0 15 * * 5', timezone: 'Europe/Berlin' } })
+    expect(scheduleBody({ in: '30s' })).toEqual({ error: expect.stringContaining('note') })
+    expect(scheduleBody({ note: 'x' })).toEqual({ error: expect.stringContaining('exactly one') })
+    expect(scheduleBody({ note: 'x', in: '30s', every: '1h' })).toEqual({ error: expect.stringContaining('exactly one') })
+  })
+
+  test("posts to the Bot's own reminder route and reports the next fire; a paused workspace and a refusal are results", async () => {
+    const calls: Array<{ path: string; auth: string | null; body: unknown }> = []
+    let refuse = false
+    let paused = false
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        calls.push({ path: new URL(req.url).pathname, auth: req.headers.get('authorization'), body: await req.json() })
+        if (refuse) return Response.json({ error: 'every must be at least 5m' }, { status: 400 })
+        return Response.json({ id: 'reminder.abc', next_fire_at: '2026-12-11T16:04:00.000Z', every: null, cron: null, scheduling: { paused, exempt: false } }, { status: 201 })
+      },
+    })
+    try {
+      const plane = { apiUrl: `http://127.0.0.1:${server.port}/v1`, projectId: 'p1', token: 'tok', sessionId: 's-task' }
+      const ext = extension(true, plane)
+      const done = (await ext.tool('schedule').execute('call-1', { note: 'Remind them to call the vendor', in: '30s' })).details as unknown as Awaited<ReturnType<typeof scheduleReminder>>
+      // The Bot route: the session's own token, no `workspace.session.start`.
+      expect(calls[0]).toEqual({ path: '/v1/workspaces/p1/sessions/s-task/chat-reminders', auth: 'Bearer tok', body: { prompt: 'Remind them to call the vendor', in: '30s' } })
+      expect(done).toMatchObject({ ok: true, tool: 'schedule', card: { title: 'Reminder set', subtitle: 'At 2026-12-11T16:04:00.000Z' }, data: { reminder_id: 'reminder.abc', recurring: false } })
+      expect((done.data as { paused?: boolean }).paused).toBeUndefined()
+      // Triggers paused: the reminder is stored, and the task is told it does not fire.
+      paused = true
+      const held = await scheduleReminder(plane, { note: 'Remind them to call the vendor', in: '30s' })
+      expect(held).toMatchObject({ ok: true, card: { title: 'Reminder saved, triggers paused' }, data: { reminder_id: 'reminder.abc', paused: true, note: PAUSED_NOTE } })
+      expect(PAUSED_NOTE).toContain('Do not say it will fire')
+      paused = false
+      refuse = true
+      const refused = await scheduleReminder(plane, { note: 'x', every: '1m' })
+      expect(refused).toMatchObject({ ok: false, error: { kind: 'invalid', message: 'every must be at least 5m' } })
+    } finally {
+      server.stop(true)
+    }
+    expect(await scheduleReminder(null, { note: 'x', in: '1m' })).toMatchObject({ ok: false, error: { kind: 'failed' } })
+  })
+
+  test("a session that is no Bot chat is refused there: the tool sets the reminder on the session's general route", async () => {
+    const paths: string[] = []
+    let blocked = false
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const path = new URL(req.url).pathname
+        paths.push(path)
+        if (path.endsWith('/chat-reminders') && blocked) return Response.json({ error: 'A workspace rule blocks this.', code: 'policy_block' }, { status: 403 })
+        if (path.endsWith('/chat-reminders')) return Response.json({ error: 'This session is not an agent chat or one of its tasks.', code: 'bot_not_found' }, { status: 404 })
+        return Response.json({ id: 'reminder.def', next_fire_at: '2026-12-11T16:04:00.000Z', every: null, cron: null }, { status: 201 })
+      },
+    })
+    try {
+      const plane = { apiUrl: `http://127.0.0.1:${server.port}/v1`, projectId: 'p1', token: 'tok', sessionId: 's-delegate' }
+      expect(await scheduleReminder(plane, { note: 'Check the build', in: '10m' })).toMatchObject({ ok: true, card: { title: 'Reminder set' }, data: { reminder_id: 'reminder.def' } })
+      expect(paths).toEqual(['/v1/workspaces/p1/sessions/s-delegate/chat-reminders', '/v1/workspaces/p1/sessions/s-delegate/reminders'])
+      // A refusal that is not "no Bot chat" is the answer: no second call.
+      blocked = true
+      paths.length = 0
+      expect(await scheduleReminder(plane, { note: 'Check the build', in: '10m' })).toMatchObject({ ok: false, error: { message: 'A workspace rule blocks this.' } })
+      expect(paths).toEqual(['/v1/workspaces/p1/sessions/s-delegate/chat-reminders'])
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  test('a successful schedule call counts as a wake-up for follow-through; a failed one does not', () => {
+    const call = { role: 'assistant', content: [{ type: 'toolCall', id: 't1', name: 'schedule', arguments: { note: 'x', in: '30s' } }] }
+    expect(setWakeUp([{ role: 'user', content: 'remind me in 30 sec' }, call])).toBe(true)
+    expect(setWakeUp([{ role: 'user', content: 'remind me in 30 sec' }, call, { role: 'toolResult', toolCallId: 't1', isError: true }])).toBe(false)
   })
 })

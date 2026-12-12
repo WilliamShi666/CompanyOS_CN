@@ -16,13 +16,14 @@
  * not retried until the flag is toggled again.
  */
 import type { FeatureFlagKey } from '@kortix/api-contract';
-import { reconcileChannelConnectors } from '../connectors/sync';
+import { reconcileChannelConnectors, syncProjectConnectors } from '../connectors/sync';
 import { projectFolderMade } from '../drives/project-folder';
 import { enforceDriveMounts } from '../drives/service';
 import { refreshRunningThreadNotes } from '../drives/space-folders';
 import {
   makeConfigExportDue,
   notifyConfigSourceSwitched,
+  notifyConfigViewChanged,
   reconcileEventSubscriptionsFromCatalog,
   recordChangeRequestLifecycleOn,
   recordChannelsReenabled,
@@ -50,6 +51,18 @@ const reconcileProjectChannels: ToggleEffect = async ({ projectId }) => {
 };
 
 /**
+ * A write after which `path_access` resolves on, while it resolved off
+ * before: the first access sync (Drive-style Access Plan A1.5). The switch
+ * moved each agent's access rows into its file (write.ts); from now on the
+ * connector sync writes the rows from the agents' YAML. Either of the two
+ * flags that decide `path_access` can be that write.
+ */
+async function syncAccessWhenPathAccessTurnsOn({ projectId, accountId, metadata, previousMetadata }: FeatureFlagToggleContext): Promise<void> {
+  if (previousMetadata === undefined || resolveFeatureFlag(previousMetadata, 'path_access') || !resolveFeatureFlag(metadata, 'path_access')) return;
+  await syncProjectConnectors(projectId, accountId);
+}
+
+/**
  * Effects by flag. A channel-backed flag (email_channel) re-runs
  * channel-connector materialization so the connector row appears or
  * disappears with the flag instead of waiting for the next periodic sweep.
@@ -68,11 +81,25 @@ const TOGGLE_EFFECTS: Partial<Record<FeatureFlagKey, ToggleEffect>> = {
   // 3. On: the git export is due at once, so the first commit lands within a tick, not after a
   //    skip's wait (projects/config-git-export). Off waits for the export before the write (write.ts).
   // The republish goes first and the mount follow second: neither throws, so both always run.
-  config_volume: async ({ projectId, metadata, previousMetadata }) => {
+  config_volume: async (ctx) => {
+    const { projectId, metadata, previousMetadata } = ctx;
     const unchanged = previousMetadata !== undefined && resolveFeatureFlag(previousMetadata, 'config_volume') === resolveFeatureFlag(metadata, 'config_volume');
     if (!unchanged) notifyConfigSourceSwitched(projectId, 'feature-flag:config_volume');
     if (projectFolderMade(metadata)) await enforceDriveMounts({ projectId });
     if (!unchanged && resolveFeatureFlag(metadata, 'config_volume')) await makeConfigExportDue(projectId);
+    // 4. A stored `path_access` on that this write made resolve on: the first access sync.
+    await syncAccessWhenPathAccessTurnsOn(ctx);
+  },
+  // On or off (Drive-style Access Plan A5.2): the switch seeds each agent's grants before its write
+  // (write.ts `splitBeforePathAccessOn`), and a session's box moves between its agent's view and
+  // today's release. Every running session converges now, whatever the mode after the write; a write
+  // that leaves the effective state as it was moves nothing.
+  // On (off before): the first access sync writes the access rows from the agents' YAML.
+  path_access: async (ctx) => {
+    const { projectId, metadata, previousMetadata } = ctx;
+    const unchanged = previousMetadata !== undefined && resolveFeatureFlag(previousMetadata, 'path_access') === resolveFeatureFlag(metadata, 'path_access');
+    if (!unchanged) notifyConfigViewChanged(projectId, 'feature-flag:path_access', { switched: true });
+    await syncAccessWhenPathAccessTurnsOn(ctx);
   },
   // Bots v1: a primary agent's session mounts its own folder at /drives/agent only while the
   // flag is on (drives/agent-folder.ts). Running sessions gain or lose it now, not at next boot.

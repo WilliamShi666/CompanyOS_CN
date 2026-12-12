@@ -87,10 +87,13 @@ export function heldChangeFixtures(fake: FakePlatinum, suite: { prefix: string }
     return { w, writers };
   }
 
-  /** A new governed session of `agent` (default `worker`) on `w` whose grant holds `permissions`, launched by `launcher`, and its bearer. */
-  async function agentSession(w: Workspace, launcher: string, permissions: string[], agent = 'worker') {
+  /**
+   * A new governed session of `agent` (default `worker`) on `w` whose grant holds `permissions`, launched by `launcher`,
+   * and its bearer. `metadata`: the session row's, as session create stores it (absent: none, a legacy row).
+   */
+  async function agentSession(w: Workspace, launcher: string, permissions: string[], agent = 'worker', metadata?: Record<string, unknown>) {
     const sessionId = crypto.randomUUID();
-    await db.insert(projectSessions).values({ sessionId, accountId: w.accountId, projectId: w.projectId, branchName: `session-${sessionId.slice(0, 8)}`, agentName: agent, createdBy: launcher });
+    await db.insert(projectSessions).values({ sessionId, accountId: w.accountId, projectId: w.projectId, branchName: `session-${sessionId.slice(0, 8)}`, agentName: agent, createdBy: launcher, ...(metadata ? { metadata } : {}) });
     await db.insert(sessionSandboxes).values({ sandboxId: sessionId, sessionId, accountId: w.accountId, projectId: w.projectId, status: 'active', externalId: `held-${sessionId.slice(0, 8)}` });
     const grant: AgentGrant = { agent, permissions, connectors: [], env: [], apps: [] };
     const token = await createAccountToken({

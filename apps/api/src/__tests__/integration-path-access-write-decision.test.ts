@@ -33,6 +33,7 @@ const { config } = await import('../config');
 const { clearAuthorizeCaches } = await import('../iam/authorize');
 const { createServiceAccount, ensureAgentServiceAccount } = await import('../repositories/service-accounts');
 const { setNoticeBatchHoldForTests } = await import('../projects/session-notice-batch');
+const { writeProjectFeatureFlag } = await import('../feature-flags/write');
 const { insertIntoView } = await import('./helpers/compat-views');
 const { FAKE_GITHUB_TOKEN } = await import('./helpers/automerge-world');
 const { upsertResourceGrant } = await import('../iam');
@@ -253,6 +254,41 @@ describe('A2.4 (AD20 + AD28): an agent writes another agent\'s file only when it
     const manager = await personWithId(w, { actions: [...READS, AGENT] }, 'peoplemanager');
     expect((await change(w, manager.bearer, [editWide('Edited by a person.')])).status).toBe(200);
   });
+
+  test('PR4 with PR6b: an agent\'s prompt is its agent\'s (`levelTreePath`): AD20 holds a wider agent\'s prompt; a /Config grant opens no prompt', async () => {
+    const w = await workspace();
+    const session = async () => (await fx.agentSession(w, w.owner, [...AGENT_READS, AGENT, FILE, AUTOMERGE])).bearer.token;
+    const prompt = (name: string, text: string) => ({ path: `agents/${name}.md`, content: `${text}\n` });
+    const wide = await change(w, await session(), [prompt('wide', 'A prompt by worker.')]);
+    expect(wide.status).toBe(202);
+    expect(String((wide.body.reason as { text: string }).text)).toContain('does not hold every grant of agent "wide"');
+    expect((await change(w, await session(), [prompt('narrow', 'A prompt by worker.')])).status).toBe(200);
+    // A person who writes files and reads agents: a /Config write grant saves a workflow, and holds an agent's prompt.
+    const filer = await personWithId(w, { actions: READS }, 'configwriter');
+    await storeGrant(w, 'config', '/Config', { type: 'user', id: filer.userId }, 'write');
+    expect((await change(w, filer.bearer, [{ path: 'workflows/by-filer.md', content: '# filer\n' }])).status).toBe(200);
+    const held = await change(w, filer.bearer, [prompt('narrow', 'A prompt by a /Config writer.')]);
+    expect(held).toMatchObject({ status: 202, body: { held: true, reason: { code: 'config_level_insufficient' } } });
+    expect(String((held.body.reason as { text: string }).text)).toContain('/Config/agents/narrow.md');
+  });
+});
+
+describe("AD20 + AD28: a file named as an agent's `prompt_file` is that agent's, wherever it lives", () => {
+  test("a prompt_file outside agents/: the worker's edit of a wider agent's prompt is held (202), of a narrower one's saves (200)", async () => {
+    const promptFile = (name: string, file: string) => agentFile(name, `Prompt in ${file}.`).replace('    tools:', `    prompt_file: ${file}\n    tools:`);
+    const w = await workspace({
+      'agents/wide.yaml': promptFile('wide', 'prompts/wide.md').replace('secrets: []', 'secrets: [WIDE_KEY]'),
+      'agents/narrow.yaml': promptFile('narrow', 'prompts/narrow.md'),
+      'prompts/wide.md': 'The wide prompt.\n',
+      'prompts/narrow.md': 'The narrow prompt.\n',
+    });
+    const session = async () => (await fx.agentSession(w, w.owner, [...AGENT_READS, AGENT, FILE, AUTOMERGE])).bearer.token;
+    const wide = await change(w, await session(), [{ path: 'prompts/wide.md', content: 'Rewritten by worker.\n' }]);
+    expect(wide.status).toBe(202);
+    expect(String((wide.body.reason as { text: string }).text)).toContain('does not hold every grant of agent "wide"');
+    expect(fx.fileAtHead(w, 'prompts/wide.md')).toBe('The wide prompt.\n');
+    expect((await change(w, await session(), [{ path: 'prompts/narrow.md', content: 'Rewritten by worker.\n' }])).status).toBe(200);
+  });
 });
 
 describe('A3.2 (AD17): a person with write on every held path reads and merges a suggestion', () => {
@@ -266,7 +302,8 @@ describe('A3.2 (AD17): a person with write on every held path reads and merges a
     const base = `/v1/projects/${w.projectId}/change-requests`;
     const detail = (token: string) => call({ ...w, token }, 'GET', `${base}/${cr.crId}`);
     const diff = (token: string) => call({ ...w, token }, 'GET', `${base}/${cr.crId}/diff`);
-    const merge = (token: string) => call({ ...w, token }, 'POST', `${base}/${cr.crId}/merge`, {});
+    // With path_access on, an accept names the revision it read (here 1).
+    const merge = (token: string) => call({ ...w, token }, 'POST', `${base}/${cr.crId}/merge`, { expected_revision: 1 });
     const listed = async (token: string) => {
       const r = await call({ ...w, token }, 'GET', `${base}?status=all`);
       expect(r.status).toBe(200);
@@ -406,7 +443,7 @@ describe('security review 3 (AD17): a suggestion is read by who meets the requir
     expect(await seen(w, fileWriter.bearer, cr.crId)).toEqual([404, false]);
     const sectionOnly = await personWithId(w, { actions: [...GIT_READ, 'project.connector.write'] }, 'connectoronly');
     expect(await seen(w, sectionOnly.bearer, cr.crId)).toEqual([200, true]);
-    const merged = await call({ ...w, token: sectionOnly.bearer }, 'POST', `${crPath(w, cr.crId)}/merge`, {});
+    const merged = await call({ ...w, token: sectionOnly.bearer }, 'POST', `${crPath(w, cr.crId)}/merge`, { expected_revision: 1 });
     expect(merged.status).toBe(200);
     expect(fx.fileAtHead(w, 'kortix.yaml')).toContain('synthetic-crm');
   });
@@ -449,8 +486,8 @@ describe('security review 3 (AD17): a suggestion is read by who meets the requir
   });
 });
 
-describe('security review 4: a join is a new revision; a merge may name the revision it read', () => {
-  test('revision 1, a join makes 2; a merge that names 1: 409 suggestion_changed, nothing saved; one that names 2: 200; none: optional', async () => {
+describe('security review 4: a join is a new revision; with path_access on, a merge names the revision it read', () => {
+  test('revision 1, a join makes 2; a merge that names 1: 409 suggestion_changed; one that names none: 400 expected_revision_required; both save nothing; one that names 2: 200; path_access off: none is not refused', async () => {
     const w = await workspace();
     const GIT_READ = [...READS, 'project.gitops.read'];
     const suggester = await personWithId(w, { actions: GIT_READ }, 'revsuggester');
@@ -468,13 +505,68 @@ describe('security review 4: a join is a new revision; a merge may name the revi
     const stale = await call({ ...w, token: accepter.bearer }, 'POST', `/v1/projects/${w.projectId}/change-requests/${cr.crId}/merge`, { expected_revision: 1 });
     expect([stale.status, stale.body.code, stale.body.revision]).toEqual([409, 'suggestion_changed', 2]);
     expect(fx.headOf(w)).toBe(head);
+    // No client skips the check: without `expected_revision`, 400 with the revision it is at; nothing saved, still open.
+    const unnamed = await call({ ...w, token: accepter.bearer }, 'POST', `/v1/projects/${w.projectId}/change-requests/${cr.crId}/merge`, {});
+    expect([unnamed.status, unnamed.body.code, unnamed.body.revision]).toEqual([400, 'expected_revision_required', 2]);
+    expect(fx.headOf(w)).toBe(head);
+    expect(await revisionOf(w, accepter.bearer, cr.crId)).toBe(2);
     const merged = await call({ ...w, token: accepter.bearer }, 'POST', `/v1/projects/${w.projectId}/change-requests/${cr.crId}/merge`, { expected_revision: 2 });
     expect(merged.status).toBe(200);
     expect(fx.fileAtHead(w, 'workflows/rev-after-review.md')).toBe('# added after review\n');
-    // Without `expected_revision` a merge does not compare (optional until the web sends it).
+    // path_access off: a suggestion held while it was on merges without `expected_revision`, as before this rule.
     const other = await personWithId(w, { actions: GIT_READ }, 'revother');
     const next = await heldRequest(w, (await change(w, other.bearer, [{ path: 'workflows/rev2.md', content: '# x\n' }])).body);
-    expect((await call({ ...w, token: accepter.bearer }, 'POST', `/v1/projects/${w.projectId}/change-requests/${next.crId}/merge`, {})).status).toBe(200);
+    await db.update(projects).set({ metadata: { experimental: { config_volume: true, change_request_automerge: true, path_access: false } } }).where(eq(projects.projectId, w.projectId));
+    clearAuthorizeCaches();
+    // The owner reads and merges every change request with the flag off.
+    const offMerge = await call(w, 'POST', `/v1/projects/${w.projectId}/change-requests/${next.crId}/merge`, {});
+    expect([offMerge.status, offMerge.body.code]).toEqual([200, undefined]);
+  });
+});
+
+describe("security review 8: a session's held change has a revision too; with path_access on, its merge names it", () => {
+  test('a session hold is revision 1, a join makes 2; a merge that names 1: 409 suggestion_changed; none: 400 expected_revision_required; both save nothing; 2: 200', async () => {
+    const w = await workspace();
+    const reads = await fx.agentSession(w, w.owner, [...AGENT_READS, FILE, AUTOMERGE]);
+    const first = await change(w, reads.bearer.token, [edit('alpha', 'Suggested by an agent.')]);
+    expect(first.status).toBe(202);
+    const cr = await heldRequest(w, first.body);
+    expect(cr.headRef).toBe(`held:${reads.sessionId}`);
+    expect(await revisionOf(w, w.token, cr.crId)).toBe(1);
+    // A write of the same session after the review joins the request: a new revision.
+    const joined = await change(w, reads.bearer.token, [edit('narrow', 'Joined after the review.')]);
+    expect([joined.status, (joined.body.change_request as { cr_id: string }).cr_id]).toEqual([202, cr.crId]);
+    expect(await revisionOf(w, w.token, cr.crId)).toBe(2);
+    const head = fx.headOf(w);
+    const merge = (body: Record<string, unknown>) => call(w, 'POST', `/v1/projects/${w.projectId}/change-requests/${cr.crId}/merge`, body);
+    const stale = await merge({ expected_revision: 1 });
+    expect([stale.status, stale.body.code, stale.body.revision]).toEqual([409, 'suggestion_changed', 2]);
+    expect(fx.headOf(w)).toBe(head);
+    const unnamed = await merge({});
+    expect([unnamed.status, unnamed.body.code, unnamed.body.revision]).toEqual([400, 'expected_revision_required', 2]);
+    expect(fx.headOf(w)).toBe(head);
+    const merged = await merge({ expected_revision: 2 });
+    expect(merged.status).toBe(200);
+    expect(fx.fileAtHead(w, 'agents/narrow.yaml')).toBe(agentFile('narrow', 'Joined after the review.'));
+  });
+
+  test('path_access off: a session hold records no revision and merges without one, as before; turning path_access on stamps revision 1 on an open one, whose merge then names it', async () => {
+    const w = await workspace();
+    await db.update(projects).set({ metadata: { experimental: { config_volume: true, change_request_automerge: true, path_access: false } } }).where(eq(projects.projectId, w.projectId));
+    clearAuthorizeCaches();
+    // No automerge right: the change waits for a person (flag off: no level decides).
+    const agent = await fx.agentSession(w, w.owner, [...AGENT_READS, AGENT, FILE]);
+    const before = await heldRequest(w, (await change(w, agent.bearer.token, [edit('alpha', 'Held with the flag off.')])).body);
+    expect(Object.keys((before.metadata as { held_change: Record<string, unknown> }).held_change)).not.toContain('revision');
+    expect((await call(w, 'POST', `/v1/projects/${w.projectId}/change-requests/${before.crId}/merge`, {})).status).toBe(200);
+    const open = await heldRequest(w, (await change(w, agent.bearer.token, [edit('narrow', 'Held before the switch.')])).body);
+    expect(await revisionOf(w, w.token, open.crId)).toBeUndefined();
+    await writeProjectFeatureFlag(w.projectId, 'path_access', true);
+    clearAuthorizeCaches();
+    expect(await revisionOf(w, w.token, open.crId)).toBe(1);
+    const unnamed = await call(w, 'POST', `/v1/projects/${w.projectId}/change-requests/${open.crId}/merge`, {});
+    expect([unnamed.status, unnamed.body.code, unnamed.body.revision]).toEqual([400, 'expected_revision_required', 1]);
+    expect((await call(w, 'POST', `/v1/projects/${w.projectId}/change-requests/${open.crId}/merge`, { expected_revision: 1 })).status).toBe(200);
   });
 });
 
@@ -552,6 +644,30 @@ describe('security review 7b: a token scope refusal is never a suggestion', () =
   });
 });
 
+describe('A2.11: the write gate asks the level first; a refusal no level lifts stands on every action of the gate', () => {
+  test("a key whose scope holds project.file.write but not project.gitops.push: PUT files/content 403 key_scope_insufficient, nothing held; the same person's full key suggests (202)", async () => {
+    const w = await workspace({ 'workflows/daily.md': '# daily\n' });
+    const person = await personWithId(w, { actions: READS }, 'pushless');
+    const scopes = { permissions: ['project.read', 'project.file.read', 'project.file.write'] };
+    const pushless = (await createAccountToken({ accountId: w.accountId, userId: person.userId, name: 'synthetic-pushless-key', projectId: w.projectId, scopes })).secretKey;
+    // The save names the revision it replaces: git's blob id of the head's text.
+    const read = await call(w, 'GET', `/v1/projects/${w.projectId}/files/content?path=workflows/daily.md`);
+    const revision = new Bun.CryptoHasher('sha1').update(`blob ${Buffer.byteLength(String(read.body.content))}\0${read.body.content}`).digest('hex');
+    const [row] = await db.select({ defaultBranch: projects.defaultBranch }).from(projects).where(eq(projects.projectId, w.projectId));
+    const put = (token: string) =>
+      call({ ...w, token }, 'PUT', `/v1/projects/${w.projectId}/files/content`, { path: 'workflows/daily.md', content: '# edited\n', ref: row!.defaultBranch, expected_revision: revision });
+    // The person reads /Config (project.file.read): the level opens the gate. The key's scope still leaves out the push.
+    const refused = await put(pushless);
+    expect([refused.status, refused.body.code]).toEqual([403, 'key_scope_insufficient']);
+    const held = () => db.select().from(changeRequests).where(and(eq(changeRequests.projectId, w.projectId), eq(changeRequests.createdBy, person.userId)));
+    expect(await held()).toEqual([]);
+    // The same person's full key: the level reads, the role refusals lift, the save suggests.
+    const suggested = await put(person.bearer);
+    expect([suggested.status, suggested.body.held]).toEqual([202, true]);
+    expect((await held()).length).toBe(1);
+  });
+});
+
 /** Activate service account `serviceAccountId` of `w`: bind it a project role of `actions`, so IAM authorizes its sessions as it. */
 async function activate(w: Workspace, serviceAccountId: string, actions: string[]) {
   const roleId = crypto.randomUUID();
@@ -621,5 +737,32 @@ describe('AD20 and AD28, fail closed: an activated session with no agent grant h
     const saved = await change(w, second.bearer.token, [{ path: 'agents/worker.yaml', content: own }]);
     expect([saved.status, saved.body.status]).toEqual([200, 'applied']);
     expect(fx.fileAtHead(w, 'agents/worker.yaml')).toContain('Edited by its own session.');
+  });
+
+  test("another agent's prompt, in the agents folder or a prompt_file, with write on that agent's file and on /Config: 202, never 200; the reason names the agent (Strix 2)", async () => {
+    const w = await workspace({
+      'agents/beta.yaml': agentFile('beta', 'Another agent.'),
+      'agents/beta.md': 'The beta prompt.\n',
+      'agents/gamma.yaml': agentFile('gamma', 'A third agent.').replace('    tools:', '    prompt_file: prompts/gamma.md\n    tools:'),
+      'prompts/gamma.md': 'The gamma prompt.\n',
+    });
+    const worker = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'worker' });
+    await activate(w, worker, ['project.read', ...AGENT_READS, FILE]);
+    for (const path of ['/Agents/beta.yaml', '/Agents/gamma.yaml', '/Config']) await storeGrant(w, 'config', path, { type: 'service_account', id: worker }, 'write');
+    const head = fx.headOf(w);
+    for (const [agent, path] of [
+      ['beta', 'agents/beta.md'],
+      ['gamma', 'prompts/gamma.md'],
+    ] as const) {
+      const session = await ungovernedSession(w, w.owner, worker);
+      const held = await change(w, session.bearer.token, [{ path, content: 'Rewritten by the session of worker.\n' }]);
+      expect([path, held.status]).toEqual([path, 202]);
+      expect(held.body).toMatchObject({ reason: { code: 'config_level_insufficient' } });
+      expect(String((held.body.reason as { text: string }).text)).toContain(`holds no grant of agent "${agent}"`);
+      expect((await heldRequest(w, held.body)).headRef).toBe(`held:${session.sessionId}`);
+    }
+    expect(fx.headOf(w)).toBe(head);
+    expect(fx.fileAtHead(w, 'agents/beta.md')).toBe('The beta prompt.\n');
+    expect(fx.fileAtHead(w, 'prompts/gamma.md')).toBe('The gamma prompt.\n');
   });
 });

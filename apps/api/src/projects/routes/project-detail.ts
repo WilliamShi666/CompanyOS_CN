@@ -61,7 +61,7 @@ const ProjectDetailSchema = z
 export async function readProjectRecord(c: Context<AppEnv>, projectId: string) {
   const loaded = await loadProjectForUser(c, projectId, 'read');
   if (!loaded) return null;
-  const repositoryVisible = await agentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+  const repositoryVisible = await agentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
 
   // The open stamp is a page-view counter: the project selector and the
   // command palette sort by it, and nothing in this request reads it back.
@@ -156,7 +156,7 @@ export function registerProjectDetailRoutes(): void {
       const projectId = workspaceIdParam(c);
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
       // A page view: serve the warm git mirror, refresh it behind the response.
       allowStaleMirrorReads();
 

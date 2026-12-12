@@ -42,7 +42,8 @@ test('fresh manifest builds preserve rendered bytes after a caller mutates an ea
   const baseline = renderSchemaFile(buildManifestSchema());
   const earlier = buildManifestSchema();
   earlier.properties.agents.additionalProperties.properties.connectors.description = 'mutated';
-  earlier.properties.agents.additionalProperties.properties.policy_sets.additionalProperties.pattern = '^mutated$';
+  earlier.properties.agents.additionalProperties.properties.policy_sets.additionalProperties.oneOf[0].pattern = '^mutated$';
+  earlier.properties.agents.additionalProperties.properties.accounts.additionalProperties.items.properties.owner.pattern = '^mutated$';
   expect(renderSchemaFile(buildManifestSchema())).toBe(baseline);
   expect(renderSchemaFile(buildManifestSchema())).toBe(readFileSync(join(SCHEMA_OUT_DIR, 'kortix.schema.json'), 'utf8'));
 });

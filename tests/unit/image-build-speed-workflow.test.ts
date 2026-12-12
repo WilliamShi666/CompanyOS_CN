@@ -17,8 +17,9 @@ const DOCKERFILE: Record<(typeof IMAGES)[number], string> = {
   frontend: 'apps/web/Dockerfile',
 };
 
-// Every Linux job runs on a free GitHub-hosted runner (this repo is public)
-// through a repo-variable switch: `${{ vars.CI_RUNNER_<tier> || '<label>' }}`.
+// Linux jobs default to free GitHub-hosted runners (this repo is public).
+// Unless pinned for a documented reason, a repo-variable switch selects the
+// pool: `${{ vars.CI_RUNNER_<tier> || '<label>' }}`.
 // Setting the variable (e.g. to `blacksmith-8vcpu-ubuntu-2404`) moves that tier
 // to another runner pool with no code change — the only lever that still works
 // when the default pool is what is broken, since a PR needs runners to merge.
@@ -153,9 +154,13 @@ describe('every Linux job defaults to a free runner behind the runner switch', (
     'deploy-prod.yml:attach-capture',
     'deploy-dev.yml:publish-dev-release',
   ]);
-  // Jobs that need a real VM (systemd, a login session). Every sandbox runner
-  // behind a CI_RUNNER_* switch lacks one, so these pin a free GitHub-hosted label.
-  const realVmJobs = new Map([['capture-build.yml:linux-deb', 'ubuntu-22.04']]);
+  // Capture needs systemd. The authorization jobs execute PR-head code, so
+  // keep both off runner pools that repository variables can redirect.
+  const pinnedHostedVmJobs = new Map([
+    ['capture-build.yml:linux-deb', 'ubuntu-22.04'],
+    ['tests.yml:authorization-fixture', 'ubuntu-24.04'],
+    ['tests.yml:authorization-report', 'ubuntu-24.04'],
+  ]);
 
   it.each(workflows)('%s', (name) => {
     const source = read(name);
@@ -164,7 +169,6 @@ describe('every Linux job defaults to a free runner behind the runner switch', (
     const seenGithubHostedRunnerJobs = new Set<string>();
     for (const match of source.matchAll(/^ {4}runs-on: (.+)$/gm)) {
       const value = match[1];
-      if (value === '${{ matrix.runner }}') continue;
       const job = Array.from(source.slice(0, match.index).matchAll(/^ {2}([a-z0-9-]+):$/gm)).at(
         -1,
       )?.[1];
@@ -174,13 +178,17 @@ describe('every Linux job defaults to a free runner behind the runner switch', (
         seenGithubHostedRunnerJobs.add(key);
         continue;
       }
-      if (realVmJobs.has(key)) {
-        expect(value, `runs-on in ${key}`).toBe(realVmJobs.get(key));
+      if (pinnedHostedVmJobs.has(key)) {
+        expect(value, `runs-on in ${key}`).toBe(pinnedHostedVmJobs.get(key));
+        seenGithubHostedRunnerJobs.add(key);
         continue;
       }
+      if (value === '${{ matrix.runner }}') continue;
       expect(value, `runs-on in ${name}`).toMatch(tiered);
     }
-    const expectedHere = new Set([...githubHostedRunnerJobs].filter((key) => key.startsWith(`${name}:`)));
+    const expectedHere = new Set(
+      [...githubHostedRunnerJobs, ...pinnedHostedVmJobs.keys()].filter((key) => key.startsWith(`${name}:`)),
+    );
     expect(seenGithubHostedRunnerJobs).toEqual(expectedHere);
     for (const [, value] of source.matchAll(/^ {12}runner: (.+)$/gm)) {
       // macOS and Windows are GitHub-hosted labels with no tier variable.
@@ -210,7 +218,7 @@ describe('the API Dockerfile keeps its install layer off the source path', () =>
     // fine and then fails at runtime.
     // Scope to the deps stage: the sandbox-cli stage copies packages too.
     const deps = dockerfile.slice(
-      dockerfile.indexOf('FROM node:22-slim AS deps'),
+      dockerfile.indexOf('FROM ${DOCKER_HUB}/library/node:22-slim AS deps'),
       dockerfile.indexOf('# ---- Runner Stage ----'),
     );
     const pkgs = (re: RegExp) => [...deps.matchAll(re)].map((m) => m[1]).sort();
@@ -230,5 +238,56 @@ describe('the API Dockerfile keeps its install layer off the source path', () =>
         .find((l) => l.startsWith('FROM') && l.endsWith(`AS ${stage}`));
       expect(line, `stage ${stage}`).toContain('--platform=$BUILDPLATFORM');
     }
+  });
+});
+
+describe('CI image builds pull base images through the Docker Hub cache', () => {
+  // On 2026-12-10/11 the shared CI Docker Hub account ran out of pulls: ~12 of
+  // 40 dev deploys failed or needed reruns on `429 Too Many Requests` for
+  // library/node and oven/bun. CI now pulls them through the ECR pull-through
+  // cache (infra/terraform/security-baseline/ecr-docker-hub-cache.tf). A base
+  // image named without ${DOCKER_HUB}, or a build job that does not pass it,
+  // goes back to Docker Hub with no error until the limit runs out again.
+  const CACHE_STEP = 'uses: ./.aws-env/.github/actions/docker-hub-cache';
+  const BUILDKIT_IMAGE = 'driver-opts: image=${{ env.DOCKER_HUB }}/moby/buildkit:buildx-stable-1';
+
+  it.each(IMAGES)('names every %s base image through DOCKER_HUB, default Docker Hub', (image) => {
+    const dockerfile = readRepoFile(DOCKERFILE[image]);
+    const lines = dockerfile.split('\n');
+    const firstFrom = lines.findIndex((l) => l.startsWith('FROM '));
+    // A global ARG: declared before the first FROM, so every FROM can read it.
+    // The default keeps local and self-host builds on Docker Hub unchanged.
+    expect(lines.slice(0, firstFrom)).toContain('ARG DOCKER_HUB=docker.io');
+    // A `# syntax=` frontend is one more Docker Hub pull, outside the cache.
+    expect(dockerfile).not.toMatch(/^# *syntax=/m);
+
+    const stages: string[] = [];
+    for (const line of lines.filter((l) => l.startsWith('FROM '))) {
+      const [, base, stage] = /^FROM (?:--platform=\S+ )?(\S+)(?: AS (\S+))?$/.exec(line) ?? [];
+      expect(base, line).toBeDefined();
+      if (!stages.includes(base)) expect(base, line).toMatch(/^\$\{DOCKER_HUB\}\/[a-z0-9-]+\/[a-z0-9.-]+:/);
+      if (stage) stages.push(stage);
+    }
+  });
+
+  it.each([
+    ['deploy-dev.yml', 'build-api'],
+    ['deploy-dev.yml', 'build-gateway'],
+    ['deploy-dev.yml', 'build-frontend'],
+    ['build-staging.yml', 'build-api'],
+    ['build-staging.yml', 'build-gateway'],
+    ['build-staging.yml', 'build-frontend'],
+  ])('%s %s logs in to the cache before BuildKit starts and passes DOCKER_HUB', (file, jobId) => {
+    const job = jobBlock(read(file), jobId);
+    const cache = job.indexOf(CACHE_STEP);
+    const buildx = job.indexOf(BUILDX);
+    const build = job.indexOf(BUILD_PUSH);
+
+    expect(cache, 'cache step').toBeGreaterThan(-1);
+    // BuildKit's own image comes from the same cache, so the login goes first.
+    expect(cache).toBeLessThan(buildx);
+    expect(buildx).toBeLessThan(build);
+    expect(job.slice(buildx, build)).toContain(BUILDKIT_IMAGE);
+    expect(job.slice(build)).toMatch(/build-args: \|\n +DOCKER_HUB=\$\{\{ env\.DOCKER_HUB \}\}\n/);
   });
 });

@@ -69,6 +69,35 @@ describe('agentChatNote', () => {
     expect(note).toContain('Never guess');
   });
 
+  test('a DM: the last message of a turn is posted; earlier posts and the history go through kortix chat', () => {
+    const note = agentChatNote({ name: 'Ledger', driveEnabled: true, driveAvailable: true });
+    expect(note).toContain('in a direct chat');
+    expect(note).toContain('The last message of each of your turns is posted for you');
+    expect(note).toContain('`kortix board post "<text>"`, with `--file <path>` for each file');
+    expect(note).toContain('A task session you start can post here the same way.');
+    expect(note).toContain('do not post it again with `kortix board post`');
+    expect(note).toContain('`kortix board history` (`--search <words>`, `--before <seq>`, `--limit <n>`)');
+  });
+
+  test('a reminder: the Bot sets it itself with kortix board remind, answers in one line, and never promises a fire while triggers are paused', () => {
+    for (const input of [
+      { name: 'Ledger', driveEnabled: true, driveAvailable: true },
+      { name: 'Ledger', driveEnabled: true, driveAvailable: false },
+      { name: 'Ledger', driveEnabled: false },
+    ]) {
+      const note = agentChatNote(input);
+      expect(note).toContain('`kortix board remind "<what to tell them then>" --in 30m`');
+      expect(note).toContain('`kortix board remind cancel <id>`');
+      expect(note).toContain('never a UTC clock time');
+      expect(note).toContain('never start a background task for it');
+      expect(note).toContain('Never say it will fire.');
+      expect(note).toContain('When a reminder fires, its text arrives as a message. Send ONE short line');
+      // The whole note fits: its last line is never cut off.
+      expect(note.endsWith('piped to `rg` or `jq`.')).toBe(true);
+      expect(note.length).toBeLessThanOrEqual(AGENT_CHAT_NOTE_MAX);
+    }
+  });
+
   test('a question shows in this chat and in Needs you, never in a Review inbox', () => {
     const note = agentChatNote({ name: 'Ledger', driveEnabled: false });
     expect(note).toContain('Your question shows in this chat and in the person\'s Needs you list.');
@@ -173,8 +202,9 @@ describe('agentChatPointerNote', () => {
     expect(note).toContain('- ses_0');
     expect(note).toContain(`- ses_${BOT_LIMITS.previous_sessions_max - 1}`);
     expect(note).not.toContain(`- ses_${BOT_LIMITS.previous_sessions_max}\n`);
+    expect(note).toContain('`kortix board history`');
     expect(note).toContain('kortix sessions log ses_0 -n 50 --json');
-    expect(note).toContain('Continue as the same Bot. Do not reply to this note.');
+    expect(note).toContain('Continue as the same agent. Do not reply to this note.');
   });
 });
 
@@ -296,7 +326,7 @@ describe('runs', () => {
   test('a run on the wire: bot_id is the slug, no channel', () => {
     const now = new Date('2026-01-01T00:00:00Z');
     const run = serializeAgentChatRun(
-      { runId: 'r', chatId: 'c', sessionId: 's', parentSessionId: 'p', trigger: 'child', requestedByUserId: 'u', title: 't', status: 'running', steps: [], createdAt: now, finishedAt: null },
+      { runId: 'r', chatId: 'c', sessionId: 's', parentSessionId: 'p', trigger: 'child', requestedByUserId: 'u', title: 't', status: 'running', steps: [], createdAt: now, finishedAt: null, report: null, outputs: [], updatedAt: now },
       'ledger',
     );
     expect(run).toEqual({

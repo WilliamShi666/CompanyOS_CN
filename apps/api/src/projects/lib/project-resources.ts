@@ -14,12 +14,32 @@
 import type { ProjectConfigSummary } from '../git/types';
 import { filterAccessibleObjects, objectRuleFor, type ObjectRule } from '../../iam';
 import type { Actor } from '../../iam/actor';
-import { type ConfigAccessFacts, loadConfigPrincipal, NO_CONFIG_WRITES, pathLevel, pathLevelAtLeast, type PathFacts, type PathLevel, treePath } from '../../iam/path-access';
+import {
+  CONFIG_TREE,
+  type ConfigAccessFacts,
+  configPrincipalKind,
+  generalAccessOf,
+  generalAccessOn,
+  generalReadsEveryTop,
+  grantLevel,
+  levelTreePath,
+  loadConfigPrincipal,
+  NO_CONFIG_WRITES,
+  pathAccessSeedOf,
+  pathLevel,
+  pathLevelAtLeast,
+  type PathFacts,
+  type PathLevel,
+  roleRuleReadsEveryTop,
+  skillsFolderOf,
+  treePath,
+} from '../../iam/path-access';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { agentFilePath } from '../agent-files';
-import { servedConfigVolumeHead } from './config-volume-head';
+import { levelReadRules, servedConfigVolumeHead } from './config-volume-head';
 import { loadProjectConfig } from '../git';
 import { configReaderAt } from '../config-source';
+import { isContentPath, levelOpensPath, type ConfigPathRules } from '../config-source/config-paths';
 import type { ProjectFileEntry } from '../git/types';
 import { canonicalTreePath, refreshMirror } from '../git/mirror';
 import { withProjectGitAuth } from './git';
@@ -28,7 +48,7 @@ import { savedProjectConfig } from '../config-summary/service';
 import { ttlMemo } from '../../shared/ttl-memo';
 import { errorMessage } from '../../shared/error-message';
 import { logger } from '../../lib/logger';
-import { legacyAgentPromptFiles, MANIFEST_FILENAME, manifestCandidatePaths } from '@kortix/manifest-schema';
+import { AGENT_FILES_DIR, legacyAgentPromptFiles, MANIFEST_FILENAME, manifestCandidatePaths } from '@kortix/manifest-schema';
 
 /**
  * Load a project's config WITH its repo file list: a registered skill's
@@ -171,6 +191,15 @@ export function projectHasResource(
  * at write or above; a read grant opens reads only. Without it, a read.
  * `access`: the caller's config facts, when the caller loaded them itself
  * (the Files tree, {@link configTreeLevels}): the scope asks no other.
+ * `fileRead: false`: the route's read gate opened by the caller's level, not
+ * by `project.file.read` (projects/lib/http-project-access.ts
+ * `assertConfigRead`, Drive-style Access Plan A2.11). With `path_access` on,
+ * the scope then applies whatever IAM lets the caller use, and a path is
+ * hidden where the level is none: `/Skills` and `/Config` read only through
+ * a config grant, and only a path a level opens (`levelOpensPath`: never a
+ * file that is no config path, workspace content included).
+ * `opens`: with `access.fileRead: false`, the rules of `levelOpensPath` when
+ * the caller loaded them itself (the Files tree): the scope reads no other.
  */
 interface ResourceAccessContext {
   actor: Actor;
@@ -178,6 +207,8 @@ interface ResourceAccessContext {
   row: Parameters<typeof withProjectGitAuth>[0] & { defaultBranch: string };
   need?: ScopeNeed;
   access?: ConfigAccessFacts;
+  fileRead?: boolean;
+  opens?: ConfigPathRules;
 }
 
 /** What a scope gates: a read (the default) or a write. */
@@ -251,14 +282,17 @@ function isManifestPointer(file: string, name: string): boolean {
 const AGENTS_TREE = '/Agents/';
 
 /**
- * `path_access` on: whether repo path `path` is an agent file
- * (`/Agents/<name>.yaml`, `treePath` for root manifest `root`) of an agent
- * IAM closes to the caller. The file name names the agent, as the Files
- * tree names it ({@link configTreeLevels}, Drive-style Access Plan PR6a).
+ * `path_access` on: whether repo path `path` belongs to an agent IAM closes
+ * to the caller: its level tree path (`levelTreePath` for root manifest
+ * `root`) is that agent's file `/Agents/<name>.yaml`. So are the agent file
+ * itself and every path of the `agents` folder that names the agent
+ * (`agents/<name>.md`, `agents/<name>/prompt.md`). The file name names the
+ * agent, as the Files tree names it ({@link configTreeLevels}, Drive-style
+ * Access Plan PR6a).
  */
 function closedAgentFile(root: string, closedAgent: (name: string) => boolean): (path: string) => boolean {
   return (path) => {
-    const tree = treePath(path, root);
+    const tree = levelTreePath(path, root);
     return tree.startsWith(AGENTS_TREE) && closedAgent(tree.slice(AGENTS_TREE.length).replace(/\.ya?ml$/i, ''));
   };
 }
@@ -286,13 +320,16 @@ interface ScopeRules {
   access?: ConfigAccessFacts;
   /** The request's need (`ResourceAccessContext.need`): with `access`, a write opens a hidden path only at write. */
   need?: ScopeNeed;
+  /** A read the level opened (`access.fileRead: false`): the rules of the paths a level opens ({@link withLevelPaths}). */
+  opens?: ConfigPathRules;
 }
 
 /**
  * IAM's agent and skill rules for this request (`objectRuleFor`), or null
  * when the scope does not apply: IAM lets the caller use every agent and
  * every skill (an owner, an admin, a service account, or a manager whom no
- * grant row leaves out). The scope asks IAM's question and no other: an
+ * grant row leaves out), and no level leaves a path below read
+ * ({@link levelScope}). The scope asks IAM's question and no other: an
  * agent with no grant row is closed to a member-tier caller because IAM
  * closes it, in a workspace with grant rows or none. A request the scope does
  * not apply to loads no config and reads no version.
@@ -302,11 +339,88 @@ async function scopeRules(ctx: ResourceAccessContext): Promise<ScopeRules | null
     objectRuleFor(ctx.actor, ctx.projectId, 'agent'),
     objectRuleFor(ctx.actor, ctx.projectId, 'skill'),
   ]);
-  if (agent.everyUsable && skill.everyUsable) return null;
+  if (agent.everyUsable && skill.everyUsable) return levelScope(ctx, agent, skill);
   // Flag off: no further await, so the scope answers on the same turn as before.
   if (!resolveFeatureFlag(ctx.row.metadata, 'path_access')) return { agent, skill };
   const access = ctx.access ?? (await readAccessOf(ctx));
-  return access ? { agent, skill, access, need: ctx.need ?? 'read' } : { agent, skill };
+  return access ? withLevelPaths(ctx, { agent, skill, access, need: ctx.need ?? 'read' }) : { agent, skill };
+}
+
+/**
+ * `rules` with the rules of the paths a level opens (`levelOpensPath`), for a
+ * read the level opened (`access.fileRead: false`): the served manifest's,
+ * read once (`levelReadRules`: one indexed read and the manifest), or the
+ * caller's own (`ctx.opens`). `rules` itself for any other read and for a
+ * write, with no query.
+ */
+async function withLevelPaths(ctx: ResourceAccessContext, rules: ScopeRules): Promise<ScopeRules> {
+  if (rules.need === 'write' || rules.access?.fileRead !== false) return rules;
+  return { ...rules, opens: ctx.opens ?? (await levelReadRules(ctx.row)) };
+}
+
+/**
+ * The scope of a caller IAM lets use every agent and every skill, with
+ * `path_access` on: the levels', where they leave a config path below read.
+ * - A caller whose role rule leaves a top folder below read
+ *   (`roleRuleReadsEveryTop`: a read the level opened, `fileRead: false`,
+ *   A2.11): its reads take its levels, as a member's do.
+ * - An agent of a seeded workspace (Q5, Drive-style Access Plan design §1:
+ *   a seeded agent's level is its config grants, never its live rule) whose
+ *   grants leave a config path below read ({@link seededGrantsDecide}). Its
+ *   reads take those grants only, as the Files tree does
+ *   (projects/config-tree.ts), whatever its `kortix_permissions` add since
+ *   the seed (T10).
+ * - With stored general access (A2.12, `generalAccessOn`: the row, no
+ *   query), a person or a borrowed session whose general access leaves a
+ *   top folder below read (`generalReadsEveryTop`: a manager whose role row
+ *   a person who manages the path lowered), or whose read the level opened
+ *   (`fileRead: false`: only a path a level opens, PR5c): its reads take
+ *   its levels.
+ * An owner, an admin or a manager reads every top folder by the rule, so no
+ * scope applies to them today. A write keeps today's scope: the write
+ * decision of `applyConfigChange` asks the levels. Null with no query while
+ * `path_access` is off, or for a write.
+ */
+async function levelScope(ctx: ResourceAccessContext, agent: ObjectRule, skill: ObjectRule): Promise<ScopeRules | null> {
+  const need = ctx.need ?? 'read';
+  if (need === 'write' || !resolveFeatureFlag(ctx.row.metadata, 'path_access')) return null;
+  if (generalAccessOn(ctx.row.metadata) && configPrincipalKind(ctx.actor.credential, null) !== 'agent') {
+    const access = ctx.access ?? (await readAccessOf(ctx));
+    // PR5c's content rule first: a read the level opened (no `project.file.read`) always takes the scope, which opens
+    // only a path a level opens (`levelOpensPath`, the served manifest's rules); then the general rows decide.
+    if (access && generalAccessOf(access)) {
+      return access.fileRead === false || !generalReadsEveryTop(access) ? withLevelPaths(ctx, { agent, skill, access, need }) : null;
+    }
+  }
+  if (!roleRuleReadsEveryTop(ctx.fileRead ?? ctx.access?.fileRead ?? true, ctx.row.manifestPath ?? MANIFEST_FILENAME)) {
+    const access = ctx.access ?? (await readAccessOf(ctx));
+    return access ? withLevelPaths(ctx, { agent, skill, access, need }) : null;
+  }
+  if (pathAccessSeedOf(ctx.row.metadata) === null) return null;
+  if (configPrincipalKind(ctx.actor.credential, null) !== 'agent') return null;
+  const access = ctx.access ?? (await readAccessOf(ctx));
+  return seededGrantsDecide(access) ? { agent, skill, access, need } : null;
+}
+
+/**
+ * Whether `access` is an agent of a seeded workspace whose config grants
+ * leave a top folder of the config tree (`/Agents`, `/Skills`, `/Config`)
+ * below read: its reads take its grants only, and some config path is
+ * denied. A grant covers every path below it, so an agent with a grant on
+ * each top folder reads every path, and nothing is denied.
+ */
+function seededGrantsDecide(access: ConfigAccessFacts | null | undefined): access is ConfigAccessFacts {
+  return access?.kind === 'agent' && access.seeded === true && Object.values(CONFIG_TREE).some((top) => grantLevel(access.grants, top) === 'none');
+}
+
+/**
+ * Whether `access` is a person's or a borrowed session's with stored general
+ * access (A2.12) that leaves a top folder of the config tree below read
+ * (`generalReadsEveryTop`): its reads take its levels, as a seeded agent's
+ * do, whatever IAM's `project.file.read` let it open.
+ */
+function generalDecides(access: ConfigAccessFacts | null | undefined): access is ConfigAccessFacts {
+  return !!access && generalAccessOf(access) !== undefined && !generalReadsEveryTop(access);
 }
 
 /**
@@ -314,13 +428,25 @@ async function scopeRules(ctx: ResourceAccessContext): Promise<ScopeRules | null
  * A4.1), asked only when the scope applies and `path_access` is on (the
  * request's row, no query; {@link scopeRules} asks it): with the config
  * volume serving the workspace (one indexed read), the principal and the config grants that reach it
- * (`loadConfigPrincipal`, one read). Null otherwise, and the scope is
- * today's. The read decides nothing by `project.file.read`: every reader of
- * the scope asked its own read right first (`ConfigAccessFacts.fileRead`).
+ * (`loadConfigPrincipal`, one read), and whether the workspace was seeded
+ * (the row, no query: a seeded agent reads by its grants only, Q5). Null
+ * otherwise, and the scope is today's. The read decides by
+ * `project.file.read` only where the route's gate says the level opened it
+ * (`ctx.fileRead: false`, A2.11): every other reader of the scope asked its
+ * own read right first (`ConfigAccessFacts.fileRead` absent). A read the
+ * level opened takes its facts without the volume check: it never falls
+ * back to today's scope.
  */
 async function readAccessOf(ctx: ResourceAccessContext): Promise<ConfigAccessFacts | null> {
-  if (!(await servedConfigVolumeHead(ctx.row))) return null;
-  return { ...(await loadConfigPrincipal(ctx.actor, ctx.projectId)), root: ctx.row.manifestPath ?? MANIFEST_FILENAME };
+  const levelOpened = ctx.fileRead === false;
+  if (!levelOpened && !(await servedConfigVolumeHead(ctx.row))) return null;
+  return {
+    // Stored general access (A2.12): a person's general rows stand for the rule (the row, no query).
+    ...(await loadConfigPrincipal(ctx.actor, ctx.projectId, { general: generalAccessOn(ctx.row.metadata) })),
+    root: ctx.row.manifestPath ?? MANIFEST_FILENAME,
+    seeded: pathAccessSeedOf(ctx.row.metadata) !== null,
+    ...(levelOpened ? { fileRead: false } : {}),
+  };
 }
 
 /**
@@ -341,7 +467,7 @@ function scopeInputs(declared: DeclaredResources, rules: ScopeRules): [Set<strin
   const okAgents = new Set((declared.agents ?? []).map((a) => a.name).filter((name) => rules.agent.usable(name)));
   const okSkills = new Set((declared.skills ?? []).map(skillId).filter((slug) => rules.skill.usable(slug)));
   const closedAgent = rules.access && rules.need !== 'write' && !rules.agent.everyUsable ? (name: string) => !rules.agent.usable(name) : undefined;
-  return [okAgents, okSkills, { access: rules.access, closedAgent, need: rules.need }];
+  return [okAgents, okSkills, { access: rules.access, closedAgent, need: rules.need, ...(rules.opens ? { opens: rules.opens } : {}) }];
 }
 
 /**
@@ -420,19 +546,42 @@ export function buildResourceDenier(
 ): ResourceDenier | null {
   const { access, need } = terms;
   const { deniedExact, deniedPrefixes, agentFileClosed, hides, levelPath } = scopeFactsOf(config, okAgent, okSkill, terms);
-  if (deniedExact.size === 0 && deniedPrefixes.length === 0 && !agentFileClosed) return null;
-  const isDenied = scopeTest(hides, { access, need, levelPath });
+  // The levels deny what they leave at none, whatever IAM closes: a seeded agent's read (Q5, {@link levelScope}), and a
+  // read the level opened (A2.11, `fileRead: false`: `/Skills` and `/Config` only through a grant).
+  const levelOpened = need !== 'write' && access?.fileRead === false;
+  const levelsDecide = levelOpened || (need !== 'write' && (seededGrantsDecide(access) || generalDecides(access)));
+  if (!levelsDecide && deniedExact.size === 0 && deniedPrefixes.length === 0 && !agentFileClosed) return null;
+  const scoped = scopeTest(hides, { access, need, levelPath });
+  // A read the level opened: only a path a level opens (`levelOpensPath`). Every other path of the config volume
+  // (`docs/open.md`, workspace content) is `/Project`'s, and no config grant opens it. That rule comes first; stored
+  // general access (A2.12) decides after it. Its level does not close workspace content (`memory/`, `apps/<name>/`,
+  // or a folder that holds only content): a read IAM opened reads it, as `/Project` follows repository access
+  // ({@link GENERAL_LEAVES_TO_IAM}). The scope's hidden test comes first: a closed agent's prompt or a closed
+  // skill's folder declared there stays hidden ({@link SCOPE_HIDES_BEFORE_CONTENT}).
+  const opens = terms.opens ?? { manifestPath: access?.root ?? null };
+  const general = !!access && generalAccessOf(access) !== undefined;
+  const isDenied = levelOpened
+    ? (path: string) => !levelOpensPath(path, opens) || scoped(path)
+    : general
+      ? (path: string) => scoped(path) && ((SCOPE_HIDES_BEFORE_CONTENT && hides(path)) || !leftToIam(path, opens))
+      : scoped;
   // A denied file, or skill folder, that a config grant opens is denied no more.
   const exact = access ? [...deniedExact].filter((file) => isDenied(file)) : [...deniedExact];
   const prefixes = access ? deniedPrefixes.filter((pre) => isDenied(pre.slice(0, -1))) : deniedPrefixes;
-  if (exact.length === 0 && prefixes.length === 0 && !agentFileClosed) return null;
-  // `path_access` on, with a closed agent name: the agent folder beside the root. Any `<name>.yaml` in it may be a
-  // closed agent's file, declared or not (an undeclared one is never listed here), so an archive that holds it is refused.
-  const agentFolder = access && agentFileClosed ? agentFilePath(access.root, 'x').replace(/\/[^/]*$/, '') : null;
+  if (!levelsDecide && exact.length === 0 && prefixes.length === 0 && !agentFileClosed) return null;
+  const agentFolder = access ? agentFilePath(access.root, 'x').replace(/\/[^/]*$/, '') : '';
+  // `path_access` on, with a closed agent name: the agent folder beside the root, and the `agents` config folder (an
+  // agent's prompt, `agents/<name>.md`, takes its agent's level). Any file in either may be a closed agent's, declared or
+  // not (an undeclared one is never listed here), so an archive that holds either is refused.
+  const agentFolders = access && agentFileClosed ? [...new Set([agentFolder, AGENT_FILES_DIR])] : [];
+  // The levels decide: the folders whose paths take another top folder's level than the folder above them (the
+  // agents folders take `/Agents`, the skills folders `/Skills`). An archive that holds one it cannot read is refused.
+  const grantFolders = levelsDecide && access ? [...new Set([agentFolder, AGENT_FILES_DIR, skillsFolderOf(access.root), 'skills'])] : [];
   const containsDenied = (subtree: string) => {
     const root = trimPath(subtree || '');
     if (!root) return true; // whole-repo archive always includes the denied files
-    if (agentFolder !== null && (root === agentFolder || agentFolder.startsWith(`${root}/`))) return true;
+    if (agentFolders.some((folder) => root === folder || folder.startsWith(`${root}/`))) return true;
+    if (grantFolders.some((folder) => (root === folder || folder.startsWith(`${root}/`)) && isDenied(folder))) return true;
     if (isDenied(root)) return true; // the subtree root itself is/under a denied resource
     const under = root + '/';
     for (const d of exact) if (d.startsWith(under)) return true;
@@ -440,6 +589,44 @@ export function buildResourceDenier(
     return false;
   };
   return { isDenied, containsDenied, denied: [...exact, ...prefixes] };
+}
+
+/** Whether `path` is workspace content (`isContentPath`), or a folder whose every path is (`memory`, `apps/<name>`). */
+function holdsOnlyContent(path: string): boolean {
+  return isContentPath(path) || isContentPath(`${path}/child`);
+}
+
+/**
+ * Design question (Drive-style Access Plan A2.12 merged with A4.5, PR5c):
+ * which paths stored general access leaves to IAM on a read IAM opened
+ * (`project.file.read` held). `content` (fail closed): only workspace
+ * content (`memory/`, `apps/<name>/`), known by its name; every other path
+ * of the config volume, `docs/open.md` included, takes the general level of
+ * its tree path. `non-config`: every path a level does not open
+ * (`levelOpensPath` by name alone, which does not know a file the manifest
+ * references, so it could hand a config file to IAM). A read the level
+ * opened (no `project.file.read`) takes PR5c's rule first either way.
+ * Decision AD47 records `content`.
+ */
+export const GENERAL_LEAVES_TO_IAM: 'content' | 'non-config' = 'content';
+
+/**
+ * Strix review 3 of PR6f: with stored general access, the scope's hidden test
+ * (`hides`: the files of an agent or a skill IAM closes to the caller) runs
+ * before the content exemption ({@link leftToIam}). A valid declaration can
+ * name workspace content: after the switch, a config change that writes only
+ * the manifest may point an agent's `prompt_file` at `memory/<x>.md` or
+ * `apps/<slug>/<x>.md`, or a skill at a folder there (the change path refuses
+ * only a write of a content path; the switch refuses such a prompt declared
+ * before it). Such a file is hidden from a reader IAM closes it to, unless a
+ * config grant opens it, as it is outside content; a path the scope does not
+ * hide follows IAM (fail closed).
+ */
+export const SCOPE_HIDES_BEFORE_CONTENT = true;
+
+/** Whether stored general access leaves `path` to IAM ({@link GENERAL_LEAVES_TO_IAM}). */
+function leftToIam(path: string, opens: ConfigPathRules): boolean {
+  return GENERAL_LEAVES_TO_IAM === 'content' ? holdsOnlyContent(trimPath(path)) : !levelOpensPath(path, opens);
 }
 
 /** What a scope hides of a config ({@link scopeFactsOf}), before any grant. */
@@ -468,11 +655,17 @@ function scopeFactsOf(config: DeclaredResources, okAgent: Set<string>, okSkill: 
   // (`legacyAgentPromptFiles`), whether the conversion read it or not. The
   // block of an agent stays in the shared manifest, which stays readable.
   const deniedExact = new Set<string>();
+  // With `access`: a denied agent's prompt file takes the level of its agent's file (`agents/<name>.yaml`), where
+  // ever it is (`prompt_file`, a legacy OpenCode folder): a grant that opens the agent opens its prompt, and a
+  // `/Config` grant opens neither.
+  const agentLevelFile = new Map<string, string>();
   for (const a of config.agents ?? []) {
     if (okAgent.has(a.name)) continue;
     for (const path of [a.path, ...legacyAgentPromptFiles(a.name, config.opencodeDir)]) {
       const file = agentFile(a.name, path);
-      if (file) deniedExact.add(file);
+      if (!file) continue;
+      deniedExact.add(file);
+      if (access) agentLevelFile.set(file, agentFilePath(access.root, a.name));
     }
   }
   // Denied skills → block the whole skill directory (SKILL.md + references/…).
@@ -504,10 +697,13 @@ function scopeFactsOf(config: DeclaredResources, okAgent: Set<string>, okSkill: 
     if (deniedExact.has(p) || agentFileClosed?.(p)) return true;
     return deniedPrefixes.some((pre) => p === pre.slice(0, -1) || p.startsWith(pre));
   };
-  // The path a level is asked at: a denied skill's file outside `skills/` at its `skills/<slug>/` path.
+  // The path a level is asked at: a denied agent's prompt file at its agent's file; a denied skill's file outside
+  // `skills/` at its `skills/<slug>/` path.
   const levelPath =
-    access && skillLevelFolder.size > 0
+    access && (skillLevelFolder.size > 0 || agentLevelFile.size > 0)
       ? (p: string) => {
+          const agentAt = agentLevelFile.get(p);
+          if (agentAt) return agentAt;
           for (const [dir, named] of skillLevelFolder) {
             if (p === dir.slice(0, -1)) return named.slice(0, -1);
             if (p.startsWith(dir)) return named + p.slice(dir.length);
@@ -528,6 +724,8 @@ interface ScopeTerms {
   need?: ScopeNeed;
   /** With `access`: the config path a level is asked at, for a path the scope hides. Default: the path. */
   levelPath?: (path: string) => string;
+  /** A read the level opened (`access.fileRead: false`): the rules of `levelOpensPath`. Default: the paths by name alone. */
+  opens?: ConfigPathRules;
 }
 
 /**
@@ -593,6 +791,14 @@ export function failClosedDenier(manifestPath: string | null): ResourceDenier {
     [],
   );
 }
+
+/**
+ * The fail-closed denier of a read the level opened (`fileRead: false`,
+ * A2.11): no path, the root manifest included. That caller does not read
+ * `/Config` by the rule, so the manifest {@link failClosedDenier} leaves
+ * readable stays hidden too.
+ */
+const DENY_EVERY_PATH: ResourceDenier = { isDenied: () => true, containsDenied: () => true, denied: [] };
 
 /** The one warn line of a fail-closed answer: `read` names the config read that failed. */
 function logFailClosed(ctx: Pick<ResourceAccessContext, 'projectId'>, read: string, err: unknown): void {
@@ -735,7 +941,7 @@ export async function resourceDenierAtRef(
 ): Promise<ResourceDenier | null> {
   const rules = await scopeRules(ctx);
   if (!rules) return null;
-  const failClosed = failClosedDenier(ctx.row.manifestPath);
+  const failClosed = rules.access?.fileRead === false ? DENY_EVERY_PATH : failClosedDenier(ctx.row.manifestPath);
   const head = await headScope(ctx);
   if (!head) return failClosed;
   let versions: string[];

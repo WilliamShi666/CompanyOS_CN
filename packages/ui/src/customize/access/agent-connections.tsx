@@ -9,10 +9,16 @@
  *
  * "Add connection" gives it an account the workspace has, or connects a new
  * one in one dialog. Every change saves at once.
+ *
+ * With `path_access` on, the agent's access is its YAML block
+ * (`agents/<name>.yaml`: `accounts`, `policy_sets`) and the access route
+ * answers 409 `agent_access_in_yaml`: the view is read-only and says where to
+ * edit. Under the list, what the block declares (its accounts, its own sets
+ * written inline) is shown read-only.
  */
 
-import { connectorAccountVisibility, getProjectDetail, listConnectors, type AdminConnector } from '@kortix/sdk';
-import { contract, qk, useProjectAccountId } from '@kortix/sdk/react';
+import { connectorAccountVisibility, getProjectDetail, listConnectors, type AdminConnector, type AgentConfigBlock } from '@kortix/sdk';
+import { contract, qk, useFeatureFlag, useProjectAccountId } from '@kortix/sdk/react';
 import { CaretRightIcon, DotsThreeIcon, LockSimpleIcon, MagnifyingGlassIcon, PlusIcon, UsersThreeIcon } from '@phosphor-icons/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -50,6 +56,9 @@ import type { AccessLevel } from './access-level';
 import { ConnectAccountDialog } from './connect-account-dialog';
 import { CustomizeToolsDialog, type CustomizeTarget } from './customize-tools-dialog';
 import { agentRuleSetName } from '../connectors/detail/connector-tools';
+import { humanizeToolName } from '../connectors/tools/tool-groups';
+import { agentBlockFile, isAgentOwnStoredSet } from '../connectors/tools/policy-sets';
+import { declaredAccessRows, type DeclaredRules } from './declared-access';
 import { useConnectorLogos } from './use-connector-logos';
 import { useAgentConnections, useConnectorAgents, type ConnectionRow, type ConnectorAccount, type LevelPick } from './use-agent-connections';
 
@@ -66,6 +75,7 @@ export function AgentConnections({
   kortixHref,
   canEdit,
   onSaved,
+  block,
 }: {
   projectId: string;
   agentName: string;
@@ -76,16 +86,19 @@ export function AgentConnections({
   canEdit?: boolean;
   /** A change saved: it may have edited the agent's kortix.yaml block. */
   onSaved?: () => void;
+  /** The agent's block as the page loaded it: what it declares is listed read-only. */
+  block?: AgentConfigBlock | null;
 }) {
   const t = useTranslations('agentConnections');
   const agentAccess = useAgentAccess(projectId);
-  const editable = canEdit ?? agentAccess.canEdit;
+  const accessInYaml = useFeatureFlag(projectId, 'path_access').enabled;
+  const editable = (canEdit ?? agentAccess.canEdit) && !accessInYaml;
   const queryClient = useQueryClient();
   const data = useAgentConnections(projectId, agentName, onSaved);
   const logoOf = useConnectorLogos(projectId);
   const [adding, setAdding] = useState(false);
   const [customizing, setCustomizing] = useState<Customizing | null>(null);
-  const connect = useConnectFlow(projectId, agentName, agentLabel, data);
+  const connect = useConnectFlow(projectId, agentName, agentLabel, data, !accessInYaml);
 
   const fail = (e: unknown) => errorToast((e as Error)?.message || t('saveFailed'));
   const pick = (row: ConnectionRow, level: LevelPick, giving: boolean) =>
@@ -101,7 +114,10 @@ export function AgentConnections({
       <header className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h2 className="text-sm font-medium">{t('title')}</h2>
-          <p className="text-muted-foreground text-sm text-pretty">{t('description', { agent: agentLabel })}</p>
+          <p className="text-muted-foreground text-sm text-pretty">
+            {t('description', { agent: agentLabel })}
+            {accessInYaml ? <span data-testid="agent-access-in-yaml"> {t('accessInYaml', { file: agentBlockFile(agentName, true) })}</span> : null}
+          </p>
         </div>
         {editable ? (
           <Button variant="secondary" onClick={() => setAdding(true)} data-testid="add-connection">
@@ -145,6 +161,8 @@ export function AgentConnections({
         </ul>
       )}
 
+      {block ? <DeclaredAccess agentName={agentName} block={block} accounts={accessInYaml} rows={[...data.given, ...data.available]} logoOf={logoOf} /> : null}
+
       {adding ? (
         <AddConnectionDialog
           projectId={projectId}
@@ -184,6 +202,60 @@ export function AgentConnections({
 function secondaryOf(row: ConnectionRow, runsAs: string, title: string): string {
   if (row.builtIn) return runsAs;
   return [row.label !== title ? row.label : null, row.identity && row.identity !== row.label ? row.identity : null].filter(Boolean).join(' · ');
+}
+
+/**
+ * What the agent's YAML block declares, read-only: each account it runs as
+ * (with path access on) and each own set written inline. Only the block
+ * writes them; nothing here edits or drops them.
+ */
+function DeclaredAccess({
+  agentName,
+  block,
+  accounts,
+  rows,
+  logoOf,
+}: {
+  agentName: string;
+  block: AgentConfigBlock;
+  /** Path access on: the accounts take effect, so they are listed. */
+  accounts: boolean;
+  /** The view's rows, for each connector's name. */
+  rows: readonly ConnectionRow[];
+  logoOf: ReturnType<typeof useConnectorLogos>;
+}) {
+  const t = useTranslations('agentConnections');
+  const tSets = useTranslations('connectorPolicySets');
+  const declared = useMemo(() => declaredAccessRows(block, { accounts }), [block, accounts]);
+  if (declared.length === 0) return null;
+  const nameOf = (slug: string) => rows.find((row) => row.slug === slug)?.connectorName ?? slug;
+  const rulesOf = (rules: DeclaredRules) =>
+    rules.kind === 'own' ? t('declaredOwnRules', { count: rules.count }) : rules.kind === 'set' ? humanizeToolName(rules.name) : tSets('baseRules');
+  return (
+    <section className="space-y-2" data-testid="agent-declared-access">
+      <h3 className="text-sm font-medium">{t('declaredTitle', { file: agentBlockFile(agentName, accounts) })}</h3>
+      <ul className="divide-y rounded-xl border">
+        {declared.map((row) => (
+          <li key={row.key} className="flex items-center gap-3 px-4 py-3" data-testid={`declared-${row.key}`}>
+            <span className="shrink-0">
+              <ConnectorLogo source={logoOf(row.slug)} size="md" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2">
+                <span className="truncate text-sm font-medium">{nameOf(row.slug)}</span>
+                {row.isDefault ? <span className="text-muted-foreground shrink-0 text-xs">{t('default')}</span> : null}
+              </span>
+              {row.account ? <span className="text-muted-foreground block truncate text-xs">{row.account}</span> : null}
+            </span>
+            <span className="text-muted-foreground hidden w-48 shrink-0 text-xs sm:block">
+              {row.account ? t(row.private ? 'reachPrivate' : 'reachShared') : null}
+            </span>
+            <span className="text-muted-foreground w-48 shrink-0 text-right text-xs">{rulesOf(row.rules)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 /** Who may use the account: the same column as a connector's Accounts tab. */
@@ -259,7 +331,7 @@ function GivenRow({
           // Kortix has one editor, its own page: the role, and Allow, Ask or Block by topic.
           <Button variant="ghost" asChild className="text-muted-foreground hover:text-foreground">
             <Link href={kortixHref}>
-              {row.policySet === agentRuleSetName(row.agent) ? tAccess('ownRules') : tSets('baseRules')}
+              {row.policySet === agentRuleSetName(row.agent) || isAgentOwnStoredSet(row.policySet, row.agent) ? tAccess('ownRules') : tSets('baseRules')}
               <CaretRightIcon className="size-3.5 shrink-0" />
             </Link>
           </Button>
@@ -418,7 +490,7 @@ function AddConnectionDialog({
  * After a sign-in on the provider's page, the page returns with
  * `?grant=<slug>&level=<level>` and gives it then.
  */
-function useConnectFlow(projectId: string, agentName: string, agentLabel: string, data: ReturnType<typeof useAgentConnections>) {
+function useConnectFlow(projectId: string, agentName: string, agentLabel: string, data: ReturnType<typeof useAgentConnections>, canGive: boolean) {
   const t = useTranslations('agentConnections');
   const queryClient = useQueryClient();
   const accountId = useProjectAccountId(projectId);
@@ -478,12 +550,13 @@ function useConnectFlow(projectId: string, agentName: string, agentLabel: string
     const holds = data.given.some((row) => row.slug === grantSlug);
     // Only a flow this browser started gives anything, at the level picked then.
     const pending = takePendingAgentGrant(projectId, agentName, grantSlug);
-    if (pending && spare.length === 1 && !holds) {
+    // Access set in the agent's YAML block (path access on): the return only drops the parameter.
+    if (canGive && pending && spare.length === 1 && !holds) {
       data.give.mutateAsync({ row: spare[0]!, pick: pending.level }).then(
         () => successToast(t('given', { account: spare[0]!.label, agent: agentLabel })),
         (e: unknown) => errorToast((e as Error)?.message || t('saveFailed')),
       );
-    } else if (spare.length === 0 && !holds) {
+    } else if (canGive && spare.length === 0 && !holds) {
       setConnecting(connector);
     }
     const params = new URLSearchParams(search?.toString() ?? '');
@@ -572,8 +645,11 @@ function useConnectFlow(projectId: string, agentName: string, agentLabel: string
  * `GivenRow` an agent's own Connectors view shows. A built-in connector has no
  * account: it lists its agent rows only.
  */
-export function ConnectorAgents({ projectId, slug, canEdit }: { projectId: string; slug: string; canEdit: boolean }) {
+export function ConnectorAgents({ projectId, slug, canEdit: canEditAccess }: { projectId: string; slug: string; canEdit: boolean }) {
   const t = useTranslations('agentConnections');
+  // Path access on: each agent's access is its YAML block, and the access route answers 409.
+  const accessInYaml = useFeatureFlag(projectId, 'path_access').enabled;
+  const canEdit = canEditAccess && !accessInYaml;
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tSharing = useTranslations('accessSharing');
   const data = useConnectorAgents(projectId, slug);
@@ -619,6 +695,7 @@ export function ConnectorAgents({ projectId, slug, canEdit }: { projectId: strin
         <Label>{tI18nComplete.raw('textec5ba0abb717')}</Label>
         <p className="text-muted-foreground text-sm text-pretty">
           {builtIn ? t('connectorAgentsBuiltIn', { connector: connectorName }) : t('connectorAccessDescription', { connector: connectorName })}
+          {accessInYaml ? <span data-testid="connector-access-in-yaml"> {t('connectorAccessInYaml')}</span> : null}
         </p>
       </header>
       {data.isLoading ? (

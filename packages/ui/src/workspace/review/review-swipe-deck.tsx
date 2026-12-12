@@ -11,6 +11,11 @@
  * Keyboard, while focus is in the deck: → yes, ← no, S skip, Enter open.
  * A verdict waits `UNDO_MS` behind an Undo toast before `onDecide` sends it.
  * Unmounting the deck sends what waits.
+ *
+ * A change card shows the files and lines of the diff read with the revision
+ * a merge names (the record first). Merge captures that revision at the swipe
+ * and sends it with the verdict: a read during the Undo window does not move
+ * it (Drive-style Access Plan A6.9).
  */
 
 import type { ReviewVerdict } from '@kortix/sdk';
@@ -32,6 +37,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
+import { useChangeRequestDiff, useReviewedRevision } from '../../files/project/hooks/use-change-requests';
 import { useTranslations } from '../../i18n';
 import { cn } from '../../internal/lib/utils';
 import { approvalIdentity } from '../../markdown/setup-links/approval-decision';
@@ -41,10 +47,10 @@ import { EmptyState } from '../../primitives/empty-state';
 import { undoToast } from '../../primitives/toast';
 import { reviewApprovalDetails } from './approval-modal';
 import { OutputBody } from './review-detail';
-import { formatItemAge } from './review-actions';
+import { crChangeRequestId, formatItemAge } from './review-actions';
 import { ROW_TILE, reviewKindLabel } from './review-meta';
 import { reviewSwipeVerdicts } from './review-swipe';
-import type { ReviewItem } from './types';
+import type { ReviewedAccept, ReviewItem } from './types';
 
 /** How long a verdict waits for Undo before it is sent. */
 const UNDO_MS = 5_000;
@@ -65,6 +71,7 @@ interface Staged {
   verdict: ReviewVerdict;
   /** What should change, for a `changes` verdict. */
   feedback?: string;
+  reviewed?: ReviewedAccept;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -73,8 +80,11 @@ export interface ReviewSwipeDeckProps {
   items: ReviewItem[];
   /** Whether this viewer may give `verdict` on `item` (KRTX-1720). */
   allows: (item: ReviewItem, verdict: ReviewVerdict) => boolean;
-  /** Sends a verdict. Runs after the Undo window. `feedback`: what should change. */
-  onDecide: (item: ReviewItem, verdict: ReviewVerdict, feedback?: string) => void;
+  /**
+   * Sends a verdict. Runs after the Undo window. `feedback`: what should
+   * change. `reviewed`: a change's Merge, the revision captured at the swipe.
+   */
+  onDecide: (item: ReviewItem, verdict: ReviewVerdict, feedback?: string, reviewed?: ReviewedAccept) => void;
   /** Opens one item's detail. */
   onOpen: (item: ReviewItem) => void;
   /** True while an item's detail covers the deck: its keys are off. */
@@ -95,14 +105,10 @@ export function ReviewSwipeDeck({ items, allows, onDecide, onOpen, paused }: Rev
   stagedRef.current = staged;
   const onDecideRef = useRef(onDecide);
   onDecideRef.current = onDecide;
+  const revisionOf = useReviewedRevision();
   // A verdict accepted while its card still flies off: registered at once,
   // so leaving the page mid-animation still sends it.
-  const flyingRef = useRef<{
-    item: ReviewItem;
-    verdict: ReviewVerdict;
-    feedback?: string;
-    timer: ReturnType<typeof setTimeout>;
-  } | null>(null);
+  const flyingRef = useRef<Staged | null>(null);
 
   // The deck takes focus when it shows, so its keys work at once.
   useEffect(() => {
@@ -115,11 +121,11 @@ export function ReviewSwipeDeck({ items, allows, onDecide, onOpen, paused }: Rev
       const flying = flyingRef.current;
       if (flying) {
         clearTimeout(flying.timer);
-        onDecideRef.current(flying.item, flying.verdict, flying.feedback);
+        onDecideRef.current(flying.item, flying.verdict, flying.feedback, flying.reviewed);
       }
       for (const entry of stagedRef.current.values()) {
         clearTimeout(entry.timer);
-        onDecideRef.current(entry.item, entry.verdict, entry.feedback);
+        onDecideRef.current(entry.item, entry.verdict, entry.feedback, entry.reviewed);
       }
     },
     [],
@@ -148,16 +154,16 @@ export function ReviewSwipeDeck({ items, allows, onDecide, onOpen, paused }: Rev
   );
 
   const stage = useCallback(
-    (item: ReviewItem, verdict: ReviewVerdict, feedback?: string) => {
+    (item: ReviewItem, verdict: ReviewVerdict, feedback?: string, reviewed?: ReviewedAccept) => {
       const timer = setTimeout(() => {
         setStaged((prev) => {
           const next = new Map(prev);
           next.delete(item.id);
           return next;
         });
-        onDecideRef.current(item, verdict, feedback);
+        onDecideRef.current(item, verdict, feedback, reviewed);
       }, UNDO_MS);
-      setStaged((prev) => new Map(prev).set(item.id, { item, verdict, feedback, timer }));
+      setStaged((prev) => new Map(prev).set(item.id, { item, verdict, feedback, reviewed, timer }));
       undoToast(t('staged', { verdict: verdictLabel(item, verdict), title: item.title }), {
         duration: UNDO_MS,
         undoLabel: t('undo'),
@@ -178,18 +184,23 @@ export function ReviewSwipeDeck({ items, allows, onDecide, onOpen, paused }: Rev
     [t, verdictLabel],
   );
 
-  /** The card flies off; its verdict is registered now and staged once it is gone. */
+  /**
+   * The card flies off; its verdict is registered now and staged once it is
+   * gone. A change's Merge captures the revision of the diff the card shows.
+   */
   const fly = useCallback(
     (item: ReviewItem, dir: Direction, verdict: ReviewVerdict, feedback?: string) => {
+      const crId = item.kind === 'change' && verdict === 'approve' ? crChangeRequestId(item.id) : null;
+      const reviewed = crId ? { expectedRevision: revisionOf(crId) } : undefined;
       setLeaving({ id: item.id, dir });
       const timer = setTimeout(() => {
         flyingRef.current = null;
         setLeaving(null);
-        stage(item, verdict, feedback);
+        stage(item, verdict, feedback, reviewed);
       }, EXIT_MS);
-      flyingRef.current = { item, verdict, feedback, timer };
+      flyingRef.current = { item, verdict, feedback, reviewed, timer };
     },
-    [stage],
+    [stage, revisionOf],
   );
 
   const decide = useCallback(
@@ -567,41 +578,54 @@ function CardBody({ item }: { item: ReviewItem }) {
   );
 }
 
+/**
+ * A change's facts: what changed, then its files and lines. The numbers come
+ * from the diff read with the revision a Merge names, so the card shows what
+ * a swipe accepts. Before that read (or with no project), the item's own
+ * numbers, if any.
+ */
+function ChangeDetail({ item }: { item: Extract<ReviewItem, { kind: 'change' }> }) {
+  const t = useTranslations('hardcodedUi.reviewDeck');
+  const diff = useChangeRequestDiff(crChangeRequestId(item.id)).data;
+  const { advanced } = item.detail;
+  const files = diff ? diff.files_changed : advanced.files.length;
+  const additions = diff ? diff.additions : advanced.additions;
+  const deletions = diff ? diff.deletions : advanced.deletions;
+  const conflicts = item.detail.conflicts?.length ?? 0;
+  return (
+    <div className="flex flex-col gap-3">
+      {item.detail.whatChanged.length > 0 ? (
+        <ul className="text-foreground flex flex-col gap-1 text-sm">
+          {item.detail.whatChanged.slice(0, 3).map((line) => (
+            <li key={line} className="flex gap-2">
+              <span aria-hidden className="text-muted-foreground">·</span>
+              <span>{line}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {/* No diff read and no numbers on the item: no stats beat "0 files +0 −0". */}
+      {files > 0 || additions > 0 || deletions > 0 || conflicts > 0 ? (
+        <div className="border-border flex items-center gap-3 border-t pt-3 text-xs tabular-nums">
+          <span className="text-muted-foreground">{t('files', { count: files })}</span>
+          <span className="text-kortix-green">+{additions}</span>
+          <span className="text-kortix-red">−{deletions}</span>
+          {conflicts > 0 ? (
+            <span className="text-muted-foreground ml-auto flex items-center gap-1">
+              <WarningIcon weight="fill" className="text-kortix-orange size-3.5" />
+              {t('conflicts', { count: conflicts })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** What each kind adds under the title: the facts a verdict rests on. */
 function KindDetail({ item }: { item: ReviewItem }) {
   const t = useTranslations('hardcodedUi.reviewDeck');
-  if (item.kind === 'change') {
-    const { additions, deletions, files } = item.detail.advanced;
-    const conflicts = item.detail.conflicts?.length ?? 0;
-    return (
-      <div className="flex flex-col gap-3">
-        {item.detail.whatChanged.length > 0 ? (
-          <ul className="text-foreground flex flex-col gap-1 text-sm">
-            {item.detail.whatChanged.slice(0, 3).map((line) => (
-              <li key={line} className="flex gap-2">
-                <span aria-hidden className="text-muted-foreground">·</span>
-                <span>{line}</span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {/* A change request from the list carries no diff yet: no stats beat "0 files +0 −0". */}
-        {files.length > 0 || additions > 0 || deletions > 0 || conflicts > 0 ? (
-        <div className="border-border flex items-center gap-3 border-t pt-3 text-xs tabular-nums">
-            <span className="text-muted-foreground">{t('files', { count: files.length })}</span>
-            <span className="text-kortix-green">+{additions}</span>
-            <span className="text-kortix-red">−{deletions}</span>
-            {conflicts > 0 ? (
-              <span className="text-muted-foreground ml-auto flex items-center gap-1">
-                <WarningIcon weight="fill" className="text-kortix-orange size-3.5" />
-                {t('conflicts', { count: conflicts })}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
+  if (item.kind === 'change') return <ChangeDetail item={item} />;
   if (item.kind === 'approval') {
     const call = item.detail.actions[0];
     if (!call) return null;

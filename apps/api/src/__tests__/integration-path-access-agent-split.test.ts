@@ -322,11 +322,13 @@ describe('a member who may write agents but not settings, path_access on', () =>
 
   test('creates the first agent: 200, agents/<name>.yaml written, the root gains `imports: [agents/]`; another import entry: their suggestion (PR4), not saved', async () => {
     const w = await workspace('on', { volume: { 'kortix.yaml': ROOT, 'skills/triage/SKILL.md': SPLIT_FIXTURE['skills/triage/SKILL.md']! } });
+    // The writer's role exists at the switch: the switch stores its general access, manage on /Agents (A2.12, AD38).
+    // A role made after it gets the workspace's general access until a person with manage sets its own.
+    const asWriter = await agentWriter(w);
     // No agent: the switch saves no version.
     const base = headOf(w);
     expect((await operatorPut(w.projectId, 'path_access', true)).status).toBe(200);
     expect(headOf(w)).toBe(base);
-    const asWriter = await agentWriter(w);
 
     const created = await asWriter('PUT', '/agents/delta/config', { tools: 'all', behavior: { prompt: 'You are delta.\n' } });
     expect([created.status, created.body.agent]).toEqual([200, 'delta']);

@@ -284,8 +284,9 @@ function ActivityFileChipStepImpl({
   // the row could say WHICH — and the reader then has to open it to find out.
   // Only when the run is a clean single chip: a fallback in the run means the
   // path on the label would not be the path that failed.
+  const namesFile = count === 1 && paths.length === 1;
   const object =
-    count === 1 && paths.length === 1
+    namesFile
       ? toDisplayPath(paths[0])
       : `${count} ${count === 1 ? 'file' : 'files'}`;
   const verb = status === 'running' ? family.running : family.verb;
@@ -344,8 +345,11 @@ function ActivityFileChipStepImpl({
           ) : (
             // Verb, path and verdict as separate text nodes: a masked session
             // replay keeps the verb and hides the path (apps/web replay-labels.ts).
+            // One file: muted verb, then the path in ink, the part the reader scans for. A count
+            // ("Read 3 files") stays one title, like every group row.
             <span className="min-w-0 truncate font-medium">
-              {verb} {object}
+              {namesFile ? <span className="text-muted-foreground font-normal">{verb}</span> : verb}{' '}
+              {namesFile ? <span className="text-foreground">{object}</span> : object}
               {failed}
             </span>
           )

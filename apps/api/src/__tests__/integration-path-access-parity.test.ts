@@ -26,6 +26,11 @@
  * A fresh session per change, so each held change has its own change request
  * and reason.
  *
+ * Stored general access (A2.12): two workspaces seeded after the same
+ * principals exist, one with the live role rule (seeded before general
+ * access) and one with the general access the seed stored; every principal's
+ * answer to every change is the same in both (day one).
+ *
  * No route writes a config grant yet. The second test stores some by hand
  * (`object_type = 'config'`, a tree path as the object id) to prove the
  * resolver reads them only with the flag on, for a person, a team and an
@@ -52,6 +57,8 @@ const { clearAuthorizeCaches } = await import('../iam/authorize');
 const { createAccountToken } = await import('../repositories/account-tokens');
 const { createServiceAccount, ensureAgentServiceAccount } = await import('../repositories/service-accounts');
 const { setNoticeBatchHoldForTests } = await import('../projects/session-notice-batch');
+const { seedPathAccess } = await import('../projects/path-access-seed');
+const { loadProjectRow } = await import('../projects/lib/project-access');
 const { agentFile, allowConfigGrants, personWithId, storeGrant } = await import('./helpers/path-access-fixtures');
 type PersonRole = import('./helpers/path-access-fixtures').PersonRole;
 
@@ -229,7 +236,11 @@ const ALL_CHANGES = ['new-agent', 'edit-agent', 'remove-agent', 'skill', 'workfl
  * - an agent's held change: the reason is the level's (`config_level_insufficient`),
  *   automerge being part of the agent's level (T3);
  * - My Kortix: capped at read, always a suggestion (AD26);
- * - a service account below write: still 403, with the level's code.
+ * - a service account below write: still 403, with the level's code;
+ * - a member (no `project.file.read`): an agent file is a suggestion (202)
+ *   instead of the read gate's 403, as the role rule reads `/Agents` (A2.11:
+ *   the gate takes the level, the rule and the config grants). `/Skills` and
+ *   `/Config` keep the 403: the rule gives the member none there.
  */
 const PR4_CHANGES = [
   ...['skill', 'workflow', 'root-section'].map((change) => ({
@@ -237,6 +248,13 @@ const PR4_CHANGES = [
     change,
     off: cell(403, 'refused', 'project_role_insufficient', { skill: SKILL, workflow: FILE, 'root-section': 'project.settings.write' }[change]!, null),
     on: change === 'root-section' ? HELD_BY_SECTION : HELD_BY_LEVEL,
+  })),
+  ...['new-agent', 'edit-agent', 'remove-agent'].map((change) => ({
+    principal: 'member',
+    change,
+    // The read gate's 403 is the API's own body: its `status` is the number.
+    off: { status: 403, outcome: 403, code: 'project_role_insufficient', action: 'project.file.read', reason: null },
+    on: HELD_BY_LEVEL,
   })),
   ...ALL_CHANGES.map((change) => ({
     principal: 'viewer',
@@ -408,5 +426,52 @@ describe('config grants: read only with path_access on, never a Files grant', ()
       ['folder grant', 202, 'held'],
       ['agent grant', 200, 'applied'],
     ]);
+  });
+});
+
+describe('stored general access (A2.12): every answer as the live role rule on day one', () => {
+  /**
+   * A workspace with `CONFIG`, `path_access` on, its principals made, then
+   * seeded; `general` false: seeded before general access (no general rows,
+   * the marker without `general`), so a person's rule is the live role rule.
+   */
+  async function seededWorkspace(general: boolean) {
+    const w = await fx.workspace('on', { main: CONFIG, volume: CONFIG });
+    await db
+      .update(projects)
+      .set({ metadata: { experimental: { config_volume: true, change_request_automerge: true, path_access: true } } })
+      .where(eq(projects.projectId, w.projectId));
+    const principals = await principalsOf(w);
+    const seeded = await seedPathAccess((await loadProjectRow(w.projectId))!);
+    expect(seeded.general.written).toBe(true);
+    if (!general) {
+      await db.execute(sql`delete from kortix.role_assignments where object_type = 'config' and scope_id::text = ${w.projectId} and principal_type in ('project', 'role')`);
+      await db
+        .update(projects)
+        .set({ metadata: sql`jsonb_set(${projects.metadata}, '{path_access_seed}', (${projects.metadata} -> 'path_access_seed') - 'general')` })
+        .where(eq(projects.projectId, w.projectId));
+    }
+    clearAuthorizeCaches();
+    return { w, principals };
+  }
+
+  test('every person, a service account, an agent key and an agent session × every change: the same status, outcome, held reason and refusal', async () => {
+    const live = await seededWorkspace(false);
+    const stored = await seededWorkspace(true);
+    const [rows] = await db.execute<{ n: number }>(sql`
+      select count(*)::int as n from kortix.role_assignments where object_type = 'config' and scope_id::text = ${stored.w.projectId} and principal_type in ('project', 'role')`);
+    expect(rows!.n).toBeGreaterThan(0);
+    const pick = (a: Answer) => ({ principal: a.principal, change: a.change, status: a.status, outcome: a.outcome, code: a.code, action: a.action, reason: a.held?.reason ?? null });
+    const answers = { live: [] as ReturnType<typeof pick>[], stored: [] as ReturnType<typeof pick>[] };
+    for (const principal of ['owner', 'manager', 'agentw', 'member', 'viewer', 'borrowed', 'sa', 'agentkey', 'agent-fa-m']) {
+      for (const change of Object.keys(CHANGES)) {
+        answers.live.push(pick(await send(live.w, live.principals[principal]!, principal, change)));
+        answers.stored.push(pick(await send(stored.w, stored.principals[principal]!, principal, change)));
+      }
+    }
+    expect(answers.stored).toEqual(answers.live);
+    // Not vacuous: saves, suggestions and refusals all occur.
+    const outcomes = new Set(answers.stored.map((a) => a.outcome));
+    expect(['applied', 'held', 'refused'].every((o) => outcomes.has(o))).toBe(true);
   });
 });

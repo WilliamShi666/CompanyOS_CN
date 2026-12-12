@@ -4648,6 +4648,13 @@ export interface AgentGrant {
    *  not define blocks that connector (`policy_set_missing`). Read through
    *  `agentPolicySet` (apps/api iam/agent-scope.ts). JSON only, no column. */
   policySets?: Record<string, string>;
+  /** Connector slug (canonical) → a digest of what the agent's block says of
+   *  its rules there beyond a set name: its own set written inline (the set
+   *  `@<agent>`) and its `accounts` list. ABSENT when the block has neither,
+   *  so every other grant is unchanged. Compared by the grant ceiling
+   *  (apps/api `changedPolicySet`): an edit of an inline rule or an account
+   *  is a rule-set change, as a set swap is. Never read at call time. */
+  policyDigests?: Record<string, string>;
   /**
    * The agent's access rows (`agent_connector_access`): per connector, the
    * accounts it may run as, each with its rule set. Joined onto the grant
@@ -7279,6 +7286,10 @@ export const tunnelConnections = kortixSchema.table(
     relayOwnerStartedAt: timestamp('relay_owner_started_at', { withTimezone: true }),
     relayOwnerHeartbeatAt: timestamp('relay_owner_heartbeat_at', { withTimezone: true }),
     setupTokenHash: varchar('setup_token_hash', { length: 128 }),
+    /** The last use of the setup token: its pairing or rotation, a relay
+     *  handshake, a heartbeat, a computer link. 90 days after it the token
+     *  stops working (apps/api/src/tunnel/machine-credential.ts). */
+    setupTokenLastUsedAt: timestamp('setup_token_last_used_at', { withTimezone: true }).defaultNow().notNull(),
     lastHeartbeatAt: timestamp('last_heartbeat_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -8047,7 +8058,7 @@ export const permissions = kortixSchema.table(
  * new scopable object type is data, not a branch.
  */
 export const objectPolicies = kortixSchema.table('object_policies', {
-  /** 'agent' | 'skill' | 'secret' | 'app' | 'trigger' | 'connection'. */
+  /** 'agent' | 'skill' | 'secret' | 'app' | 'trigger' | 'connection' | 'folder' | 'config'. */
   objectType: varchar('object_type', { length: 16 }).primaryKey(),
   /** 'closed' | 'open' — what a member-tier caller gets when the object has NO
    *  grant rows at all. Manager tier always gets the open default. */
@@ -8086,7 +8097,10 @@ export const roleAssignments = kortixSchema.table(
      *  'pending' (uuid5 of the lower-cased invitee email) |
      *  'project' (everyone with access to the project: `principal_id` =
      *  `scope_id`, object grants only — see
-     *  `role_assignments_project_principal_shape_check`). */
+     *  `role_assignments_project_principal_shape_check`) |
+     *  'role' (whoever holds the role `principal_id` names: a config grant
+     *  on a project, Drive-style general access — see
+     *  `role_assignments_role_principal_shape_check`). */
     principalType: varchar('principal_type', { length: 16 }).notNull(),
     /** Untyped uuid — polymorphic across the four principal kinds, same choice
      *  the legacy iam_policies.principal_id made. */
@@ -8102,7 +8116,8 @@ export const roleAssignments = kortixSchema.table(
     scopeId: uuid('scope_id'),
     /** NULL = the whole scope. Otherwise the object TYPE this assignment is
      *  narrowed to ('agent' | 'skill' | 'secret' | 'app' | 'trigger' |
-     *  'connection'). */
+     *  'connection' | 'folder' (a Files folder) | 'config' (a config tree
+     *  path, Drive-style access)). */
     objectType: varchar('object_type', { length: 16 }),
     /** TEXT, not uuid: an agent name / skill slug from the git manifest, an
      *  uppercased secret identifier, or a `connector_connections.connection_id`. */
@@ -8110,9 +8125,11 @@ export const roleAssignments = kortixSchema.table(
     /** Optional auto-revoke. Filtered in SQL on every read. */
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     grantedBy: uuid('granted_by'),
-    /** 'manual' | 'scim' | 'sso' | 'invite' | 'system' — who wrote the row.
-     *  SCIM and SSO JIT keep bypassing user-authz by design, but no longer
-     *  bypass the store or the audit event. */
+    /** 'manual' | 'scim' | 'sso' | 'invite' | 'system' | 'seed' — who wrote
+     *  the row. SCIM and SSO JIT keep bypassing user-authz by design, but no
+     *  longer bypass the store or the audit event. `seed`: a config grant the
+     *  `path_access` switch derived from an agent's live rule; a re-seed
+     *  rewrites only these. */
     source: varchar('source', { length: 16 }).default('manual').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -10945,6 +10962,8 @@ export const cliDeviceGrants = kortixSchema.table('cli_device_grants', {
  *               file: the entry is a document Kortix opens in its file viewer
  *               (.pptx, .xlsx, .csv, .pdf, .docx)
  *   visibility  private: the creator and `shared_with_user_ids`
+ *   edit_user_ids  people shared with who may also edit (private only),
+ *               while their granter (`edit_granted_by`) writes the path in Files
  *               project: every member who may read the project
  *               public:  anyone with the link
  */
@@ -10981,6 +11000,10 @@ export const artifacts = kortixSchema.table('artifacts', {
   kind: varchar('kind', { length: 16 }),
   visibility: varchar('visibility', { length: 16 }).default('private').notNull(),
   sharedWithUserIds: uuid('shared_with_user_ids').array().default(sql`'{}'::uuid[]`).notNull(),
+  /** The people in `shared_with_user_ids` who may also edit its files through the artifact, whatever Files allows them. */
+  editUserIds: uuid('edit_user_ids').array().default(sql`'{}'::uuid[]`).notNull(),
+  /** Who granted each editor in `edit_user_ids` (editor id → granter id, lower case). The share holds only while its granter writes the path in Files. */
+  editGrantedBy: jsonb('edit_granted_by').$type<Record<string, string>>().default(sql`'{}'::jsonb`).notNull(),
   pinnedByUserIds: uuid('pinned_by_user_ids').array().default(sql`'{}'::uuid[]`).notNull(),
   createdByUserId: uuid('created_by_user_id').notNull(),
   createdBySessionId: text('created_by_session_id'),
@@ -10996,8 +11019,8 @@ export const artifacts = kortixSchema.table('artifacts', {
   index('idx_artifacts_gallery_folder').on(table.galleryFolderId).where(sql`${table.galleryFolderId} is not null`),
   index('idx_artifacts_project_updated').on(table.projectId, table.updatedAt),
   uniqueIndex('idx_artifacts_drive_path').on(table.driveId, table.root, table.entry),
-  check('artifacts_type_check', sql`${table.type} in ('doc', 'html', 'file')`),
-  check('artifacts_kind_check', sql`${table.kind} is null or ${table.kind} in ('slides', 'sheet', 'doc', 'pdf', 'page')`),
+  check('artifacts_type_check', sql`${table.type} in ('doc', 'html', 'file', 'canvas')`),
+  check('artifacts_kind_check', sql`${table.kind} is null or ${table.kind} in ('slides', 'sheet', 'doc', 'pdf', 'page', 'canvas')`),
   check('artifacts_visibility_check', sql`${table.visibility} in ('private', 'project', 'public')`),
 ]);
 
@@ -11907,6 +11930,13 @@ export const agentChats = kortixSchema.table(
     generation: integer('generation').default(0).notNull(),
     /** When the person last read the chat; a newer Bot reply shows as unread. */
     lastReadAt: timestamp('last_read_at', { withTimezone: true }),
+    /**
+     * The `seq` of the chat's newest stored message (`agent_chat_messages`); 0
+     * before the first. An insert takes the next one with
+     * `UPDATE ... SET last_message_seq = last_message_seq + 1 RETURNING` in the
+     * same transaction, so the row lock orders concurrent posts.
+     */
+    lastMessageSeq: bigint('last_message_seq', { mode: 'number' }).default(0).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -11941,6 +11971,12 @@ export const agentChatRuns = kortixSchema.table(
     steps: jsonb('steps').$type<{ title: string; status: 'pending' | 'in_progress' | 'completed' }[]>().default(sql`'[]'::jsonb`).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
+    /** The last answer of the run's session (the subagent notice writes it), at most 2,000 characters. */
+    report: text('report'),
+    /** The files the report names: `[{ path, kind }]`. */
+    outputs: jsonb('outputs').$type<{ path: string; kind: string }[]>().default(sql`'[]'::jsonb`).notNull(),
+    /** Written by the plan write, the settle and the re-open. */
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     check('agent_chat_runs_trigger_check', sql`${table.trigger} in ('chat', 'child')`),
@@ -11949,6 +11985,93 @@ export const agentChatRuns = kortixSchema.table(
     index('idx_agent_chat_runs_chat').on(table.chatId, table.createdAt.desc()),
     // The sweep reads only running runs, oldest first.
     index('idx_agent_chat_runs_running').on(table.createdAt).where(sql`${table.status} = 'running'`),
+  ],
+).enableRLS();
+
+/**
+ * Bots Tasks v1: one unit of Bot work a person sees, opens, replies to and
+ * closes. Private to the person of its chat. Only the stored states live here
+ * (`suggested`, `started`, `done`, `archived`); the status a person sees is
+ * derived on read (`deriveBotTaskStatus`) from the run, open asks and active
+ * reminders of `session_id`. `task_id` is generated by the client on create, so
+ * a retried create returns the same row.
+ */
+export const agentChatTasks = kortixSchema.table(
+  'agent_chat_tasks',
+  {
+    taskId: uuid('task_id').primaryKey(),
+    chatId: uuid('chat_id')
+      .notNull()
+      .references(() => agentChats.chatId, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    /** The person's full text when it is longer than the title. */
+    brief: text('brief').default('').notNull(),
+    /** `suggested`, `started`, `done` or `archived`. */
+    state: text('state').notNull(),
+    /** `person`, `bot` or `suggestion`. */
+    origin: text('origin').notNull(),
+    /** The task's child session, also its reply thread. Null for a suggestion. */
+    sessionId: text('session_id'),
+    runId: uuid('run_id').references(() => agentChatRuns.runId, { onDelete: 'set null' }),
+    /** The Bot session that started or suggested it. */
+    createdBySessionId: text('created_by_session_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+  },
+  (table) => [
+    check('agent_chat_tasks_state_check', sql`${table.state} in ('suggested', 'started', 'done', 'archived')`),
+    check('agent_chat_tasks_origin_check', sql`${table.origin} in ('person', 'bot', 'suggestion')`),
+    check('agent_chat_tasks_title_check', sql`char_length(${table.title}) <= 200`),
+    check('agent_chat_tasks_brief_check', sql`char_length(${table.brief}) <= 8000`),
+    index('idx_agent_chat_tasks_chat').on(table.chatId, table.updatedAt.desc()),
+    uniqueIndex('uniq_agent_chat_tasks_session').on(table.sessionId).where(sql`${table.sessionId} IS NOT NULL`),
+    index('idx_agent_chat_tasks_run').on(table.runId),
+  ],
+).enableRLS();
+
+/**
+ * Bots v1: the stored DM of one person's chat with a Bot, apart from the
+ * sessions that do the work. A `person` row is written when a prompt reaches
+ * the chat's session (idempotent on the prompt's own message id). An `agent`
+ * row is a post from `kortix board post` (`cli`) or the turn's last visible
+ * text the platform posts at turn end (`auto`). `seq` orders the chat, from 1,
+ * taken from `agent_chats.last_message_seq` in the insert's transaction.
+ */
+export const agentChatMessages = kortixSchema.table(
+  'agent_chat_messages',
+  {
+    messageId: uuid('message_id').primaryKey().defaultRandom(),
+    chatId: uuid('chat_id')
+      .notNull()
+      .references(() => agentChats.chatId, { onDelete: 'cascade' }),
+    seq: bigint('seq', { mode: 'number' }).notNull(),
+    /** `person` or `agent`. */
+    author: text('author').notNull(),
+    /** The person who wrote a `person` row. Null for an `agent` row. */
+    userId: uuid('user_id'),
+    /** The session the message reached (person) or came from (agent). */
+    sessionId: text('session_id'),
+    /** The chat run of that session, when it has one. */
+    runId: uuid('run_id'),
+    /** The task whose session posted it. */
+    taskId: uuid('task_id'),
+    text: text('text').notNull(),
+    /** Files the message carries: `[{ path, kind }]`. */
+    files: jsonb('files').$type<{ path: string; kind: string }[]>().default(sql`'[]'::jsonb`).notNull(),
+    /** `person` (a prompt), `cli` (`kortix board post`) or `auto` (the turn-end post). */
+    source: text('source').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check('agent_chat_messages_author_check', sql`${table.author} in ('person', 'agent')`),
+    check('agent_chat_messages_source_check', sql`${table.source} in ('person', 'cli', 'auto')`),
+    // The chat's order, the page read (`seq < before`, newest first) and the next-seq guard.
+    uniqueIndex('uniq_agent_chat_messages_seq').on(table.chatId, table.seq),
+    // A session's rows by session id, for the session-log purge.
+    index('idx_agent_chat_messages_session').on(table.sessionId).where(sql`${table.sessionId} IS NOT NULL`),
   ],
 ).enableRLS();
 

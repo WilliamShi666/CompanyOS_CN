@@ -26,6 +26,7 @@ import { openWorld, type AgentPrincipalsWorld, type AgentSession } from "../fixt
 import { asPlatformAdmin } from "../fixtures/enterprise-access";
 import { setFeatureAsOperator } from "../fixtures/feature-flags";
 import { CliSandbox } from "../fixtures/cli";
+import { waitForStatus } from "../core/poll";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -397,7 +398,7 @@ flow(
         check((await w.content("prompts/a.md")) === "A1\n", "prompts/a.md still reads A1", null);
       });
 
-      await ctx.step("OWNER reads the held change request (open, head `held:<kortix session>`, reason `automerge`), its diff (prompts/a.md and prompts/b.md), and merges it → 200: one version authored by OWNER", async () => {
+      await ctx.step("OWNER reads the held change request (open, head `held:<kortix session>`, reason `automerge`, no revision: path_access off), its diff (prompts/a.md and prompts/b.md), and merges it → 200: one version authored by OWNER", async () => {
         const params = { ...w.params, crId: held.cr_id };
         const read = await w.owner.get(CHANGE_REQUEST, { params });
         read
@@ -408,6 +409,9 @@ flow(
           .has("$.change_request.origin_session_id", kortix.sessionId)
           .has("$.change_request.metadata.held_change.reason", "automerge")
           .has("$.change_request.metadata.held_change.base", edited);
+        // path_access off: a session's held change keeps no revision, and its merge names none (as before the rule).
+        const record = read.json<{ change_request: { metadata: { held_change: Record<string, unknown> } } }>().change_request.metadata.held_change;
+        check(!("revision" in record), "no revision with path_access off", record);
         const diff = await w.owner.get(`${CHANGE_REQUEST}/diff`, { params });
         diff.status(200);
         const files = diff.json<{ files: Array<{ path: string; status: string }> }>().files.map((f) => `${f.path}:${f.status}`);
@@ -1146,8 +1150,19 @@ flow(
         await w.unchanged(split);
       });
 
-      await ctx.step("OWNER (write on the path) merges it → 200 merged: one version on the split, authored by the member, merged_by OWNER", async () => {
-        (await w.owner.post(`${CHANGE_REQUEST}/merge`, {}, { params: crParams() })).status(200).body().has("$.change_request.status", "merged");
+      let revision = 0;
+      await ctx.step("OWNER merges it without expected_revision → 400 expected_revision_required with revision 1; nothing saved; OWNER reads the request: revision 1", async () => {
+        (await w.owner.post(`${CHANGE_REQUEST}/merge`, {}, { params: crParams() })).status(400).body().has("$.code", "expected_revision_required").has("$.revision", 1);
+        await w.unchanged(split);
+        const read = await w.owner.get(CHANGE_REQUEST, { params: crParams() });
+        read.status(200);
+        const cr = read.json<{ change_request: { status: string; metadata: { held_change?: { revision?: number } } } }>().change_request;
+        revision = cr.metadata.held_change?.revision ?? 0;
+        check(cr.status === "open" && revision === 1, "still open, at revision 1", cr);
+      });
+
+      await ctx.step("OWNER (write on the path) merges it with expected_revision 1, the revision read → 200 merged: one version on the split, authored by the member, merged_by OWNER", async () => {
+        (await w.owner.post(`${CHANGE_REQUEST}/merge`, { expected_revision: revision }, { params: crParams() })).status(200).body().has("$.change_request.status", "merged");
         const head = await w.head();
         check(head.parent_id === split && JSON.stringify(head.paths) === '["agents/alpha.yaml"]', "one version with agents/alpha.yaml on the split", head);
         check(head.author.kind === "person" && head.author.id === suggesterId, "the author is the member", head.author);
@@ -1166,6 +1181,95 @@ flow(
     } finally {
       await setFeatureAsOperator(ctx, project.id, "path_access", null).catch(() => undefined);
       await w.close();
+    }
+  },
+);
+
+// ─── CFGV-12: path_access on: a plain member pulls the config their level reads ──
+
+/** Two agents and a skill in `kortix.yaml`; `path_access` moves each agent into `agents/<name>.yaml`. */
+const PULL_START: Record<string, string> = {
+  "kortix.yaml": [
+    "project:",
+    "  name: example-org-pull",
+    "default_agent: alpha",
+    "agents:",
+    "  alpha:",
+    "    description: Answers questions.",
+    "    prompt: You are alpha.",
+    "  beta:",
+    "    description: Drafts notes.",
+    "    prompt: You are beta.",
+    "skills:",
+    "  triage: skills/triage",
+    "",
+  ].join("\n"),
+  "skills/triage/SKILL.md": "---\nname: triage\ndescription: Synthetic triage.\n---\n\n# triage\n",
+};
+
+flow(
+  "CFGV-12",
+  {
+    domain: "config-versions",
+    requires: ["database", "configVolume"],
+    timeoutMs: 240_000,
+    routes: [`GET ${VERSIONS}`, `GET ${VERSION}`, `GET ${RAW}`, `POST ${IMPORT}`, `PUT ${FEATURES}`, "POST /v1/accounts/tokens", "POST /v1/workspaces/:projectId/resource-grants"],
+  },
+  async (ctx) => {
+    const { team, project, world } = await openWorld(ctx);
+    const operator = asPlatformAdmin(ctx);
+    const cli = new CliSandbox("cfgv12");
+    const file = (path: string) => join(cli.cwd, "cfg", ...path.split("/"));
+    const at = ["--workspace", project.id];
+    const pulled = () =>
+      ["kortix.yaml", "agents/alpha.yaml", "agents/beta.yaml", "skills/triage/SKILL.md"].filter((path) => existsSync(file(path)));
+    try {
+      await ctx.step("the config (alpha, beta, skill triage) is committed, imported, config_volume on; path_access stays off", async () => {
+        await world.commitToMain(PULL_START, "ke2e: two agents and a skill");
+        (await operator.post(IMPORT, undefined, { params: { id: project.id } })).status(200).body().has("$.status", "imported");
+        await setFeatureAsOperator(ctx, project.id, "config_volume", true);
+      });
+
+      let member: Client = ctx.client.as(ctx.P.OWNER);
+      await ctx.step("OWNER adds a team member with the project role `member` (no project.file.read) and lets them run alpha; the member logs in to the CLI with their own token", async () => {
+        const added = await team.addMember("member");
+        await team.grantProjectRole(project.id, added.userId!, "member");
+        await world.grantRun("alpha", added);
+        member = ctx.client.as(added);
+        const minted = (await member.post("/v1/accounts/tokens", { name: ctx.fixtures.name("cli-cfgv12-member") })).status([200, 201]);
+        const token = minted.json<{ secret_key?: string; id?: string; token_id?: string }>();
+        const tokenId = token.id ?? token.token_id;
+        if (tokenId) world.tokens.push(tokenId);
+        check(typeof token.secret_key === "string", "a member token", token);
+        const login = await cli.login(token.secret_key!, { noProject: true });
+        check(login.exitCode === 0, "the member logs in", login.all);
+      });
+
+      await ctx.step("path_access off: the member runs kortix config pull cfg → exit 1, the versions' 403 (no project.file.read); no file written", async () => {
+        const r = await cli.run(["config", "pull", "cfg", ...at]);
+        check(r.exitCode === 1, "pull exits 1", r.all);
+        check(pulled().length === 0, "no config file written", pulled());
+      });
+
+      await ctx.step("the operator turns path_access on → alpha and beta move into agents/alpha.yaml and agents/beta.yaml", async () => {
+        await setFeatureAsOperator(ctx, project.id, "path_access", true);
+        // Each API process caches membership and IAM policies for up to 15 s.
+        await waitForStatus(() => member.get(VERSIONS, { params: { projectId: project.id }, query: { limit: 1 } }), 200);
+      });
+
+      await ctx.step("the member runs kortix config pull cfg → exit 0: agents/alpha.yaml only (the agent they may run); no kortix.yaml, no beta, no skill", async () => {
+        const r = await cli.run(["config", "pull", "cfg", ...at]);
+        check(r.exitCode === 0, "pull exits 0", r.all);
+        check(JSON.stringify(pulled()) === '["agents/alpha.yaml"]', "only alpha's file", pulled());
+        check(readFileSync(file("agents/alpha.yaml"), "utf8").startsWith("agents:\n  alpha:\n"), "alpha's file declares alpha", readFileSync(file("agents/alpha.yaml"), "utf8"));
+        const state = JSON.parse(readFileSync(file(".kortix/config-state.json"), "utf8")) as { files: Record<string, string> };
+        check(JSON.stringify(Object.keys(state.files)) === '["agents/alpha.yaml"]', "the state records alpha's file only", state.files);
+      });
+    } finally {
+      await setFeatureAsOperator(ctx, project.id, "path_access", null).catch(() => undefined);
+      await setFeatureAsOperator(ctx, project.id, "config_volume", null).catch(() => undefined);
+      cli.dispose();
+      await world.close();
     }
   },
 );

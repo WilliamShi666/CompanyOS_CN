@@ -15,7 +15,10 @@ import { AgentGrantMap } from './agent-grant-map';
  * change, remove), its own included: a person picks the rules an agent runs
  * under, as a person edits the rules themselves (they always ask). Otherwise
  * an agent could move itself onto a looser set, such as one a person made
- * for a coordinator.
+ * for a coordinator. An agent's own set written inline keeps its name
+ * (`@<agent>`), so its content counts too (`AgentGrant.policyDigests`): an
+ * edit of one of its rules, its description or the agent's `accounts` is a
+ * set change (PR2a, A1.6).
  *
  * `governance`: the write leaves a governed manifest ungoverned, so every
  * agent runs with no grant (`agent-grant-ceiling.ts`); `item` is `agents`.
@@ -119,7 +122,7 @@ export async function findGrantEscalation(input: {
   // delete-then-declare-again moves the agent onto the base rules.
   for (const [target, grant] of input.before) {
     if (input.after.has(target)) continue;
-    const slug = Object.keys(grant.policySets ?? {}).sort()[0];
+    const slug = [...Object.keys(grant.policySets ?? {}), ...Object.keys(grant.policyDigests ?? {})].sort()[0];
     if (slug !== undefined) {
       return { target, dimension: 'policy_sets', item: slug };
     }
@@ -129,18 +132,23 @@ export async function findGrantEscalation(input: {
   return null;
 }
 
-/** The first connector slug whose policy set differs between two grants, or null. */
+/**
+ * The first connector slug whose policy set differs between two grants, or
+ * null: its name, or the content of an inline set or `accounts` list
+ * (`policyDigests`), compared by content, never by name alone.
+ */
 export function changedPolicySet(before: AgentGrant | undefined, after: AgentGrant): string | null {
   const was = before?.policySets ?? {};
   const now = after.policySets ?? {};
-  const slugs = new Set([...Object.keys(was), ...Object.keys(now)]);
+  const wasDigests = before?.policyDigests ?? {};
+  const nowDigests = after.policyDigests ?? {};
+  const slugs = new Set([...Object.keys(was), ...Object.keys(now), ...Object.keys(wasDigests), ...Object.keys(nowDigests)]);
+  const at = (map: Record<string, string>, slug: string) => (Object.hasOwn(map, slug) ? map[slug] : undefined);
   for (const slug of [...slugs].sort()) {
     // Every entry counts, also one on a connector the agent does not hold now:
     // an un-grant keeps the entry, and it applies again on re-grant. Skipping
     // un-granted slugs let un-grant, drop the entry, re-grant reach the base rules.
-    const a = Object.hasOwn(was, slug) ? was[slug] : undefined;
-    const b = Object.hasOwn(now, slug) ? now[slug] : undefined;
-    if (a !== b) return slug;
+    if (at(was, slug) !== at(now, slug) || at(wasDigests, slug) !== at(nowDigests, slug)) return slug;
   }
   return null;
 }

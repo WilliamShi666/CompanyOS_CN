@@ -544,6 +544,18 @@ describe('requiredManifestActions, origin-aware (path_access on: Drive-style Acc
     expect(requiredManifestActions(base, merged('    prompt: a\n    connectors: [gmail]\n    environment: big\n'), 'kortix.yaml', own)).toEqual(['project.sandbox.write']);
   });
 
+  test('PR2a round 2: an inline set edit and an accounts edit ask project.connector.write, as a named set does', () => {
+    const inline = (action: string) => `    prompt: a\n    policy_sets:\n      kortix:\n        policies:\n          - { match: "@agents", action: ${action} }\n`;
+    expect(requiredManifestActions(merged(inline('block')), merged(inline('always_run')), 'kortix.yaml', own)).toEqual(['project.connector.write']);
+    const accounts = (set: string) => `    prompt: a\n    connectors: [gmail]\n    accounts:\n      gmail:\n        - { account: Team, policy_set: ${set} }\n`;
+    expect(requiredManifestActions(base, merged(accounts('read_only')), 'kortix.yaml', own)).toEqual(['project.connector.write']);
+    expect(requiredManifestActions(merged(accounts('read_only')), merged(accounts('outreach')), 'kortix.yaml', own)).toEqual(['project.connector.write']);
+    // Flag off (no origins): the agents section's action as well.
+    expect(requiredManifestActions(merged(accounts('read_only')), merged(accounts('outreach')), 'kortix.yaml')).toEqual(['project.agent.write', 'project.connector.write']);
+    // A prompt edit beside them asks nothing more.
+    expect(requiredManifestActions(merged(accounts('read_only')), merged(accounts('read_only')).replace('prompt: a', 'prompt: b'), 'kortix.yaml', own)).toEqual([]);
+  });
+
   test('a root section still asks its action', () => {
     expect(requiredManifestActions(base, `${base}apps:\n  site: {}\n`, 'kortix.yaml', own)).toEqual(['project.app.write']);
   });

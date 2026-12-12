@@ -1,0 +1,118 @@
+/**
+ * Operator job, run once (Drive-style Access Plan A2.3): seed the workspaces
+ * that turned `path_access` on before the switch seeded. The switch seeds on
+ * every off→on itself (feature-flags/write.ts); a workspace that was on
+ * already has no `path_access_seed` marker, so its agents keep their live
+ * rule (T12) until this runs.
+ *
+ *   dotenvx run -f apps/api/.env.<env> -- bun run apps/api/scripts/path-access-seed.ts            # dry run
+ *   dotenvx run -f apps/api/.env.<env> -- bun run apps/api/scripts/path-access-seed.ts --apply    # write
+ *   ... --project <uuid>   one workspace
+ *   ... --all              also re-seed a workspace that has a marker already
+ *
+ * A workspace qualifies when `path_access` resolves on and its config volume
+ * serves it (a head). Without `--all` one that has a marker is skipped: the
+ * switch seeded it. The seed itself is idempotent (projects/path-access-seed.ts):
+ * it upserts its own rows (`source = 'seed'`), deletes the ones it no longer
+ * derives, and never touches a row a person shared (T20). A dry run writes
+ * nothing and makes no service account. It prints counts per workspace and
+ * no name.
+ *
+ *   ... --access-move      dry run of the switch's access move (owner decision
+ *                          M5, A1.5) for every workspace with path_access off
+ *                          whose config volume serves it: per workspace, the
+ *                          access rows, how many the switch would move into
+ *                          the agents' files, and what it would refuse, by
+ *                          reason. Writes nothing; counts only.
+ * General access (Drive-style Access Plan A2.12): a workspace whose marker has
+ * no `general` qualifies too (seeded before general access); the seed writes
+ * its general access rows once and sets `general`. A dry run also prints, per
+ * workspace, each person (by user id) whose stored general access would
+ * differ from their live rule at a top folder: `live -> stored`.
+ */
+import { resolveFeatureFlag } from '../src/feature-flags/registry';
+import { pathAccessGeneralOf, pathAccessSeedOf } from '../src/iam/path-access';
+import { loadAgentSplit, loadProjectRow, seedPathAccess, servedConfigVolumeHead } from '../src/projects/surface';
+import { db } from '../src/shared/db';
+import { projectsView } from '../src/workspaces/rows';
+
+const args = process.argv.slice(2);
+for (const [i, a] of args.entries()) {
+  if (a === '--apply' || a === '--all' || a === '--access-move' || a === '--project' || args[i - 1] === '--project') continue;
+  throw new Error(`unknown arg ${a}`);
+}
+if (args.includes('--access-move') && args.includes('--apply')) throw new Error('--access-move is a dry run: it takes no --apply');
+const apply = args.includes('--apply');
+const reseed = args.includes('--all');
+const projectIndex = args.indexOf('--project');
+const only = projectIndex >= 0 ? args[projectIndex + 1] : undefined;
+if (projectIndex >= 0 && !/^[0-9a-f-]{36}$/i.test(only ?? '')) throw new Error('--project needs a project uuid');
+
+const started = Date.now();
+const rows = await db.select({ projectId: projectsView.projectId, metadata: projectsView.metadata }).from(projectsView);
+
+if (args.includes('--access-move')) {
+  const { planAccessMoveDryRun } = await loadAgentSplit();
+  const offs = rows.filter((r) => (!only || r.projectId === only) && resolveFeatureFlag(r.metadata, 'config_volume') && !resolveFeatureFlag(r.metadata, 'path_access'));
+  const total = { workspaces: 0, rows: 0, moved: 0, skipped: 0, refused: 0, failed: 0 };
+  for (const candidate of offs) {
+    const project = await loadProjectRow(candidate.projectId);
+    if (!project) continue;
+    try {
+      const r = await planAccessMoveDryRun(project);
+      if (!r) {
+        process.stdout.write(`  ${candidate.projectId}: skipped, the config volume serves no head\n`);
+        continue;
+      }
+      total.workspaces++;
+      total.rows += r.rows;
+      total.moved += r.moved;
+      total.skipped += r.skipped;
+      if (r.refused) total.refused++;
+      const reasons = Object.entries(r.reasons).map(([reason, n]) => `${reason} ${n}`).join(', ');
+      process.stdout.write(
+        `  ${candidate.projectId}: ${r.rows} access row(s); ${r.refused ? `would refuse ${r.refused}${reasons ? ` (${reasons})` : ''}` : `would move ${r.moved}, inline ${r.inlined} own set(s), skip ${r.skipped} of undeclared agents`}\n`,
+      );
+    } catch (err) {
+      total.failed++;
+      process.stdout.write(`  ${candidate.projectId}: failed, ${err instanceof Error ? err.name : 'error'}\n`);
+    }
+  }
+  process.stdout.write(
+    `\nACCESS MOVE DRY RUN (no writes) in ${((Date.now() - started) / 1000).toFixed(1)} s: ${total.workspaces} workspace(s) with path_access off; ${total.rows} access row(s), ${total.moved} would move, ${total.skipped} skipped; ${total.refused} workspace(s) would refuse; ${total.failed} failed\n`,
+  );
+  process.exit(total.failed ? 1 : 0);
+}
+const candidates = rows.filter(
+  (r) => (!only || r.projectId === only) && resolveFeatureFlag(r.metadata, 'path_access') && (reseed || !pathAccessSeedOf(r.metadata) || !pathAccessGeneralOf(r.metadata)),
+);
+let seeded = 0;
+let failed = 0;
+for (const candidate of candidates) {
+  const project = await loadProjectRow(candidate.projectId);
+  if (!project || !(await servedConfigVolumeHead(project))) {
+    process.stdout.write(`  ${candidate.projectId}: skipped, the config volume serves no head\n`);
+    continue;
+  }
+  try {
+    const r = await seedPathAccess(project, { apply });
+    seeded++;
+    process.stdout.write(
+      `  ${candidate.projectId}: ${r.agents} agent(s) at ${r.version}; ${apply ? '' : 'would '}add ${r.inserted}, change ${r.updated}, remove ${r.deleted}; ${r.kept} kept as a person set them\n`,
+    );
+    const g = r.general;
+    process.stdout.write(
+      g.written
+        ? `    general access: ${apply ? '' : 'would '}add ${g.inserted}, change ${g.updated}, remove ${g.deleted}; ${g.kept} kept as a person set them\n`
+        : '    general access: stored before, left as it is\n',
+    );
+    for (const d of r.generalDiffs ?? []) process.stdout.write(`    person ${d.userId} at ${d.path}: ${d.live} -> ${d.stored}\n`);
+  } catch (err) {
+    failed++;
+    process.stdout.write(`  ${candidate.projectId}: failed, ${err instanceof Error ? err.message : String(err)}\n`);
+  }
+}
+process.stdout.write(
+  `\n${apply ? 'APPLIED' : 'DRY RUN (no writes; pass --apply)'} in ${((Date.now() - started) / 1000).toFixed(1)} s: ${candidates.length} workspace(s) with path_access on${reseed ? '' : ' and no seed marker or no general access'}, ${seeded} seeded, ${failed} failed\n`,
+);
+process.exit(failed ? 1 : 0);

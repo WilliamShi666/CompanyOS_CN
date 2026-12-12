@@ -8,7 +8,7 @@ import {
   closeChangeRequest,
   commitSessionChanges,
   getChangeRequest,
-  getChangeRequestDiff,
+  getChangeRequestDiffWithRevision,
   getChangeRequestMergePreview,
   getVersionDiff,
   listChangeRequests,
@@ -21,6 +21,7 @@ import {
   type ListChangeRequestsOptions,
   type ChangeRequestDetailResponse,
   type ChangeRequestDiffResponse,
+  type ChangeRequestDiffWithRevision,
   type ChangeRequestMergePreview,
   type ChangeRequestMergeResponse,
   type ChangeRequestRevertResponse,
@@ -33,6 +34,7 @@ export type {
   ChangeRequest,
   ChangeRequestDetailResponse,
   ChangeRequestDiffResponse,
+  ChangeRequestDiffWithRevision,
   ChangeRequestMergePreview,
   ChangeRequestMergeResponse,
   ChangeRequestRevertResponse,
@@ -54,8 +56,13 @@ export async function fetchChangeRequest(projectId: string, crId: string) {
   return getChangeRequest(projectId, crId);
 }
 
-export async function fetchChangeRequestDiff(projectId: string, crId: string) {
-  return getChangeRequestDiff(projectId, crId);
+/**
+ * The diff and the revision an accept names. The SDK reads the change request
+ * before the diff, so the revision is never newer than the diff; a git
+ * `headRef` (no `held:` prefix) has no revision and reads the diff alone.
+ */
+export async function fetchChangeRequestDiffWithRevision(projectId: string, crId: string, headRef?: string) {
+  return getChangeRequestDiffWithRevision(projectId, crId, headRef ? { head_ref: headRef } : undefined);
 }
 
 export async function fetchChangeRequestMergePreview(projectId: string, crId: string) {
@@ -75,8 +82,18 @@ export async function createChangeRequest(
   return openChangeRequest(projectId, input);
 }
 
-export async function performMerge(projectId: string, crId: string) {
-  return mergeChangeRequest(projectId, crId);
+/**
+ * Merge `crId`. `expectedRevision`: the revision paired with the diff the
+ * reviewer saw (`ChangeRequestDiffWithRevision.revision`). Without one (a git
+ * change request; a held change with `path_access` off) the body is `{}`, as
+ * before.
+ */
+export async function performMerge(projectId: string, crId: string, expectedRevision?: number) {
+  return mergeChangeRequest(
+    projectId,
+    crId,
+    expectedRevision === undefined ? undefined : { expected_revision: expectedRevision },
+  );
 }
 
 export async function performClose(projectId: string, crId: string) {

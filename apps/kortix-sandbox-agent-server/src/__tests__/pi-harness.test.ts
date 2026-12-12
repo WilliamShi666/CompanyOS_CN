@@ -62,14 +62,15 @@ const MODEL_ID = 'test-model'
 
 type ToolCall = { tool: string; args: Record<string, unknown> }
 /**
- * One scripted model reply: text, a tool call, several tool calls, or text ending on `finish`.
+ * One scripted model reply: text, a tool call, several tool calls, or text ending on `finish`
+ * (`error`: the upstream failed mid-reply; `content_filter`: the provider's filter blocked it).
  * `cut` streams its text, then closes the stream with no `finish_reason` (an upstream
  * cut; pi-ai throws "Stream ended without finish_reason"). `cutMidLine` streams its text, then
  * half of the next data line, and closes (a cut inside a JSON chunk). `status` answers with that HTTP error
  * (`message` is its error text). `promptTokens` is the context size the reply reports in its usage.
  */
 type Step =
-  | { text: string; finish?: 'stop' | 'length'; promptTokens?: number; completionTokens?: number }
+  | { text: string; finish?: 'stop' | 'length' | 'error' | 'content_filter'; promptTokens?: number; completionTokens?: number }
   | ToolCall
   | { tools: ToolCall[] }
   | { cut: string }
@@ -1540,8 +1541,11 @@ describe('pi harness', () => {
     expect(attempts).toEqual([1, 2, 3, 4, 5, 6, 7])
   }, 20_000)
 
-  test('a transient error that outlasts the retry budget ends the turn as failed with its reason', async () => {
-    const r = await boot({ script: Array.from({ length: 12 }, () => ({ cut: '' })) })
+  test.each([
+    ['a stream cut', { cut: '' }, 'Stream ended without finish_reason'],
+    ['finish_reason error', { text: '', finish: 'error' }, 'Provider finish_reason: error'],
+  ] as Array<[string, Step, string]>)('a transient error (%s) that outlasts the retry budget ends the turn as failed with its reason', async (_name, step, reason) => {
+    const r = await boot({ script: Array.from({ length: 12 }, () => step) })
     const root = r.service.runtime()!.rootId
     const calls = gateway.requests.length
     const messageID = 'msg_0198e2a4b0d2ABCDEFGHIJKLMN'
@@ -1552,7 +1556,10 @@ describe('pi harness', () => {
     const probe = (await r.bearer(`/kortix/health?turn=1&turn_message_id=${messageID}`).then((res) => res.json())) as Record<string, unknown>
     expect(probe.turn_end).toBe('failed')
     const page = (await r.bearer(`/kortix/runtime/messages/${root}`).then((res) => res.json())) as WirePage
-    expect(page.messages.at(-1)!.info.error).toEqual({ name: 'UnknownError', data: { message: 'Stream ended without finish_reason' }, code: 'unknown' })
+    expect(page.messages.at(-1)!.info.error).toEqual({ name: 'UnknownError', data: { message: reason }, code: 'unknown' })
+    // Bounded: one assistant message per attempt, and only the last one carries the error.
+    expect(page.messages.filter((m) => m.info.role === 'assistant')).toHaveLength(9)
+    expect(page.messages.filter((m) => m.info.error)).toHaveLength(1)
     const state = (await r.bearer('/kortix/runtime/state').then((res) => res.json())) as Record<string, any>
     expect(state.statuses.value[root]).toEqual({ type: 'idle' })
   })
@@ -1569,8 +1576,11 @@ describe('pi harness', () => {
     expect(probe.turn_end).toBe('failed')
   })
 
-  test('abort during a retry backoff ends the turn as aborted without another request', async () => {
-    const r = await boot({ script: [{ cut: '' }, { text: 'unreachable' }], env: { KORTIX_PI_TURN_RETRY_BASE_MS: '5000' } })
+  test.each([
+    ['a stream cut', { cut: '' }],
+    ['finish_reason error', { text: '', finish: 'error' }],
+  ] as Array<[string, Step]>)('abort during a retry backoff (%s) ends the turn as aborted without another request', async (_name, step) => {
+    const r = await boot({ script: [step, { text: 'unreachable' }], env: { KORTIX_PI_TURN_RETRY_BASE_MS: '5000' } })
     const root = r.service.runtime()!.rootId
     const calls = gateway.requests.length
     const messageID = 'msg_0198e2a4b0d4ABCDEFGHIJKLMN'
@@ -1585,6 +1595,140 @@ describe('pi harness', () => {
     expect(state.statuses.value[root]).toEqual({ type: 'idle' })
     const probe = (await r.bearer(`/kortix/health?turn=1&turn_message_id=${messageID}`).then((res) => res.json())) as Record<string, unknown>
     expect(probe.turn_in_flight).toBe(false)
+  })
+
+  test('a provider finish_reason error (an upstream failure mid-reply) is retried and the turn completes without another message', async () => {
+    // An OpenAI-compatible provider ends a reply with finish_reason "error" when its
+    // upstream fails mid-generation. pi-ai reads it as "Provider finish_reason: error",
+    // which its classifier does not retry, so the turn stopped and waited for the person.
+    const r = await boot({ script: [{ text: 'half an ans', finish: 'error' }, { text: 'Full answer.' }] })
+    const root = r.service.runtime()!.rootId
+    const calls = gateway.requests.length
+    const messageID = 'msg_0198e2a4b0d7ABCDEFGHIJKLMN'
+    const events = await r.bearer('/kortix/runtime/events?since=0')
+    expect((await prompt(r, root, { messageID, parts: [{ type: 'text', text: 'answer me' }] })).status).toBe(204)
+    await waitFor(() => !r.service.runtime()!.busy())
+    expect(gateway.requests.length - calls).toBe(2)
+    const probe = (await r.bearer(`/kortix/health?turn=1&turn_message_id=${messageID}`).then((res) => res.json())) as Record<string, unknown>
+    expect(probe.turn_end).toBe('completed')
+    const page = (await r.bearer(`/kortix/runtime/messages/${root}`).then((res) => res.json())) as WirePage
+    expect(page.messages.filter((m) => m.info.error)).toEqual([])
+    expect(page.messages.at(-1)!.parts.find((p) => p.type === 'text')).toMatchObject({ text: 'Full answer.' })
+    expect(JSON.stringify(gateway.sent.at(-1))).not.toContain('half an ans')
+    const text = await readSse(events, (t) => t.includes('Full answer.') && t.includes('event: session.idle'))
+    expect(text).not.toContain('event: session.error')
+    const retries = text
+      .split('\n')
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => JSON.parse(line.slice(6)))
+      .filter((e) => e.type === 'session.status' && e.payload.sessionID === root && e.payload.status.type === 'retry')
+      .map((e) => e.payload.status)
+    expect(retries).toEqual([{ type: 'retry', attempt: 1, message: 'Provider finish_reason: error', next: expect.any(Number) }])
+  })
+
+  test('recovery after a completed tool runs the tool once, through two interruptions in a row and a reconnect', async () => {
+    const r = await boot({
+      script: [
+        { tool: 'bash', args: { command: 'echo ran >> side-effect.log' } },
+        { text: '', finish: 'error' },
+        { text: '', finish: 'error' },
+        { text: 'Logged it.' },
+      ],
+    })
+    const root = r.service.runtime()!.rootId
+    const calls = gateway.requests.length
+    const messageID = 'msg_0198e2a4b0d8ABCDEFGHIJKLMN'
+    expect((await prompt(r, root, { messageID, parts: [{ type: 'text', text: 'log it' }] })).status).toBe(204)
+    await waitFor(() => !r.service.runtime()!.busy())
+    expect(gateway.requests.length - calls).toBe(4)
+    expect(readFileSync(join(r.workspace, 'side-effect.log'), 'utf8')).toBe('ran\n')
+    // Each retry continues from the stored tool result: one tool call, one result, no new user message.
+    const retried = JSON.stringify(gateway.sent.at(-1))
+    expect(retried.split('echo ran >> side-effect.log').length - 1).toBe(1)
+    expect(gateway.sent.at(-1)!.filter((m) => m.role === 'tool')).toHaveLength(1)
+    expect(gateway.sent.at(-1)!.filter((m) => m.role === 'user')).toHaveLength(1)
+    const probe = (await r.bearer(`/kortix/health?turn=1&turn_message_id=${messageID}`).then((res) => res.json())) as Record<string, unknown>
+    expect(probe.turn_end).toBe('completed')
+    // A client that reconnects replays the stream; the replay runs nothing again.
+    const replay = await readSse(await r.bearer('/kortix/runtime/events?since=0'), (t) => t.includes('Logged it.') && t.includes('event: session.idle'))
+    expect(replay).toContain('Logged it.')
+    await Bun.sleep(50)
+    expect(readFileSync(join(r.workspace, 'side-effect.log'), 'utf8')).toBe('ran\n')
+    expect(gateway.requests.length - calls).toBe(4)
+    const page = (await r.bearer(`/kortix/runtime/messages/${root}`).then((res) => res.json())) as WirePage
+    expect(page.messages.flatMap((m) => m.parts).filter((p) => p.type === 'tool')).toHaveLength(1)
+    expect(page.messages.filter((m) => m.info.error)).toEqual([])
+  })
+
+  test('a content filter stop is not retried and ends the turn with a ContentFilterError that names the reason', async () => {
+    const r = await boot({ script: [{ text: '', finish: 'content_filter' }, { text: 'unreachable' }] })
+    const root = r.service.runtime()!.rootId
+    const calls = gateway.requests.length
+    const messageID = 'msg_0198e2a4b0d9ABCDEFGHIJKLMN'
+    expect((await prompt(r, root, { messageID, parts: [{ type: 'text', text: 'answer me' }] })).status).toBe(204)
+    await waitFor(() => !r.service.runtime()!.busy())
+    await Bun.sleep(50)
+    expect(gateway.requests.length - calls).toBe(1)
+    const probe = (await r.bearer(`/kortix/health?turn=1&turn_message_id=${messageID}`).then((res) => res.json())) as Record<string, unknown>
+    expect(probe.turn_end).toBe('failed')
+    const page = (await r.bearer(`/kortix/runtime/messages/${root}`).then((res) => res.json())) as WirePage
+    expect(page.messages.at(-1)!.info.error).toEqual({
+      name: 'ContentFilterError',
+      data: { message: "The model provider's content filter stopped this reply (content_filter). It is not retried automatically." },
+      code: 'content_filter',
+    })
+  })
+
+  test('an older content filter stop stays on its own turn while the next turn runs, after a restart and in a fresh box restored from the log', async () => {
+    const r = await boot({
+      script: [{ text: '', finish: 'content_filter' }, { tool: 'bash', args: { command: 'sleep 0.6' } }, { text: 'Second answer.' }],
+    })
+    const root = r.service.runtime()!.rootId
+    const first = 'msg_0198e2a4b0daABCDEFGHIJKLMN'
+    const second = 'msg_0198e2a4b0dbABCDEFGHIJKLMN'
+    expect((await prompt(r, root, { messageID: first, parts: [{ type: 'text', text: 'first' }] })).status).toBe(204)
+    await waitFor(() => !r.service.runtime()!.busy())
+    const calls = gateway.requests.length
+    expect((await prompt(r, root, { messageID: second, parts: [{ type: 'text', text: 'second' }] })).status).toBe(204)
+    await waitFor(() => gateway.requests.length - calls === 1)
+    await Bun.sleep(100)
+    // The live status is the running turn's, not the older stop's.
+    const state = (await r.bearer('/kortix/runtime/state').then((res) => res.json())) as Record<string, any>
+    expect(state.statuses.value[root].type).toBe('busy')
+    const live = (await r.bearer(`/kortix/health?turn=1&turn_message_id=${second}`).then((res) => res.json())) as Record<string, unknown>
+    expect(live.turn_in_flight).toBe(true)
+    const old = (await r.bearer(`/kortix/health?turn=1&turn_message_id=${first}`).then((res) => res.json())) as Record<string, unknown>
+    expect(old.turn_end).toBe('failed')
+    const errorsByParent = (page: WirePage) =>
+      page.messages.filter((m) => m.info.role === 'assistant').map((m) => [m.info.parentID, m.info.error?.code ?? null])
+    const during = (await r.bearer(`/kortix/runtime/messages/${root}`).then((res) => res.json())) as WirePage
+    expect(errorsByParent(during)[0]).toEqual([first, 'content_filter'])
+    expect(errorsByParent(during).slice(1).every(([parent, code]) => parent === second && code === null)).toBe(true)
+    await waitFor(() => !r.service.runtime()!.busy())
+    const after = (await r.bearer(`/kortix/runtime/messages/${root}`).then((res) => res.json())) as WirePage
+    expect(errorsByParent(after)).toEqual([[first, 'content_filter'], [second, null], [second, null]])
+    expect(((await r.bearer('/kortix/runtime/state').then((res) => res.json())) as Record<string, any>).statuses.value[root]).toEqual({ type: 'idle' })
+
+    // A daemon restart restores the same association from the session log.
+    await r.service.lifecycle.stop()
+    const restarted = await boot({ script: [], workspace: r.workspace })
+    rigs.splice(rigs.indexOf(r), 1)
+    const restored = (await restarted.bearer(`/kortix/runtime/messages/${root}`).then((res) => res.json())) as WirePage
+    expect(errorsByParent(restored)).toEqual([[first, 'content_filter'], [second, null], [second, null]])
+    expect(restored.messages.find((m) => m.info.error)!.info.error.data.message).toContain('content filter')
+
+    // A fresh box restored from the exported log keeps the classification in its export and its messages.
+    const { log } = piSessionLog(restarted.service.runtime()!.sessionLogSnapshot()!)
+    const exported = log.threads[0]!.messages.find((m) => m.error)!
+    expect(exported.error!.code).toBe('content_filter')
+    const workspace = mkdtempSync(join(tmpdir(), 'pi-harness-'))
+    await restorePiSessionLog(log, { stateDir: join(workspace, '.state'), sessionId: log.session_id, cwd: workspace })
+    const fresh = await boot({ script: [], workspace })
+    const again = piSessionLog(fresh.service.runtime()!.sessionLogSnapshot()!).log
+    expect(again.threads[0]!.messages.find((m) => m.message_id === exported.message_id)!.error).toEqual(exported.error)
+    const page = (await fresh.bearer(`/kortix/runtime/messages/${root}`).then((res) => res.json())) as WirePage
+    expect(errorsByParent(page)).toEqual([[first, 'content_filter'], [second, null], [second, null]])
+    expect(page.messages.find((m) => m.info.error)!.info.error.name).toBe('ContentFilterError')
   })
 
   test('a model reply cut off by the length limit ends the turn as failed', async () => {

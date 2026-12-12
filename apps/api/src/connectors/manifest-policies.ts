@@ -1,4 +1,4 @@
-import { areValidConditions, isValidMatcher, MAX_POLICY_SETS_PER_CONNECTOR, MAX_RULES_PER_POLICY_SET, POLICY_SETS_UNSUPPORTED_PROVIDERS, policySetNameError } from '@kortix/manifest-schema';
+import { areValidConditions, isValidMatcher, MAX_POLICY_SETS_PER_CONNECTOR, MAX_RULES_PER_POLICY_SET, OWN_POLICY_SET_REF, POLICY_SETS_UNSUPPORTED_PROVIDERS, policySetNameError } from '@kortix/manifest-schema';
 import type { AgentGrant } from '@kortix/db';
 import { ConfigVolumeNoManifestError, synthesizeBlankManifest, type DefaultMode, type ProjectPolicySpec, configReaderAt, extractProjectPolicies, projectPoliciesToManifestEntries, projectPolicySettingsToManifest, type ConnectorPolicyAction, type ConnectorPolicySpec, extractConnectors, extractAgents, grantsByAgent, loadManifestForEdit, type ConfigWriterRef } from '../projects/surface';
 import { type RulesMatrix, rulesMatrix } from './agent-rules-matrix';
@@ -221,11 +221,17 @@ export function agentBlocks(manifest: { raw: Record<string, unknown> }): Record<
  * Rewrite an agent block's `policy_sets` entry for `slug` (either alias
  * spelling). `next` gets the current set name and returns the new one, or
  * null to remove the entry. An emptied map is removed.
+ *
+ * `inline`: what happens to the agent's own set written inline (AD41), which
+ * names no declared set. `keep` (a set rename or delete) leaves it as
+ * written; `remove` (the default: the connector itself goes) removes it with
+ * the connector.
  */
 export function rewriteAgentPolicySet(
   block: Record<string, unknown>,
   slug: string,
   next: (current: string) => string | null,
+  inline: 'keep' | 'remove' = 'remove',
 ): void {
   const map = block.policy_sets;
   if (!map || typeof map !== 'object' || Array.isArray(map)) return;
@@ -233,14 +239,47 @@ export function rewriteAgentPolicySet(
   const wanted = canonicalConnectorAlias(slug);
   for (const key of Object.keys(sets)) {
     if (canonicalConnectorAlias(key) !== wanted) continue;
-    const value = next(String(sets[key]));
+    const current = sets[key];
+    if (current && typeof current === 'object' && !Array.isArray(current)) {
+      if (inline === 'remove') delete sets[key];
+      continue;
+    }
+    const value = next(String(current));
     if (value === null) delete sets[key];
     else sets[key] = value;
   }
   if (Object.keys(sets).length === 0) delete block.policy_sets;
 }
 
-/** Agent names whose `policy_sets` assign set `name` on connector `slug`. */
+/** The `accounts.<key>` lists of an agent block whose key names connector `slug` (either alias spelling). */
+function accountListsFor(block: unknown, slug: string): Record<string, unknown>[][] {
+  const accounts = (block as Record<string, unknown> | null)?.accounts;
+  if (!accounts || typeof accounts !== 'object' || Array.isArray(accounts)) return [];
+  const wanted = canonicalConnectorAlias(slug);
+  return Object.entries(accounts as Record<string, unknown>)
+    .filter(([key, list]) => canonicalConnectorAlias(key) === wanted && Array.isArray(list))
+    .map(([, list]) => (list as unknown[]).filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object' && !Array.isArray(entry)));
+}
+
+/**
+ * Rewrite each `accounts.<slug>[].policy_set` of an agent block that names a
+ * set the connector declares (AD42): `next` gets the name and returns the
+ * new one. `own` (the agent's inline set) names no declared set and stays.
+ */
+export function rewriteAgentAccountPolicySets(block: Record<string, unknown>, slug: string, next: (current: string) => string): void {
+  for (const list of accountListsFor(block, slug)) {
+    for (const entry of list) {
+      if (typeof entry.policy_set === 'string' && entry.policy_set !== OWN_POLICY_SET_REF) entry.policy_set = next(entry.policy_set);
+    }
+  }
+}
+
+/**
+ * Agent names whose `policy_sets`, or whose `accounts` (AD42, no effect
+ * yet: a delete still must not leave a reference that blocks once it takes
+ * effect), assign set `name` on connector `slug`. `own` is never a declared
+ * set's reference in `accounts`.
+ */
 export function agentsUsingPolicySet(
   manifest: { raw: Record<string, unknown> },
   slug: string,
@@ -249,13 +288,17 @@ export function agentsUsingPolicySet(
   const agents = manifest.raw.agents;
   if (!agents || typeof agents !== 'object' || Array.isArray(agents)) return [];
   const wanted = canonicalConnectorAlias(slug);
+  const byAccount = (block: unknown) =>
+    name !== OWN_POLICY_SET_REF && accountListsFor(block, slug).some((list) => list.some((entry) => entry.policy_set === name));
   return Object.entries(agents as Record<string, unknown>)
     .filter(([, block]) => {
       const map = (block as Record<string, unknown> | null)?.policy_sets;
-      if (!map || typeof map !== 'object' || Array.isArray(map)) return false;
-      return Object.entries(map as Record<string, unknown>).some(
-        ([key, value]) => canonicalConnectorAlias(key) === wanted && value === name,
-      );
+      const bySet =
+        !!map &&
+        typeof map === 'object' &&
+        !Array.isArray(map) &&
+        Object.entries(map as Record<string, unknown>).some(([key, value]) => canonicalConnectorAlias(key) === wanted && value === name);
+      return bySet || byAccount(block);
     })
     .map(([agent]) => agent)
     .sort();
@@ -362,8 +405,10 @@ export async function upsertConnectorPolicySetInManifest(
 }
 
 /**
- * Rename a set and every `agents.<a>.policy_sets` reference to it, in one
- * commit, so no agent ever points at a missing set (which blocks).
+ * Rename a set and every `agents.<a>.policy_sets` and
+ * `agents.<a>.accounts.<slug>[].policy_set` reference to it, in one commit,
+ * so no agent ever points at a missing set (which blocks). An agent's own
+ * inline set is no reference and stays as written.
  */
 export async function renameConnectorPolicySetInManifest(
   projectId: string,
@@ -394,7 +439,8 @@ export async function renameConnectorPolicySetInManifest(
         Object.entries(sets).map(([key, value]) => [key === from ? to : key, value]),
       );
       for (const block of agentBlocks(manifest)) {
-        rewriteAgentPolicySet(block, slug, (current) => (current === from ? to : current));
+        rewriteAgentPolicySet(block, slug, (current) => (current === from ? to : current), 'keep');
+        rewriteAgentAccountPolicySets(block, slug, (current) => (current === from ? to : current));
       }
       manifest.raw.connectors = target.current;
       return { ok: true, commitMessage: `chore: rename ${slug} policy set ${from} to ${to}` };
@@ -405,7 +451,8 @@ export async function renameConnectorPolicySetInManifest(
 }
 
 /**
- * Delete a set. Refused with 409 `policy_set_in_use` while an agent uses it.
+ * Delete a set. Refused with 409 `policy_set_in_use` while an agent uses it,
+ * in `policy_sets` or in `accounts` (`agentsUsingPolicySet`).
  * The check runs inside the compare-and-swap callback, over the manifest that
  * gets committed, so a concurrent assignment cannot slip in between.
  */
@@ -555,10 +602,15 @@ export async function rulesMatrixFromManifest(projectId: string): Promise<RulesM
 
 /** Every declared agent's grant from kortix.yaml, by name. Null: no project, or the manifest cannot be read. */
 export async function manifestAgentGrantsFor(projectId: string): Promise<Map<string, AgentGrant> | null> {
+  return (await manifestAgentGrantsOf(projectId))?.grants ?? null;
+}
+
+/** {@link manifestAgentGrantsFor} and the project's `metadata`, from the one project row it reads. Null: no project. */
+export async function manifestAgentGrantsOf(projectId: string): Promise<{ grants: Map<string, AgentGrant> | null; metadata: unknown } | null> {
   const row = await loadRow(projectId);
   if (!row) return null;
   const manifest = await loadManifestForEdit(row).catch(() => null);
-  return manifest ? grantsByAgent(extractAgents(manifest)) : null;
+  return { grants: manifest ? grantsByAgent(extractAgents(manifest)) : null, metadata: row.metadata };
 }
 
 function rulesMatrixOf(manifest: Awaited<ReturnType<typeof loadManifestForEdit>>): RulesMatrix {

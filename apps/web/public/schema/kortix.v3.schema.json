@@ -4350,10 +4350,141 @@
           },
           "policy_sets": {
             "type": "object",
-            "description": "Connector slug → the name of a policy set on that connector. Default: the base rules.",
+            "description": "Connector slug → the name of a policy set on that connector, or this agent's own set inline: `{ description, policies }`, at most 200 rules. A built-in connector (`kortix`, `kortix_toolbox`) takes an inline set with no declaration. Default: the base rules.",
             "additionalProperties": {
-              "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "policies"
+                  ],
+                  "properties": {
+                    "description": {
+                      "type": "string"
+                    },
+                    "policies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "match",
+                          "action"
+                        ],
+                        "properties": {
+                          "match": {
+                            "type": "string",
+                            "pattern": "\\S",
+                            "description": "A glob over the connector's tool names, such as `send_*`."
+                          },
+                          "action": {
+                            "type": "string",
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "always_run",
+                                  "require_approval",
+                                  "block"
+                                ]
+                              },
+                              {
+                                "pattern": "^\\s*(?:[aA][lL][wW][aA][yY][sS]_[rR][uU][nN]|[rR][eE][qQ][uU][iI][rR][eE]_[aA][pP][pP][rR][oO][vV][aA][lL]|[bB][lL][oO][cC][kKK])\\s*$(?![\\s\\S])"
+                              }
+                            ],
+                            "description": "What a matching call does."
+                          },
+                          "conditions": {
+                            "description": "Every condition must hold. Each is `{ arg, match, negate }`: `arg` is a dot path into the call's arguments, `match` is a glob or a `/regex/`, and `negate: true` inverts it.",
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "arg",
+                                "match"
+                              ],
+                              "properties": {
+                                "arg": {
+                                  "type": "string",
+                                  "pattern": "\\S"
+                                },
+                                "match": {
+                                  "type": "string"
+                                },
+                                "negate": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "maxItems": 200
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "accounts": {
+            "type": "object",
+            "description": "Connector slug → the accounts the agent runs as on that connector, 1 to 50, each `{ account, owner, policy_set, default }`. `account` is the account's label. `owner` is the user id of a private account's owner; leave it out for a shared account. `policy_set` is a set the connector declares, or `own` for this agent's inline set; leave it out for the base rules. `default: true` marks at most one. Not on the built-in connectors. With `path_access` on, it is what the agent runs as: turning it on writes each agent's accounts here, and every change applies. Only a private account's owner can add it, change its `policy_set` or make it the default; anyone who may edit the file can remove it. With it off, Kortix checks and keeps it, and the accounts an agent runs as are set on its Connectors page.",
+            "propertyNames": {
+              "not": {
+                "enum": [
+                  "kortix",
+                  "kortix_toolbox"
+                ]
+              }
+            },
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "required": [
+                  "account"
+                ],
+                "properties": {
+                  "account": {
+                    "type": "string",
+                    "pattern": "\\S",
+                    "maxLength": 255
+                  },
+                  "owner": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  },
+                  "policy_set": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                    "not": {
+                      "const": "base"
+                    }
+                  },
+                  "default": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "contains": {
+                "type": "object",
+                "required": [
+                  "default"
+                ],
+                "properties": {
+                  "default": {
+                    "const": true
+                  }
+                }
+              },
+              "minContains": 0,
+              "maxContains": 1
             }
           },
           "secrets": {

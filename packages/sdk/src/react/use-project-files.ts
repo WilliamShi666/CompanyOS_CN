@@ -20,9 +20,8 @@ import {
   type AgentMountPlan,
   type DriveAdminReads,
   type FolderAccessView,
-  type FolderLevel,
-  type FolderPrincipalType,
   type FolderPrincipals,
+  type FolderShareInput,
   type SessionDrives,
   dismissDriveConflict,
   getAccountStorageUsage,
@@ -239,13 +238,7 @@ export function useInvalidateDrives() {
 export function useShareFolder() {
   const invalidate = useInvalidateDrives();
   return useMutation({
-    mutationFn: (input: {
-      driveId: string;
-      path: string;
-      principalType: FolderPrincipalType;
-      principalId?: string;
-      level: FolderLevel;
-    }) => shareFolder(input.driveId, input),
+    mutationFn: (input: FolderShareInput & { driveId: string }) => shareFolder(input.driveId, input),
     onSettled: invalidate,
     // The caller reports the outcome itself; a change already applied is not retried.
     retry: false,
