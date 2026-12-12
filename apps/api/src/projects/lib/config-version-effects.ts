@@ -21,7 +21,13 @@
  * A change whose every path is a prompt file (a folder of
  * {@link PROMPT_FOLDERS}, or a root file of {@link PROMPT_FILES}) runs none
  * of the steps: no step reads those files, and each step reads the volume.
+ * One exception (Drive-style Access Plan A1.6): an agent file
+ * (`agents/<name>.yaml`, any YAML under `agents/`) is part of the manifest,
+ * and the connector reconcile reads its {@link AGENT_FILE_STEP_KEYS}. A
+ * change that edits those keys runs the steps; a prompt-only edit still does
+ * not ({@link agentFileFeedsSteps}).
  */
+import { isTable, parseYamlText } from '@kortix/manifest-schema';
 import { logger } from '../../lib/logger';
 import { TokenBucketRateLimiter } from '../../shared/rate-limit';
 import { loadProjectRow } from './project-access';
@@ -38,18 +44,99 @@ export const VERSION_BUILDS_PER_PROJECT = { limit: 6, windowMs: 60 * 60_000 } as
 // replica-local: each API process bounds the builds it starts itself.
 const buildStarts = new TokenBucketRateLimiter('config_version_builds');
 
-/** Whether a change of `paths` can change what a step reads: a path that is no prompt file. */
-export function changeFeedsVersionSteps(paths: readonly string[]): boolean {
-  return paths.some((path) => !PROMPT_FILES.has(path) && !PROMPT_FOLDERS.some((folder) => path.startsWith(folder)));
+/**
+ * The keys of an agent block that a step reads: the connector reconcile
+ * stores the agent's inline set (`policy_sets.<slug>: { policies }`) as the
+ * set `@<agent>` (AD41), and `connectors` and `accounts` decide what the
+ * access sync derives (A1.5, A7.4). An edit of any other key of an agent
+ * file (the prompt, the model, the skills list) changes nothing a step reads.
+ */
+export const AGENT_FILE_STEP_KEYS = ['connectors', 'policy_sets', 'accounts'] as const;
+
+/** A YAML file in the agent folder: every one may be imported into the manifest. */
+const AGENT_FOLDER_YAML = /^agents\/.+\.ya?ml$/i;
+
+/**
+ * One changed file's text before and after the change: null for absent,
+ * undefined for a text never read (over the read bound). Undefined for the
+ * whole entry when the caller does not know it.
+ */
+export type ChangedFileText = (path: string) => { before: string | null | undefined; after: string | null } | undefined;
+
+/**
+ * Whether a change of `paths` can change what a step reads: a path that is
+ * no prompt file, or an agent file whose {@link AGENT_FILE_STEP_KEYS} it
+ * changes (`texts`). Without a text the agent file counts (fail toward the
+ * steps: each one is idempotent).
+ */
+export function changeFeedsVersionSteps(paths: readonly string[], texts?: ChangedFileText): boolean {
+  return paths.some((path) => {
+    if (PROMPT_FILES.has(path)) return false;
+    if (!PROMPT_FOLDERS.some((folder) => path.startsWith(folder))) return true;
+    return AGENT_FOLDER_YAML.test(path) && agentFileFeedsSteps(texts?.(path));
+  });
+}
+
+/**
+ * Whether one agent-folder YAML file's change reaches a step: the part of
+ * each side a step reads ({@link stepView}) differs. A side never read or
+ * that does not parse counts as a change.
+ */
+function agentFileFeedsSteps(text: ReturnType<ChangedFileText>): boolean {
+  if (!text || text.before === undefined) return true;
+  const before = stepView(text.before);
+  const after = stepView(text.after);
+  return before === null || after === null || before !== after;
+}
+
+/**
+ * What a step reads of one agent-folder file, as canonical JSON: every key
+ * but `agents` whole (a collection in it is part of the manifest), and of
+ * each agent only its {@link AGENT_FILE_STEP_KEYS} (an agent with none is
+ * left out, and so is an `agents` map left empty). Null when the text does
+ * not parse to a map.
+ */
+function stepView(text: string | null): string | null {
+  if (text === null || !text.trim()) return '{}';
+  let doc: unknown;
+  try {
+    doc = parseYamlText(text);
+  } catch {
+    return null;
+  }
+  if (doc === null || doc === undefined) return '{}';
+  if (!isTable(doc)) return null;
+  const { agents, ...rest } = doc;
+  const view: Record<string, unknown> = { ...rest };
+  if (agents !== undefined) {
+    if (!isTable(agents)) return null;
+    const read: Record<string, unknown> = {};
+    for (const [name, block] of Object.entries(agents)) {
+      if (!isTable(block)) {
+        read[name] = block;
+        continue;
+      }
+      const keys = AGENT_FILE_STEP_KEYS.filter((key) => block[key] !== undefined);
+      if (keys.length) read[name] = Object.fromEntries(keys.map((key) => [key, block[key]]));
+    }
+    if (Object.keys(read).length) view.agents = read;
+  }
+  return canonicalJson(view);
+}
+
+/** JSON with every object's keys sorted: equal for equal YAML data. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => (isTable(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v));
 }
 
 /**
  * Run the steps for version `versionId` of project `projectId`, whose change
- * wrote and removed `paths`. Never throws, never waits: each failure is a log
- * line that names the step, never a path or a value.
+ * wrote and removed `paths` (`texts`: each one's text before and after, read
+ * for agent files). Never throws, never waits: each failure is a log line
+ * that names the step, never a path or a value.
  */
-export function afterConfigVersionSaved(projectId: string, versionId: string, paths: readonly string[]): void {
-  if (!changeFeedsVersionSteps(paths)) return;
+export function afterConfigVersionSaved(projectId: string, versionId: string, paths: readonly string[], texts?: ChangedFileText): void {
+  if (!changeFeedsVersionSteps(paths, texts)) return;
   const warn = (step: string) => (error: unknown) =>
     logger.warn(`[config-change] ${step} after config version ${versionId} failed`, {
       projectId,

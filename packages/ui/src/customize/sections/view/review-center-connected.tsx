@@ -30,6 +30,7 @@ import {
   listProjectSessions,
   PROJECT_SESSION_NAME_LOOKUP_LIMIT,
   REVIEW_CONTROL_ACTIONS,
+  isSuggestionReviewStale,
   reviewVerdictAllowed,
 } from '@kortix/sdk';
 import { clearStartStash, contract, qk, reviewItemsOf, useFeatureFlag, useSessionAsks } from '@kortix/sdk/react';
@@ -55,6 +56,7 @@ import {
 import { AskDeck, DECK_KINDS, deckOrder } from '../../../session/prompts/ask-deck';
 import { ReviewCenter } from '../../../workspace/review/review-center';
 import { REVIEW_VERDICT_ANNOUNCED } from '../../../workspace/review/review-reducer';
+import type { ReviewedAccept } from '../../../workspace/review/types';
 
 /**
  * How many session deep links the inbox warms up front. A page holds up to 50
@@ -70,6 +72,7 @@ const CONFLICT_TOAST_MS = 10_000;
 export function ReviewCenterConnected({ projectName }: { projectName: string }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tHardcodedUi = useTranslations('hardcodedUi');
+  const tChange = useTranslations('sessionUi.changeRequest');
   const ctx = useProjectContext();
   const projectId = ctx?.projectId ?? '';
   // Which verdicts this viewer gets (KRTX-1720): the leaves each verdict's
@@ -208,9 +211,14 @@ export function ReviewCenterConnected({ projectName }: { projectName: string }) 
   // Each branch resolves when the server accepted the verdict and rejects when
   // it refused, so the inbox can roll its optimistic status back. A branch
   // that shows its own success toast resolves `REVIEW_VERDICT_ANNOUNCED`.
-  function handleAct(id: string, verdict: ReviewVerdict, feedback?: string): Promise<unknown> {
+  function handleAct(
+    id: string,
+    verdict: ReviewVerdict,
+    feedback?: string,
+    reviewed?: ReviewedAccept,
+  ): Promise<unknown> {
     return new Promise<unknown>((settle, refuse) => {
-      actOnItem(id, verdict, feedback, () => settle(REVIEW_VERDICT_ANNOUNCED), () => settle(undefined), refuse);
+      actOnItem(id, verdict, feedback, () => settle(REVIEW_VERDICT_ANNOUNCED), () => settle(undefined), refuse, reviewed);
     });
   }
 
@@ -221,6 +229,7 @@ export function ReviewCenterConnected({ projectName }: { projectName: string }) 
     announced: () => void,
     accepted: () => void,
     refused: (error: unknown) => void,
+    reviewed?: ReviewedAccept,
   ) {
     // Each call awaits its own promise: per-call `mutate` callbacks fire only
     // for an observer's latest call, so two verdicts flushed together (the
@@ -250,7 +259,9 @@ export function ReviewCenterConnected({ projectName }: { projectName: string }) 
     const crId = crChangeRequestId(id);
     if (crId) {
       if (verdict === 'approve') {
-        merge.mutateAsync(crId).then(
+        // The swipe deck names the revision it captured at the swipe; every
+        // other control merges at the revision of the diff on screen.
+        merge.mutateAsync(reviewed ? { crId, expectedRevision: reviewed.expectedRevision } : crId).then(
           () => {
             successToast(tI18nComplete.raw('text0cad31cba248'));
             refreshInbox();
@@ -258,6 +269,13 @@ export function ReviewCenterConnected({ projectName }: { projectName: string }) 
           },
           (e: Error) => {
             refused(e);
+            // Not the suggestion the person reviewed: nothing merged. The merge hook reads it
+            // and its diff again; the item is back in the list to review again.
+            if (isSuggestionReviewStale(e)) {
+              refreshInbox();
+              errorToast(tChange('suggestionChanged'));
+              return;
+            }
             if ((e as { code?: string }).code === 'MERGE_CONFLICT') {
               const item = items.find((candidate) => candidate.id === id);
               const conflicts = (e as { data?: { conflicts?: string[] } }).data?.conflicts ?? [];

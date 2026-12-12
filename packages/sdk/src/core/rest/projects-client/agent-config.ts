@@ -1,6 +1,7 @@
 import { backendApi } from '../../http/api-client';
 import type { AgentCapabilityGrant } from './agent-capabilities';
 import { canonicalizeRequiredConnectors } from './agent-connectors';
+import type { ConnectorPolicyRule } from './connectors';
 import { unwrap } from './shared';
 
 // ── Full agent-config editor (the "agent builder", agent-first spec §2.2,
@@ -82,6 +83,33 @@ export interface AgentWorkspaceConfig {
   setup?: Array<string | { run: string; cwd?: string }>;
 }
 
+/**
+ * An agent's own rule set on one connector, written inline in its block
+ * (`agents.<a>.policy_sets.<slug>: { description, policies }`). The server
+ * stores and grants it as the set `@<agent>` of that connector. First match
+ * wins, before the connector's base rules.
+ */
+export interface AgentConfigInlinePolicySet {
+  description?: string;
+  /** `[]`: no rule of its own. */
+  policies: ConnectorPolicyRule[];
+}
+
+/**
+ * One account an agent runs as on a connector (`agents.<a>.accounts.<slug>[]`).
+ * An account is named by its label, never by a connection id or a secret.
+ */
+export interface AgentConfigAccount {
+  /** The account's label. */
+  account: string;
+  /** The user id of a private account's owner. Omitted: a shared account. */
+  owner?: string;
+  /** A set the connector declares, or `own` for the agent's inline set on that connector. Omitted: the base rules. */
+  policy_set?: string;
+  /** The account a call runs as when it names none. At most one per connector; none marked: the first. */
+  default?: boolean;
+}
+
 export interface AgentConfigBlock {
   /** Repo-relative path of the agent's `.md` (e.g. `agents/support.md`). The
    *  server owns it: it records the path it read or wrote. Send back the value
@@ -105,10 +133,17 @@ export interface AgentConfigBlock {
   /** @deprecated Input alias for `connectors_required`. Responses use only
    *  `connectors_required`. */
   connectors_personal?: string[];
-  /** Connector slug → policy set name (`connectors[].policy_sets`). A slug
+  /** Connector slug → policy set name (`connectors[].policy_sets`), or the
+   *  agent's own set written inline ({@link AgentConfigInlinePolicySet}). A slug
    *  without an entry uses the connector's base rules. Omitted on a write keeps
-   *  the declared value; a change needs `project.connector.write`. */
-  policy_sets?: Record<string, string>;
+   *  the declared value; send a read's value back unchanged to keep it; a
+   *  change needs `project.connector.write`. */
+  policy_sets?: Record<string, string | AgentConfigInlinePolicySet>;
+  /** Connector slug → the accounts the agent runs as there
+   *  ({@link AgentConfigAccount}), the first or the marked one by default.
+   *  Omitted on a write keeps the declared value; send a read's value back
+   *  unchanged to keep it; a change needs `project.connector.write`. */
+  accounts?: Record<string, AgentConfigAccount[]>;
   secrets?: AgentGrantSetV2;
   /** The skills this agent may load. v3 also takes `{ exclude: [...] }`: every skill but those. */
   skills?: AgentCapabilityGrant;

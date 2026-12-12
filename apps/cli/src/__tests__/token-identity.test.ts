@@ -269,7 +269,7 @@ describe('permission-denial identity footer', () => {
     return { host: 'http://127.0.0.1:9', token: 'kortix_pat_session' };
   }
 
-  async function footerFor(detail: { code?: string; action?: string }): Promise<string> {
+  async function footerFor(detail: { code?: string; action?: string; reason?: string }): Promise<string> {
     process.env.KORTIX_API_URL = 'https://api.kortix.com';
     process.env.KORTIX_TOKEN = 'kortix_pat_session';
     rememberTokenIdentity('kortix_pat_session', agentMe());
@@ -309,6 +309,17 @@ describe('permission-denial identity footer', () => {
     // Decided again from the current kortix.yaml: a merged grant fixes the running session.
     expect(out).toMatch(/merge project\.gitops\.read into the agent's kortix_permissions; this session uses it from its next call/);
     expect(out).not.toMatch(/start a new session/);
+  });
+
+  test('session_repository_access_denied with reason git_needs_manage sends the person to config pull/push, never to kortix_permissions', async () => {
+    // View mode (Drive-style access, owner decision M1): git is admin-only and no grant changes it.
+    const detail = denialDetailFromBody({ error: true, status: 403, code: 'session_repository_access_denied', reason: 'git_needs_manage', message: 'session workspace does not allow repository access' });
+    expect(detail.reason).toBe('git_needs_manage');
+    const out = await footerFor(detail);
+    expect(out).toContain('git is admin-only');
+    expect(out).toContain('kortix config pull');
+    expect(out).not.toContain('kortix_permissions');
+    expect(out).not.toMatch(/merge project\.gitops\.read/);
   });
 
   test('an older server\'s bare workspace message gets the same remedy', async () => {

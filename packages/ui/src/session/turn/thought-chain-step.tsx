@@ -215,7 +215,8 @@ function ThoughtChainStepImpl({
           }
         />
         <DisclosureContent>
-          <div className="mt-3 pl-7">
+          {/* `mt-1.5`: the seam every opened tool card uses under its row. */}
+          <div className="mt-1.5 pl-7">
             <ThoughtStepBody texts={texts} running={running} />
           </div>
         </DisclosureContent>

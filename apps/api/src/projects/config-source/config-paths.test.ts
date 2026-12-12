@@ -4,7 +4,7 @@
  * workspace content (plan task P6.1).
  */
 import { describe, expect, test } from 'bun:test';
-import { configPathClass, configPathsByName, configReferences, isConfigPath, isContentPath, type ConfigPathRules } from './config-paths';
+import { configPathClass, configPathsByName, configReferences, isConfigPath, isContentPath, levelOpensPath, type ConfigPathRules } from './config-paths';
 
 const classes = (paths: string[], rules?: ConfigPathRules) => Object.fromEntries(paths.map((p) => [p, configPathClass(p, rules)]));
 const notConfig = (paths: string[], rules?: ConfigPathRules) => paths.filter((p) => isConfigPath(p, rules));
@@ -142,6 +142,29 @@ describe('isContentPath', () => {
       'apps/site/src/lib/http.ts': 'closure',
     });
     expect(notConfig(paths, rules)).toEqual([]);
+  });
+});
+
+describe('levelOpensPath', () => {
+  const rules: ConfigPathRules = {
+    manifestPath: 'kortix.yaml',
+    references: { files: new Set(['docs/agent-prompt.md']), folders: ['lib/tools'] },
+  };
+
+  test('a config path of the manifest, or a folder of config paths only, in any form', () => {
+    const opened = ['kortix.yaml', '/kortix.yaml', './AGENTS.md', 'agents/b.yaml', 'skills/notes/SKILL.md', 'skills', 'skills/', 'docs/agent-prompt.md', 'lib/tools', 'lib/tools/run.ts', 'harnesses/opencode/a.json'];
+    expect(opened.filter((p) => !levelOpensPath(p, rules))).toEqual([]);
+  });
+
+  test('a file the manifest does not name, a folder on the way to a config path, workspace content and the root: never', () => {
+    const shut = ['docs/open.md', 'docs', 'lib', 'harnesses', 'harnesses/other.md', 'memory', 'memory/x.md', 'apps', 'apps/a', 'apps/a/index.html', 'apps/readme.md', '', '/', 'README.md'];
+    expect(shut.filter((p) => levelOpensPath(p, rules))).toEqual([]);
+  });
+
+  test('the paths by name alone, when the served manifest could not be read: a referenced file stays shut', () => {
+    const byName: ConfigPathRules = { manifestPath: 'kortix.yaml' };
+    expect(['docs/agent-prompt.md', 'lib/tools/run.ts'].filter((p) => levelOpensPath(p, byName))).toEqual([]);
+    expect(['kortix.yaml', 'agents/b.yaml', 'skills/notes/SKILL.md'].filter((p) => !levelOpensPath(p, byName))).toEqual([]);
   });
 });
 

@@ -92,7 +92,27 @@ export interface KortixRuleInput {
   argsAvailable?: boolean;
   /** The agents this write configures or calls, and the calling agent (`AgentBoundary`). */
   boundary?: AgentBoundary;
+  /**
+   * The workspace is seeded for Drive-style access (`path_access` on and
+   * `path_access_seed` set, A2.3): an agent's config grants decide its config
+   * paths, so an operation of {@link CONFIG_LEVEL_WRITE_OPERATIONS} passes
+   * the agent's list unless the list is Off; its handler decides by the
+   * path's level. Every other operation keeps the list check. Rules, rule
+   * sets and the agent boundary still apply.
+   */
+  pathWritesByLevel?: boolean;
 }
+
+/**
+ * The operations whose handler decides an agent's config write by the path's
+ * level alone (`applyConfigChange` check 2, with no IAM check of the write
+ * action before it): the config change, the restore and the revert. Every
+ * other operation with a config write action (`agents.config.set`,
+ * `skills.create`, `secrets.grant`, `connectors.agent_access.set`, …)
+ * asserts the action through IAM in its handler, so the list still decides
+ * it, here and there.
+ */
+export const CONFIG_LEVEL_WRITE_OPERATIONS: ReadonlySet<string> = new Set(['config.changes.create', 'config.restore', 'config.versions.revert']);
 
 /**
  * The agent boundary of one write: the calling agent, and the agents the
@@ -266,6 +286,10 @@ function workspaceRules(input: KortixRuleInput): KortixRuleDecision {
       argsAvailable: input.argsAvailable ?? false,
     });
 
+  // The agent's list, with a config level write let through on a seeded workspace (see `pathWritesByLevel`).
+  const listAllows = (grant: AgentGrant) =>
+    agentListAllows(grant, operation.action) ||
+    (input.pathWritesByLevel === true && Array.isArray(grant.permissions) && grant.permissions.length > 0 && CONFIG_LEVEL_WRITE_OPERATIONS.has(operation.id));
   const decided = (r: ReturnType<typeof scoped>, source: KortixRuleSource): KortixRuleDecision => ({
     action: r.action,
     source,
@@ -280,7 +304,7 @@ function workspaceRules(input: KortixRuleInput): KortixRuleDecision {
   } else if (input.setPolicies === undefined && input.grant && input.grant.permissions !== 'all') {
     // The list, and the base rules a person set on the connector: the stricter wins.
     const listed: KortixRuleDecision = {
-      action: agentListAllows(input.grant, operation.action) ? 'always_run' : 'block',
+      action: listAllows(input.grant) ? 'always_run' : 'block',
       source: 'agent_permissions',
     };
     own = baseRule ? stricter(listed, baseRule) : listed;
@@ -290,7 +314,7 @@ function workspaceRules(input: KortixRuleInput): KortixRuleDecision {
   // The agent's Kortix API access (`kortix_permissions`: Off, a list, or every
   // action) is the ceiling: a rule set or a base rule never runs an action it
   // leaves out. Without this, assigning a rule set switched an Off agent on.
-  if (input.grant && input.grant.permissions !== 'all' && !agentListAllows(input.grant, operation.action)) {
+  if (input.grant && input.grant.permissions !== 'all' && !listAllows(input.grant)) {
     own = { action: 'block', source: 'agent_permissions' };
   }
   // kortix.yaml `policies:` only tighten.
@@ -325,9 +349,21 @@ const GOVERNANCE_OPERATIONS: ReadonlySet<string> = new Set([
   'secret_resources.access.set',
 ]);
 
-/** HUMAN_ONLY actions and governance writes: Ask, or Block by a rule, never Allow. */
+/** Critical operations whose handlers opt in to one-call human authority on replay. */
+export const PERSON_APPROVED_OPERATION = {
+  CREATE_SERVICE_ACCOUNT_SECRET: 'secrets.service_account.create',
+  LIST_GATEWAY_KEYS: 'gateway.keys.list',
+  REVOKE_GATEWAY_KEY: 'gateway.keys.delete',
+  CANCEL_SUBSCRIPTION: 'billing.subscription.cancel',
+  REACTIVATE_SUBSCRIPTION: 'billing.subscription.reactivate',
+  CLOSE_WORKSPACE: 'workspaces.delete',
+} as const;
+export type PersonApprovedOperation = (typeof PERSON_APPROVED_OPERATION)[keyof typeof PERSON_APPROVED_OPERATION];
+
+/** Critical and governance operations: Ask, or Block by a rule, never Allow. */
 export function alwaysAsks(operation: Operation): boolean {
-  return isHumanOnlyAction(operation.action) || GOVERNANCE_OPERATIONS.has(operation.id);
+  return Object.values(PERSON_APPROVED_OPERATION).some(id => id === operation.id) ||
+    isHumanOnlyAction(operation.action) || GOVERNANCE_OPERATIONS.has(operation.id);
 }
 
 /**

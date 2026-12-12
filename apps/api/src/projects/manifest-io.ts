@@ -724,11 +724,20 @@ export class ConfigServedFromVolumeError extends ManifestWriteRefusedError {
     readonly projectId: string,
     readonly paths: readonly string[],
   ) {
-    super(
-      `This workspace is served from its config volume, so a config change to the default branch is not available yet (${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ', …' : ''}).`,
-    );
+    super(servedFromVolumeMessage(paths));
     this.name = 'ConfigServedFromVolumeError';
   }
+}
+
+/**
+ * The sentence of {@link ConfigServedFromVolumeError}: the first five of
+ * `paths`, and `unnamed` refused paths more by count only (a reader in view
+ * mode does not read them: change-request-merge.ts `servedFromVolumeRefusal`).
+ */
+export function servedFromVolumeMessage(paths: readonly string[], unnamed = 0): string {
+  const named = paths.length > 0 ? `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ', …' : ''}` : '';
+  const counted = unnamed > 0 ? `${unnamed} ${unnamed === 1 ? 'file' : 'files'} you cannot read here` : '';
+  return `This workspace is served from its config volume, so a config change to the default branch is not available yet (${[named, counted].filter(Boolean).join(', ')}).`;
 }
 
 /**

@@ -326,6 +326,8 @@ describe('one "Worked for" line per run (KRTX-4975)', () => {
     await act(async () => folds()[0]!.props.onClick());
     expect(folds()).toHaveLength(1);
     for (const step of steps) expect(hidden(step)).toBe(false);
+    // The run's work spans several turns, so the line names no region rather than one that is not there.
+    expect(folds()[0]!.props['aria-controls']).toBeUndefined();
   });
 
   test('fold on, while the run works: no line, nothing folds', async () => {

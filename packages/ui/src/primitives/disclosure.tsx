@@ -225,8 +225,10 @@ export function DisclosureTrigger({
           role: 'button',
           'aria-expanded': open,
           // The region is unmounted while collapsed, so only promise an id that
-          // is actually in the document.
-          'aria-controls': open ? contentId : undefined,
+          // is actually in the document. A trigger whose content lives outside
+          // `DisclosureContent` declares the prop itself, even as `undefined`
+          // when no ids exist (`TurnWorkFold`), and that wins.
+          'aria-controls': !open ? undefined : 'aria-controls' in typedChild.props ? typedChild.props['aria-controls'] : contentId,
           tabIndex: 0,
           onKeyDown: (e: React.KeyboardEvent) => {
             typedChild.props.onKeyDown?.(e);

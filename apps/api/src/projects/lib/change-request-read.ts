@@ -27,13 +27,15 @@ import { changeRequests } from '@kortix/db';
 import { and, eq, inArray, isNull, or, type SQL } from 'drizzle-orm';
 import type { Context } from 'hono';
 import { PROJECT_ACTIONS } from '../../iam/actions';
-import { loadSuggestionAccepter, requirementShortfall, type SuggestionAccepter, type SuggestionRequirements } from '../../iam/path-access';
+import { generalAccessOn, loadSuggestionAccepter, requirementShortfall, type SuggestionAccepter, type SuggestionRequirements } from '../../iam/path-access';
 import { isProjectSessionPrincipal } from '../../middleware/agent-scope';
 import { changeRequestRowsVisible, getCrById } from '../change-requests';
 import { actsAsPerson, heldChangeOf, isPersonSuggestion, openSuggestionRequirements, PERSON_HELD_HEAD_REF, personSuggests, type HeldScope } from '../held-changes';
 import { assertProjectCapability } from './access';
-import { denierFromConfig, hiddenResourcesForRequest, resourceDeniersAtVersions, resourceScopeApplies, type HiddenResources } from './project-resources';
+import type { DiffHideAt } from '../git';
+import { denierFromConfig, hiddenResourcesForRequest, resourceDenierAtRef, resourceDeniersAtVersions, resourceScopeApplies, type HiddenResources } from './project-resources';
 import { projectReadView, type ProjectReadView } from './project-read-view';
+import { withViewHides } from './workspace-git-access';
 
 type Loaded = Parameters<typeof projectReadView>[1];
 type ChangeRequestRow = typeof changeRequests.$inferSelect;
@@ -110,7 +112,7 @@ function acceptingOf(c: Context, loaded: Loaded): Promise<Accepting> {
   let facts = accepting.get(c);
   if (!facts) {
     facts = (async () => ({
-      accepter: await loadSuggestionAccepter(loaded.actor, loaded.row.projectId),
+      accepter: await loadSuggestionAccepter(loaded.actor, loaded.row.projectId, { general: generalAccessOn(loaded.row.metadata) }),
       // PR5's read scope (`path_access` on: a config grant that reaches the caller opens a name IAM closes).
       hidden: await hiddenResourcesForRequest({ actor: loaded.actor, projectId: loaded.row.projectId, row: loaded.row }),
     }))();
@@ -158,4 +160,17 @@ export function heldChangeScope(loaded: Parameters<typeof projectReadView>[1], n
     versions: (head, refs, max) => resourceDeniersAtVersions(ctx, head, refs, max),
     config: (declared) => denierFromConfig(declared, ctx),
   };
+}
+
+/**
+ * What a read of a git change request leaves out for the caller of `loaded`:
+ * an agent or skill file outside its scope at the commits read (both ends and
+ * their merge base, `resourceDenierAtRef`, the file routes' rule), and in view
+ * mode a file below read at its level (`viewHides`, `viewHistoryHides`). The
+ * diff and the merge preview ask it, and in view mode every merge and revert
+ * refusal that names a path (change-request-merge.ts `ChangeCheckInput.hideAt`).
+ */
+export function changeRequestHideAt(loaded: Pick<Loaded, 'actor' | 'row'>, viewHides: ((path: string) => boolean) | null): DiffHideAt {
+  return async ({ base, head, mergeBase }) =>
+    withViewHides(await resourceDenierAtRef({ actor: loaded.actor, projectId: loaded.row.projectId, row: loaded.row }, async () => [base, head, mergeBase]), viewHides);
 }

@@ -131,6 +131,7 @@ export const AUDIT_EVENT_LABELS: Readonly<Record<string, string>> = {
   'llm.request': 'Made LLM request',
   'connector.*': 'Ran connector call',
   'connector.agent_access.set': "Changed an agent's connector access",
+  'connector.agent_access.sync': 'Synced agent connector access',
   'connector.approval.approved': 'Approved connector action',
   'connector.approval.denied': 'Denied connector action',
   'connector.approval.expired': 'Expired connector action approval',

@@ -1,0 +1,272 @@
+/**
+ * Integration test (real Postgres, the real app, Platinum faked at `fetch`):
+ * stored general access on day one (Drive-style Access Plan A2.12, AD38,
+ * AD40, AD43).
+ *
+ * Two workspaces hold the same split config and the same principals, made
+ * before the operator's switch turned `path_access` on in both (day one: the
+ * roles exist when the switch stores general access). In one, general access
+ * is forgotten (`seeded-live`: the seed marker without `general`, no general
+ * rows): a person's rule is today's live role rule. In the other the switch
+ * stored it (`seeded`): a person's rule is the general access rows. Every
+ * principal asks the same surfaces of both: the Files tree at the top and in
+ * each top folder, the access view of each top folder and of a path below
+ * it, a file read in each top folder, the project raw read and the config
+ * versions (what `kortix config pull` reads), a save of a file in each top
+ * folder (saved, a suggestion, or refused), and a share of a path in each
+ * top folder. Each answer is the same, but the two differences Design B
+ * names for day one, each asserted:
+ * - (a) a custom role that holds a write action without `project.file.read`
+ *   (WRITER): the live rule writes through the routes, but the tree shows
+ *   nothing; stored, the role's row gives write and the tree shows it;
+ * - (b) workspace owners and admins on `/Skills` and `/Config`: the live rule
+ *   gives write plus share; stored, manage (AD43).
+ *
+ * Principals: the account owner (OWNER), an account admin (ADMIN), a project
+ * manager (MANAGER), a project member (PLAIN), a custom role that reads files
+ * (READER), a custom role with the agent and skill writes and no file read
+ * (WRITER), READER's role held through a team (GROUPED), a service account
+ * whose role reads files and writes skills (SA: it keeps the live rule), and
+ * My Kortix started by OWNER (BORROWED: a session that acts as its person,
+ * capped at read, AD26). Every fixture is synthetic.
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { Workspace } from './helpers/config-volume-write-refusal';
+
+const { CONFIG, SKILL_MD, pathAccessSeedWorld } = await import('./helpers/path-access-seed-world');
+const { call } = await import('./helpers/config-volume-write-refusal');
+const { insertIntoView } = await import('./helpers/compat-views');
+const { sql } = await import('drizzle-orm');
+const { accountGroupMembers, accountGroups, accountMembers, iamPolicies, iamRoleActions, iamRoles, projectMembers } = await import('@kortix/db');
+const { db } = await import('../shared/db');
+const { clearAuthorizeCaches } = await import('../iam/authorize');
+const { createAccountToken } = await import('../repositories/account-tokens');
+const { createServiceAccount } = await import('../repositories/service-accounts');
+const { ensureProjectDrive } = await import('../drives/service');
+
+const world = pathAccessSeedWorld('kortix-general-seed-');
+const { fx, workspaceAt, operatorPut, forgetGeneralAccess, generalRows } = world;
+
+beforeAll(() => world.setup('integration-path-access-general-seed'));
+afterAll(() => world.teardown());
+
+const PRINCIPALS = ['OWNER', 'ADMIN', 'MANAGER', 'PLAIN', 'READER', 'WRITER', 'GROUPED', 'SA', 'BORROWED'] as const;
+type Who = (typeof PRINCIPALS)[number];
+
+const READS_FILES = ['project.read', 'project.file.read'];
+/** WRITER's role: the writes by agent or skill name, no `project.file.read` (the member-tier WRITER of `member-tier-workspace.ts`). */
+const WRITES_NO_READ = ['project.read', 'project.agent.write', 'project.skill.write'];
+
+/** A person of `w`'s account: a system project role, a custom role of `actions` (held directly or through a new team), or none; their bearer. */
+async function person(
+  w: Workspace,
+  role: { projectRole: 'manager' | 'member' } | { actions: string[]; viaTeam?: boolean } | 'none',
+  accountRole: 'member' | 'admin' = 'member',
+): Promise<Workspace> {
+  const userId = crypto.randomUUID();
+  await db.execute(sql`
+    insert into auth.users (id, email, instance_id, aud, role)
+    values (${userId}::uuid, ${`general-${userId.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated')`);
+  await insertIntoView(db, accountMembers, { userId, accountId: w.accountId, accountRole, isSuperAdmin: false });
+  if (role !== 'none' && 'projectRole' in role) await insertIntoView(db, projectMembers, { accountId: w.accountId, projectId: w.projectId, userId, projectRole: role.projectRole });
+  else if (role !== 'none') {
+    const roleId = crypto.randomUUID();
+    await db.insert(iamRoles).values({ roleId, accountId: w.accountId, key: `general-${roleId.slice(0, 8)}`, name: 'Synthetic role', scopeType: 'project' });
+    await db.insert(iamRoleActions).values(role.actions.map((action) => ({ roleId, action })));
+    let principal: { type: 'user' | 'group'; id: string } = { type: 'user', id: userId };
+    if (role.viaTeam) {
+      const [team] = await db.insert(accountGroups).values({ accountId: w.accountId, name: 'Synthetic team' }).returning({ groupId: accountGroups.groupId });
+      await db.insert(accountGroupMembers).values({ groupId: team!.groupId, userId });
+      principal = { type: 'group', id: team!.groupId };
+    }
+    await db.execute(sql`
+      insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id)
+      values (${w.accountId}, ${principal.type}, ${principal.id}, ${roleId}, 'project', ${w.projectId})`);
+  }
+  clearAuthorizeCaches();
+  return { ...w, token: (await createAccountToken({ accountId: w.accountId, userId, name: 'synthetic-general-person' })).secretKey };
+}
+
+/** A `kortix_sa_` bearer whose project role reads files and writes skills. */
+async function serviceAccount(w: Workspace): Promise<Workspace> {
+  const sa = await createServiceAccount({ accountId: w.accountId, name: `general-${crypto.randomUUID().slice(0, 8)}`, createdBy: w.owner });
+  const roleId = crypto.randomUUID();
+  await db.insert(iamRoles).values({ roleId, accountId: w.accountId, key: `general-sa-${roleId.slice(0, 8)}`, name: 'Synthetic service role', scopeType: 'project' });
+  await db.insert(iamRoleActions).values([...READS_FILES, 'project.skill.write'].map((action) => ({ roleId, action })));
+  await insertIntoView(db, iamPolicies, { accountId: w.accountId, principalType: 'token', principalId: sa.serviceAccountId, roleId, scopeType: 'project', scopeId: w.projectId });
+  clearAuthorizeCaches();
+  return { ...w, token: sa.secret };
+}
+
+/** The principals of `w`, each a bearer. */
+async function principalsOf(w: Workspace): Promise<Record<Who, Workspace>> {
+  return {
+    OWNER: w,
+    ADMIN: await person(w, 'none', 'admin'),
+    MANAGER: await person(w, { projectRole: 'manager' }),
+    PLAIN: await person(w, { projectRole: 'member' }),
+    READER: await person(w, { actions: READS_FILES }),
+    WRITER: await person(w, { actions: WRITES_NO_READ }),
+    GROUPED: await person(w, { actions: READS_FILES, viaTeam: true }),
+    SA: await serviceAccount(w),
+    BORROWED: (await fx.myKortixSession(w, w.owner)).bearer,
+  };
+}
+
+/** The tree paths the matrix asks, one per top folder and a path below each. */
+const ACCESS_PATHS = ['/Agents', '/Agents/writer.yaml', '/Skills', '/Skills/triage', '/Config', '/Config/kortix.yaml'];
+const READ_FILES = ['/Agents/writer.yaml', '/Skills/triage/SKILL.md', '/Config/kortix.yaml'];
+const TREES = ['/', '/Agents', '/Skills', '/Config'];
+
+/** The save each principal sends in each top folder: a content line (write saves it), on a file of its own where it can be. */
+const saves = (w: Workspace, who: Who): Record<string, { path: string; content: string }> => ({
+  agents: { path: `agents/writer-edit.yaml`, content: fx.fileAtHead(w, 'agents/writer-edit.yaml')!.replace(/description: .*/, `description: Edited by ${who}.`) },
+  skills: { path: 'skills/triage/SKILL.md', content: `${SKILL_MD}\nA note by ${who}.\n` },
+  config: { path: `workflows/${who.toLowerCase()}.md`, content: `# ${who}\n\nA synthetic workflow.\n` },
+});
+
+/** One answer of the matrix: the surface, and what the parity compares. */
+type Cell = [string, unknown];
+
+/** Every answer of `who` on `w`, in a fixed order. */
+async function answersOf(w: Workspace, as: Workspace, who: Who): Promise<Cell[]> {
+  const drive = (await ensureProjectDrive(w.accountId, w.projectId)).driveId;
+  const q = encodeURIComponent;
+  const out: Cell[] = [];
+  for (const tree of TREES) {
+    const r = await call(as, 'GET', `/v1/drives/${drive}/files?path=${q(tree)}`);
+    const entries = (r.body.entries as Array<{ path: string; access?: string }> | undefined) ?? [];
+    out.push([`tree ${tree}`, [r.status, entries.filter((e) => e.path !== '/Users' && !e.path.startsWith('/Users/')).map((e) => `${e.path}:${e.access ?? ''}`).sort()]]);
+  }
+  for (const path of ACCESS_PATHS) {
+    const r = await call(as, 'GET', `/v1/drives/${drive}/access?path=${q(path)}`);
+    out.push([`access ${path}`, [r.status, r.body.access ?? null, r.body.grantable ?? null]]);
+  }
+  for (const path of READ_FILES) out.push([`read ${path}`, (await call(as, 'GET', `/v1/drives/${drive}/files/content?path=${q(path)}`)).status]);
+  out.push(['raw agents/writer.yaml', (await call(as, 'GET', `/v1/projects/${w.projectId}/files/raw?path=agents/writer.yaml`)).status]);
+  out.push(['config versions', (await call(as, 'GET', `/v1/projects/${w.projectId}/config/versions?limit=1`)).status]);
+  for (const [top, file] of Object.entries(saves(w, who))) {
+    const r = await call(as, 'POST', `/v1/projects/${w.projectId}/config/changes`, { base: fx.headOf(w), message: `synthetic: ${top} by ${who}`, files: [file], removes: [] });
+    out.push([`save ${top}`, [r.status, r.body.status ?? null, r.body.code ?? null]]);
+  }
+  for (const path of ['/Agents/writer.yaml', '/Skills/triage', '/Config/kortix.yaml']) {
+    const r = await call(as, 'PUT', `/v1/drives/${drive}/access`, { path, principalType: 'agent', principalId: 'drafter', level: 'read' });
+    out.push([`share ${path}`, [r.status, r.body.code ?? null]]);
+  }
+  return out;
+}
+
+describe('day one: stored general access answers as the live role rule, but the two differences Design B names', () => {
+  const answers = new Map<Who, Cell[]>();
+  let live: Awaited<ReturnType<typeof dayOne>>;
+  let stored: Awaited<ReturnType<typeof dayOne>>;
+
+  /** A workspace with every principal, then the operator's switch; `live`: general access forgotten after it. */
+  async function dayOne(live: boolean) {
+    const w = await workspaceAt('off');
+    const people = await principalsOf(w);
+    expect(await operatorPut(w.projectId, 'path_access', true)).toMatchObject({ status: 200, body: { enabled: true } });
+    if (live) await forgetGeneralAccess(w);
+    clearAuthorizeCaches();
+    return { w, people };
+  }
+
+  beforeAll(async () => {
+    live = await dayOne(true);
+    stored = await dayOne(false);
+  });
+
+  test('the switch stored general access: everyone reads /Agents; each role that gets more than that has its row (the system Manager role, READER, WRITER and GROUPED roles)', async () => {
+    const rows = await generalRows(stored.w);
+    // Everyone in the workspace: read on /Agents only (a plain member opens nothing in /Skills or /Config).
+    expect(rows.filter((r) => r.who === 'workspace')).toEqual([{ who: 'workspace', path: '/Agents', level: 'read', source: 'seed' }]);
+    // The system Manager role: manage on /Agents (it writes agents), write on /Skills and /Config.
+    expect(rows.filter((r) => r.who === 'role:manager').map((r) => [r.path, r.level])).toEqual([
+      ['/Agents', 'manage'],
+      ['/Config', 'write'],
+      ['/Skills', 'write'],
+    ]);
+    // Each custom role gets a row where it gets more than everyone: READER's and GROUPED's read /Skills and /Config,
+    // WRITER's manages /Agents and writes /Skills, SA's writes /Skills and reads /Config.
+    expect(rows.filter((r) => r.who.startsWith('role:general-')).map((r) => `${r.path} ${r.level}`).sort()).toEqual([
+      '/Agents manage',
+      '/Config read',
+      '/Config read',
+      '/Config read',
+      '/Skills read',
+      '/Skills read',
+      '/Skills write',
+      '/Skills write',
+    ]);
+    expect(rows.every((r) => r.source === 'seed')).toBe(true);
+  });
+
+  for (const who of PRINCIPALS) {
+    test(`${who}: every surface answers the same, but the listed day-one differences`, async () => {
+      const before = await answersOf(live.w, live.people[who], who);
+      const after = await answersOf(stored.w, stored.people[who], who);
+      answers.set(who, after);
+      expect(after.map(([surface]) => surface)).toEqual(before.map(([surface]) => surface));
+      const differences = after.flatMap(([surface, on], i) => (JSON.stringify(on) === JSON.stringify(before[i]![1]) ? [] : [{ surface, live: before[i]![1], stored: on }]));
+      expect(differences).toEqual(DAY_ONE_DIFFERENCES[who] ?? []);
+    });
+  }
+
+  test('the matrix is not vacuous: a plain member reads /Agents only and suggests there; the owner saves everywhere; a session never shares', () => {
+    const at = (who: Who, surface: string) => answers.get(who)?.find(([s]) => s === surface)?.[1];
+    expect(at('PLAIN', 'access /Agents')).toEqual([200, 'read', true]);
+    expect(at('PLAIN', 'read /Config/kortix.yaml')).toBe(404);
+    expect(at('PLAIN', 'save agents')).toEqual([202, 'held', null]);
+    expect(at('READER', 'read /Config/kortix.yaml')).toBe(200);
+    expect(at('OWNER', 'save config')).toEqual([200, 'applied', null]);
+    expect(at('MANAGER', 'share /Agents/writer.yaml')).toEqual([200, null]);
+    expect(at('BORROWED', 'share /Agents/writer.yaml')).toEqual([403, 'session_cannot_share']);
+  });
+});
+
+type Difference = { surface: string; live: unknown; stored: unknown };
+
+/**
+ * Difference (b), AD43: a workspace owner or admin manages `/Skills` and
+ * `/Config` (the live rule: write, plus share). The tree lists it, and the
+ * access view says it. `workflows`: `/Config/workflows` exists (OWNER's save
+ * made it before the principal asked).
+ */
+const ownerOrAdminManages = (workflows: boolean, surfaces: 'tree' | 'tree and access' = 'tree and access'): Difference[] => {
+  const config = (level: string) => ['/Config/kortix.yaml', ...(workflows ? ['/Config/workflows'] : [])].map((p) => `${p}:${level}`);
+  const tree: Difference[] = [
+    { surface: 'tree /', live: [200, ['/Agents:manage', '/Config:write', '/Skills:write']], stored: [200, ['/Agents:manage', '/Config:manage', '/Skills:manage']] },
+    { surface: 'tree /Skills', live: [200, ['/Skills/triage:write']], stored: [200, ['/Skills/triage:manage']] },
+    { surface: 'tree /Config', live: [200, config('write')], stored: [200, config('manage')] },
+  ];
+  if (surfaces === 'tree') return tree;
+  return [
+    ...tree,
+    ...['/Skills', '/Skills/triage', '/Config', '/Config/kortix.yaml'].map((path) => ({ surface: `access ${path}`, live: [200, 'write', true], stored: [200, 'manage', true] })),
+  ];
+};
+
+/**
+ * The answers stored general access changes on day one (Design B), by
+ * principal; every other answer equals the live rule's.
+ * - OWNER, ADMIN: difference (b).
+ * - BORROWED (OWNER's My Kortix): (b) in the tree it lists as its person;
+ *   its own level stays capped at read (AD26), so the access view, the
+ *   saves and the shares do not change.
+ * - WRITER: difference (a). The live rule shows the tree nothing but
+ *   everyone's read on `/Agents`, and the skill read and save fail the read
+ *   gate (no `project.file.read`); stored, its role's row gives manage on
+ *   `/Agents` and write on `/Skills`, and the tree, the read and the save
+ *   follow it.
+ */
+const DAY_ONE_DIFFERENCES: Partial<Record<Who, Difference[]>> = {
+  OWNER: ownerOrAdminManages(false),
+  ADMIN: ownerOrAdminManages(true),
+  BORROWED: ownerOrAdminManages(true, 'tree'),
+  WRITER: [
+    { surface: 'tree /', live: [200, ['/Agents:read']], stored: [200, ['/Agents:manage', '/Skills:write']] },
+    { surface: 'tree /Skills', live: [404, []], stored: [200, ['/Skills/triage:write']] },
+    { surface: 'read /Skills/triage/SKILL.md', live: 404, stored: 200 },
+    { surface: 'save skills', live: [403, 403, 'project_role_insufficient'], stored: [200, 'applied', null] },
+  ],
+};

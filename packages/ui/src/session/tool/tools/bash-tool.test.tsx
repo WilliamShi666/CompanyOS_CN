@@ -413,17 +413,18 @@ describe('BashTool trigger renders the title the helper answers (W9)', () => {
     expect(triggerTitle(html)).toBe(
       '<span class="min-w-0 truncate text-foreground">Install the workspace dependencies</span>',
     );
-    // The command is not replaced by the summary, only demoted.
-    expect(html).toContain('>pnpm install</span>');
+    // The command is not replaced by the summary, only demoted to a dim secondary.
+    expect(html).toContain('<span class="min-w-0 truncate font-mono text-muted-foreground/70">pnpm install</span>');
     expect(html).not.toContain('Ran command');
   });
 
-  test('a call with no description still reads "Ran command"', () => {
+  test('a call with no description reads "Ran command" as the verb and the command as the subject', () => {
     const html = renderToStaticMarkup(withProviders(<BashTool call={toolCallBlock(makePart('ls -la', 'out'))} />));
 
     expect(triggerTitle(html)).toBe(
-      '<span class="min-w-0 truncate text-foreground">Ran command</span>',
+      '<span class="min-w-0 truncate text-muted-foreground">Ran command</span>',
     );
+    expect(html).toContain('<span class="min-w-0 truncate font-mono text-foreground">ls -la</span>');
   });
 
   test('a failed call stays red and refuses the description', () => {
@@ -440,7 +441,7 @@ describe('BashTool trigger renders the title the helper answers (W9)', () => {
     );
 
     expect(triggerTitle(html)).toBe(
-      '<span class="min-w-0 truncate text-foreground">Command failed</span>',
+      '<span class="min-w-0 truncate text-muted-foreground">Command failed</span>',
     );
     // Neither as written nor sentence-cased.
     expect(html).not.toContain('run the unit suite');

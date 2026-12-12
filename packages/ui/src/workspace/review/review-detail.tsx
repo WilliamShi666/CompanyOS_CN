@@ -56,10 +56,11 @@ import {
   reviewKindLabel,
   reviewStatusLabel,
 } from './review-meta';
-import { type ApprovalAction, type ReviewItem, type ReviewStatus, isSafeRisk } from './types';
+import { type ApprovalAction, type ReviewedAccept, type ReviewItem, type ReviewStatus, isSafeRisk } from './types';
 
 export interface ReviewActions {
-  resolve: (id: string, status: ReviewStatus, toast?: string, feedback?: string) => void;
+  /** `reviewed`: a change's Merge, the revision captured when the person decided. */
+  resolve: (id: string, status: ReviewStatus, toast?: string, feedback?: string, reviewed?: ReviewedAccept) => void;
   decideAction: (itemId: string, actionId: string, decision: 'approved' | 'denied') => void;
   /** Open the item's originating session (e.g. to watch the agent revise). */
   openSession?: (sessionId: string) => void;

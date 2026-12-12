@@ -10,7 +10,10 @@
 //   view   the creator, anyone in shared_with_user_ids, every project member
 //          when visibility is `project` or `public`, anyone with the link
 //          when `public` (the content server)
-//   edit   who may write the path in Files (the folder rules of the drive)
+//   edit   who may write the path in Files (the folder rules of the drive),
+//          and a person in edit_user_ids who may view it (never a session),
+//          while the person who granted it (`edit_granted_by`) is still in the
+//          project and writes the path in Files (`granterStanding`)
 //   share  the creator, or project.artifact.manage (public: project.artifact.public)
 //
 // A private channel's folder (`/Channels/<space_id>`, `<space_id>` a private
@@ -54,6 +57,7 @@ import { PROJECT_ACTIONS } from '../iam/actions';
 import { actorForUser } from '../iam/actor';
 import { authorize } from '../iam/authorize';
 import { pathLevel } from '../iam/path-access';
+import { editGrantRefusal, editorsWithin, grantedEditors, grantersAfter, lapsedEditors, regrantedEditors, shareEditHolds, type GranterStanding } from './share-edit';
 import { PROJECT_FOLDER_DIR } from '@kortix/shared';
 import { projectDriveState, projectFolderOwned, projectFolderOwnsPath, type ProjectFolderRight } from '../drives/project-folder';
 import {
@@ -81,11 +85,14 @@ import {
   listVolumeFiles,
   readVolumeFile,
   statVolumeFile,
-  writeVolumeFile,
   writeVolumeFiles,
 } from '../drives/volumes';
-import { docTitle, fileTitle, htmlTitle, kindFitsType, pickEntry, typeOfEntry, type ArtifactKind, type ArtifactType } from './formats';
+import { volumeSameBytesStore, writeOnBase } from '../drives/same-bytes-write';
+import { rewriteDeckTitle } from './deck-title';
+import { logger } from '../lib/logger';
+import { canvasTitle, docTitle, fileTitle, htmlTitle, kindFitsType, pickEntry, resolveArtifactKind, typeOfEntry, type ArtifactKind, type ArtifactType } from './formats';
 import { entrySaves } from './versions';
+import { CanvasError, parseCanvas } from '@kortix/shared/canvas';
 export const ARTIFACT_VISIBILITIES = ['private', 'project', 'public'] as const;
 export type ArtifactVisibility = (typeof ARTIFACT_VISIBILITIES)[number];
 /** How far each visibility reaches: a higher rank is a wider share. */
@@ -97,13 +104,13 @@ export const MAX_FILE_BYTES = 16 * 1024 * 1024;
 export const MAX_PUBLISH_BYTES = 32 * 1024 * 1024;
 /** How far back the history reads the Files commit log. */
 const HISTORY_COMMITS = 200;
-const ENTRIES = ['index.md', 'index.html'] as const;
+const ENTRIES = ['index.md', 'index.html', 'canvas.json'] as const;
 
 /** What `pickEntry` could not decide, as the publisher reads it. */
 const ENTRY_ERRORS = {
-  missing_entry: 'An artifact needs an index.md (a doc), an index.html (a page) or a document file (.pptx, .xlsx, .csv, .pdf, .docx)',
+  missing_entry: 'An artifact needs an index.md (a doc), an index.html (a page), a canvas.json (a canvas) or a document file (.pptx, .xlsx, .csv, .pdf, .docx)',
   ambiguous_entry: 'The folder holds two documents of one kind: name the one to open with `entry`',
-  not_an_entry: 'The entry must be one of the files: a .md, .html, .pptx, .xlsx, .xls, .csv, .tsv, .pdf or .docx',
+  not_an_entry: 'The entry must be one of the files: a .md, .html, canvas.json, .pptx, .xlsx, .xls, .csv, .tsv, .pdf or .docx',
 } as const;
 
 // Content URLs: served by artifacts/content-routes.ts. A view URL is valid for
@@ -228,6 +235,12 @@ export interface Viewer {
   projectWrite: boolean;
   /** project.artifact.manage: may change how any artifact they can view is shared. */
   manageAny: boolean;
+  /** project.artifact.write, for the role and an agent's grant: without it no save passes the route. Absent: yes. */
+  artifactWrite?: boolean;
+  /** `artifact_feature_flag` resolves on: a share to edit (`edit_user_ids`) counts and may be granted. Absent: off. */
+  editShares?: boolean;
+  /** The `canvas` flag resolves on: canvas artifacts may be published, shared and saved. Absent: off. */
+  canvas?: boolean;
   /**
    * The private channel folders the caller may see (`privateChannelFoldersFor`,
    * with the caller's session binding): a token reaches only its own thread's channel.
@@ -274,6 +287,7 @@ async function levelAt(drive: DriveRow, path: string, viewer: Viewer): Promise<F
           admin: viewer.projectWrite && !viewer.channelFolder,
           privateChannelFolders: viewer.allPrivateFolders,
           projectFolderMade: state ? state.projectFolderMade : false,
+          pathAccess: state?.pathAccess === true,
         },
       },
     },
@@ -400,7 +414,9 @@ function refuseKindMismatch(kind: ArtifactKind | undefined | null, type: string,
       ? `${entry} is not ${kind}: a file's kind is its extension's`
       : kind === 'doc'
         ? 'kind doc is only for a doc (index.md)'
-        : `kind ${kind} is only for an html artifact (index.html)`, 'kind_mismatch');
+        : kind === 'canvas' || type === 'canvas'
+          ? 'kind canvas is only for a canvas (canvas.json), and a canvas has no other kind'
+          : `kind ${kind} is only for an html artifact (index.html)`, 'kind_mismatch');
   }
 }
 
@@ -426,11 +442,27 @@ function encodeFiles(files: Record<string, FileInput>) {
 }
 
 /** The names a new artifact gets before anyone names it (the starters, an empty page). */
-const UNNAMED = new Set(['Untitled', 'Untitled doc', 'Untitled page']);
+const UNNAMED = new Set(['Untitled', 'Untitled doc', 'Untitled page', 'Untitled deck', 'Untitled canvas']);
 
 function titleOf(type: ArtifactType, text: string): string | null {
   if (type === 'file') return null;
+  if (type === 'canvas') return canvasTitle(text);
   return type === 'doc' ? docTitle(text) : htmlTitle(text);
+}
+
+/** 403 feature_disabled: canvas artifacts exist only where the `canvas` flag is on. */
+function refuseCanvasOff(on: boolean | undefined): void {
+  if (!on) throw new ArtifactError(403, 'Canvas is off for this workspace. Turn on the `canvas` flag in Settings → Feature flags.', 'feature_disabled');
+}
+
+/** 400 invalid_canvas when a canvas.json cannot be drawn: the message says what to fix. */
+function refuseBadCanvas(text: string): void {
+  try {
+    parseCanvas(text);
+  } catch (err) {
+    if (err instanceof CanvasError) throw new ArtifactError(400, `canvas.json: ${err.message}`, 'invalid_canvas');
+    throw err;
+  }
 }
 
 function slugify(value: string): string {
@@ -459,6 +491,8 @@ export async function publishNew(
   author: Author,
   input: { title?: string; description?: string | null; visibility?: ArtifactVisibility; kind?: ArtifactKind; entry?: string; files: Record<string, FileInput> } & Binding,
   channelFolder: string | null = null,
+  /** Feature gates of the caller's project. Internal callers that are not a person's request leave the default. */
+  gates: { canvas: boolean } = { canvas: true },
 ): Promise<ArtifactRow> {
   if (input.folder_id) await requireArtifactFolder(scope.projectId, input.folder_id);
   if (channelFolder) refuseWiderThanChannel(channelFolder, input.visibility);
@@ -469,6 +503,8 @@ export async function publishNew(
   const type = typeOfEntry(entry)!;
   refuseKindMismatch(input.kind, type, entry);
   const entryText = type === 'file' ? '' : new TextDecoder().decode(files.find((f) => f.rel === entry)!.bytes);
+  if (type === 'canvas') refuseCanvasOff(gates.canvas);
+  if (type === 'canvas') refuseBadCanvas(entryText);
   const title = input.title?.trim() || (type === 'file' ? fileTitle(entry) : titleOf(type, entryText)) || 'Untitled';
   const drive = await ensureProjectDrive(scope.accountId, scope.projectId);
   // The project's Files limits hold for an Artifact as for any upload (drives/limits.ts).
@@ -533,7 +569,7 @@ export async function share(
       if ('error' in picked) {
         throw new ArtifactError(400, picked.error === 'ambiguous_entry'
           ? ENTRY_ERRORS.ambiguous_entry
-          : 'A folder needs an index.md, an index.html or a document file (.pptx, .xlsx, .csv, .pdf, .docx) to be an artifact', picked.error === 'ambiguous_entry' ? 'ambiguous_entry' : 'missing_entry');
+          : 'A folder needs an index.md, an index.html, a canvas.json or a document file (.pptx, .xlsx, .csv, .pdf, .docx) to be an artifact', picked.error === 'ambiguous_entry' ? 'ambiguous_entry' : 'missing_entry');
       }
       return { root: path, entry: picked.entry, folder: true };
     }
@@ -551,6 +587,7 @@ export async function share(
     refuseWiderThanChannel(await privateFolderOfRoot(scope.projectId, target.root), input.visibility);
   }
   const type = typeOfEntry(target.entry)!;
+  if (type === 'canvas') refuseCanvasOff(viewer.canvas);
   refuseKindMismatch(input.kind, type, target.entry);
   // A document's bytes say nothing of its title: its name does.
   const text = type === 'file' ? '' : await (await readVolumeFile(driveVolume(drive), join(target.root, target.entry))).text();
@@ -572,9 +609,78 @@ async function driveOf(row: ArtifactRow): Promise<DriveRow> {
   return drive;
 }
 
-/** May the viewer change the artifact's files? Who may write its path in Files. */
+/**
+ * May the viewer change the artifact's files, and through what: `files` when Files lets them write
+ * its path, `share` when its creator shared it with them to edit (`edit_user_ids`, only through the
+ * artifact, never a session-bound credential), null otherwise.
+ */
+export async function writeAccess(row: ArtifactRow, viewer: Viewer): Promise<'files' | 'share' | null> {
+  if (await accessAt(await driveOf(row), sharedPath(row), viewer, 'write')) return 'files';
+  return (await sharedToEdit(row, viewer)) ? 'share' : null;
+}
+
+/** May the viewer change the artifact's files? See `writeAccess`. */
 export async function mayWrite(row: ArtifactRow, viewer: Viewer): Promise<boolean> {
+  return (await writeAccess(row, viewer)) !== null;
+}
+
+/** May the viewer write the artifact's path in Files itself (not through a share)? */
+export async function filesWrite(row: ArtifactRow, viewer: Viewer): Promise<boolean> {
   return accessAt(await driveOf(row), sharedPath(row), viewer, 'write');
+}
+
+/**
+ * A person named in `edit_user_ids` of a private artifact they may view, with the feature on; never
+ * a session, never its creator. Their granter must still be in the project and write its path in
+ * Files (`granterStanding`): asked last, only for a named editor, once per request.
+ */
+async function sharedToEdit(row: ArtifactRow, viewer: Viewer): Promise<boolean> {
+  if (!viewer.editShares || viewer.boundSessionId || !canView(row, viewer)) return false;
+  return shareEditHolds(row, viewer.userId, (granterId) => granterStanding(row, granterId, viewer));
+}
+
+/**
+ * The people named as editors whose share does not let them edit now (`lapsedEditors`): for the
+ * share dialog of a person who may manage it, with the feature on. Empty for anyone else.
+ */
+export async function lapsedEditUserIds(row: ArtifactRow, viewer: Viewer): Promise<string[]> {
+  if (!viewer.editShares || row.visibility !== 'private' || row.editUserIds.length === 0 || !canManage(row, viewer)) return [];
+  return lapsedEditors(row, (granterId) => granterStanding(row, granterId, viewer));
+}
+
+/**
+ * The granter of an edit share as Files sees them now, by the check `editGrantRefusal` used when
+ * they granted it (`filesWrite`): the person (never a session), their role as it stands (not at a
+ * request's MFA level: they are not the caller), their teams' and their own shares under the
+ * project's `path_access`. Out of the project (no project.read): no standing at all.
+ */
+async function granterStanding(row: ArtifactRow, granterId: string, viewer: Pick<Viewer, 'peopleGrants'>): Promise<GranterStanding> {
+  const actor = actorForUser(granterId, row.accountId, { mfaAal: 'aal2' });
+  const project = { type: 'project' as const, id: row.projectId };
+  const [member, admin, folders] = await Promise.all([
+    authorize(actor, PROJECT_ACTIONS.PROJECT_READ, project),
+    authorize(actor, PROJECT_ACTIONS.PROJECT_WRITE, project),
+    privateChannelFoldersFor(row.projectId, granterId, null),
+  ]);
+  if (!member.allowed) return { member: false, filesWrite: false };
+  const granter: Viewer = {
+    userId: granterId,
+    peopleGrants: viewer.peopleGrants,
+    projectWrite: admin.allowed,
+    manageAny: false,
+    privateFolders: folders.visible,
+    allPrivateFolders: folders.all,
+    channelFolder: null,
+    boundSessionId: null,
+    projectRights: async (action) => (await authorize(actor, action, project)).allowed,
+  };
+  return { member: true, filesWrite: await filesWrite(row, granter) };
+}
+
+/** One async answer, asked at most once. */
+function memo<T>(ask: () => Promise<T>): () => Promise<T> {
+  let answer: Promise<T> | null = null;
+  return () => (answer ??= ask());
 }
 
 /** Storage ETags are content identities. Old storage without them hashes bytes, never timestamps. */
@@ -603,7 +709,10 @@ export async function entryVersion(row: ArtifactRow, at?: string): Promise<strin
 export async function publishChanges(
   row: ArtifactRow,
   input: { title?: string; description?: string | null; kind?: ArtifactKind; files: Record<string, FileInput>; base_version?: string },
+  /** Feature gates of the caller's project. Internal callers that are not a person's request leave the default. */
+  gates: { canvas: boolean } = { canvas: true },
 ): Promise<ArtifactRow> {
+  if (row.type === 'canvas') refuseCanvasOff(gates.canvas);
   refuseKindMismatch(input.kind, row.type, row.entry);
   const drive = await driveOf(row);
   const encoded = encodeFiles(input.files);
@@ -612,9 +721,11 @@ export async function publishChanges(
   // A file artifact never takes `index.md`/`index.html`: that would write text over a deck.
   const standsForEntry = (rel: string) => row.type === 'file'
     ? encoded.length === 1 && typeOfEntry(rel) === 'file' && rel.split('.').pop()!.toLowerCase() === row.entry.split('.').pop()!.toLowerCase()
-    : rel === 'index.md' || rel === 'index.html';
+    : row.type === 'canvas' ? rel === 'canvas.json' : rel === 'index.md' || rel === 'index.html';
   const files = encoded.map((f) => ({ ...f, rel: row.folder || !standsForEntry(f.rel) ? f.rel : row.entry }));
   if (!row.folder && files.some((f) => f.rel !== row.entry)) throw new ArtifactError(400, `This artifact is one file: publish only ${row.entry}`, 'single_file');
+  const canvasEntry = row.type === 'canvas' ? files.find((f) => f.rel === row.entry) : undefined;
+  if (canvasEntry) refuseBadCanvas(new TextDecoder().decode(canvasEntry.bytes));
   // A save overwrites: it gets credit for the files it replaces.
   await assertDriveFilesFit(drive, files.map((f) => ({ path: join(row.root, f.rel), bytes: f.bytes.byteLength })), { overwrite: true });
   try {
@@ -623,7 +734,7 @@ export async function publishChanges(
       // it may point at; anything else lands in one commit.
       const conditional = input.base_version ? files.find((f) => f.rel === row.entry) : undefined;
       await writeVolumeFiles(volume, files.filter((f) => f !== conditional).map((f) => ({ path: join(row.root, f.rel), bytes: f.bytes })), { overwrite: true });
-      if (conditional) await writeVolumeFile(volume, join(row.root, conditional.rel), conditional.bytes, { overwrite: true, ifMatch: input.base_version });
+      if (conditional) await writeOnBase(volumeSameBytesStore(volume), join(row.root, conditional.rel), conditional.bytes, input.base_version!);
     });
   } catch (err) {
     if (err instanceof DriveStorageError && err.code === 'file_changed') {
@@ -864,14 +975,17 @@ export function canManage(row: ArtifactRow, viewer: Viewer): boolean {
 }
 
 /**
- * Rename, regroup or reshare an artifact. A wider visibility than the row has,
- * or a new recipient, is a share: refused in the project folder (400), and
- * with `path_access` on it needs `viewer` to write the path (403
- * `artifact_read_only`, {@link PUBLISH_NEEDS}).
+ * Rename, regroup or reshare an artifact, or name its editors. `viewer` is who asks.
+ * A wider visibility than the row has, a new recipient or a new editor is a share:
+ * refused in the project folder (400), and with `path_access` on it needs
+ * `viewer` to write the path (403 `artifact_read_only`, {@link PUBLISH_NEEDS}).
+ * A new editor also needs the flag and `viewer`'s write access in Files
+ * (`editGrantRefusal`), and a deck's `<title>` is rewritten only for a `viewer`
+ * who writes its path in Files.
  */
 export async function updateArtifactMeta(
   row: ArtifactRow,
-  patch: { title?: string; description?: string | null; visibility?: ArtifactVisibility; kind?: ArtifactKind; shared_with_user_ids?: string[] } & Binding,
+  patch: { title?: string; description?: string | null; visibility?: ArtifactVisibility; kind?: ArtifactKind; shared_with_user_ids?: string[]; edit_user_ids?: string[] } & Binding,
   viewer: Viewer,
 ): Promise<ArtifactRow> {
   refuseKindMismatch(patch.kind, row.type, row.entry);
@@ -880,9 +994,29 @@ export async function updateArtifactMeta(
   // row has, or a new recipient, is a share, refused as `share` refuses it.
   // Postgres answers uuids in lower case; a caller may send upper case.
   const known = new Set(row.sharedWithUserIds.map((id) => id.toLowerCase()));
+  const shared = patch.shared_with_user_ids ?? row.sharedWithUserIds;
+  const editors = patch.edit_user_ids || patch.shared_with_user_ids ? editorsWithin(patch.edit_user_ids ?? row.editUserIds, shared) : null;
+  // An editor with no recorded granter edits nothing: naming them again grants anew.
+  const knownEditors = grantedEditors(row);
+  const added = (patch.edit_user_ids ?? []).filter((id) => !knownEditors.has(id.toLowerCase()));
+  const callerWrites = memo(() => filesWrite(row, viewer));
+  const refused = editGrantRefusal({
+    added,
+    callerId: viewer.userId,
+    creatorId: row.createdByUserId,
+    flagOn: !!viewer.editShares,
+    callerFilesWrite: added.length > 0 && (await callerWrites()),
+  });
+  if (refused) throw new ArtifactError(refused.status, refused.message, refused.code);
+  // A caller who may grant edit becomes the granter of every editor they send: keeping an editor
+  // whose granter lapsed grants the edit again in one save.
+  const regranted = editors && patch.edit_user_ids?.length && viewer.editShares
+    ? regrantedEditors({ editors, callerId: viewer.userId, creatorId: row.createdByUserId, callerMayGrant: await callerWrites() })
+    : [];
   const widens =
     (!!patch.visibility && VISIBILITY_RANK[patch.visibility] > VISIBILITY_RANK[row.visibility as ArtifactVisibility]) ||
-    !!patch.shared_with_user_ids?.some((id) => !known.has(id.toLowerCase()));
+    !!patch.shared_with_user_ids?.some((id) => !known.has(id.toLowerCase())) ||
+    !!editors?.some((id) => !knownEditors.has(id.toLowerCase()));
   if (widens) await refuseProjectFolderShare(row.projectId, sharedPath(row));
   if (widens && viewer.peopleGrants) refuseReadOnlyPublish(viewer, await levelAt(await driveOf(row), sharedPath(row), viewer));
   const meta = {
@@ -891,6 +1025,11 @@ export async function updateArtifactMeta(
     ...(patch.visibility ? { visibility: patch.visibility } : {}),
     ...(patch.kind && row.type !== 'file' ? { kind: patch.kind } : {}),
     ...(patch.shared_with_user_ids ? { sharedWithUserIds: [...new Set(patch.shared_with_user_ids)] } : {}),
+    // Editors count only on a private artifact: a wider visibility drops them, so a later return to private does not restore them.
+    // Each editor records who granted them: the share holds only while that granter writes its path in Files.
+    ...(patch.visibility && patch.visibility !== 'private'
+      ? { editUserIds: [], editGrantedBy: {} }
+      : editors ? { editUserIds: editors, editGrantedBy: grantersAfter(row.editGrantedBy, editors, [...added, ...regranted], viewer.userId) } : {}),
   };
   const binding = {
     ...(patch.folder_id !== undefined ? { galleryFolderId: patch.folder_id } : {}),
@@ -913,7 +1052,36 @@ export async function updateArtifactMeta(
     }).where(eq(artifacts.artifactId, row.artifactId)).returning();
     if (!updated) throw new ArtifactError(404, 'Artifact not found', 'not_found');
     return updated;
+  }).then(async (updated) => {
+    // Only a caller who writes its path in Files: anyone else's rename leaves the file to the next editor save.
+    if (meta.title && meta.title !== row.title && updated.type === 'html' && resolveArtifactKind(updated) === 'slides' && (await callerWrites())) {
+      await writeDeckTitle(updated, meta.title);
+    }
+    return updated;
   });
+}
+
+/**
+ * A deck's name is also its page's `<title>` (the editor, the downloads and the agent read it), so
+ * a rename writes it: on the entry's current version only, every other byte kept. A failed write
+ * leaves the file as it was; the rename stands, and the next save from the editor writes it.
+ */
+async function writeDeckTitle(row: ArtifactRow, title: string): Promise<void> {
+  try {
+    const drive = await driveOf(row);
+    const path = entryPath(row);
+    const wrote = await writeDriveVolume(drive, (volume) =>
+      rewriteDeckTitle(volumeSameBytesStore(volume), async () => {
+        // The version first: bytes read after it are that version or newer, and newer refuses.
+        const { version } = await statVolumeFile(volume, path);
+        return { version, text: await (await readVolumeFile(volume, path)).text() };
+      }, path, title));
+    if (wrote) forgetDriveUsage(drive.platinumVolumeName);
+  } catch (err) {
+    logger.warn(`[artifacts] a rename left the deck's <title> unchanged on artifact ${row.artifactId}:`, {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 }
 
 export async function setPinned(row: ArtifactRow, userId: string, pinned: boolean): Promise<ArtifactRow> {

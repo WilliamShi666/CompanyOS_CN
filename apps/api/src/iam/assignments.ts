@@ -20,6 +20,8 @@ import { and, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { accountGroups, accountMembers, accountMemberships, iamRoleActions, iamRoles, roleAssignments, serviceAccounts } from '@kortix/db';
 import { HTTPException } from 'hono/http-exception';
 import { db } from '../shared/db';
+// A namespace import with an optional call: unit tests that mock `../shared/db` without `afterDbCommit` still load this module (as cache-invalidation.ts).
+import * as database from '../shared/db';
 import { recordAuditEvent } from '../shared/audit';
 import { IMPERSONATION_INVALID_CODE, isImpersonatingAccount } from '../shared/impersonation';
 import { assertAuthorized, type Obj } from './authorize';
@@ -42,7 +44,7 @@ import {
   storedAction,
 } from './workspace-scope';
 
-export type AssignmentSource = 'manual' | 'scim' | 'sso' | 'invite' | 'system';
+export type AssignmentSource = 'manual' | 'scim' | 'sso' | 'invite' | 'system' | 'seed';
 
 /** The principal vocabulary, as a nameable type for route-layer validation. */
 export type PrincipalKind = PrincipalRef['type'];
@@ -137,6 +139,40 @@ export const SYSTEM_ACTOR = Symbol('kortix.iam.system-actor');
 /** The system roles a `folder` object grant carries (the project's Files). Like
  *  `agent-user`, they hold no permissions; the level is the role. */
 export const FOLDER_ROLE_KEYS: ReadonlySet<string> = new Set(['folder-reader', 'folder-writer', 'folder-manager']);
+
+/**
+ * Decision AD40 (Drive-style general access, PR6f): the system roles a `role`
+ * config grant may name as its audience, besides every custom role of the
+ * account. Only the project `manager` role: the project `member` role is the
+ * workspace's general access itself (the `project` row), and an account role
+ * (owner, admin) manages every config path anyway (AD43). Fail closed: any
+ * other system role answers 404 as an unknown principal.
+ */
+export const CONFIG_ROLE_AUDIENCE_SYSTEM_KEYS: ReadonlySet<string> = new Set(['manager']);
+
+/**
+ * Whether `role` may be the audience of a `role` general access row of
+ * account `accountId` (AD40). Exactly two kinds: a system role (no account)
+ * of project scope whose key is in {@link CONFIG_ROLE_AUDIENCE_SYSTEM_KEYS}
+ * (the project Manager role), or a custom role of this account. Every other
+ * role is not: another system role, and a custom role of another account
+ * whatever its key (`manager` included). The one rule for a write
+ * (`assertPrincipalExists`: 404), a key's resolution
+ * (projects/config-share.ts `generalRoleIdOf`) and the prune of a deleted
+ * role's rows (projects/path-access-seed.ts `staleGeneralRows`).
+ */
+export function isConfigRoleAudience(role: { accountId: string | null; key: string; scopeType: string }, accountId: string): boolean {
+  if (role.accountId === null) return role.scopeType === 'project' && CONFIG_ROLE_AUDIENCE_SYSTEM_KEYS.has(role.key);
+  return role.accountId === accountId;
+}
+
+/**
+ * Whether `row` is a stored general access row (AD40): a config grant to the
+ * whole workspace (`project`) or to the holders of a role (`role`).
+ */
+export function isConfigGeneralRow(row: { principalType?: string; objectType: string | null }): boolean {
+  return row.objectType === 'config' && (row.principalType === 'project' || row.principalType === 'role');
+}
 export type Writer = Actor | typeof SYSTEM_ACTOR;
 
 // ─── Reads ──────────────────────────────────────────────────────────────────
@@ -348,7 +384,7 @@ export async function assignRole(writer: Writer, accountId: string, input: Assig
   // A grant that replaced a role, or a role bound to a service account (the
   // first one makes bound roles its agent's ceiling, iam/actor.ts), can take
   // a right away. Any other grant only adds.
-  if (replaced > 0 || row.principalType === 'service_account') await followAssignment(row);
+  if (replaced > 0 || row.principalType === 'service_account' || isConfigGeneralRow(row)) await followAssignment(row);
 
   return row;
 }
@@ -585,13 +621,68 @@ export async function revokeAssignment(
  * that hold the project folder in its scope come in line now (drives/service.ts
  * `followAccessChange`). An object assignment decides no action the folder's
  * level asks: those name the project, never a resource of it.
+ *
+ * A config grant to an agent (`object_type = 'config'`, a service account),
+ * or a role on an agent's service account in a workspace: in view mode the
+ * agent's view of the config moves, so its running boxes converge
+ * ({@link followConfigView}, Drive-style Access Plan A5.2, trap T26). A
+ * person's config grant moves no view (AD12: a session reaches no grant to
+ * its person).
  */
-export async function followAssignment(row: { accountId: string; scopeType: string; scopeId: string | null; objectType: string | null }): Promise<void> {
+export async function followAssignment(row: {
+  accountId: string;
+  scopeType: string;
+  scopeId: string | null;
+  objectType: string | null;
+  principalType?: string;
+}): Promise<void> {
+  const view = configViewProjectOf(row);
+  if (view) followConfigView(view);
   if (row.objectType !== null) return;
   // Loaded here: the drive service imports this module.
   const { followAccessChange } = await import('../drives/service');
   await followAccessChange(row.scopeType === 'project' && row.scopeId ? { projectId: row.scopeId } : { accountId: row.accountId });
 }
+
+/**
+ * The project whose agents' views `row` can move, or null: a config grant to
+ * an agent's service account, or a role on one in a workspace. A person's row
+ * moves no view (AD12).
+ */
+export function configViewProjectOf(row: { scopeType: string; scopeId: string | null; objectType: string | null; principalType?: string }): string | null {
+  if (row.scopeType !== 'project' || !row.scopeId) return null;
+  // A general access row (AD40) moves the view of a session that acts as its person (`view:*`): it stands in their rule.
+  if (isConfigGeneralRow(row)) return row.scopeId;
+  if (row.principalType !== 'service_account') return null;
+  return row.objectType === null || row.objectType === 'config' ? row.scopeId : null;
+}
+
+/**
+ * Converge the running boxes of `projectId` onto their views
+ * (projects/lib/config-convergence-triggers.ts `notifyConfigViewChanged`:
+ * one read of the project row, nothing more outside view mode). Inside a
+ * transaction (a share, the seed, the grants a save keeps in line, all under
+ * the config grant lock) it runs after the commit: the fan-out reads the
+ * grants. Never throws.
+ */
+export function followConfigView(projectId: string): void {
+  const notify = () => {
+    // One notice per project for the rows one commit wrote (a seed writes several per agent).
+    if (viewNoticesDue.has(projectId)) return;
+    viewNoticesDue.add(projectId);
+    setTimeout(() => {
+      viewNoticesDue.delete(projectId);
+      // Loaded on use: the project surface imports this module.
+      void import('../projects/surface')
+        .then(({ notifyConfigViewChanged }) => notifyConfigViewChanged(projectId, 'iam:assignment'))
+        .catch(() => {});
+    }, 0);
+  };
+  if (!database.afterDbCommit?.(notify)) notify();
+}
+
+// replica-local: the projects whose view notice waits for the next tick, after a commit; a notice of one replica fans out to every replica.
+const viewNoticesDue = new Set<string>();
 
 /**
  * Emit the revoke audit event for a row a caller deleted itself.
@@ -707,6 +798,18 @@ async function assertPrincipalExists(accountId: string, principal: PrincipalRef)
   // already proved; `assertProjectPrincipalShape` proved the ids are equal.
   if (principal.type === 'project') return;
 
+  // `role`: the role by its id, whichever account holds it; then the one
+  // audience rule decides (`isConfigRoleAudience`, AD40). Anything else: 404.
+  if (principal.type === 'role') {
+    const [row] = await db
+      .select({ accountId: iamRoles.accountId, key: iamRoles.key, scopeType: iamRoles.scopeType })
+      .from(iamRoles)
+      .where(eq(iamRoles.roleId, principal.id))
+      .limit(1);
+    if (!row || !isConfigRoleAudience(row, accountId)) throw new HTTPException(404, { message: 'principal_id is not a role this account may share with' });
+    return;
+  }
+
   if (principal.type === 'group') {
     const [row] = await db
       .select({ id: accountGroups.groupId })
@@ -767,12 +870,20 @@ function assertProjectPrincipalShape(
   role: ResolvedRole,
   scopeId: string | null,
 ): void {
+  // A config grant at a folder role (Drive-style general access, AD40).
+  const configRole = input.object?.type === 'config' && FOLDER_ROLE_KEYS.has(role.key);
+  if (input.principal.type === 'role') {
+    if (!input.object || !scopeId || !configRole) {
+      throw new HTTPException(400, { message: "a 'role' principal is valid only as a config grant on a project: object type config, a folder role" });
+    }
+    return;
+  }
   if (input.principal.type !== 'project') return;
-  const objectRole = role.key === 'agent-user' || (input.object?.type === 'folder' && FOLDER_ROLE_KEYS.has(role.key));
+  const objectRole = role.key === 'agent-user' || (input.object?.type === 'folder' && FOLDER_ROLE_KEYS.has(role.key)) || configRole;
   if (!input.object || !scopeId || input.principal.id !== scopeId || !objectRole) {
     throw new HTTPException(400, {
       message:
-        "a 'project' principal is valid only as an object grant on its own project: object required, principal_id = scope_id, role agent-user (or a folder role on a folder)",
+        "a 'project' principal is valid only as an object grant on its own project: object required, principal_id = scope_id, role agent-user (or a folder role on a folder or a config path)",
     });
   }
 }
@@ -828,10 +939,41 @@ async function assertObjectAssignable(
 }
 
 /**
+ * Strix review 2 of PR6f (A2.12), the error code of a refused config row. A
+ * config row (`object_type = 'config'`) is a config grant to a person, a team
+ * or an agent, or a stored general access row (AD40). Only the Drive access
+ * routes change one (`PUT /v1/drives/:driveId/access`, `DELETE
+ * /v1/drives/:driveId/access/:grantId`). They ask manage at the path or a
+ * workspace owner or admin (AD18, AD38), refuse a session and a key outside its
+ * scope, and write under the config grant lock (`withConfigGrantLock`). The
+ * generic assignment routes would ask `project.members.manage`, which a project
+ * Manager holds with only write on `/Skills` and `/Config`. So
+ * {@link assertWriterMayAssign} refuses a config row to every writer, an owner
+ * too (fail closed): grant, update and revoke. `SYSTEM_ACTOR` and the
+ * `skipWriterAuthz` callers (the Drive routes' own writes, the seed, the
+ * upkeep) never reach the check. No config row exists with `path_access` off.
+ */
+export const CONFIG_ACCESS_VIA_DRIVE = 'config_access_via_drive';
+
+function refuseConfigRow(): never {
+  const error =
+    'Change or remove access to a config path with PUT or DELETE /v1/drives/:driveId/access: both need manage at the path.';
+  throw new HTTPException(403, {
+    message: error,
+    res: new Response(JSON.stringify({ error, code: CONFIG_ACCESS_VIA_DRIVE }), {
+      status: 403,
+      headers: { 'content-type': 'application/json' },
+    }),
+  });
+}
+
+/**
  * May this writer hand out this role, here?
  *
  * The action is chosen by WHAT is being granted, so the ceiling cannot be
  * side-stepped by picking a different route:
+ *   config assignment          -> refused: the Drive access routes only
+ *                                 ({@link CONFIG_ACCESS_VIA_DRIVE})
  *   connection assignment      -> project.connector.connections.manage on that
  *                                 project (the same leaf that creates, revokes
  *                                 and re-credentials a shared account)
@@ -849,6 +991,7 @@ async function assertWriterMayAssign(
   objectType: string | null,
 ): Promise<void> {
   if (writer === SYSTEM_ACTOR) return;
+  if (objectType === 'config') refuseConfigRow();
   const projectObj: Obj = scopeId ? { type: 'project', id: scopeId } : { type: 'account' };
   // Who may use a secret value or a connector account: the same permission
   // for a person and for an agent session acting for one (the person's role ∩
@@ -1164,8 +1307,8 @@ export async function listAssignmentsByIds(assignmentIds: string[]): Promise<Ass
  */
 async function bustCachesFor(principal: PrincipalRef, scopeId: string | null): Promise<void> {
   if (principal.type === 'group') await invalidateIamCacheForGroup(principal.id);
-  // A `project` grant names no user; the project-resource bust below is its whole effect.
-  else if (principal.type !== 'project') invalidateIamCacheForUser(principal.id);
+  // A `project` or a `role` grant names no user; the project-resource bust below is its whole effect.
+  else if (principal.type !== 'project' && principal.type !== 'role') invalidateIamCacheForUser(principal.id);
   if (scopeId) invalidateIamCacheForProjectResources(scopeId);
 }
 

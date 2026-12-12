@@ -19,7 +19,7 @@
  */
 
 import { parseTriggerReaders, type TriggerReaders } from './trigger-readers';
-import { validateAgentPolicySetRefs } from './policy-sets';
+import { validateAgentAccounts, validateAgentPolicySetRefs } from './policy-sets';
 import {
   CODEMODE_VALUES,
   CONTEXT_VALUES,
@@ -191,6 +191,19 @@ export interface AgentBlockV3 {
   extensions?: ExcludableGrantSetV3;
   connectors?: GrantSetV2;
   connectors_required?: string[];
+  /**
+   * Connector slug → the name of a set that connector declares
+   * (`connectors[].policy_sets`), or the agent's own set inline (AD41),
+   * stored and granted as `@<agent>` (`agentOwnPolicySetName`). Omitted: the
+   * base rules.
+   */
+  policy_sets?: Record<string, string | AgentInlinePolicySetV3>;
+  /**
+   * Connector slug → the accounts the agent runs as (AD42). With
+   * `path_access` on, the access rows follow it; off, validated and stored
+   * only (`validateAgentAccounts`).
+   */
+  accounts?: Record<string, AgentAccountV3[]>;
   secrets?: GrantSetV2;
   apps?: GrantSetV2;
   kortix_permissions?: GrantSetV2;
@@ -198,6 +211,25 @@ export interface AgentBlockV3 {
   environment?: string;
   /** The space the agent works in: a key of the top-level `spaces` map, or a bare slug. Grouping only, never a grant. */
   space?: string;
+}
+
+/** An agent's own rule set on one connector, inline in its block (`agents.<a>.policy_sets.<slug>`). */
+export interface AgentInlinePolicySetV3 {
+  description?: string;
+  /** First match wins, before the connector's base rules. `[]`: no rule. */
+  policies: Array<{ match: string; action: string; conditions?: Array<{ arg: string; match: string; negate?: boolean }> }>;
+}
+
+/** One account an agent runs as on a connector (`agents.<a>.accounts.<slug>[]`). No effect yet. */
+export interface AgentAccountV3 {
+  /** The account's label. */
+  account: string;
+  /** The user id of a private account's owner. Omitted: a shared account. */
+  owner?: string;
+  /** A set the connector declares, or `own` (the agent's inline set). Omitted: the base rules. */
+  policy_set?: string;
+  /** The account a call runs as when it names none. At most one; none marked: the first. */
+  default?: boolean;
 }
 
 /** @deprecated The repos/setup shapes moved to `environments` (`./environments`). */
@@ -413,6 +445,7 @@ export const AGENT_BLOCK_KEYS_V3 = [
   'connectors',
   'connectors_required',
   'policy_sets',
+  'accounts',
   'secrets',
   'apps',
   'kortix_permissions',
@@ -499,6 +532,7 @@ export function validateManifestBody(parsed: Record<string, unknown>, issues: Ma
   validateDefaultAgentV3(parsed.default_agent, 'default_agent', agents, myKortixDeclaredOn(parsed.builtin_agents), issues);
   validateTriggerAgentRefsV2(parsed.triggers, 'triggers', [...agents.keys()], issues);
   validateAgentPolicySetRefs(parsed.agents, parsed.connectors, 'agents', issues);
+  validateAgentAccounts(parsed.agents, parsed.connectors, 'agents', issues);
   validateEvals(parsed.evals, 'evals', issues, [...agents.keys()]);
 }
 

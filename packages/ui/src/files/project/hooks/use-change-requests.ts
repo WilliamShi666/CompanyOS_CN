@@ -1,6 +1,7 @@
 'use client';
 
 import { gitStatusKeys } from '../../runtime/hooks/use-git-status';
+import { isSuggestionReviewStale } from '@kortix/sdk';
 import { qk } from '@kortix/sdk/react';
 import {
   useInfiniteQuery,
@@ -10,10 +11,11 @@ import {
   type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
+import { useCallback } from 'react';
 import {
   createChangeRequest,
   fetchChangeRequest,
-  fetchChangeRequestDiff,
+  fetchChangeRequestDiffWithRevision,
   fetchChangeRequestMergePreview,
   fetchChangeRequests,
   fetchVersionDiff,
@@ -25,6 +27,7 @@ import {
   type ChangeRequest,
   type ChangeRequestDetailResponse,
   type ChangeRequestDiffResponse,
+  type ChangeRequestDiffWithRevision,
   type ChangeRequestMergePreview,
   type ChangeRequestMergeResponse,
   type ChangeRequestRevertResponse,
@@ -161,8 +164,8 @@ export function usePrefetchChangeRequest() {
     });
     void qc.prefetchQuery({
       queryKey: changeRequestKeys.diff(projectId, crId),
-      queryFn: () => fetchChangeRequestDiff(projectId, crId),
-      staleTime: 10_000,
+      queryFn: () => readDiffWithRevision(qc, projectId, crId),
+      staleTime: DIFF_STALE_MS,
     });
   };
 }
@@ -263,6 +266,64 @@ function changeRequestPollMs(cr: ChangeRequest | undefined): number | false {
   return 60_000;
 }
 
+/** How long a read diff stays fresh. */
+const DIFF_STALE_MS = 10_000;
+
+/**
+ * The diff of `crId` and the revision an accept of it names (Drive-style
+ * Access Plan A6.9). The SDK reads the change request BEFORE the diff, so the
+ * revision is never newer than the diff on screen: a merge that names it
+ * accepts what the person reviewed, or answers 409 `suggestion_changed`.
+ *
+ * A cached record (a detail, or a list row of any age) gives the `head_ref`:
+ * a git change request never becomes held, so its diff reads alone and pairs
+ * no revision. A held change, or one with no cached record, reads its record
+ * first. A refetch of this query reads both again, as one pair.
+ */
+async function readDiffWithRevision(
+  qc: QueryClient,
+  projectId: string,
+  crId: string,
+): Promise<ChangeRequestDiffWithRevision> {
+  const cached =
+    qc.getQueryData<ChangeRequestDetailResponse>(changeRequestKeys.detail(projectId, crId))?.change_request ??
+    cachedChangeRequest(qc, projectId, crId)?.data.change_request;
+  return fetchChangeRequestDiffWithRevision(projectId, crId, cached?.head_ref);
+}
+
+/**
+ * The revision paired with the diff on screen for `crId`: the one an accept
+ * names. Read from the diff the person sees, never fetched at the click.
+ * Undefined before the diff is read, and for a change request with none.
+ */
+export function reviewedRevision(qc: QueryClient, projectId: string, crId: string): number | undefined {
+  return qc.getQueryData<ChangeRequestDiffWithRevision>(changeRequestKeys.diff(projectId, crId))?.revision;
+}
+
+/**
+ * `reviewedRevision` for this project, as a reader: a control that sends its
+ * verdict later (the swipe deck's Undo window) captures the revision when the
+ * person decides, and merges with it (`ReviewedMerge`).
+ */
+export function useReviewedRevision(): (crId: string) => number | undefined {
+  const ctx = useProjectContext();
+  const qc = useQueryClient();
+  const projectId = ctx?.projectId ?? '';
+  return useCallback((crId: string) => reviewedRevision(qc, projectId, crId), [qc, projectId]);
+}
+
+/**
+ * A merge that names the revision captured when the person decided. Undefined
+ * sends `{}`: the cache is not read again.
+ */
+export interface ReviewedMerge {
+  crId: string;
+  expectedRevision: number | undefined;
+}
+
+/** `useChangeRequestDiff` hands its readers the diff; the revision stays in the cache entry. */
+const selectDiff = (read: ChangeRequestDiffWithRevision): ChangeRequestDiffResponse => read.diff;
+
 export function useChangeRequest(crId: string | null, options?: { enabled?: boolean }) {
   const ctx = useProjectContext();
   const qc = useQueryClient();
@@ -284,16 +345,22 @@ export function useChangeRequest(crId: string | null, options?: { enabled?: bool
   });
 }
 
+/**
+ * The diff of `crId`. Its cache entry also holds the revision an accept names
+ * (`readDiffWithRevision`); `useMergeChangeRequest` reads it from there.
+ */
 export function useChangeRequestDiff(crId: string | null) {
   const ctx = useProjectContext();
+  const qc = useQueryClient();
   const projectId = ctx?.projectId ?? '';
-  return useQuery<ChangeRequestDiffResponse>({
+  return useQuery<ChangeRequestDiffWithRevision, Error, ChangeRequestDiffResponse>({
     queryKey: crId
       ? changeRequestKeys.diff(projectId, crId)
       : ['project-files', 'change-requests', 'diff', 'idle'],
-    queryFn: () => fetchChangeRequestDiff(projectId, crId as string),
+    queryFn: () => readDiffWithRevision(qc, projectId, crId as string),
     enabled: Boolean(projectId && crId),
-    staleTime: 10_000,
+    staleTime: DIFF_STALE_MS,
+    select: selectDiff,
   });
 }
 
@@ -421,13 +488,34 @@ export function useOpenChangeRequest(options?: { projectId?: string }) {
   });
 }
 
+/**
+ * Merge a change request; for a held change, accept it. The merge names the
+ * revision paired with the diff on screen (`reviewedRevision`), never one read
+ * at the click; a change request with none sends `{}`, as before. A
+ * `ReviewedMerge` names the revision its caller captured instead.
+ *
+ * A refusal that says the suggestion is not the one reviewed
+ * (`isSuggestionReviewStale`: 409 `suggestion_changed`, 400
+ * `expected_revision_required`) merged nothing: every change request read of
+ * the project is read again, the record before its diff, so the next accept
+ * names the revision the new diff shows. Each caller says so in one sentence.
+ * The handler also keeps the QueryClient's default mutation `onError` from
+ * adding a second, generic toast: every caller shows its own.
+ */
 export function useMergeChangeRequest() {
   const ctx = useProjectContext();
+  const qc = useQueryClient();
   const projectId = ctx?.projectId ?? '';
   const invalidate = useInvalidateAll();
-  return useMutation<ChangeRequestMergeResponse, Error, string>({
-    mutationFn: (crId) => performMerge(projectId, crId),
+  return useMutation<ChangeRequestMergeResponse, Error, string | ReviewedMerge>({
+    mutationFn: (target) =>
+      typeof target === 'string'
+        ? performMerge(projectId, target, reviewedRevision(qc, projectId, target))
+        : performMerge(projectId, target.crId, target.expectedRevision),
     onSuccess: invalidate,
+    onError: (error) => {
+      if (isSuggestionReviewStale(error)) invalidateChangeRequestReads(qc, projectId);
+    },
   });
 }
 

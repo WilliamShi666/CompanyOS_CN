@@ -39,11 +39,13 @@ export function triggersOf(compiled: CompiledVersion): ConfigTriggers | null {
 /**
  * Whether a refusal may name its trigger and agent: the trigger is declared in
  * the root manifest or in a file the change writes, files the writer reads.
+ * `readsRoot` false: the reader may not read the root manifest (a merging
+ * person in view mode, held-changes.ts), so only a written file names it.
  */
-export function refusalNamesTrigger(refusal: TriggerAgentRefusal, after: CompiledVersion, written: ReadonlySet<string>): boolean {
+export function refusalNamesTrigger(refusal: TriggerAgentRefusal, after: CompiledVersion, written: ReadonlySet<string>, readsRoot = true): boolean {
   const { path } = refusal.trigger;
   const declaredIn = path.slice(0, path.lastIndexOf('#triggers.'));
-  return declaredIn === after.manifest?.path || written.has(declaredIn);
+  return (readsRoot && declaredIn === after.manifest?.path) || written.has(declaredIn);
 }
 
 /** The sentence of a save's refusal: what the change does to which trigger, and why the writer may not. Never a pinned session's agent. */

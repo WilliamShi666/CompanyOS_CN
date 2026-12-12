@@ -35,6 +35,11 @@
  *   than `YAML_TEXT_MAX_CHARS` characters with the prompts inline;
  * - 422 `agent_split_invalid`: the tree after the split does not read
  *   (a stray YAML file under `agents/` that the new import takes in);
+ * - 409 `agent_split_access_unexpressible`: an access row of a declared agent
+ *   cannot be written into its YAML (`agent-split-access.ts`, M5); the
+ *   answer lists each `{ agent, connector, account, reason }`;
+ * - 500 `agent_split_changes_rules`: with the access rows in the YAML, what an
+ *   agent may do on a connector would change (`effectiveAccess`);
  * - 500 `agent_split_changes_agents`: the compiled config of an agent would
  *   change. The compile (`compileAgentConfig`, the config release compile)
  *   runs on both trees; they must match. Two parts may differ and still
@@ -42,7 +47,10 @@
  *   and the `line`/`column` of a manifest error (the merged read of an
  *   imported manifest has none). `etagUnchanged` says whether the compiled
  *   JSON, and so `agentConfigEtag`, stays byte for byte.
- * A tree already in this layout plans `unchanged`: no version.
+ * With `access` (the switch passes it), the project's access rows move into
+ * the agents' blocks in the same version (`moveAccessIntoAgents`).
+ * A tree already in this layout, whose YAML already says what the rows say,
+ * plans `unchanged`: no version.
  */
 import {
   ManifestImportError,
@@ -59,6 +67,7 @@ import {
   type ManifestImportReaderSync,
   type ResolvedManifest,
 } from '@kortix/manifest-schema';
+import { changedAccess, effectiveAccess, moveAccessIntoAgents, type AccessMove, type SplitAccessInput } from './agent-split-access';
 import { agentFilePath, agentFilesFolder, isAgentFileStem, placeAgents, promptFileStillNeeded, renderManifestFile, sameData, withFolderImport, type AgentFileWrite } from './agent-files';
 import { configReferences, referencePath } from './config-source/config-paths';
 import { compileAgentConfig } from './lib/compile-agent-config';
@@ -74,6 +83,8 @@ export type AgentSplitCode =
   | 'agent_split_path_taken'
   | 'agent_split_too_large'
   | 'agent_split_invalid'
+  | 'agent_split_access_unexpressible'
+  | 'agent_split_changes_rules'
   | 'agent_split_changes_agents';
 
 export interface AgentSplitRefusal {
@@ -95,10 +106,15 @@ export interface AgentSplitInput {
   files: ReadonlyMap<string, string>;
   /** `prompt_file` as an agent names it → the file's text, for each one that exists. */
   prompts: ReadonlyMap<string, string>;
+  /** The project's access rows (M5). Absent: the plan moves no access. */
+  access?: SplitAccessInput;
 }
 
+/** What the access move did: rows now in YAML, rows of undeclared agents, and the own sets that went inline. */
+export type AgentSplitAccessSummary = Pick<AccessMove, 'moved' | 'skipped' | 'inlined'>;
+
 export type AgentSplitPlan =
-  | { status: 'unchanged'; agents: number }
+  | { status: 'unchanged'; agents: number; access?: AgentSplitAccessSummary }
   | {
       status: 'split';
       files: AgentFileWrite[];
@@ -111,6 +127,7 @@ export type AgentSplitPlan =
       keptPromptFiles: string[];
       /** The compiled config is the same JSON before and after: `agentConfigEtag` does not change. */
       etagUnchanged: boolean;
+      access?: AgentSplitAccessSummary;
     }
   | AgentSplitRefusal;
 
@@ -192,6 +209,7 @@ interface Drafted {
   removes: string[];
   inlined: string[];
   promptFiles: string[];
+  access: AgentSplitAccessSummary | undefined;
 }
 
 /** Plan the split of `input`; see the header. */
@@ -214,7 +232,21 @@ export function planAgentSplit(input: AgentSplitInput): AgentSplitPlan {
       paths: taken.slice(0, 50),
     });
   }
-  const { agents, inlined, files: promptFiles } = inlinePrompts(resolved.raw.agents as Record<string, unknown>, input.prompts);
+  const prompted = inlinePrompts(resolved.raw.agents as Record<string, unknown>, input.prompts);
+  const { inlined, files: promptFiles } = prompted;
+  const moved = input.access ? moveAccessIntoAgents(prompted.agents, resolved.raw.connectors, input.access) : null;
+  if (moved && !moved.ok) {
+    const rows = moved.refusals.slice(0, 50);
+    const named = rows.slice(0, 5).map((row) => `${row.agent} on ${row.connector} (${row.reason})`).join(', ');
+    const reasons: Record<string, number> = {};
+    for (const row of moved.refusals) reasons[row.reason] = (reasons[row.reason] ?? 0) + 1;
+    return refused(409, 'agent_split_access_unexpressible', `${moved.refusals.length} access row(s) cannot be written into the agents' files: ${named}. Fix them with path_access off (give the agent an active account and a rule set its connector declares), then turn path_access on again.`, {
+      rows,
+      reasons,
+    });
+  }
+  const agents = moved ? moved.move.agents : prompted.agents;
+  const access: AgentSplitAccessSummary | undefined = moved ? { moved: moved.move.moved, skipped: moved.move.skipped, inlined: moved.move.inlined } : undefined;
   const targets = new Map(
     names.map((name) => {
       const yml = `${folder}/${name}.yml`;
@@ -222,7 +254,7 @@ export function planAgentSplit(input: AgentSplitInput): AgentSplitPlan {
     }),
   );
   const rootText = input.files.get(input.rootPath)!;
-  const next = withFolderImport(resolved.files[0]!.raw, { ...resolved.raw, agents }, folder);
+  const next = withFolderImport(resolved.files[0]!.raw, { ...resolved.raw, agents, ...(moved?.move.inlined.length ? { connectors: moved.move.connectors } : {}) }, folder);
   const placement = placeAgents(resolved, next, targets);
   const written: AgentFileWrite[] = [];
   if (placement.rootChanged) written.push({ path: input.rootPath, content: renderRoot(placement.root, rootText) });
@@ -230,8 +262,12 @@ export function planAgentSplit(input: AgentSplitInput): AgentSplitPlan {
     const content = renderManifestFile(file.raw, file.text);
     if (content !== input.files.get(file.path)) written.push({ path: file.path, content });
   }
-  if (written.length === 0 && placement.removes.length === 0) return { status: 'unchanged', agents: names.length };
-  return checkedSplit(input, { before: resolved, names, targets, written, removes: placement.removes, inlined, promptFiles });
+  if (written.length === 0 && placement.removes.length === 0) {
+    // Nothing to write: the YAML must already say what the rows say.
+    const changes = input.access ? accessChanges(resolved.raw, resolved.raw, input.access) : null;
+    return changes ?? { status: 'unchanged', agents: names.length, ...(access ? { access } : {}) };
+  }
+  return checkedSplit(input, { before: resolved, names, targets, written, removes: placement.removes, inlined, promptFiles, access });
 }
 
 /** The tree after the draft: read again, its prompt files decided, and its compile compared with the one before. */
@@ -271,6 +307,8 @@ function checkedSplit(input: AgentSplitInput, draft: Drafted): AgentSplitPlan {
   if (changed.agents.length > 0 || changed.keys.length > 0) {
     return refused(500, 'agent_split_changes_agents', `The split would change the compiled config (${[...changed.agents.map((a) => `agent ${a}`), ...changed.keys].slice(0, 5).join(', ')}). Nothing was saved.`, changed);
   }
+  const changes = input.access ? accessChanges(draft.before.raw, resolved.raw, input.access) : null;
+  if (changes) return changes;
   return {
     status: 'split',
     files: draft.written,
@@ -279,7 +317,21 @@ function checkedSplit(input: AgentSplitInput, draft: Drafted): AgentSplitPlan {
     inlined: draft.inlined,
     keptPromptFiles: [...kept],
     etagUnchanged: beforeSet === afterSet,
+    ...(draft.access ? { access: draft.access } : {}),
   };
+}
+
+/**
+ * 500 `agent_split_changes_rules` when what an agent may do on a connector
+ * differs: before, the YAML and the rows as the runtime reads them; after,
+ * the YAML alone, as the access sync writes the rows from it. Null when equal.
+ */
+function accessChanges(beforeRaw: Record<string, unknown>, afterRaw: Record<string, unknown>, access: SplitAccessInput): AgentSplitRefusal | null {
+  const pairs = changedAccess(effectiveAccess(beforeRaw, access.rows), effectiveAccess(afterRaw, null));
+  if (pairs.length === 0) return null;
+  return refused(500, 'agent_split_changes_rules', `Moving the access rows into the agents' files would change what ${pairs.length} agent(s) may do on a connector (${pairs.slice(0, 5).map((p) => `${p.agent} on ${p.connector}`).join(', ')}). Nothing was saved.`, {
+    pairs: pairs.slice(0, 50),
+  });
 }
 
 /** The characters of the root and every YAML file it imports after the split: the files it imported before that stay, and every YAML file under the agent folder. */

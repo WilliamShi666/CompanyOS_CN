@@ -843,7 +843,7 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
     // No person behind the call, as the HTTP gate reads it (the request's on-behalf-of user):
     // a call it cannot place counts as unattended, the stricter default.
     callerUnattended: unattendedCaller(principal),
-    boundaryTargets: async (operationId, args) => (await import('../projects/surface')).agentBoundaryTargets(operationId, args, principal.projectId),
+    boundaryTargets: async (operationId, args) => (await import('../projects/surface')).agentBoundaryTargets(operationId, args, principal.projectId, principal.userId),
     // The link expires with the approval it points at (`expires_at`). A failed
     // read still mints the link, with the default 24 h token.
     mintApprovalLink: async ({ projectId, executionId, sessionId }) => {

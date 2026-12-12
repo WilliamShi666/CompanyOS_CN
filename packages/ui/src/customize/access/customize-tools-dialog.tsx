@@ -22,6 +22,7 @@ import Loading from '../../primitives/loading';
 import { Modal, ModalBody, ModalContent, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from '../../primitives/modal';
 import { Skeleton } from '../../primitives/skeleton';
 import { ConnectorTools, type RulesDraftHost } from '../connectors/detail/connector-tools';
+import { isAgentOwnStoredSet } from '../connectors/tools/policy-sets';
 import { customSetName } from './access-level';
 import type { ConnectionRow } from './use-agent-connections';
 
@@ -57,7 +58,8 @@ export function CustomizeToolsDialog({
   const [saving, setSaving] = useState(false);
   if (!target) return null;
   const { row } = target;
-  const ownSet = customSetName(row.agent, row.label);
+  // Its own set inline in its YAML block (`@<agent>`) opens read-only; else its picks on this account.
+  const ownSet = row.policySet && isAgentOwnStoredSet(row.policySet, row.agent) ? row.policySet : customSetName(row.agent, row.label);
   // An account named after its connector is named once.
   const title =
     row.label === row.connectorName

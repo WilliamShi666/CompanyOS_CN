@@ -42,11 +42,14 @@ import { buildRevertCommit, commitOnTip, mergeOfOwnHead, revertedPaths, type Mer
 import {
   afterBaseBranchMoved,
   checkChange,
+  conflictRefusal,
   CR_MERGE_ATTEMPTS,
   CR_MERGE_RETRY_WINDOW_MS,
   landPushBudgetMs,
   refuse,
   secretCheckRecord,
+  servedFromVolumeRefusal,
+  type ChangeCheckInput,
   type MergeCaller,
   type MergeRefusal,
 } from './change-request-merge';
@@ -87,6 +90,8 @@ export interface RevertChangeRequestInput {
    * full view. Required, so a new caller states what its answer may name.
    */
   visibleTo: SQL | undefined;
+  /** As a merge's ({@link ChangeCheckInput.hideAt}): in view mode, what a refusal leaves out for the caller. */
+  hideAt?: ChangeCheckInput['hideAt'];
 }
 
 export interface RevertSuccessBody {
@@ -285,13 +290,15 @@ async function checkRevertAttempt(
 
   const built = await buildRevertCommit(projectForGit, repoPath, { tipSha, record, message: revertMessage(cr, record) });
   if (built.kind === 'conflict') {
-    return refuse(409, 'CR_REVERT_CONFLICT', {
-      error:
-        `Later commits on branch "${cr.baseRef}" changed the files in \`conflicts\` after change request #${cr.number} merged. ` +
+    // In view mode only the files the caller reads: at the base tip, the merge and the base it merged onto.
+    const hidden = input.hideAt ? await input.hideAt({ base: tipSha, head: record.mergeCommit, mergeBase: record.baseBefore }) : null;
+    return conflictRefusal(
+      'CR_REVERT_CONFLICT',
+      `Later commits on branch "${cr.baseRef}" changed the files in \`conflicts\` after change request #${cr.number} merged. ` +
         'Nothing was reverted. Undo those files with a new change request.',
-      code: 'CR_REVERT_CONFLICT',
-      conflicts: built.conflicts,
-    });
+      built.conflicts,
+      hidden,
+    );
   }
   if (built.kind === 'empty') {
     // A revert that raced this one recorded itself meanwhile.
@@ -332,7 +339,7 @@ async function checkRevertAttempt(
     };
   }
   const refused = await checkChange(
-    { caller: input.caller, project: input.project, cr, mode: 'manual', allowSecrets: input.allowSecrets, operation: 'revert' },
+    { caller: input.caller, project: input.project, cr, mode: 'manual', allowSecrets: input.allowSecrets, operation: 'revert', hideAt: input.hideAt },
     projectForGit,
     change,
   );
@@ -345,8 +352,8 @@ async function checkRevertAttempt(
     if (rule) assertNoServedConfigPaths(rule, await revertedPaths(repoPath, tipSha, built.commitSha));
   } catch (error) {
     if (!(error instanceof ConfigServedFromVolumeError)) throw error;
-    // The first five refused paths, as the message names them.
-    return refuse(409, error.code, { error: error.message, code: error.code, paths: error.paths.slice(0, 5) });
+    // The first five refused paths, as the message names them; in view mode only those the caller reads.
+    return servedFromVolumeRefusal(error, input.hideAt ? await input.hideAt({ base: tipSha, head: built.commitSha, mergeBase: null }) : null);
   }
   return { repoPath, tipSha, commitSha: built.commitSha, change };
 }

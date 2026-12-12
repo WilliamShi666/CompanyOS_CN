@@ -128,9 +128,11 @@ export interface Actor {
 
 /** A principal reference, in the canonical `role_assignments` vocabulary.
  *  `project` = everyone with access to the project `id`; it only ever holds
- *  object grants and is never an acting principal. */
+ *  object grants and is never an acting principal. `role` = whoever holds the
+ *  role `id` (a config grant: Drive-style general access, AD40); it is never
+ *  an acting principal and `resolvePrincipal` never reads it. */
 export interface PrincipalRef {
-  type: 'user' | 'group' | 'service_account' | 'pending' | 'project';
+  type: 'user' | 'group' | 'service_account' | 'pending' | 'project' | 'role';
   id: string;
 }
 

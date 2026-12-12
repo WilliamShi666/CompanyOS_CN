@@ -133,7 +133,7 @@ export function registerProjectSkillsRoutes(): void {
     if (!projectId) return c.json({ error: 'Not found' }, 404);
     const loaded = await loadProjectForUser(c, projectId, 'read');
     if (!loaded) return c.json({ error: 'Not found' }, 404);
-    await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+    await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
     // `project.skill.write` and `project.agent.write`; with `path_access` on, read on the skill folder (config-write-gate.ts).
     await assertConfigWriteGate(c, loaded, 'skill_remove', async () => {
       const removal = RemoveSkillSchema.safeParse(await c.req.json().catch(() => null));
@@ -234,7 +234,7 @@ export function registerProjectSkillsRoutes(): void {
     // A session whose workspace denies repository access must not reach the
     // repo, even with project.skill.write — the same gate every other
     // repo-writing route folds in before its capability check.
-    await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+    await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
     // `project.skill.write`; with `path_access` on, read on the new skill's folder (config-write-gate.ts).
     await assertConfigWriteGate(c, loaded, 'skill', async () => {
       const create = CreateSkillSchema.safeParse(await c.req.json().catch(() => null));

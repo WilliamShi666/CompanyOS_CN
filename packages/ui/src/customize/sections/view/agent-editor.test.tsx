@@ -43,6 +43,19 @@ describe('behaviorBlock', () => {
   test('a block without behavior stays without it', () => {
     expect(behaviorBlock({ secrets: 'all' } as never)).toEqual({ secrets: 'all' } as never);
   });
+
+  test('the draft keeps the inline own set and the accounts the save sends back', () => {
+    const served = {
+      policy_sets: { gmail: { policies: [{ match: 'send_*', action: 'block' }] }, slack: 'read_only' },
+      accounts: { gmail: [{ account: 'Inbox', policy_set: 'own', default: true }] },
+      opencode: { mode: 'primary' },
+    } as never;
+    expect(behaviorBlock(served)).toEqual({
+      policy_sets: { gmail: { policies: [{ match: 'send_*', action: 'block' }] }, slack: 'read_only' },
+      accounts: { gmail: [{ account: 'Inbox', policy_set: 'own', default: true }] },
+      behavior: { mode: 'primary' },
+    } as never);
+  });
 });
 
 describe('registry grants — subagents, commands, extensions', () => {

@@ -1,6 +1,7 @@
 'use client';
 
 import { appLink } from './app-links';
+import { AppLinkHoverCard } from './app-link-hover-card';
 import { ArtifactLink, isArtifactLink } from './artifact-link';
 import { Github } from '../internal/icons/github';
 import { SlackLogoIcon } from '@phosphor-icons/react';
@@ -64,19 +65,24 @@ function SlackMark({ className }: { className?: string }) {
   return <SlackLogoIcon weight="fill" className={className} />;
 }
 
+// Every link in prose reads as a link at rest: a hairline underline in the
+// link's own ink, full strength on hover. `text-decoration` reaches inline
+// descendants only, so a label that wraps keeps its underline on every line,
+// and an app link's mark (inline-block) stays clear of it.
+const LINK_UNDERLINE =
+  'underline decoration-current/40 decoration-[1px] underline-offset-[3px] transition-colors hover:decoration-current';
+
 const LINK_CLASS = cn(
   'font-medium text-kortix-blue',
-  'underline decoration-kortix-blue/40 decoration-[1px] underline-offset-[3px]',
-  'transition-colors hover:decoration-kortix-blue',
+  LINK_UNDERLINE,
   '[overflow-wrap:anywhere]',
 );
 
-// No underline at rest: the app mark is the link affordance. Hover underlines
-// the label only. The mark is inline-block, so the underline skips it, and its
-// color stays fixed.
+// The app mark is inline-block, so the underline skips it, and its color stays
+// fixed. Hover or focus opens the app link card (`AppLinkHoverCard`).
 const APP_LINK_CLASS = cn(
-  'font-medium text-kortix-blue no-underline',
-  'decoration-kortix-blue decoration-[1px] underline-offset-[3px] hover:underline',
+  'font-medium text-kortix-blue',
+  LINK_UNDERLINE,
   '[overflow-wrap:anywhere]',
 );
 
@@ -313,13 +319,22 @@ function PlainMarkdownLink({
   const isExternal = !isInternalUrl(resolvedHref);
   // A sandbox address under a host preview resolver: the proxied href would
   // land on the host's own origin, so the click opens the host's URL.
+  // An app link opens its card on hover and focus. The card's trigger merges
+  // into the anchor below, so href, target, rel and onClick stay as they are.
+  const withCard = (anchor: React.ReactElement) =>
+    presentation && Mark ? (
+      <AppLinkHoverCard href={resolvedHref} link={presentation} Mark={Mark}>
+        {anchor}
+      </AppLinkHoverCard>
+    ) : (
+      anchor
+    );
   if (openPreview && href && resolvedHref !== href) {
-    return (
+    return withCard(
       <a
         {...anchorProps}
         href={href}
         className={anchorClass}
-        title={presentation ? resolvedHref : undefined}
         target="_blank"
         rel="noopener noreferrer"
         onClick={(e) => openPreview(e, href, resolvedHref)}
@@ -340,12 +355,11 @@ function PlainMarkdownLink({
   // router on a plain click. Decided at click time, so the server markup and
   // the prefetcher never see it; a modified click keeps the native new tab.
   if (!shouldUseNextLink(resolvedHref)) {
-    return (
+    return withCard(
       <a
         {...anchorProps}
         href={resolvedHref}
         className={anchorClass}
-        title={presentation ? resolvedHref : undefined}
         {...(isExternal && !isHash ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
         onClick={(e) => {
           if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -362,13 +376,12 @@ function PlainMarkdownLink({
     );
   }
 
-  return (
+  return withCard(
     <Link
       {...anchorProps}
       href={resolvedHref}
       onClick={isHash ? (e) => handleHashClick(e, resolvedHref) : undefined}
       className={anchorClass}
-      title={presentation ? resolvedHref : undefined}
       {...(isExternal && !isHash ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
     >
       <InsideLinkContext.Provider value={true}>

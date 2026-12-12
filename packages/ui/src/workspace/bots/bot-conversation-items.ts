@@ -1,6 +1,6 @@
 import { extractGatewayErrorDetails, parseNoticeBatch, parseSubagentNotice, toolKind, unwrapError, type BotRun, type GatewayErrorDetails, type SessionLogBlock, type SessionLogMessage, type ToolCallBlock } from '@kortix/sdk';
 import type { KortixSendError } from '@kortix/sdk/react';
-import { fileTagBlocks, isBotHandoff, parseBotSender, parsePeerMessagePrompt, parseSessionAttachmentRef, removeSpans } from '@kortix/shared';
+import { fileTagBlocks, isBotHandoff, parseBotSender, parsePeerMessagePrompt, parseReminderPrompt, parseSessionAttachmentRef, removeSpans, reportFiles } from '@kortix/shared';
 
 import { stripKortixSystemTags } from '../../internal/lib/utils/kortix-system-tags';
 import { parseReplyContexts, serializeReplyContext, stripReplyContexts } from '../../session/thread/reply-context';
@@ -19,6 +19,8 @@ import { parseReplyContexts, serializeReplyContext, stripReplyContexts } from '.
  *   failed  a reply that ended in an error before it said anything
  *   task    work the Bot handed to a background session (a `child` run):
  *           its goal, its status and how long it has run (`withTasks`)
+ *   reminder a reminder that fired into the chat: its text, never drawn as
+ *           something the person typed (`reminderMessage`)
  */
 export type ConversationItem =
   | {
@@ -31,7 +33,17 @@ export type ConversationItem =
       /** The message did not send: the typed send error, or null when the server gave up without one. */
       unsent?: KortixSendError | null;
     }
-  | { kind: 'bot'; key: string; text: string; at: string; streaming: boolean }
+  | {
+      kind: 'bot';
+      key: string;
+      text: string;
+      at: string;
+      streaming: boolean;
+      /** A row of the stored DM (`bot-conversation-dm.ts`): `stored`, a post; `live`, the reply the turn writes until a post carries it. Absent: a session-log reply. */
+      post?: 'stored' | 'live';
+      /** The files a post carries: paths in the Bot's workspace, drawn as result cards. */
+      files?: readonly { path: string; kind: string }[];
+    }
   | { kind: 'result'; key: string; calls: ToolCallBlock[]; at: string }
   | {
       kind: 'failed';
@@ -42,7 +54,10 @@ export type ConversationItem =
       /** The person message the failed reply answers (its `reply_to`), when the log names it. */
       prompt?: string;
     }
-  | { kind: 'task'; key: string; at: string; run: BotRun; report?: TaskReport; subagents?: number };
+  | { kind: 'task'; key: string; at: string; run: BotRun; report?: TaskReport; subagents?: number }
+  | { kind: 'reminder'; key: string; at: string; text: string; recurring: boolean }
+  /** A reminder the Bot set on this chat (`kortix board remind`): what it says then, and its id in the Scheduled list. */
+  | { kind: 'remind'; key: string; at: string; text: string; reminderId: string };
 
 /**
  * What a finished task reported back (the platform's subagent notice in the
@@ -127,6 +142,20 @@ export function personMessage(message: SessionLogMessage): { sender: BotSender |
 }
 
 /**
+ * A reminder that fired into the chat (the `[REMINDER …]` header the API
+ * writes, `parseReminderPrompt`): its text without the header, and whether it
+ * repeats. Null for any other message. A person's reminder fires as that
+ * person, so its sender line is read off first. Pure.
+ */
+export function reminderMessage(message: SessionLogMessage): { text: string; recurring: boolean } | null {
+  const raw = personRaw(message);
+  if (raw === null) return null;
+  const { body } = parseBotSender(stripKortixSystemTags(raw).trim());
+  const info = parseReminderPrompt(body.trim());
+  return info ? { text: info.prompt, recurring: info.recurring } : null;
+}
+
+/**
  * Whether a bubble carries its sender's name: a person message from someone
  * else, in a chat with more than one person. The viewer's own messages and
  * unstamped ones never do. Pure.
@@ -153,6 +182,73 @@ export function messageTime(...candidates: ReadonlyArray<string | number | null 
   return new Date().toISOString();
 }
 
+const REMIND_COMMAND = /\bkortix\s+board\s+remind\b/;
+/** The `kortix board remind` options that take a value. */
+const REMIND_VALUE_FLAGS = new Set(['--in', '--at', '--every', '--cron', '--timezone', '--project', '--workspace', '--host']);
+
+/** The words of one shell command, quotes and backslashes read, up to its end (`;`, `|`, `&`, a redirect or a new line). Pure. */
+function shellWords(source: string): string[] {
+  const words: string[] = [];
+  let word: string | null = null;
+  let quote: string | null = null;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!;
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === '\\' && quote === '"' && i + 1 < source.length) word = (word ?? '') + source[++i];
+      else word = (word ?? '') + ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      word ??= '';
+    } else if (ch === '\\' && i + 1 < source.length) word = (word ?? '') + source[++i];
+    else if (ch === '\n' || ';|&<>'.includes(ch)) break;
+    else if (/\s/.test(ch)) {
+      if (word !== null) words.push(word);
+      word = null;
+    } else word = (word ?? '') + ch;
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
+
+/**
+ * A reminder the Bot set on its chat: a finished shell call of
+ * `kortix board remind "<text>" --in …` whose answer names the new reminder
+ * ("Reminder set (<id>)", or the `--json` reminder). Its `text` is the
+ * command's text argument ('' when the command is not readable). Null for
+ * any other call: `remind ls`, `remind cancel`, a refused or paused one. Pure.
+ */
+export function reminderSet(block: ToolCallBlock): { id: string; text: string } | null {
+  if (block.status !== 'complete' || !block.result || block.result.is_error) return null;
+  const input = block.input as { command?: unknown } | string | null | undefined;
+  const command = typeof input === 'string' ? input : typeof input?.command === 'string' ? input.command : '';
+  const at = command.search(REMIND_COMMAND);
+  if (at < 0) return null;
+  const said = block.result.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+  let id = /Reminder set \(([^)\s]+)\)/.exec(said)?.[1];
+  let text = '';
+  if (!id) {
+    try {
+      const reminder = JSON.parse(said.trim()) as { id?: unknown; prompt?: unknown };
+      if (typeof reminder.id === 'string') id = reminder.id;
+      if (typeof reminder.prompt === 'string') text = reminder.prompt;
+    } catch {
+      // Not the --json answer: no reminder was set.
+    }
+  }
+  if (!id) return null;
+  const words = shellWords(command.slice(at).replace(REMIND_COMMAND, ''));
+  for (let i = 0; i < words.length && !text; i++) {
+    const word = words[i]!;
+    if (word === '--') text = words[i + 1] ?? '';
+    else if (REMIND_VALUE_FLAGS.has(word)) i++;
+    else if (!word.startsWith('--')) text = word;
+  }
+  return { id, text: text.replace(/\s+/g, ' ').trim() };
+}
+
 /** A finished turn shorter than this reads as one quick task: only its outcome shows. */
 export const QUICK_TURN_MS = 60_000;
 
@@ -177,7 +273,7 @@ export function quickPreambleEnd(message: SessionLogMessage): number {
 
 /**
  * The conversation a session log thread reads as. Hidden: tool calls and
- * their results, reasoning, step and harness blocks, compactions, context and
+ * their results (a reminder the Bot set is one chip, `reminderSet`), reasoning, step and harness blocks, compactions, context and
  * system messages, retracted or failed attempts, and every prompt
  * `personText` refuses. Consecutive `show` calls of one message are one
  * result. Pure.
@@ -191,6 +287,14 @@ export function conversationItems(messages: readonly SessionLogMessage[]): Conve
   for (const message of messages) {
     if (message.role === 'assistant' && message.hidden_reason === 'failed_attempt' && unanswered) failedSince = message;
     if (message.role === 'user') {
+      const reminder = reminderMessage(message);
+      if (reminder) {
+        // The Bot answers it like a person's message: a failed reply to it still says so.
+        unanswered = true;
+        failedSince = null;
+        items.push({ kind: 'reminder', key: message.message_id, at: messageTime(message.created_at), text: reminder.text, recurring: reminder.recurring });
+        continue;
+      }
       const person = personMessage(message);
       if (person) {
         unanswered = true;
@@ -223,6 +327,14 @@ export function conversationItems(messages: readonly SessionLogMessage[]): Conve
       streaming: boolean;
     } | null = null;
     message.blocks.forEach((block, index) => {
+      const reminder = block.type === 'tool_call' ? reminderSet(block) : null;
+      if (block.type === 'tool_call' && reminder) {
+        // The chip stands where the call ran: above the line the Bot says after it.
+        items.push({ kind: 'remind', key: `${message.message_id}:${block.id}`, at: messageTime(block.started_at, message.created_at), text: reminder.text, reminderId: reminder.id });
+        shown = null;
+        reply = null;
+        return;
+      }
       if (block.type === 'tool_call' && toolKind(block.name) === 'show' && block.status !== 'error') {
         if (!shown) {
           shown = [];
@@ -322,8 +434,8 @@ const dayOf = (iso: string) => new Date(messageTime(iso)).toDateString();
  * The items as runs of one side (`sideOf` for `viewerId`), with a centred
  * time line at the start, after a quiet run of `GROUP_GAP_MS` or more, and
  * where the day changes. A run of one side is one group until another side
- * speaks, another person speaks (a shared Bot chat), or a time line splits
- * it. Pure.
+ * speaks, another person speaks (a shared Bot chat), a reminder fires (it
+ * starts a group, and the Bot's answer joins it), or a time line splits it. Pure.
  */
 export function conversationRows(items: readonly ConversationItem[], viewerId?: string | null, shared = false): ConversationRow[] {
   const rows: ConversationRow[] = [];
@@ -335,7 +447,10 @@ export function conversationRows(items: readonly ConversationItem[], viewerId?: 
     }
     const side = sideOf(item, viewerId, shared);
     const last = rows[rows.length - 1];
-    if (last?.type === 'group' && last.side === side && senderId(last.items[last.items.length - 1]) === senderId(item)) last.items.push(item);
+    const lastItem = last?.type === 'group' ? last.items[last.items.length - 1] : undefined;
+    // A reminder that fired starts a run: the Bot's answer to it joins it, so the caption sits tight above that line.
+    const joins = last?.type === 'group' && last.side === side && item.kind !== 'reminder';
+    if (joins && senderId(lastItem) === senderId(item)) last.items.push(item);
     else rows.push({ type: 'group', key: item.key, side, items: [item] });
     prev = item;
   }
@@ -397,8 +512,8 @@ export interface RetryPrompt {
  * What Retry on the failed reply `failedKey` sends, `'reattach'` when only a
  * file of the prompt cannot be sent again (the person attaches it again), or
  * null when Retry does not show. The prompt is the person message the reply names (`reply_to`);
- * a reply that names none answers the nearest person message above it, as
- * the session log groups a turn. Null when: a later failed reply or a later
+ * a reply that names none answers the nearest prompt above it (a person
+ * message or a reminder that fired), as the session log groups a turn. Null when: a later failed reply or a later
  * person message follows (only the last failure retries), the named prompt is
  * not in the chat, it is someone else's, or it never sent (`unsent`). Pure.
  */
@@ -409,7 +524,8 @@ export function failedTurnPrompt(items: readonly ConversationItem[], failedKey: 
   if (items.slice(at + 1).some((item) => item.kind === 'person' || item.kind === 'failed')) return null;
   let prompt: ConversationItem | undefined;
   if (failed.prompt) prompt = items.slice(0, at).find((item) => item.kind === 'person' && item.key === failed.prompt);
-  else prompt = items.slice(0, at).findLast((item) => item.kind === 'person');
+  // The nearest prompt above: a failed answer to a reminder retries nothing the person sent.
+  else prompt = items.slice(0, at).findLast((item) => item.kind === 'person' || item.kind === 'reminder');
   if (!prompt || prompt.kind !== 'person' || sideOf(prompt, viewerId, shared) !== 'person' || prompt.unsent !== undefined) return null;
   return retryParts(prompt, target);
 }
@@ -449,10 +565,10 @@ function savedIn(ref: string | undefined, target: RetryTarget): boolean {
 /** Every sender line in a prompt's text: first on a prompt with text, last on a prompt of files only. */
 const SENDER_TAGS = /<kortix_sender\b[^>]*\/>\n?/g;
 
-/** An inbox row's ids: the send's own name, and the ids it went under (`SessionPrompt`). */
-type InboxIds = { client_message_id: string; message_id: string; wire_message_id?: string | null };
-/** A delivered row's ids (`SessionSentPrompt`): the log's id, the id it was sent under, and the send's own name. */
-type SentIds = { message_id: string; wire_message_id?: string | null; client_message_id?: string | null };
+/** An inbox row's ids: the send's own name, the ids it went under, and the prompt's own id (the stored DM row's, `SessionPrompt`). */
+type InboxIds = { client_message_id: string; message_id: string; wire_message_id?: string | null; prompt_id?: string | null };
+/** A delivered row's ids (`SessionSentPrompt`): the log's id, the id it was sent under, the send's own name, and the prompt's id. */
+type SentIds = { message_id: string; wire_message_id?: string | null; client_message_id?: string | null; prompt_id?: string | null };
 /** A recent send's id pairing (`useSessionPrompts().paired`): the send's own name, the log's id, the id it was sent under. */
 type PairIds = { client_message_id: string; message_id: string; wire_message_id?: string | null };
 
@@ -466,7 +582,8 @@ type PairIds = { client_message_id: string; message_id: string; wire_message_id?
  * the log holds it, so a send first seen after the journal under a re-minted
  * id still matches; it pairs only a send this view knows, never another
  * person's. An older API sends no client id: a `sent` row then pairs by the
- * wire id. The pairs are kept: they outlive the rows. Returns `known` itself
+ * wire id. A row's `prompt_id` joins its send's ids too: the stored DM keeps
+ * a prompt under it. The pairs are kept: they outlive the rows. Returns `known` itself
  * when nothing is new. Pure.
  */
 export function learnSendIds(
@@ -485,11 +602,11 @@ export function learnSendIds(
     next.set(client, new Set([...(have ?? []), ...fresh]));
   };
   for (const send of sends) add(send.id, [send.wire]);
-  for (const p of prompts) if (p.client_message_id) add(p.client_message_id, [p.message_id, p.wire_message_id]);
+  for (const p of prompts) if (p.client_message_id) add(p.client_message_id, [p.message_id, p.wire_message_id, p.prompt_id]);
   for (const s of sent) {
-    if (s.client_message_id) add(s.client_message_id, [s.message_id, s.wire_message_id]);
+    if (s.client_message_id) add(s.client_message_id, [s.message_id, s.wire_message_id, s.prompt_id]);
     for (const [client, ids] of next ?? known)
-      if (ids.has(s.message_id) || (s.wire_message_id && ids.has(s.wire_message_id))) add(client, [s.message_id, s.wire_message_id]);
+      if (ids.has(s.message_id) || (s.wire_message_id && ids.has(s.wire_message_id))) add(client, [s.message_id, s.wire_message_id, s.prompt_id]);
   }
   for (const p of paired) if ((next ?? known).has(p.client_message_id)) add(p.client_message_id, [p.message_id, p.wire_message_id]);
   return next ?? known;
@@ -559,26 +676,55 @@ export function bubbleCorners(index: number, count: number): string {
   return 'rounded-md';
 }
 
+/** The kinds a Bot run draws as chips and captions, not bubbles or cards: they end a run of joined corners. */
+const UNJOINED_KINDS: ReadonlySet<ConversationItem['kind']> = new Set(['task', 'reminder', 'remind']);
+
+/**
+ * The corners of every item of one Bot run (`bubbleCorners`), counted per
+ * stretch of touching bubbles and cards: a task chip, a reminder chip and a
+ * reminder caption join nothing, so the bubble above one keeps its round
+ * bottom and the bubble below its round top. Those items get ''. Pure.
+ */
+export function runCorners(items: readonly ConversationItem[]): string[] {
+  const shapes: string[] = [];
+  let start = 0;
+  for (let i = 0; i <= items.length; i++) {
+    const item = items[i];
+    if (item && !UNJOINED_KINDS.has(item.kind)) continue;
+    for (let k = start; k < i; k++) shapes.push(bubbleCorners(k - start, i - start));
+    if (item) shapes.push('');
+    start = i + 1;
+  }
+  return shapes;
+}
+
 
 // ── Tasks ───────────────────────────────────────────────────────────────────
 //
 // Real work goes to a background session (a `child` run). The Bot's own turn
 // ends when it hands the work off, so without these the chat goes quiet while
-// the work runs. A task joins the chat at the end of the reply that started it.
+// the work runs. A task joins the chat in the reply that started it, above the
+// line that reply ends with.
+
+/** A run's time is the API's, a reply's can be the box's: a line this much older than the run still follows it. */
+const TASK_CLOCK_SLACK_MS = 2_000;
 
 /**
- * `items` with a task for each `child` run started from `sessionId`, oldest
+ * `items` with a task for each `child` run started from `sessionId` (or from
+ * any session of a set: a DM spans the chat's sessions), oldest
  * first: each goes before the first person message sent after the run started
- * (the end of the Bot's reply to the request), or last. Pure.
+ * (the end of the Bot's reply to the request), or last, and then above the
+ * line the Bot wrote after it started the run. Pure.
  */
 export function withTasks(
   items: readonly ConversationItem[],
   runs: readonly BotRun[],
-  sessionId: string,
+  sessionId: string | ReadonlySet<string>,
   reports: ReadonlyMap<string, TaskReport> = new Map(),
 ): ConversationItem[] {
+  const from = (parent: string | null) => (typeof sessionId === 'string' ? parent === sessionId : parent !== null && sessionId.has(parent));
   const tasks = runs
-    .filter((run) => run.trigger === 'child' && run.parent_session_id === sessionId)
+    .filter((run) => run.trigger === 'child' && from(run.parent_session_id))
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   if (tasks.length === 0) return [...items];
   const out = [...items];
@@ -589,8 +735,11 @@ export function withTasks(
     // Sessions the task started itself show on its step in progress, never as tasks of their own.
     const subagents = runs.filter((other) => other.parent_session_id === run.session_id && other.status === 'running').length;
     const task: ConversationItem = { kind: 'task', key: `task:${run.run_id}`, at: run.created_at, run, ...(report ? { report } : {}), ...(subagents ? { subagents } : {}) };
-    if (before < 0) out.push(task);
-    else out.splice(before, 0, task);
+    let at = before < 0 ? out.length : before;
+    // The chip stands above the line the Bot said after it started the task, as the turn ran.
+    const line = out[at - 1];
+    if (line?.kind === 'bot' && Date.parse(messageTime(line.at)) >= started - TASK_CLOCK_SLACK_MS) at -= 1;
+    out.splice(at, 0, task);
   }
   return out;
 }
@@ -608,16 +757,8 @@ export function taskTitle(brief: string): string {
   return sentence.replace(/\s+(?:as\s+)?requested by [^.!?]+([.!?]?)$/i, '$1').replace(/[.]$/, '') || line;
 }
 
-/** File kinds a person opens first: a page or a document before its screenshots. */
-const FILE_RANK: Readonly<Record<string, number>> = { html: 0, htm: 0, pdf: 1, md: 2, docx: 2, csv: 3, xlsx: 3, pptx: 3 };
-
-/** `/drives/…` file paths in a report, each once, a page or document first. Pure. */
-export function reportFiles(text: string): string[] {
-  const found = new Set<string>();
-  for (const match of text.matchAll(/\/drives\/[^\s`'"()<>\]\[,;]+\.[A-Za-z0-9]{1,5}\b/g)) found.add(match[0]);
-  const rank = (path: string) => FILE_RANK[path.split('.').pop()!.toLowerCase()] ?? 9;
-  return [...found].sort((a, b) => rank(a) - rank(b));
-}
+/** `/drives/…` file paths in a report, each once, a page or document first (`@kortix/shared`, shared with the API). */
+export { reportFiles };
 
 /** The box daemon's port: never an app the task built. */
 const DAEMON_PORT = 8000;
@@ -715,3 +856,4 @@ export function sendFailureIsTransient(error: Pick<KortixSendError, 'kind' | 'me
   if (error.kind === 'billing' || error.kind === 'connector') return false;
   return failureIsTransient({ details: error.gateway, text: error.message });
 }
+

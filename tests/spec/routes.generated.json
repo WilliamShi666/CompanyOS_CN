@@ -1,7 +1,7 @@
 {
   "generatedAt": "static",
-  "count": 2055,
-  "aliases": 818,
+  "count": 2083,
+  "aliases": 832,
   "routes": [
     {
       "method": "GET",
@@ -2933,6 +2933,16 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/:workspaceId/artifacts/:artifactId/canvas",
+      "aliasOf": "/v1/workspaces/:workspaceId/artifacts/:artifactId/canvas"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/artifacts/:artifactId/canvas",
+      "aliasOf": "/v1/workspaces/:workspaceId/artifacts/:artifactId/canvas"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/:workspaceId/artifacts/:artifactId/comments"
     },
     {
@@ -3100,6 +3110,21 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/:workspaceId/bot-tasks",
+      "aliasOf": "/v1/workspaces/:workspaceId/bot-tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/bot-tasks/:taskId",
+      "aliasOf": "/v1/workspaces/:workspaceId/bot-tasks/:taskId"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/:workspaceId/bot-tasks/:taskId",
+      "aliasOf": "/v1/workspaces/:workspaceId/bot-tasks/:taskId"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/:workspaceId/bots",
       "aliasOf": "/v1/workspaces/:workspaceId/bots"
     },
@@ -3189,6 +3214,11 @@
       "aliasOf": "/v1/workspaces/:workspaceId/bots/:botId/members/:principalType/:principalId"
     },
     {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/bots/:botId/messages",
+      "aliasOf": "/v1/workspaces/:workspaceId/bots/:botId/messages"
+    },
+    {
       "method": "POST",
       "path": "/v1/projects/:workspaceId/bots/:botId/read",
       "aliasOf": "/v1/workspaces/:workspaceId/bots/:botId/read"
@@ -3197,6 +3227,16 @@
       "method": "GET",
       "path": "/v1/projects/:workspaceId/bots/:botId/runs",
       "aliasOf": "/v1/workspaces/:workspaceId/bots/:botId/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/bots/:botId/suggestions",
+      "aliasOf": "/v1/workspaces/:workspaceId/bots/:botId/suggestions"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/bots/:botId/tasks",
+      "aliasOf": "/v1/workspaces/:workspaceId/bots/:botId/tasks"
     },
     {
       "method": "POST",
@@ -4874,6 +4914,36 @@
       "aliasOf": "/v1/workspaces/:workspaceId/sessions/:sessionId/browser/takeover"
     },
     {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/sessions/:sessionId/chat-messages",
+      "aliasOf": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-messages"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/sessions/:sessionId/chat-messages",
+      "aliasOf": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-messages"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/sessions/:sessionId/chat-reminders",
+      "aliasOf": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-reminders"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/sessions/:sessionId/chat-reminders",
+      "aliasOf": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-reminders"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/projects/:workspaceId/sessions/:sessionId/chat-reminders/:reminderId",
+      "aliasOf": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-reminders/:reminderId"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/sessions/:sessionId/chat-suggestions",
+      "aliasOf": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-suggestions"
+    },
+    {
       "method": "POST",
       "path": "/v1/projects/:workspaceId/sessions/:sessionId/commit-push",
       "aliasOf": "/v1/workspaces/:workspaceId/sessions/:sessionId/commit-push"
@@ -6367,6 +6437,14 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/artifacts/:artifactId/canvas"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/artifacts/:artifactId/canvas"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workspaces/:workspaceId/artifacts/:artifactId/content"
     },
     {
@@ -6491,6 +6569,18 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/bot-tasks"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/bot-tasks/:taskId"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/workspaces/:workspaceId/bot-tasks/:taskId"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workspaces/:workspaceId/bots"
     },
     {
@@ -6562,12 +6652,24 @@
       "path": "/v1/workspaces/:workspaceId/bots/:botId/members/:principalType/:principalId"
     },
     {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/bots/:botId/messages"
+    },
+    {
       "method": "POST",
       "path": "/v1/workspaces/:workspaceId/bots/:botId/read"
     },
     {
       "method": "GET",
       "path": "/v1/workspaces/:workspaceId/bots/:botId/runs"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/bots/:botId/suggestions"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/bots/:botId/tasks"
     },
     {
       "method": "POST",
@@ -8392,6 +8494,30 @@
     {
       "method": "POST",
       "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/browser/takeover"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-messages"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-messages"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-reminders"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-reminders"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-reminders/:reminderId"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-suggestions"
     },
     {
       "method": "POST",

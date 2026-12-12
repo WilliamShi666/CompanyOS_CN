@@ -162,7 +162,7 @@ describe('ActivityGroupStep', () => {
 
   test('group trigger skeleton', () => {
     expect(rowNodes(triggerRow(render(false), 'Read 2 files'))).toBe(
-      '<div data-status="done" class="select-none text-foreground/80 hover:text-foreground flex w-full cursor-pointer items-center gap-3 text-left text-sm leading-[1.5] transition-colors" role="button" aria-expanded="false" tabindex="0"><svg class="text-muted-foreground size-4 flex-none"/><span class="min-w-0 truncate font-medium">Read 2 files</span><svg class="text-muted-foreground size-3.5 flex-none transition-transform group-data-[state=open]/step:rotate-90"/></div>',
+      '<div data-status="done" class="select-none text-foreground/80 hover:text-foreground flex w-full cursor-pointer items-center gap-3 py-0.5 text-left text-sm leading-[1.5] transition-colors" role="button" aria-expanded="false" tabindex="0"><svg class="text-muted-foreground size-4 flex-none"/><span class="min-w-0 truncate font-medium">Read 2 files</span><svg class="text-muted-foreground size-3.5 flex-none transition-transform group-data-[state=open]/step:rotate-90"/></div>',
     );
   });
 
@@ -654,7 +654,7 @@ describe('ActivityBurst', () => {
     // inside a chain, so a closed static render shows the label and not the
     // chip. `activity-file-chips.test.tsx` covers the open state.
     // ONE file names itself — the row says WHICH, not "one".
-    expect(markup).toContain('Read /workspace/main.ts');
+    expect(markup.replace(/<[^>]+>/g, '')).toContain('Read /workspace/main.ts');
     expect(markup).toContain('data-status="done"');
   });
 
@@ -784,7 +784,7 @@ describe('ActivityBurst', () => {
       } as unknown as Part,
     ]);
     expect(rowNodes(triggerRow(markup, 'Thought'))).toBe(
-      '<div class="select-none text-foreground/80 hover:text-foreground flex w-full cursor-pointer items-center gap-3 text-left text-sm leading-[1.5] transition-colors" role="button" aria-expanded="false" tabindex="0"><span class="font-medium tabular-nums">Thought</span><svg class="text-muted-foreground size-3.5 flex-none transition-transform group-data-[state=open]/step:rotate-90"/></div>',
+      '<div class="select-none text-foreground/80 hover:text-foreground flex w-full cursor-pointer items-center gap-3 py-0.5 text-left text-sm leading-[1.5] transition-colors" role="button" aria-expanded="false" tabindex="0"><span class="font-medium tabular-nums">Thought</span><svg class="text-muted-foreground size-3.5 flex-none transition-transform group-data-[state=open]/step:rotate-90"/></div>',
     );
   });
 
@@ -1134,7 +1134,7 @@ describe('ActivityBurst', () => {
       working: true,
       isTrailing: true,
     });
-    expect(markup).toContain('Read /workspace/main.ts');
+    expect(markup.replace(/<[^>]+>/g, '')).toContain('Read /workspace/main.ts');
   });
 
   test('a read grouped with a grep stays on the tool rows', () => {
@@ -1436,7 +1436,7 @@ describe('answered question step', () => {
 
   test('answered question trigger skeleton', () => {
     expect(rowNodes(triggerRow(renderBurst([answered('q')]), '2 answered'))).toBe(
-      '<div class="select-none text-foreground/80 hover:text-foreground flex w-full cursor-pointer items-center gap-3 text-left text-sm leading-[1.5] transition-colors" role="button" aria-expanded="false" tabindex="0"><svg class="text-muted-foreground size-4 flex-none"/><span class="font-medium">Questions</span><span class="text-muted-foreground tabular-nums">2 answered</span><svg class="text-muted-foreground size-3.5 flex-none transition-transform group-data-[state=open]/step:rotate-90"/></div>',
+      '<div class="select-none text-foreground/80 hover:text-foreground flex w-full cursor-pointer items-center gap-3 py-0.5 text-left text-sm leading-[1.5] transition-colors" role="button" aria-expanded="false" tabindex="0"><svg class="text-muted-foreground size-4 flex-none"/><span class="font-medium">Questions</span><span class="text-muted-foreground tabular-nums">2 answered</span><svg class="text-muted-foreground size-3.5 flex-none transition-transform group-data-[state=open]/step:rotate-90"/></div>',
     );
   });
 

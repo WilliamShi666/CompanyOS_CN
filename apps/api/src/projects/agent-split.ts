@@ -21,6 +21,13 @@
  * from the head the split already reads, no other query). The operator fixes
  * them with the flag off, then turns it on again.
  *
+ * The project's access rows (`agent_connector_access`) move into the agents'
+ * blocks in the same version (owner decision M5, `agent-split-access.ts`;
+ * read by `loadSplitAccess`). When an agent's own set went inline, its rows
+ * then name `@<agent>` (`retireMovedOwnSets`). The result carries the hash of
+ * the rows: the flag write compares it in its transaction
+ * ({@link refuseMovedAgentAccess}).
+ *
  * A refusal throws {@link AgentSplitRefusedError}: nothing is saved, and the
  * flag is not written. The routes answer it with {@link agentSplitHttpAnswer}.
  * A tree already in the layout saves nothing. Turning the flag off moves
@@ -30,7 +37,9 @@ import { ManifestImportError, ManifestSyntaxError, isTable, parseManifestText, s
 import { agentFileDeclarationIssue, treePath } from '../iam/path-access';
 import { logger } from '../lib/logger';
 import { mapWithConcurrency } from '../shared/map-with-concurrency';
-import { AGENT_SPLIT_MESSAGE, planAgentSplit, type AgentSplitCode } from './agent-split-plan';
+import { AGENT_SPLIT_MESSAGE, planAgentSplit, type AgentSplitAccessSummary, type AgentSplitCode } from './agent-split-plan';
+import { agentAccessHash, loadSplitAccess, retireMovedOwnSets } from './agent-split-access-rows';
+import type { AccessRefusalReason } from './agent-split-access';
 import { agentFilesFolder } from './agent-files';
 import { configReaderAt, type ConfigRefReader } from './config-source';
 import { isRepoFileNotFoundError } from './git/files';
@@ -65,8 +74,44 @@ export function agentSplitHttpAnswer(err: unknown): { status: AgentSplitRefusedE
   return { status: err.status, body: { error: err.message, code: err.code, ...err.detail } };
 }
 
+/** What the access move did, and the hash of the rows the flag write must still find. */
+export interface AgentSplitAccessResult {
+  moved: number;
+  /** Rows of agents the manifest does not declare: the first access sync deletes them. */
+  skipped: number;
+  inlined: number;
+  hash: string;
+}
+
 /** What a split did: the version it saved, or `unchanged` when the tree already had the layout. */
-export type AgentSplitResult = { status: 'split'; versionId: string; agents: number; etagUnchanged: boolean } | { status: 'unchanged'; agents: number };
+export type AgentSplitResult =
+  | { status: 'split'; versionId: string; agents: number; etagUnchanged: boolean; access: AgentSplitAccessResult }
+  | { status: 'unchanged'; agents: number; access: AgentSplitAccessResult };
+
+/** 409 `agent_split_access_moved`: an access row was written while the switch moved them. */
+function accessMovedError(): AgentSplitRefusedError {
+  return new AgentSplitRefusedError(
+    'agent_split_access_moved',
+    409,
+    "An agent's connector access changed while the switch moved it into the agents' files. path_access is still off. Turn it on again.",
+  );
+}
+
+/**
+ * The race guard of the flag write: throws 409 `agent_split_access_moved`
+ * when the access rows of `projectId` no longer hash to `expected` (the
+ * split's result). `executor` is the flag write's transaction.
+ */
+export async function refuseMovedAgentAccess(projectId: string, expected: string, executor?: Parameters<typeof agentAccessHash>[1]): Promise<void> {
+  if ((await agentAccessHash(projectId, executor)) !== expected) throw accessMovedError();
+}
+
+const accessResult = (summary: AgentSplitAccessSummary | undefined, hash: string): AgentSplitAccessResult => ({
+  moved: summary?.moved ?? 0,
+  skipped: summary?.skipped ?? 0,
+  inlined: summary?.inlined.length ?? 0,
+  hash,
+});
 
 /**
  * Move every agent of `project` into its own file. `project` is the row as it
@@ -84,21 +129,68 @@ export async function splitAgentsForPathAccess(project: ProjectRow): Promise<Age
       );
     }
     const reader = await configReaderAt(project, head, { gitAuth: 'none' });
-    const input = await readSplitInput(reader);
+    const input = { ...(await readSplitInput(reader)), access: await loadSplitAccess(project.projectId) };
     refuseMisfiledAgents(input);
     const plan = planAgentSplit(input);
     if (plan.status === 'refused') throw new AgentSplitRefusedError(plan.code, plan.httpStatus, plan.error, plan.detail);
-    if (plan.status === 'unchanged') return { status: 'unchanged', agents: plan.agents };
+    if (plan.status === 'unchanged') return { status: 'unchanged', agents: plan.agents, access: accessResult(plan.access, input.access.hash) };
     const saved = await save(project, head, input.rootPath, plan.files, plan.removes);
     if (saved.ok) {
+      let hash = input.access.hash;
+      if (plan.access?.inlined.length) {
+        const retired = await retireMovedOwnSets(project.projectId, hash, plan.access.inlined);
+        if (retired.moved) throw accessMovedError();
+        hash = retired.hash;
+      }
+      const access = accessResult(plan.access, hash);
       logger.info(
-        `[agent-split] project ${project.projectId}: moved ${plan.agents.length} agent(s) into their own files (${plan.inlined.length} prompt(s) inline, ${plan.removes.length} file(s) removed) in ${saved.versionId}; compiled config ${plan.etagUnchanged ? 'byte for byte the same' : 'the same but for agent order'}`,
+        `[agent-split] project ${project.projectId}: moved ${plan.agents.length} agent(s) into their own files (${plan.inlined.length} prompt(s) inline, ${plan.removes.length} file(s) removed) in ${saved.versionId}; ${access.moved} access row(s) and ${access.inlined} own rule set(s) into the files; compiled config ${plan.etagUnchanged ? 'byte for byte the same' : 'the same but for agent order'}`,
       );
-      return { status: 'split', versionId: saved.versionId, agents: plan.agents.length, etagUnchanged: plan.etagUnchanged };
+      return { status: 'split', versionId: saved.versionId, agents: plan.agents.length, etagUnchanged: plan.etagUnchanged, access };
     }
     if (attempt >= SPLIT_ATTEMPTS) {
       throw new AgentSplitRefusedError('agent_split_head_moved', 409, 'The config changed while its agents were moved into their own files. Nothing was saved. Turn path_access on again.');
     }
+  }
+}
+
+/** What the switch would do with a project's access rows (M5), in counts only: no name, label or id. */
+export interface AccessMoveDryRun {
+  rows: number;
+  /** Rows of declared agents the version would hold. */
+  moved: number;
+  /** Rows of agents the config does not declare: the first access sync deletes them. */
+  skipped: number;
+  /** Own rule sets that would move inline. */
+  inlined: number;
+  /** The switch's refusal code; null when it would pass. */
+  refused: string | null;
+  /** With `agent_split_access_unexpressible`: the refused rows by reason. */
+  reasons: Partial<Record<AccessRefusalReason, number>>;
+}
+
+/**
+ * The dry run of the access move for `project` (operator script
+ * scripts/path-access-seed.ts `--access-move`): the switch's read and plan,
+ * no save and no write. Null when the config volume serves no head.
+ */
+export async function planAccessMoveDryRun(project: ProjectRow): Promise<AccessMoveDryRun | null> {
+  const head = await servedConfigVolumeHead(project);
+  if (!head) return null;
+  const access = await loadSplitAccess(project.projectId);
+  const out: AccessMoveDryRun = { rows: access.rows.length, moved: 0, skipped: 0, inlined: 0, refused: null, reasons: {} };
+  try {
+    const input = { ...(await readSplitInput(await configReaderAt(project, head, { gitAuth: 'none' }))), access };
+    refuseMisfiledAgents(input);
+    const plan = planAgentSplit(input);
+    if (plan.status === 'refused') {
+      out.refused = plan.code;
+      return { ...out, reasons: (plan.detail?.reasons as AccessMoveDryRun['reasons'] | undefined) ?? {} };
+    }
+    return { ...out, moved: plan.access?.moved ?? 0, skipped: plan.access?.skipped ?? 0, inlined: plan.access?.inlined.length ?? 0 };
+  } catch (err) {
+    if (err instanceof AgentSplitRefusedError) return { ...out, refused: err.code };
+    throw err;
   }
 }
 

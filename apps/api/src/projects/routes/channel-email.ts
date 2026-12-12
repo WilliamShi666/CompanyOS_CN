@@ -32,8 +32,9 @@ import {
   emailConnectorState,
   insertEmailInboxAccount,
   listEmailInboxAccounts,
+  emailInboxVisibleTo,
+  loadDefaultVisibleEmailInboxAccount,
   listProjectsForWorkspace,
-  loadDefaultEmailInboxAccount,
   loadEmailInboxAccount,
   normalizeSenderPolicy,
   releaseEmailInbox,
@@ -79,7 +80,7 @@ export function registerChannelEmailRoutes(): void {
       if (!loaded) return c.json({ error: 'Not found' }, 404);
       if (!emailChannelOn(loaded.row.metadata)) return c.json({ inboxes: [] });
       const [accounts, health] = await Promise.all([
-        listEmailInboxAccounts(projectId).then((all) => all.filter((a) => visibleTo(a, loaded.userId))),
+        listEmailInboxAccounts(projectId).then((all) => all.filter((a) => emailInboxVisibleTo(a, loaded.userId))),
         readChannelDeliveryHealth(projectId),
       ]);
       return c.json({ inboxes: accounts.map((a) => inboxView(a, health.get(`email:${a.inboxId}`))) });
@@ -197,7 +198,7 @@ export function registerChannelEmailRoutes(): void {
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
       if (!emailChannelOn(loaded.row.metadata)) return c.json(null);
-      const account = await defaultVisibleInbox(projectId, loaded.userId);
+      const account = await loadDefaultVisibleEmailInboxAccount(projectId, loaded.userId);
       return c.json(account ? legacyInstallationView(account) : null);
     },
   );
@@ -415,7 +416,7 @@ export function registerChannelEmailRoutes(): void {
       } catch (err) {
         return c.json({ error: (err as Error).message }, 400);
       }
-      const account = await loadDefaultEmailInboxAccount(projectId);
+      const account = await loadDefaultVisibleEmailInboxAccount(projectId, loaded.userId);
       if (!account) return c.json({ error: 'Email connection not found' }, 404);
       const updated = await updateEmailInboxAccount(account, { senderPolicy });
       return updated ? c.json(legacyInstallationView(updated)) : c.json({ error: 'Email connection not found' }, 404);
@@ -440,7 +441,7 @@ export function registerChannelEmailRoutes(): void {
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
       await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_CONNECTOR_WRITE);
-      const account = await loadDefaultEmailInboxAccount(projectId);
+      const account = await loadDefaultVisibleEmailInboxAccount(projectId, loaded.userId);
       if (account) {
         const removed = await removeEmailInbox(c, account);
         if (removed) return removed as never;
@@ -493,15 +494,6 @@ function legacyInstallationView(a: EmailInboxAccount) {
   };
 }
 
-/** A shared inbox is listed to every member; a private one to its owner only. */
-function visibleTo(account: EmailInboxAccount, userId: string): boolean {
-  return account.ownerType === 'project' || account.ownerId === userId;
-}
-
-async function defaultVisibleInbox(projectId: string, userId: string): Promise<EmailInboxAccount | null> {
-  return (await listEmailInboxAccounts(projectId)).find((a) => visibleTo(a, userId)) ?? null;
-}
-
 /**
  * The inbox a PATCH/DELETE names, if the caller may manage it: a shared inbox
  * needs `connector.write`; a private one is its owner's.
@@ -514,7 +506,7 @@ async function manageableInbox(
   if (!loaded) return { response: c.json({ error: 'Not found' }, 404) };
   if (!emailChannelOn(loaded.row.metadata)) return { response: c.json(featureDisabledBody('email_channel'), 403) };
   const account = await loadEmailInboxAccount(projectId, c.req.param('connectionId') ?? '');
-  if (!account || !visibleTo(account, loaded.userId)) {
+  if (!account || !emailInboxVisibleTo(account, loaded.userId)) {
     return { response: c.json({ error: 'Inbox not found', code: 'email_inbox_not_found' }, 404) };
   }
   if (account.ownerType === 'project') {

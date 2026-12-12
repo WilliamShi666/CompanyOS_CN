@@ -180,11 +180,18 @@ export {
   isValidMatcher,
 } from './policy-rules';
 export {
+  ACCOUNT_OWNER_ID_RE,
+  AGENT_ACCOUNT_KEYS,
+  AGENT_ACCOUNT_LABEL_MAX,
+  AGENT_OWN_POLICY_SET_PREFIX,
+  MAX_AGENT_ACCOUNTS_PER_CONNECTOR,
   MAX_POLICY_SETS_PER_CONNECTOR,
   MAX_RULES_PER_POLICY_SET,
+  OWN_POLICY_SET_REF,
   POLICY_SETS_UNSUPPORTED_PROVIDERS,
   POLICY_SET_NAME_RE,
   RESERVED_POLICY_SET_NAME,
+  agentOwnPolicySetName,
   policySetNameError,
 } from './policy-sets';
 export { normalizeTriggerEntry, normalizeTriggerList } from './trigger-shape';
@@ -315,7 +322,9 @@ export {
   AGENT_TITLE_MAX_LENGTH,
   AGENT_RUN_TIMEOUT_DEFAULT_SECONDS,
   AGENT_RUN_TIMEOUT_MAX_SECONDS,
+  type AgentAccountV3,
   type AgentBlockV3,
+  type AgentInlinePolicySetV3,
   type AgentToolsV3,
   type CodemodeV3,
   type CommandV3,

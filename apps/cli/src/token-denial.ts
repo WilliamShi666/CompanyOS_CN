@@ -32,6 +32,9 @@ interface RecordedDenial {
   action?: string;
   /** The fence's `check` (credential_fence_refused only). */
   check?: string;
+  /** Why the server refused, when the code alone does not say it
+   *  (`git_needs_manage` on session_repository_access_denied). */
+  reason?: string;
   /** The credential the refused request carried (host + token, memory only).
    *  The footer resolves the identity FROM it. The active host's identity is a
    *  DIFFERENT credential — inside a sandbox it is the injected session token
@@ -47,6 +50,9 @@ export interface DenialDetail {
   action?: string;
   /** The fence's `check` on a credential_fence_refused body. */
   check?: string;
+  /** `git_needs_manage` on a session_repository_access_denied body: Drive-style
+   *  access is on and git is admin-only, so no grant fixes it. */
+  reason?: string;
 }
 
 let denial: RecordedDenial | null = null;
@@ -63,6 +69,8 @@ const FENCE_CHECK_TAG = '[check=token-project-scope:';
  *  The API decides it again from the current kortix.yaml before it refuses, so
  *  a merged grant is the fix: no new token and no new session. */
 export const SESSION_REPOSITORY_ACCESS_DENIED = 'session_repository_access_denied';
+/** The `reason` of that refusal while Drive-style access is on: git is admin-only. */
+const GIT_NEEDS_MANAGE = 'git_needs_manage';
 const REPOSITORY_DENIAL_MESSAGE = 'session workspace does not allow repository access';
 
 /**
@@ -84,6 +92,7 @@ export function recordPermissionDenial(
     ...(typeof detail?.code === 'string' ? { code: detail.code } : {}),
     ...(typeof detail?.action === 'string' ? { action: detail.action } : {}),
     ...(typeof detail?.check === 'string' ? { check: detail.check } : {}),
+    ...(typeof detail?.reason === 'string' ? { reason: detail.reason } : {}),
     ...(credential ? { credential } : {}),
   };
 }
@@ -110,10 +119,12 @@ export function denialDetailFromBody(body: unknown): DenialDetail {
         ? toWorkspaceAction(record.action)
         : undefined;
   const check = typeof record.check === 'string' ? record.check : undefined;
+  const reason = typeof record.reason === 'string' ? record.reason : undefined;
   return {
     ...(code ? { code } : {}),
     ...(action ? { action } : {}),
     ...(check ? { check } : {}),
+    ...(reason ? { reason } : {}),
   };
 }
 
@@ -330,8 +341,13 @@ export async function printPermissionDenialIdentity(): Promise<void> {
   if (pending.code === SESSION_REPOSITORY_ACCESS_DENIED) {
     // Two layers: the token's scopes allowed the call; the workspace policy refused it.
     if (identity.agent) lines.push(`  ${C.dim}token     ${C.reset}scopes ${formatGrantList(identity.permissions)} (not the cause)`);
-    lines.push(`  ${C.dim}workspace ${C.reset}repository access denied: the current kortix.yaml gives this session no repository access`);
-    lines.push(`  ${C.dim}fix       ${C.reset}merge project.gitops.read into the agent's kortix_permissions; this session uses it from its next call (the person who started it must be able to read the files)`);
+    if (pending.reason === GIT_NEEDS_MANAGE) {
+      lines.push(`  ${C.dim}workspace ${C.reset}repository access denied: git is admin-only while Drive-style access is on, and no grant changes it`);
+      lines.push(`  ${C.dim}fix       ${C.reset}read and change files with \`kortix config pull\` and \`kortix config push\`, or in Files`);
+    } else {
+      lines.push(`  ${C.dim}workspace ${C.reset}repository access denied: the current kortix.yaml gives this session no repository access`);
+      lines.push(`  ${C.dim}fix       ${C.reset}merge project.gitops.read into the agent's kortix_permissions; this session uses it from its next call (the person who started it must be able to read the files)`);
+    }
   } else if (identity.agent) {
     lines.push(`  ${C.dim}granted   ${C.reset}${formatGrantList(identity.permissions)}`);
     lines.push(`  ${C.dim}fix       ${C.reset}${agentFixLine(identity.agent, pending, identity.permissions)}`);

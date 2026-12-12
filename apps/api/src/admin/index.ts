@@ -532,7 +532,11 @@ adminApp.openapi(
       '`path_access` to on first refuses 409 `files_reserved_name_taken` (`folders`) while Files holds a top-level `Agents`, `Skills` or `Config` folder in any case (those names show the config while it is on), ' +
       'then moves every agent into its own file `agents/<name>.yaml` (prompt inline) in one config volume version authored by Kortix: ' +
       'a refusal answers 409 (`agent_split_no_volume_head`, `agent_name_not_file_stem`, `agent_split_path_taken`, `agent_split_legacy_manifest`, ' +
-      '`agent_split_manifest_invalid`, `agent_split_head_moved`), 413 `agent_split_too_large`, 422 `agent_split_invalid` or 500 `agent_split_changes_agents`, and the flag stays as it was.',
+      '`agent_split_manifest_invalid`, `agent_split_head_moved`), 413 `agent_split_too_large`, 422 `agent_split_invalid` or 500 `agent_split_changes_agents`, and the flag stays as it was. ' +
+      "The same version moves each agent's connector access rows into its file (`accounts.<slug>`, the default first; `policy_sets.<slug>` for Kortix and Kortix Toolbox; an agent's own rule set inline): " +
+      '409 `agent_split_access_unexpressible` (`rows`: `{ agent, connector, account, reason }`, reason `rule_set_missing`, `account_inactive` or `account_not_givable`; `reasons`: counts) when a row cannot be written there, ' +
+      "500 `agent_split_changes_rules` (`pairs`) when what an agent may do on a connector would change, 409 `agent_split_access_moved` when a row changed during the switch; the flag stays off. " +
+      'From then on the connector sync writes the rows from the YAML, and `PUT /v1/connectors/projects/{id}/agents/{agent}/access/{slug}` answers 409 `agent_access_in_yaml`.',
     ...auth,
     request: {
       params: z.object({ id: z.string() }),

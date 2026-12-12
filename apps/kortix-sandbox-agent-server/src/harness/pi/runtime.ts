@@ -1674,11 +1674,11 @@ export class PiRuntime {
         this.publish({ type: 'session.idle', properties: { sessionID: this.rootId } })
       }
       // Only this turn's messages: an extension command answers without a model call.
-      const last = this.turnAssistant as { stopReason?: string; errorMessage?: string; provider?: string; model?: string } | null
+      const last = this.turnAssistant as { stopReason?: string; errorMessage?: string; rawStopReason?: string; provider?: string; model?: string } | null
       if (!timedOut && (last?.stopReason === 'aborted' || retry.wasAborted)) outcome = 'aborted'
       else if (!timedOut && last && (last.stopReason === 'error' || last.stopReason === 'length')) {
         outcome = 'error'
-        const wire = assistantMessageError({ stopReason: last.stopReason as never, errorMessage: last.errorMessage, provider: last.provider, model: last.model })
+        const wire = assistantMessageError({ stopReason: last.stopReason as never, errorMessage: last.errorMessage, rawStopReason: last.rawStopReason, provider: last.provider, model: last.model })
         const data = wire?.data as { message?: string; statusCode?: number; providerID?: string } | undefined
         error = wire
           ? { name: wire.name, message: data?.message, statusCode: data?.statusCode, code: wire.code, ...(data?.providerID ? { providerID: data.providerID } : {}) }
@@ -2164,7 +2164,7 @@ export class PiRuntime {
     const plane = () => this.controlPlane()
     if (!plane()) return []
     const extensions = [messaging({ controlPlane: plane })]
-    if (this.subagentContext.botTask) extensions.push(taskPlan({ controlPlane: plane }))
+    if (this.subagentContext.botTask) extensions.push(taskPlan({ controlPlane: plane, reminders: enabledFeatureFlags(this.env).has(LOOPS_FLAG) }))
     const lead = this.teamListLead()
     if (lead) extensions.push(teamTasks({ controlPlane: plane, teamLead: () => lead, isTeammate: () => this.subagentContext.teamLead !== undefined }))
     return extensions
@@ -2212,13 +2212,14 @@ export class PiRuntime {
   }
 
   /**
-   * Follow-through (`extensions/follow-through.ts`): a top-level session with
-   * Loops on never ends a turn with a wait it set no wake-up for. Not for a
-   * peer message or a trigger-started session: nobody waits on those turns.
+   * Follow-through (`extensions/follow-through.ts`): a top-level session, or
+   * a Kortix Bot's task (`kortix.bot.task`), with Loops on never ends a turn
+   * with a wait it set no wake-up for. Not for a peer message or a
+   * trigger-started session: nobody waits on those turns.
    */
   private followThroughExtensions(): InlineExtension[] {
     const plane = this.controlPlane()
-    if (!plane || this.subagentContext.depth !== 0 || !enabledFeatureFlags(this.env).has(LOOPS_FLAG)) return []
+    if (!plane || (this.subagentContext.depth !== 0 && !this.subagentContext.botTask) || !enabledFeatureFlags(this.env).has(LOOPS_FLAG)) return []
     return [
       followThrough({
         applies: () => {
@@ -2227,7 +2228,9 @@ export class PiRuntime {
         },
         hasWakeUp: async () => {
           try {
-            const answer = await callApi(plane, 'GET', sessionPath(plane.projectId, plane.sessionId, '/reminders'))
+            // A Bot's chat and its tasks read their own reminders through the Bot route, which needs no `workspace.session.start`.
+            const own = this.subagentContext.botTask || this.subagentContext.chatNote ? '/chat-reminders' : '/reminders'
+            const answer = await callApi(plane, 'GET', sessionPath(plane.projectId, plane.sessionId, own))
             const rows = (answer.body as { reminders?: { state?: string }[] } | null)?.reminders
             // An unreadable list counts as a wake-up: the guard never nudges on a guess.
             return answer.status !== 200 || !Array.isArray(rows) || rows.some((row) => row.state === 'active')

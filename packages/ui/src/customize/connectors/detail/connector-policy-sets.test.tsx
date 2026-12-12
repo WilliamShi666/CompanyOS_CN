@@ -21,9 +21,9 @@ const SETS: ConnectorPolicySet[] = [
   { name: 'outreach', description: null, policies: [], agents: [] },
 ];
 
-function render(value: string | null) {
+function render(value: string | null, sets: ConnectorPolicySet[] = SETS) {
   const client = new QueryClient();
-  client.setQueryData(connectorPolicySetsKey('p1', 'gmail'), { sets: SETS });
+  client.setQueryData(connectorPolicySetsKey('p1', 'gmail'), { sets });
   client.setQueryData(connectorPoliciesKey('p1', 'gmail', null), {
     policies: [{ match: 'list_labels', action: 'always_run' }],
     effective: [],
@@ -52,6 +52,12 @@ describe('ConnectorPolicySetBar', () => {
     expect(markup).toContain('title="read_only"');
     expect(markup).toContain('1 rule');
     expect(markup).toContain('New rule set');
+  });
+
+  test("an agent's own set inline in its YAML block (@<agent>) is never offered here", () => {
+    const stored: ConnectorPolicySet[] = [...SETS, { name: '@support', description: null, policies: [{ match: 'send_*', action: 'block' }], agents: ['support'] }];
+    const tabs = [...render(null, stored).matchAll(/role="tab"[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''));
+    expect(tabs).toEqual(['Default rules', 'Read only · 1 agent', 'Outreach · 0 agents']);
   });
 
   test('the base view says who it applies to and offers no set actions', () => {

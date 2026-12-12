@@ -715,9 +715,9 @@ const FLAGS: readonly FeatureFlagDef[] = [
   },
   {
     key: 'kortix_bot',
-    name: 'Kortix Bot',
+    name: 'Agents',
     description:
-      'Bots: a Bot is a primary agent you chat with. Each person has their own one-to-one chat with each Bot, in the sidebar. The Bot does the work in ' +
+      'Agents: an agent in the sidebar is one you chat with. Each person has their own one-to-one chat with each agent. The agent does the work in ' +
       'background tasks, lists what waits on you under Needs you, and keeps its files in its own Drive folder. ' +
       'Not ready yet: it still needs testing across different use cases before it is turned on for a workspace.',
     stability: 'experimental',
@@ -726,8 +726,10 @@ const FLAGS: readonly FeatureFlagDef[] = [
     platformDefault: () => false,
     enforcement: 'routes',
     enforcementNote:
-      'API: every /bots, /bot-runs and /needs-you route answers 403 feature_disabled while off. A Bot is a primary agent in kortix.yaml; ' +
-      'tables agent_profiles, agent_chats, agent_chat_runs (migration 20261210094330822_agent_bots.sql) hold its owner, switches, per-person chat and tasks. ' +
+      'API: every /bots, /bot-runs, /bot-tasks and /needs-you route answers 403 feature_disabled while off. A Bot is a primary agent in kortix.yaml; ' +
+      'tables agent_profiles, agent_chats, agent_chat_runs (migration 20261210094330822_agent_bots.sql) hold its owner, switches, per-person chat and runs; ' +
+      'agent_chat_tasks (migration 20261211173254000_agent_chat_tasks.sql) holds the tasks a person sees, opens and closes; ' +
+      'agent_chat_messages (migration 20261211173255000_agent_chat_messages.sql) holds the stored DM of each chat. ' +
       'Turning it off hides the Bots surfaces and the /Agents/<slug> Drive mount; a stored per-Bot capability list stays enforced. No data is lost.',
   },
   {
@@ -977,12 +979,32 @@ const FLAGS: readonly FeatureFlagDef[] = [
     wip: true,
     available: () => true,
     platformDefault: () => false,
-    enforcement: 'ui-only',
+    enforcement: 'behavioral',
     enforcementNote:
-      'UI-ONLY: on, the web app opens a doc artifact in the page editor and an .xlsx/.csv/.tsv artifact in the sheet editor, ' +
+      'BEHAVIORAL: off, PATCH …/artifacts/:id refuses a new editor in edit_user_ids (403 feature_disabled) and a share to edit grants no write ' +
+      '(artifacts/service.ts sharedToEdit reads Viewer.editShares). UI: on, the web app opens a doc artifact in the page editor and an .xlsx/.csv/.tsv artifact in the sheet editor, ' +
       'and the library Create menu and the sidebar + make a doc or a sheet and offer Slides (a new agent session). Off, a doc opens as its rendered page ' +
       'and a sheet in the read-only file preview, Create offers none of the three, and the sidebar + is hidden. The publish and save routes stay open: an agent ' +
-      'still publishes and edits docs and sheets. No route reads it. BOX: listed in KORTIX_FEATURE_FLAGS like every enabled flag; nothing in the box reads it.',
+      'still publishes and edits docs and sheets. BOX: listed in KORTIX_FEATURE_FLAGS like every enabled flag; nothing in the box reads it.',
+  },
+  {
+    key: 'canvas',
+    name: 'Canvas',
+    description:
+      'A canvas artifact: live HTML artboards beside stickies, text, shapes, sections, arrows, pen and tasks on an infinite canvas. People edit it in the app (double-click a board to edit its page in place); agents build and change it with `kortix canvas` and claim its tasks. Work in progress.',
+    stability: 'experimental',
+    // Work in progress (2026-12-11): the canvas ships dark until it is tested further.
+    wip: true,
+    // A canvas is files in the project's Drive: every drive is a Platinum volume.
+    available: () => Boolean(config.PLATINUM_API_KEY),
+    platformDefault: () => false,
+    enforcement: 'routes',
+    enforcementNote:
+      'ROUTES: GET and POST /v1/workspaces/:id/artifacts/:artifactId/canvas answer 403 `feature_disabled` when off (projects/routes/artifacts.ts). ' +
+      'BEHAVIORAL: off, publishing, sharing or saving an artifact whose entry is canvas.json answers 403 `feature_disabled`, and GET …/artifacts/types ' +
+      'lists no canvas type (artifacts/service.ts, routes/artifacts.ts). A canvas made while the flag was on stays a listed artifact and its served page still opens read-only. ' +
+      'BOX: off, a session box has no kortix-canvas skill and its CLI hides `kortix canvas` (KORTIX_FEATURE_FLAGS → kortixd). ' +
+      'UI: off, the web app offers no Canvas in Create, no Canvas tab, and opens a canvas as its read-only page instead of the editor; mobile shows no Canvas filter.',
   },
 ];
 

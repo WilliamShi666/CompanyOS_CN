@@ -127,6 +127,7 @@ import {
   setStatus,
 } from './review-reducer';
 import {
+  type ReviewedAccept,
   type ReviewItem,
   type ReviewKind,
   type ReviewRisk,
@@ -734,7 +735,7 @@ export function ReviewCenter({
    * own success toast only on resolve, unless the host resolves with
    * `REVIEW_VERDICT_ANNOUNCED` because it already told the user.
    */
-  onAct?: (id: string, verdict: ReviewVerdict, feedback?: string) => unknown;
+  onAct?: (id: string, verdict: ReviewVerdict, feedback?: string, reviewed?: ReviewedAccept) => unknown;
   /** Connected mode: fire the server verdict for many items (the select-mode
    *  bar and `d`). Resolves with one result per id; absent results mean all ok. */
   onBulkAct?: (
@@ -1147,7 +1148,7 @@ export function ReviewCenter({
   };
 
   const actions: ReviewActions = {
-    resolve: (id, status, message, feedback) => {
+    resolve: (id, status, message, feedback, reviewed) => {
       const verdict = statusToVerdict(status);
       if (verdict && !allowsId(id, verdict)) return;
       // One verdict per item at a time.
@@ -1160,7 +1161,7 @@ export function ReviewCenter({
         setStatus(items, id, status),
         message ?? 'Updated',
         status === 'rejected' || status === 'changes_requested' ? 'info' : 'success',
-        verdict && onAct ? () => onAct(id, verdict, feedback) : undefined,
+        verdict && onAct ? () => onAct(id, verdict, feedback, reviewed) : undefined,
         { id, status },
       );
     },
@@ -1693,7 +1694,7 @@ export function ReviewCenter({
         allows={verdictAllowed}
         paused={!!selected || deckTab !== 'reviews'}
         onOpen={(item) => setSelectedId(item.id)}
-        onDecide={(item, verdict, feedback) =>
+        onDecide={(item, verdict, feedback, reviewed) =>
           actions.resolve(
             item.id,
             verdict === 'approve'
@@ -1705,6 +1706,7 @@ export function ReviewCenter({
                   : 'dismissed',
             undefined,
             feedback,
+            reviewed,
           )
         }
       />

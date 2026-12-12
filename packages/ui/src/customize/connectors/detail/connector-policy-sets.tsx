@@ -41,6 +41,7 @@ import { UiLink as Link } from '../../../providers/ui-provider';
 import {
   connectorPoliciesKey,
   connectorPolicySetsKey,
+  isAgentOwnStoredSet,
   POLICY_SET_TEMPLATES,
   policySetNameProblem,
   TEMPLATE_NAME,
@@ -104,7 +105,8 @@ export function ConnectorPolicySetBar({
     staleTime: 5_000,
     enabled: canWrite,
   });
-  const sets: ConnectorPolicySet[] = setsQuery.data?.sets ?? [];
+  // An agent's own set (`@<agent>`) is written in that agent's YAML block, never here.
+  const sets: ConnectorPolicySet[] = (setsQuery.data?.sets ?? []).filter((set) => !isAgentOwnStoredSet(set.name));
   const selected = value ? sets.find((set) => set.name === value) : undefined;
 
   // A set deleted or renamed elsewhere: fall back to the base rules instead of

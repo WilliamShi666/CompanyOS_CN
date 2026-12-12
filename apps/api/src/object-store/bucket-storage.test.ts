@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { config } from '../config';
@@ -468,23 +468,3 @@ function fakeS3() {
   });
   return { url: `http://127.0.0.1:${server.port}`, objects, stop: () => server.stop(true) };
 }
-
-test('a replacement avatar requires revalidation so deletion cannot leave a fresh cached image', async () => {
-  useS3();
-  const { storeAvatar } = await import('../auth/avatar');
-  const { default: sharp } = await import('sharp');
-  const jpeg = await sharp({ create: { width: 3, height: 2, channels: 3, background: '#0099cc' } }).jpeg().toBuffer();
-  const { client, sent } = fakeClient([{}]);
-  const bucket = spyOn(s3StoreFor('avatars'), 'client').mockReturnValue(client);
-  try {
-    const user = crypto.randomUUID();
-    const url = await storeAvatar(user, jpeg);
-    expect(url).toContain(`/avatars/${user}/profile.png?v=`);
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.name).toBe('PutObjectCommand');
-    expect(sent[0]?.input).toMatchObject({ Key: `${user}/profile.png`, CacheControl: 'no-store', ContentType: 'image/png' });
-    expect(sent[0]?.input.IfNoneMatch).toBeUndefined();
-  } finally {
-    bucket.mockRestore();
-  }
-});

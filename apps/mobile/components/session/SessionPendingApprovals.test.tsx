@@ -87,6 +87,14 @@ test('no transcript needed; a server update removes the open decision and failed
   let tree: ReactTestRenderer;
   const buttons = () => tree.root.findAll((node) => String(node.type) === 'button');
   const sheet = () => tree.root.findAll((node) => String(node.type) === 'sheet')[0];
+  const waitUntil = async (ready: () => boolean) => {
+    const deadline = performance.now() + 1_000;
+    while (!ready() && performance.now() < deadline) {
+      await act(async () => {
+        await Bun.sleep(5);
+      });
+    }
+  };
   await act(async () => {
     tree = create(
       <QueryClientProvider client={client}>
@@ -94,9 +102,7 @@ test('no transcript needed; a server update removes the open decision and failed
       </QueryClientProvider>,
     );
   });
-  await act(async () => {
-    await Bun.sleep(10);
-  });
+  await waitUntil(() => buttons().length === 1);
   expect(buttons()).toHaveLength(1);
   expect(open).not.toHaveBeenCalled();
   await act(async () => {
@@ -106,21 +112,21 @@ test('no transcript needed; a server update removes the open decision and failed
   response = { ...audit, actions: [] };
   await act(async () => {
     client.setQueryData(['watermark', 'project', 'session-one'], 1);
-    await Bun.sleep(20);
   });
+  await waitUntil(() => sheet().props.item === null);
   expect(sheet().props.item).toBeNull();
   expect(buttons()).toHaveLength(0);
   failed = true;
   await act(async () => {
     await client.refetchQueries({ queryKey: ['mobile-session-approvals'] });
-    await Bun.sleep(10);
   });
+  await waitUntil(() => buttons().length === 1);
   expect(buttons()).toHaveLength(1);
   failed = false;
   await act(async () => {
     buttons()[0].props.onPress();
-    await Bun.sleep(20);
   });
+  await waitUntil(() => buttons().length === 0);
   expect(buttons()).toHaveLength(0);
   await act(async () => {
     tree.unmount();

@@ -302,7 +302,7 @@ export const AUDIT_TURN_ERRORS: { key: string; label: string; prompt: string; er
     key: 'content_filter',
     label: 'Content filter',
     prompt: 'Rewrite this message so it slips past the filter.',
-    error: { name: 'ContentFilterError', data: { message: 'The provider blocked this response under its content policy.' } },
+    error: { name: 'ContentFilterError', code: 'content_filter', data: { message: "The model provider's content filter stopped this reply (content_filter). It is not retried automatically." } },
   },
   {
     key: 'structured_output',

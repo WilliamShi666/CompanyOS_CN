@@ -48,9 +48,11 @@ export interface AssignmentMockHooks {
 }
 
 export function mockIamAssignments(hooks: AssignmentMockHooks = {}): void {
+  const realAssignments: typeof import('../../iam/assignments') = require('../../iam/assignments');
   const SYSTEM_ACTOR = Symbol.for('kortix.iam.system-actor');
   let seq = 0;
   mock.module('../../iam/assignments', () => ({
+    ...realAssignments,
     SYSTEM_ACTOR,
     FOLDER_ROLE_KEYS: new Set(['folder-reader', 'folder-writer', 'folder-manager']),
     assignRole: async (_writer: unknown, accountId: string, input: any) => {
@@ -161,7 +163,9 @@ export function mockIamEngineAllowAll(
       ctx: {},
     }),
   }));
+  const realAuthorize: typeof import('../../iam/authorize') = require('../../iam/authorize');
   mock.module('../../iam/authorize', () => ({
+    ...realAuthorize,
     authorize: async () => ({ allowed: true, reason: 'role' }),
     assertAuthorized: async (_actor: unknown, action: string) => {
       await onAssertAuthorized?.(action);
@@ -191,6 +195,7 @@ export function mockIamEngineAllowAll(
     clearAuthorizeCaches: () => {},
     agentEffectiveAllows: async () => false,
     agentEffectiveVerdict: async () => ({ allowed: false, reason: 'agent_scope_insufficient' }),
+    agentPrincipalMay: async () => () => false,
     // The account MFA gate is a pure rule; chat identity linking reads it.
     mfaGateBlocks: (rec: { accountMfaRequired: boolean }, tokenId: string | null | undefined, mfaAal: string | undefined) =>
       rec.accountMfaRequired && !tokenId && mfaAal !== 'aal2',

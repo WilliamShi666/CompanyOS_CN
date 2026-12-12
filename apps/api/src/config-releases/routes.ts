@@ -13,6 +13,12 @@
  *   public, streamed `application/gzip` otherwise. Callers: a sandbox token of
  *   a session with repository access in that project, or a human with
  *   `project.file.read`.
+ *
+ * In view mode (`path_access` on, the workspace seeded, its config volume
+ * serving it; Drive-style Access Plan A5.1, gaps G3 and G4): the descriptor answers only
+ * the session's own sandbox token (a person reads `GET /config`), and the
+ * archive route serves a sandbox token only the tree of its session's own
+ * view, and a person nothing (`404`).
  */
 
 import { createRoute, z } from '@hono/zod-openapi';
@@ -34,15 +40,19 @@ import { projectsApp } from '../projects/lib/app';
 import { callerKortixSessionId } from '../middleware/caller-session';
 import { sandboxTokenMayActOnSession } from '../projects/lib/sandbox-token-session';
 import { repositoryAccessFromSessionMetadata } from '../projects/lib/session-sandbox-metadata';
+import { pathAccessSeedOf } from '../iam/path-access';
+import { logger } from '../lib/logger';
 import { isUuid } from '../shared/validate';
 import { db } from '../shared/db';
 import { archiveQueryVariant, buildConfigRelease, CONFIG_RELEASE_FORMAT_V2, CONFIG_RELEASE_FORMAT_V3, type ConfigReleaseFormat } from './builder';
-import { BaseRefUnresolvedError, governanceForDaemon, resolveDesiredRelease } from './desired';
+import { BaseRefUnresolvedError, governanceForDaemon, resolveDesiredRelease, viewForDaemon } from './desired';
 import { notePublishedTip } from './publish';
 import { ownerMayUseAgent, repointSessionAgentToDeclaredDefault } from './repoint';
 import { serveConfigArchive, serveVolumeArchive } from './serve-archive';
 import { VOLUME_VERSION_ID, rethrowConfigVolumeUnavailable } from '../projects/surface';
 import { configReleaseSnapshot } from './snapshot';
+import { viewModeOn, viewVersion } from './view';
+import { sessionViewRelease } from './view-governance';
 import { workspaceIdParam } from '../shared/route-params';
 import { projectsView } from '../workspaces/rows';
 
@@ -183,6 +193,30 @@ async function sandboxSession(
   };
 }
 
+/**
+ * A view-mode descriptor answered to a daemon without `config.view.v1`: record
+ * the view on the box's sandbox row and, when the box holds files of another
+ * view, queue its replacement at its next idle (projects/lib/view-purge-restart.ts,
+ * trap T31). Never fails the answer.
+ */
+async function followOldDaemonView(c: Context, project: ProjectRow, sessionId: string, key: string): Promise<void> {
+  const sandboxId = c.get('sandboxId') as string | undefined;
+  const seed = pathAccessSeedOf(project.metadata);
+  if (!sandboxId || !seed) return;
+  try {
+    // Loaded on use: projects/surface reaches back here through the session code.
+    const { noteOldDaemonView, scheduleViewPurgeReplacement } = await import('../projects/surface');
+    if (await noteOldDaemonView({ sandboxId, sessionId, projectId: project.projectId, key, seededAt: new Date(seed.at) })) {
+      scheduleViewPurgeReplacement(sandboxId);
+    }
+  } catch (error) {
+    logger.warn('[config-releases] could not queue the replacement of a box that keeps files of another view', {
+      session_id: sessionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export function registerConfigReleaseRoutes(): void {
   // POST /v1/projects/:projectId/sessions/:sessionId/config-release
   projectsApp.openapi(
@@ -230,6 +264,10 @@ export function registerConfigReleaseRoutes(): void {
         );
         const visible = await loadVisibleSession(loaded, sessionId, bound, bound);
         if (!visible) return c.json({ error: 'Not found' }, 404);
+        // View mode (gap G4): the descriptor lists the files of the session's view and its compiled config.
+        if (viewModeOn(loaded.row) && (await viewVersion(loaded.row))) {
+          return c.json({ error: "The config release descriptor answers only the session's own sandbox. Read the session's config with GET /config." }, 403);
+        }
         project = loaded.row;
         session = visible.row;
         // The descriptor lists file paths and blob IDs. A reader without file
@@ -279,20 +317,25 @@ export function registerConfigReleaseRoutes(): void {
         // Loaded on use: projects/surface reaches back here through the session
         // code (the import cycle desired.ts names for base-tip).
         const sessionAccess = isDaemon
-          ? await (await import('../projects/surface')).refreshSessionRepositoryAccess({
-              sessionId,
-              projectId,
-              accountId: project.accountId,
-              agentName: session.agentName,
-              createdBy: session.createdBy,
-              metadata: session.metadata,
-            })
+          ? await (await import('../projects/surface')).refreshSessionRepositoryAccess(
+              {
+                sessionId,
+                projectId,
+                accountId: project.accountId,
+                agentName: session.agentName,
+                createdBy: session.createdBy,
+                metadata: session.metadata,
+              },
+              // View mode first, from the row read here: in view mode no roster read decides (M1).
+              { project },
+            )
           : repositoryAccessFromSessionMetadata(session.metadata);
         const repositoryAccess = sessionAccess && humanMayReadFiles;
         const desired = await resolveDesiredRelease({
           project: gitProject(project),
           baseRef,
           sessionAgent: session.agentName,
+          sessionOwner: session.createdBy,
           repositoryAccess,
           // Only the daemon's own request is an assignment. A human read is not.
           recordAssignment: isDaemon,
@@ -313,7 +356,11 @@ export function registerConfigReleaseRoutes(): void {
             ? await configReleaseSnapshot(project, baseRef, descriptor.source_commit)
             : null;
         }
-        return c.json(isDaemon ? governanceForDaemon(descriptor, capabilities) : descriptor);
+        if (!isDaemon) return c.json(descriptor);
+        // View mode: a daemon that cuts its kept releases gets the view's key; an older one keeps them all, and its box is replaced (T31).
+        const { answer, viewBy } = viewForDaemon(governanceForDaemon(descriptor, capabilities), desired.view, capabilities);
+        if (viewBy === 'restart' && desired.view) await followOldDaemonView(c, project, sessionId, desired.view.key);
+        return c.json(answer);
       } catch (error) {
         if (error instanceof BaseRefUnresolvedError) return c.json({ error: error.message }, 409);
         throw error;
@@ -364,6 +411,20 @@ export function registerConfigReleaseRoutes(): void {
         // A previous-repository session receives every archive: it is the
         // project's config, which is what every session of the project runs.
         project = resolved.value.project;
+        // View mode (gap G3, trap T25): only the tree of this session's own view, whatever its repository access.
+        if (viewModeOn(project) && (await viewVersion(project))) {
+          if (!fromVolume || c.req.query('scope') !== undefined || c.req.query('agent') !== undefined) {
+            return c.json({ error: "not this session's view" }, 403);
+          }
+          const own = await sessionViewRelease(gitProject(project), resolved.value.session, version!).catch((error: unknown) => {
+            // A config volume outage is no refusal: it answers 503, which the box retries.
+            rethrowConfigVolumeUnavailable(error);
+            return null;
+          });
+          if (own?.release.deferred) return c.json({ error: own.release.reason ?? 'The config archive is busy. Try again.' }, 503);
+          if (!own || own.release.config_tree_id !== configTreeId) return c.json({ error: "not this session's view" }, 403);
+          return serveVolumeArchive(gitProject(project), configTreeId, version!, own.variant, {}, own.view);
+        }
         if (!repositoryAccessFromSessionMetadata(resolved.value.session.metadata)) {
           // A repo-scoped tree (`repo-agent:<name>`) takes whole folders: never for this session.
           if (c.req.query('scope') !== undefined) return c.json({ error: 'repository access withheld' }, 403);
@@ -385,6 +446,8 @@ export function registerConfigReleaseRoutes(): void {
       } else {
         const loaded = await loadProjectForUser(c, projectId, 'read');
         if (!loaded) return c.json({ error: 'Not found' }, 404);
+        // View mode (gap G3): a config archive is one session's view, never a person's download.
+        if (viewModeOn(loaded.row) && (await viewVersion(loaded.row))) return c.json({ error: 'Not found' }, 404);
         await assertProjectCapability(
           c,
           loaded.userId,

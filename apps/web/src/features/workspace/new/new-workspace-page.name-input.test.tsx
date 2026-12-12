@@ -293,8 +293,8 @@ test('motion mock preserves MotionConfig for sibling components', async () => {
   ).toBe('<span>Sibling content</span>');
 });
 
-test('the page suggests a name', async () => {
+test('the page suggests a name after the signed-in owner (KRTX-5734)', async () => {
   const renderer = await renderPage();
-  expect(String(findInput(renderer).props.value)).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+$/);
+  expect(String(findInput(renderer).props.value)).toBe('Demo workspace');
   await unmount(renderer);
 });

@@ -13,6 +13,7 @@
  * still caps what an agent reaches in Kortix.
  */
 import { agentRuleSetName } from '../connectors/detail/connector-tools';
+import { isAgentOwnStoredSet } from '../connectors/tools/policy-sets';
 
 export const READ_ACCESS_SET = 'read-access';
 export const FULL_ACCESS_SET = 'full-access';
@@ -24,11 +25,15 @@ export function presetSetName(level: Exclude<AccessLevel, 'custom'>): string {
   return level === 'read' ? READ_ACCESS_SET : FULL_ACCESS_SET;
 }
 
-/** The level a row's rule set stands for. Null: the workspace's rules, or a set named by hand. */
+/**
+ * The level a row's rule set stands for. Null: the workspace's rules, or a set
+ * named by hand. The agent's own set inline in its YAML block (`@<agent>`) is
+ * its own picks too.
+ */
 export function levelOfSet(policySet: string | null, agent: string, account: string | null): AccessLevel | null {
   if (policySet === READ_ACCESS_SET) return 'read';
   if (policySet === FULL_ACCESS_SET) return 'full';
-  if (policySet && policySet === customSetName(agent, account)) return 'custom';
+  if (policySet && (policySet === customSetName(agent, account) || isAgentOwnStoredSet(policySet, agent))) return 'custom';
   return null;
 }
 

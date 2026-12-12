@@ -32,6 +32,7 @@ import { kickPiPackageBundle } from '../pi-packages/bundle';
 import { enqueueProjectSnapshot } from '../git-proxy/project-snapshot';
 import { rethrowDatabaseError } from '../shared/database-errors';
 import { secretMergeRefusal } from './change-request-policy';
+import type { SecretScan } from './secret-scan';
 // Its own module, not the `./git` barrel: several route suites replace the
 // barrel wholesale with `mock.module`.
 import { classifyMerge, type MergeClassification } from './change-request-governance';
@@ -49,13 +50,14 @@ import {
   type LandedChangeRequest,
   type MergePending,
 } from './change-requests';
-import { ConfigServedFromVolumeError } from './manifest-io';
+import { ConfigServedFromVolumeError, servedFromVolumeMessage } from './manifest-io';
 import { resolveManifestPiPackageLists } from './lib/compile-agent-config';
 import { wakeGoalForMergedChangeRequest } from './lib/goal-wake';
 import { CR_AUTOMERGE_FOREIGN_PUSH, foreignPushReason, recordServerBranchMove } from './lib/session-foreign-push';
 import { withProjectGitAuth } from './lib/git';
 import type { ProjectRow } from './lib/serializers';
 import {
+  type DiffHideAt,
   HeadMovedError,
   headRefsLandedIn,
   invalidateProjectMirror,
@@ -169,6 +171,8 @@ export interface MergeChangeRequestInput {
    * what its answer may name.
    */
   visibleTo: SQL | undefined;
+  /** See {@link ChangeCheckInput.hideAt}. */
+  hideAt?: DiffHideAt;
 }
 
 export interface MergeSuccessBody {
@@ -206,6 +210,64 @@ export interface ChangeCheckInput {
   allowSecrets?: boolean;
   /** The words of a refusal. Default `merge`. */
   operation?: 'merge' | 'revert';
+  /**
+   * In view mode, for a caller without `project.file.read` (M1,
+   * `viewHistoryHides`): what the request's diff leaves out for the caller at
+   * the commits a refusal reads (lib/change-request-read.ts
+   * `changeRequestHideAt`). A refusal then names no path it leaves out: a
+   * conflict, a path the config volume refuses and a secret finding name the
+   * paths the caller reads, and count the rest (`hidden_count`); a manifest
+   * refusal names its issues by count only; git's own text is replaced.
+   * Absent: every refusal names what it found, and nothing is read for it.
+   */
+  hideAt?: DiffHideAt;
+}
+
+/** A path test: what {@link ChangeCheckInput.hideAt} leaves out at the commits it read. */
+type PathDenier = { isDenied: (path: string) => boolean };
+
+/**
+ * What a refusal leaves out for the caller at commits `base` and `head` (and
+ * their merge base, when known) with {@link ChangeCheckInput.hideAt}; null
+ * without it.
+ */
+async function hiddenFor(input: Pick<ChangeCheckInput, 'hideAt'>, base: string, head: string, mergeBase: string | null = null): Promise<PathDenier | null> {
+  return input.hideAt ? await input.hideAt({ base, head, mergeBase }) : null;
+}
+
+/** `paths` without what `hidden` leaves out, and how many it left out. */
+function shownPaths(paths: readonly string[], hidden: PathDenier | null): { shown: string[]; hiddenCount: number } {
+  const shown = hidden ? paths.filter((path) => !hidden.isDenied(path)) : [...paths];
+  return { shown, hiddenCount: paths.length - shown.length };
+}
+
+/**
+ * 409 `served_from_config_volume`: the first five refused paths, as the
+ * message names them. With `hidden` (a caller in view mode,
+ * {@link ChangeCheckInput.hideAt}): only the paths the caller reads, and the
+ * rest by count, in the sentence and as `hidden_count`.
+ */
+export function servedFromVolumeRefusal(error: ConfigServedFromVolumeError, hidden: PathDenier | null): MergeRefusal {
+  if (!hidden) return refuse(409, error.code, { error: error.message, code: error.code, paths: error.paths.slice(0, 5) });
+  const { shown, hiddenCount } = shownPaths(error.paths, hidden);
+  return refuse(409, error.code, {
+    error: servedFromVolumeMessage(shown, hiddenCount),
+    code: error.code,
+    paths: shown.slice(0, 5),
+    ...(hiddenCount > 0 ? { hidden_count: hiddenCount } : {}),
+  });
+}
+
+/**
+ * A 409 that names the conflicting files in `conflicts` (`MERGE_CONFLICT`, a
+ * revert's `CR_REVERT_CONFLICT`). With `hidden` (a caller in view mode,
+ * {@link ChangeCheckInput.hideAt}): only the files the caller reads, and the
+ * rest by count, in the sentence and as `hidden_count`.
+ */
+export function conflictRefusal(code: string, error: string, conflicts: readonly string[], hidden: PathDenier | null): MergeRefusal {
+  const { shown, hiddenCount } = shownPaths(conflicts, hidden);
+  const counted = hiddenCount > 0 ? ` ${hiddenCount} conflicting ${hiddenCount === 1 ? 'file is' : 'files are'} not named: you cannot read ${hiddenCount === 1 ? 'it' : 'them'} here.` : '';
+  return refuse(409, code, { error: `${error}${counted}`, code, conflicts: shown, ...(hiddenCount > 0 ? { hidden_count: hiddenCount } : {}) });
 }
 
 export function refuse(status: MergeRefusal['status'], code: string, body: Record<string, unknown>): MergeRefusal {
@@ -237,7 +299,10 @@ export async function manifestRefusal(
   project: Awaited<ReturnType<typeof withProjectGitAuth>>,
   change: Pick<MergeClassification, 'manifestRef'>,
   operation: 'merge' | 'revert' = 'merge',
+  /** False for a caller in view mode ({@link ChangeCheckInput.hideAt}): an issue can name any agent, skill or file. */
+  names = true,
 ): Promise<MergeRefusal | null> {
+  const issuesOf = <T>(issues: readonly T[]) => (names ? boundedIssues(issues) : { issues: [] as T[], issue_count: issues.length });
   // Read from what the merge makes authoritative, preferring kortix.yaml over
   // kortix.yml. A head without a manifest still merges. The same validator
   // runs in the CLI's `kortix ship` pre-flight.
@@ -259,7 +324,7 @@ export async function manifestRefusal(
       return refuse(422, 'MANIFEST_INVALID', {
         error: blocked,
         code: 'MANIFEST_INVALID',
-        ...boundedIssues([{ path: 'imports', message: found.importError, severity: 'error' }]),
+        ...issuesOf([{ path: 'imports', message: found.importError, severity: 'error' }]),
       });
     }
     if (found && found.content.trim()) {
@@ -269,7 +334,7 @@ export async function manifestRefusal(
         return refuse(422, 'MANIFEST_INVALID', {
           error: blocked,
           code: 'MANIFEST_INVALID',
-          ...boundedIssues(verdict.issues),
+          ...issuesOf(verdict.issues),
         });
       }
     }
@@ -280,7 +345,7 @@ export async function manifestRefusal(
     const msg = err instanceof Error ? err.message : String(err);
     if (/(not found|enoent|404)/i.test(msg)) return null;
     const source = operation === 'revert' ? 'the revert commit' : 'head branch';
-    return refuse(502, 'MANIFEST_UNREADABLE', { error: `Failed to read the manifest from ${source}: ${msg}` });
+    return refuse(502, 'MANIFEST_UNREADABLE', { error: names ? `Failed to read the manifest from ${source}: ${msg}` : `Failed to read the manifest from ${source}.` });
   }
 }
 
@@ -443,13 +508,13 @@ export async function checkChange(
   const secrets = secretMergeRefusal({
     crNumber: cr.number,
     baseRef: cr.baseRef,
-    scan: change.secrets,
+    scan: await secretsShown(input, change),
     actorIsPerson,
     allowSecrets: input.allowSecrets === true,
     operation,
   });
   if (secrets) return refuse(secrets.status, String(secrets.body.code), { ...secrets.body });
-  const manifest = await manifestRefusal(projectForGit, change, operation);
+  const manifest = await manifestRefusal(projectForGit, change, operation, !input.hideAt);
   if (manifest) return manifest;
   // Last, so a broken kortix.yaml names its own check. A merging agent
   // changes its own config only: another agent's is refused unless a person
@@ -568,15 +633,13 @@ async function landMerge(
         }
         return { ...refuse(409, error.code, { error: error.message, code: error.code }), headSha: change.headSha };
       }
+      // In view mode each names only the paths the caller reads: the request's two commits (a conflicting or a
+      // refused path is at one of them).
       if (error instanceof ConfigServedFromVolumeError) {
-        // The first five refused paths, as the message names them.
-        return {
-          ...refuse(409, error.code, { error: error.message, code: error.code, paths: error.paths.slice(0, 5) }),
-          headSha: change.headSha,
-        };
+        return { ...servedFromVolumeRefusal(error, await hiddenFor(input, change.baseSha, change.headSha)), headSha: change.headSha };
       }
       if (error instanceof MergeConflictError) {
-        return { ...refuse(409, error.code, { error: error.message, code: error.code, conflicts: error.conflicts }), headSha: change.headSha };
+        return { ...conflictRefusal(error.code, error.message, error.conflicts, await hiddenFor(input, change.baseSha, change.headSha)), headSha: change.headSha };
       }
       rethrowDatabaseError(error);
       // A person's merge that failed in git for a transient reason and did not
@@ -590,9 +653,22 @@ async function landMerge(
         logger.warn('[cr-merge] an automatic merge failed in git', { cr: cr.number, error: error instanceof Error ? error.name : typeof error });
         return { ...refuse(409, 'CR_MERGE_FAILED', { error: 'The merge failed in git.', code: 'CR_MERGE_FAILED' }), headSha: change.headSha };
       }
-      return refuse(409, 'CR_MERGE_FAILED', { error: error instanceof Error ? error.message : 'Merge failed' });
+      // git's own text can name a path: a caller in view mode gets the fixed one.
+      return refuse(409, 'CR_MERGE_FAILED', { error: !input.hideAt && error instanceof Error ? error.message : 'Merge failed' });
     }
   }
+}
+
+/**
+ * The secret check's findings as a refusal names them: with
+ * {@link ChangeCheckInput.hideAt}, none in a file the caller may not read.
+ * `total` still counts every finding, so the decision is the same and the
+ * sentence counts the rest (`describeSecretFindings`: "and N more").
+ */
+async function secretsShown(input: ChangeCheckInput, change: MergeClassification): Promise<SecretScan> {
+  if (!input.hideAt || change.secrets.findings.length === 0) return change.secrets;
+  const hidden = await hiddenFor(input, change.baseSha, change.headSha);
+  return hidden ? { ...change.secrets, findings: change.secrets.findings.filter((f) => !hidden.isDenied(f.file)) } : change.secrets;
 }
 
 /** What lets a merge past the secret check, recorded on the row. Never a value. */
