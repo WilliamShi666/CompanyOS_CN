@@ -317,6 +317,8 @@ describe('Supabase answer shapes', () => {
     await bucket.upload('p/s/a', new Uint8Array([1]), { upsert: true, cacheControl: '3600' });
     expect(sent[1]!.input.IfNoneMatch).toBeUndefined();
     expect(sent[1]!.input.CacheControl).toBe('max-age=3600');
+    await bucket.upload('p/s/a', new Uint8Array([2]), { upsert: true, cacheControl: '0' });
+    expect(sent[2]!.input.CacheControl).toBe('no-store');
   });
 
   test('an endpoint that ignores If-None-Match is read first, and an existing object answers 409', async () => {
@@ -480,7 +482,7 @@ test('a replacement avatar requires revalidation so deletion cannot leave a fres
     expect(url).toContain(`/avatars/${user}/profile.png?v=`);
     expect(sent).toHaveLength(1);
     expect(sent[0]?.name).toBe('PutObjectCommand');
-    expect(sent[0]?.input).toMatchObject({ Key: `${user}/profile.png`, CacheControl: 'max-age=0', ContentType: 'image/png' });
+    expect(sent[0]?.input).toMatchObject({ Key: `${user}/profile.png`, CacheControl: 'no-store', ContentType: 'image/png' });
     expect(sent[0]?.input.IfNoneMatch).toBeUndefined();
   } finally {
     bucket.mockRestore();

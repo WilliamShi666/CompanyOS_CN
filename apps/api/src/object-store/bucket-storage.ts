@@ -213,7 +213,8 @@ export function createS3Bucket(
             Key: key,
             Body: body,
             ContentType: opts.contentType ?? 'application/octet-stream',
-            ...(opts.cacheControl ? { CacheControl: `max-age=${opts.cacheControl}` } : {}),
+            // A CDN minimum TTL can turn max-age=0 into hours of freshness after deletion.
+            ...(opts.cacheControl ? { CacheControl: opts.cacheControl === '0' ? 'no-store' : `max-age=${opts.cacheControl}` } : {}),
             ...(conditional ? { IfNoneMatch: '*' } : {}),
           }),
           signal(),

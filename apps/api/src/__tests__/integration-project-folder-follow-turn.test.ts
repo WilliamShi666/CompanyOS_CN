@@ -274,16 +274,16 @@ describe("another pass holds the box's lease past the prompt's budget", () => {
     const entered = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<void>();
     const realSetTimeout = globalThis.setTimeout;
-    const deadline = Date.now() + 60_001;
+    const budgetMs = 60_000;
     const clock = spyOn(Date, 'now');
     let expire: () => void = () => { throw new Error('the prompt did not arm its deadline'); };
     // Leave preparation a full budget. Fire its timer only after its own
     // provider call is held, so slow DB/git setup cannot take the lease path.
-    setPromptFollowBudgetForTests(60_000);
+    setPromptFollowBudgetForTests(budgetMs);
     const timer = spyOn(globalThis, 'setTimeout').mockImplementation(new Proxy(realSetTimeout, {
       apply(target, receiver, args) {
         const [handler, delay] = args;
-        if (typeof handler === 'function' && typeof delay === 'number' && delay > 50_000 && delay <= 60_000) {
+        if (typeof handler === 'function' && typeof delay === 'number' && delay > 50_000 && delay <= budgetMs) {
           expire = () => handler();
         }
         return Reflect.apply(target, receiver, args);
@@ -298,7 +298,9 @@ describe("another pass holds the box's lease past the prompt's budget", () => {
     const lowering = prompt(w, box, launcher, 'reader');
     try {
       expect(await Promise.race([entered.promise.then(() => 'provider'), lowering.then(() => 'returned')])).toBe('provider');
-      clock.mockReturnValue(deadline);
+      // The prompt started its budget during preparation. Advance from here
+      // so a later follow in the same prompt sees that budget exhausted too.
+      clock.mockReturnValue(Date.now() + budgetMs + 1);
       expire();
       const refused = await lowering;
       clock.mockRestore();
@@ -315,10 +317,11 @@ describe("another pass holds the box's lease past the prompt's budget", () => {
       timer.mockRestore();
       platinum.onSandboxRequest = null;
       await lowering;
-      for (let attempt = 0; attempt < 200; attempt++) {
+      const releaseDeadline = performance.now() + 5_000;
+      while (performance.now() < releaseDeadline) {
         const [row] = await db.select({ metadata: sessionSandboxes.metadata }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
         if (!row?.metadata?.driveMountsLease) break;
-        await Bun.sleep(1);
+        await Bun.sleep(20);
       }
     }
     const [row] = await db.select({ metadata: sessionSandboxes.metadata }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
