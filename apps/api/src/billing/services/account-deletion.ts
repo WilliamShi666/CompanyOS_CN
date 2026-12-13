@@ -224,7 +224,7 @@ export async function runAccountDeletion(
  * Idempotent: a retry after the auth user is gone succeeds.
  */
 export async function deleteLogin(userId: string): Promise<void> {
-  await removeAvatar(userId, { eraseAccount: true });
+  await removeAvatar(userId);
   await clearAuthUserReferences(userId);
   // A device token is the person's data; it has no foreign key to cascade.
   await db.delete(pushDeviceTokens).where(eq(pushDeviceTokens.userId, userId));
