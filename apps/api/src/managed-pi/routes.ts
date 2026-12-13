@@ -24,6 +24,7 @@ import {
   RUNTIME_TURNS_CAPABILITY,
 } from '@kortix/api-contract/runtime-relay';
 import { logger } from '../lib/logger';
+import { rethrowDatabaseError } from '../shared/database-errors';
 import { KORTIX_SERVICE_CALL_HEADER } from '../shared/kortix-user-context';
 import { ManagedPiHttpError, managedPiFetch, managedPiJson, type ManagedPiSession } from '../platform/providers/managed-pi/client';
 import { admittedIds, idsOf, isKortixMessageId, logPage, managedPiServiceKey, managedPiMessageId, PAGE_MAX, rememberId, sessionPath, upstreamError } from './session';
@@ -66,6 +67,7 @@ export function registerManagedPiRoutes(): void {
     try {
       s = await managedPiJson<ManagedPiSession>(sessionPath(id));
     } catch (err) {
+      rethrowDatabaseError(err);
       const e = upstreamError(err);
       return c.json(e.body, e.status as 502);
     }
@@ -100,6 +102,7 @@ export function registerManagedPiRoutes(): void {
       const s = await managedPiJson<ManagedPiSession>(sessionPath(id));
       return c.json({ statuses: { [id]: s.status === 'running' ? 'busy' : 'idle' }, permissions: [], questions: [] });
     } catch (err) {
+      rethrowDatabaseError(err);
       const e = upstreamError(err);
       return c.json(e.body, e.status as 502);
     }
@@ -139,6 +142,7 @@ export function registerManagedPiRoutes(): void {
         return c.json({ code: 'runtime_not_ready', phase: 'managed_pi_waking', error: err.message }, 503);
       }
       logger.warn('[managed-pi] prompt not delivered', { externalId: id, error: err instanceof Error ? err.message : String(err) });
+      rethrowDatabaseError(err);
       const e = upstreamError(err);
       return c.json(e.body, e.status as 502);
     }
@@ -191,6 +195,7 @@ export function registerManagedPiRoutes(): void {
       const s = await managedPiJson<ManagedPiSession>(sessionPath(id));
       return c.json(await logPage(id, { beforeSeq: seqParam(c.req.query('before_seq')), afterSeq: seqParam(c.req.query('after_seq')), limit }, s));
     } catch (err) {
+      rethrowDatabaseError(err);
       const e = upstreamError(err);
       return c.json(e.body, e.status as 502);
     }
@@ -205,6 +210,7 @@ export function registerManagedPiRoutes(): void {
       const hit = page.data.find((m) => m.id === wanted || ids.get(m.id) === wanted);
       return hit ? c.json(toSessionLogMessage(hit, id, ids)) : c.json({ error: 'unknown message' }, 404);
     } catch (err) {
+      rethrowDatabaseError(err);
       const e = upstreamError(err);
       return c.json(e.body, e.status as 502);
     }
@@ -220,6 +226,7 @@ export function registerManagedPiRoutes(): void {
     try {
       s = await managedPiJson<ManagedPiSession>(sessionPath(id));
     } catch (err) {
+      rethrowDatabaseError(err);
       const e = upstreamError(err);
       return c.json(e.body, e.status as 502);
     }
