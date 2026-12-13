@@ -32,6 +32,7 @@
 import { ManifestImportError, ManifestSyntaxError } from '@kortix/manifest-schema';
 import { compileConfigVersion, readCompiledConfig, type CompiledConfigRead, type ConfigCompileIssue } from '../config-volume/compiled';
 import { DriveStorageError } from '../../drives/volumes';
+import { canonicalTreePath } from '../../shared/config-folders';
 import { findConfigVolume, readConfigFile, readConfigFileBytes, readConfigTree, type ConfigVolume } from '../config-volume/index';
 import { dropLastValid, findConfigVolumeRow } from '../config-volume/rows';
 import { parsedManifestFromFile } from '../manifest-io';
@@ -282,9 +283,8 @@ async function treeAsGit(cv: ConfigVolume, at: string, prefix: string | undefine
   } catch (err) {
     if (!isNotAFolder(err)) throw err;
   }
-  const segments = prefix!.split('/').filter((segment) => segment !== '' && segment !== '.');
-  const file = segments.join('/');
-  const folder = segments.slice(0, -1).join('/');
+  const file = canonicalTreePath(prefix!);
+  const folder = file.split('/').slice(0, -1).join('/');
   const listed = await readConfigTree(cv, { at, recursive: false, ...(folder ? { prefix: folder } : {}), ...stop });
   return listed.filter((entry) => entry.path === file);
 }

@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import { logger } from '../../lib/logger';
 import { getProvider, isProviderName, type SandboxStopOptions } from '../../platform/providers';
 import { resolveSandboxIngress, resolveServiceKey } from '../../sandbox-proxy/backend';
-import { encodeKortixUserContext, KORTIX_USER_CONTEXT_HEADER } from '../../shared/kortix-user-context';
+import { encodeKortixUserContext, KORTIX_SERVICE_CALL_HEADER, KORTIX_USER_CONTEXT_HEADER } from '../../shared/kortix-user-context';
 import { PlatinumHttpError } from '../../shared/platinum';
 import { boxLoopbackAnswers } from '../lib/legacy-runtime-bootstrap';
 import type { StopReason } from '../stop-reason';
@@ -145,6 +145,8 @@ export async function abortLiveTurnBeforeStop(input: {
     const headers: Record<string, string> = {
       ...ingress.headers,
       Authorization: `Bearer ${serviceKey}`,
+      // A direct call (the proxy strips this header): a managed_pi adapter takes its abort only so.
+      [KORTIX_SERVICE_CALL_HEADER]: '1',
       [KORTIX_USER_CONTEXT_HEADER]: encodeKortixUserContext(
         {
           userId: userId ?? 'system:reaper',

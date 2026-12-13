@@ -215,6 +215,7 @@ export async function deliverQueuedContinue(row: SessionLifecycleCommandRow, pay
     const retryable = !(e instanceof PromptDeliveryRefused);
     await markCommandFailed(row, (e as Error).message || 'continue_session threw', {
       retryable, attempts: row.attempts, sessionId: row.sessionId,
+      ...(e instanceof PromptDeliveryRefused && e.code === 'goal_not_running' ? { keepSession: true } : {}),
     });
     return retryable ? 'queued' : 'failed';
   }

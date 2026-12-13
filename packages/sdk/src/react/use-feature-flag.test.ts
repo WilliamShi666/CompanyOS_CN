@@ -347,6 +347,7 @@ describe('useFeatureFlags', () => {
     'desktop_tabs',
     'review_swipe',
     'platinum_cache',
+    'managed_pi',
     'sidebar_rail',
     'kortix_bot',
     'agent_rail',
@@ -366,6 +367,7 @@ describe('useFeatureFlags', () => {
     'session_log',
     'untrusted_sessions',
     'artifact_feature_flag',
+    'canvas',
   ] as const;
 
   test('reads the ONE bare project row, never the detail', () => {

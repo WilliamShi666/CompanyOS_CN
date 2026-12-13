@@ -366,6 +366,8 @@ export async function commitManifest(
    * refuses a served workspace (409 `served_from_config_volume`).
    */
   writer?: ConfigWriterRef,
+  /** Filled with the id of the version a config volume save made (nothing for a held change or a git commit). */
+  savedVersion?: { id?: string },
 ): Promise<{ ok: true } | ManifestCommitFailure> {
   // Write back to the SAME file we read (kortix.yaml, kortix.yml, or a custom
   // path) — never a hardcoded name, or the edit would land in a second file
@@ -386,7 +388,10 @@ export async function commitManifest(
   if (writer && isVolumeVersion(manifest.commit)) {
     // `writes.alsoExpect` is not sent: no guard-paths option yet (the known gap in `loadManifestForEdit`).
     const saved = await saveConfigChange(writer, project, { files: writes.files, removes: writes.deletes, base: manifest.commit, message, heldRead: manifest.held ?? null }, manifestFile);
-    if (saved.ok) return { ok: true };
+    if (saved.ok) {
+      if (savedVersion) savedVersion.id = saved.version.id;
+      return { ok: true };
+    }
     return saved.conflict ? { error: saved.error, status: saved.status } : { error: saved.error, status: saved.status, code: saved.code, body: saved.body };
   }
   if (refused) throw refused;

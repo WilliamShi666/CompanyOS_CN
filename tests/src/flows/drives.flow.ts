@@ -696,13 +696,13 @@ flow(
         (await operator.put('/v1/admin/api/projects/:id/features', { feature: 'path_access', enabled: true }, { params: { id: project.id } })).status(200).body().has('$.enabled', true);
       });
 
-      await ctx.step('OWNER opens Files: the root lists /Agents (manage), /Skills and /Config (write) beside the Drive', async () => {
+      await ctx.step('OWNER opens Files: the root lists /Agents, /Skills, and /Config with manage access beside the Drive', async () => {
         driveId = (await owner.get('/v1/drives', { query: { projectId: project.id } })).status(200).json<{ drives: Array<{ driveId: string }> }>().drives[0]!.driveId;
         const tops = listed((await owner.get('/v1/drives/:driveId/files', at('/'))).status(200)).filter((e) => ['/Agents', '/Skills', '/Config'].includes(e.path));
         const want = [
           { path: '/Agents', type: 'dir', access: 'manage' },
-          { path: '/Skills', type: 'dir', access: 'write' },
-          { path: '/Config', type: 'dir', access: 'write' },
+          { path: '/Skills', type: 'dir', access: 'manage' },
+          { path: '/Config', type: 'dir', access: 'manage' },
         ];
         if (JSON.stringify(tops.map(({ path, type, access }) => ({ path, type, access }))) !== JSON.stringify(want)) fail('the config tree folders', tops);
       });

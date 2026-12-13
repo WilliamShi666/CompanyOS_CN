@@ -27,6 +27,7 @@ export const TURN_ERROR_CODES = [
   'credits',
   'context_length',
   'output_length',
+  'content_filter',
   'aborted',
   'unknown',
 ] as const;

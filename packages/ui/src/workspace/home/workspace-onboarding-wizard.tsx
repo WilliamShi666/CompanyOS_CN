@@ -98,6 +98,8 @@ import {
  * that the wizard waits for; a step a person skips stays "Not connected", never
  * "Connected". Finishing stamps the workspace onboarded
  * (`PATCH /workspaces/:id/onboarding`), then `onFinished` opens the first chat.
+ * `onFinished(started)`: false when another tab or member finished first, and
+ * the onboarding chat started there (KRTX-5732).
  *
  * Completion is workspace-wide: the stamp ends the wizard for every member.
  * Answers already saved resume the wizard on any device.
@@ -105,7 +107,7 @@ import {
 export function WorkspaceOnboardingWizard(props: {
   projectId: string;
   project: KortixProject;
-  onFinished: () => void;
+  onFinished: (started: boolean) => void;
 }) {
   return <WorkspaceOnboardingWizardState key={props.projectId} {...props} />;
 }
@@ -117,7 +119,7 @@ function WorkspaceOnboardingWizardState({
 }: {
   projectId: string;
   project: KortixProject;
-  onFinished: () => void;
+  onFinished: (started: boolean) => void;
 }) {
   const t = useTranslations("workspaceOnboarding");
   const savedProfile = readOnboardingProfile(project);
@@ -323,7 +325,7 @@ type FinishView = {
  * only once the server holds the stamp, so a refused write keeps the person on
  * the step with the reason.
  */
-function useFinish(projectId: string, onFinished: () => void): FinishView {
+function useFinish(projectId: string, onFinished: (started: boolean) => void): FinishView {
   const t = useTranslations("workspaceOnboarding");
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -333,13 +335,14 @@ function useFinish(projectId: string, onFinished: () => void): FinishView {
     setBusy(true);
     setError(null);
     try {
-      const updated = await setWorkspaceOnboardingComplete(projectId, true);
+      const { onboarding_completed_now: started, ...updated } =
+        await setWorkspaceOnboardingComplete(projectId, true);
       await queryClient.cancelQueries({
         queryKey: qk.project.summary(projectId),
       });
       queryClient.setQueryData(qk.project.summary(projectId), updated);
       forgetSignupChannel();
-      onFinished();
+      onFinished(started === true);
     } catch (cause) {
       setError(t("finish.failed", { reason: errorText(cause) }));
       setBusy(false);

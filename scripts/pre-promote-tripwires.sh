@@ -57,6 +57,9 @@ check "route coverage" bun tests/bin/ke2e.ts coverage
 check "cli commands doc" bun apps/web/scripts/generate-cli-commands-doc.mjs --check
 check "web i18n audit" bash -c 'cd apps/web && node --test scripts/audit-i18n.test.mjs'
 check "web i18n catalogs" bash -c 'cd apps/web && node scripts/i18n-catalogs.mjs check'
+# The Frontend build's "Lint translations" step (ci.yml). v0.18.8: a `one`
+# plural case in ja and zh failed the release gate; no other tripwire reads it.
+check "web translations lint" pnpm --dir apps/web run lint:i18n
 check "web route registries" bash -c 'cd apps/web && bun test --isolate \
   src/components/iam/audit-display-helpers.test.ts \
   src/middleware-locale-routing.test.ts'

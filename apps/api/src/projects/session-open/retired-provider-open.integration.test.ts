@@ -33,6 +33,7 @@ mock.module('../lib/session-repository-access', () => ({
   ...realRepositoryAccess,
   // The seeded project has no repository to read a manifest from.
   refreshSessionRepositoryAccess: async () => false,
+  refreshSessionRepositoryVerdict: async () => ({ access: false, byView: false, viewMode: false }),
 }));
 
 const { openSession } = await import('./session-open');

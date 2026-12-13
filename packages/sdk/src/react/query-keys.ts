@@ -760,6 +760,8 @@ export const qk = {
     botChat: (id: string, botId: string) => [...qk.project.bots(id), 'chat', botId] as const,
     /** `listBotRuns` — one Bot's runs. */
     botRuns: (id: string, botId: string) => [...qk.project.bots(id), 'runs', botId] as const,
+    /** `listBotMessages` — the pages of the caller's DM with one Bot (`useBotMessages`). Not under `bot`: a Bot write leaves the DM alone. */
+    botMessages: (id: string, botId: string) => [...qk.project.bots(id), 'messages', botId] as const,
     /** `listBotInbox` — one Bot's inbox; with a status, that filter of it (under the unfiltered key). */
     botInbox: (id: string, botId: string, status?: string) =>
       status
@@ -773,6 +775,20 @@ export const qk = {
     botImessageHandles: (id: string, botId: string) => [...qk.project.bots(id), 'imessage-handles', botId] as const,
     /** `listAllBotRuns` — the working sessions of all the caller's Bot chats. Not under any one Bot's key. */
     botAllRuns: (id: string) => [...qk.project.bots(id), 'all-runs'] as const,
+    /** Every list of the caller's Bot tasks (`listBotTasks`): invalidate this after a task write. */
+    botTaskLists: (id: string) => [...qk.project.bots(id), 'tasks'] as const,
+    /** One list of the caller's Bot tasks: `view` and the Bot filter (`'all'` without one). The sidebar count reads the `open` list of all Bots. */
+    botTasks: (id: string, view: string, botId?: string) => [...qk.project.botTaskLists(id), view, botId || 'all'] as const,
+    /** One Bot task with its report (`getBotTask`). Not under `botTaskLists`. */
+    botTask: (id: string, taskId: string) => [...qk.project.bots(id), 'task', taskId] as const,
+    /** The caller's replies to one task this page sent and the transcript may not hold yet. Written by `useBotTaskReply` only; never fetched. */
+    botTaskReplies: (id: string, taskId: string) => [...qk.project.bots(id), 'task-replies', taskId] as const,
+    /** A suggestion this page dismissed, kept so its Undo puts it back at once. Written by `useUpdateBotTask` only; never fetched. */
+    botDismissedSuggestion: (id: string, taskId: string) => [...qk.project.bots(id), 'dismissed-suggestion', taskId] as const,
+    /** Every request for suggestions this page sent, one entry per Bot. Not under `botTaskLists`. */
+    botSuggestionsRequests: (id: string) => [...qk.project.bots(id), 'suggestions-request'] as const,
+    /** When this page last asked one Bot for suggestions (ms since the epoch). Written by `useRequestBotSuggestions` only; never fetched. */
+    botSuggestionsRequest: (id: string, botId: string) => [...qk.project.botSuggestionsRequests(id), botId] as const,
     /** `getNeedsYou` — the workspace feed; with a Bot slug, that Bot's items (under the unfiltered key). */
     needsYou: (id: string, bot?: string) =>
       bot ? ([...qk.project.bots(id), 'needs-you', bot] as const) : ([...qk.project.bots(id), 'needs-you'] as const),

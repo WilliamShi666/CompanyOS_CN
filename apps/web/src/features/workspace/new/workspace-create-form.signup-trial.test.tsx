@@ -82,8 +82,10 @@ mock.module('next/navigation', () => ({
 }));
 const realConfig = await import('@/lib/config');
 mock.module('@/lib/config', () => ({ ...realConfig, isBillingEnabled: () => true, isAccountCreationRestricted: () => false }));
+/** The signed-in person's Supabase profile fields; a test sets a name to see the default workspace name. */
+let userMetadata: Record<string, unknown> = {};
 mock.module('@/features/providers/auth-provider', () => ({
-  useAuth: () => ({ user: { id: 'user-1', email: 'pr-demo@example.test', user_metadata: {} }, isLoading: false }),
+  useAuth: () => ({ user: { id: 'user-1', email: 'pr-demo@example.test', user_metadata: userMetadata }, isLoading: false }),
 }));
 mock.module('@kortix/ui/workspace/sidebar/use-workspace-directory', () => ({
   useWorkspaceDirectory: () => ({
@@ -150,7 +152,8 @@ test('the first workspace goes to the trial Checkout with no create and no repos
   const writes = requests.filter((request) => request.method !== 'GET').map((request) => `${request.method} ${request.path}`);
   expect(writes).toEqual(['POST /v1/workspaces/trial']);
   const body = JSON.parse(requests.find((request) => request.path === '/v1/workspaces/trial')?.body ?? '{}');
-  expect(body.name).toBeTruthy();
+  // No profile name: the neutral default, never a part of the email (KRTX-5734).
+  expect(body.name).toBe('My workspace');
   expect(body).toMatchObject({
     success_url: 'https://app.example.test/workspaces/{WORKSPACE_ID}?signup_trial={ACCOUNT_ID}',
     cancel_url: 'https://app.example.test/workspaces/{WORKSPACE_ID}?signup_trial_canceled={ACCOUNT_ID}',
@@ -217,4 +220,18 @@ test('no trial workspace: the usual create runs and opens the trial Checkout whi
   expect(assigned).toHaveLength(1);
   expect(replaced).toEqual([]);
   await act(async () => renderer?.unmount());
+});
+
+test('the first workspace is named after its owner (KRTX-5734)', async () => {
+  requests.length = 0;
+  trialWorkspace = true;
+  userMetadata = { full_name: 'Ada Lovelace' };
+  const renderer = await mountFirst();
+  const trial = requests.find((request) => request.path === '/v1/workspaces/trial');
+  expect(JSON.parse(trial?.body ?? '{}').name).toBe('Ada workspace');
+  await act(async () => renderer?.unmount());
+  requests.length = 0;
+  assigned.length = 0;
+  userMetadata = {};
+  trialWorkspace = false;
 });

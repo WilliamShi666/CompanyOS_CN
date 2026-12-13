@@ -16,7 +16,7 @@ import {
   projectImageAllowedForSession,
   sandboxSlugFromSessionMetadata,
 } from '../lib/session-sandbox-metadata';
-import { refreshSessionRepositoryAccess } from '../lib/session-repository-access';
+import { refreshSessionRepositoryVerdict } from '../lib/session-repository-access';
 import {
   buildSessionSandboxEnvVars,
   sandboxCallbackDeadTunnelReason,
@@ -114,7 +114,7 @@ export async function deleteSession(input: {
   if (sandbox) {
     const removable =
       !!sandbox.externalId &&
-      (config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(sandbox.provider);
+      config.canRemoveOnProvider(sandbox.provider);
     // One statement, merged in SQL, from the row the UPDATE locks:
     //   - strip every lifecycle fence (restart, wake, recovery, turn
     //     authority), so a detached restart or recovery that is still running
@@ -225,7 +225,11 @@ export async function restartSession(
   input: RestartSessionInput,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const { session, sessionId } = input;
-  const allowedProviders = config.ALLOWED_SANDBOX_PROVIDERS as readonly string[];
+  // A Managed PI session (flag `managed_pi`) restarts on Managed PI while it can run here.
+  const allowedProviders = [
+    ...(config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]),
+    ...(config.isManagedPiAvailable() ? ['managed_pi'] : []),
+  ] as readonly string[];
   // A session on a provider this deployment no longer runs (Daytona, E2B)
   // restarts on a fresh box on the default provider, as its open does
   // (`allocateRuntimeOnOpen`).
@@ -317,14 +321,18 @@ async function provisionReplacementRuntime(
 
   await transitionSession('provision', sessionId, { error: null, sandboxUrl: null });
   // A new box takes its env and image from the agent's grant of NOW, both ways.
-  const repositoryAccess = await refreshSessionRepositoryAccess({
-    sessionId,
-    projectId,
-    accountId: loaded.row.accountId,
-    agentName: session.agentName,
-    createdBy: session.createdBy ?? null,
-    metadata: session.metadata,
-  });
+  // View mode is decided first from the row this request read: in view mode no roster read decides (M1).
+  const { access: repositoryAccess, byView: repositoryAccessByView } = await refreshSessionRepositoryVerdict(
+    {
+      sessionId,
+      projectId,
+      accountId: loaded.row.accountId,
+      agentName: session.agentName,
+      createdBy: session.createdBy ?? null,
+      metadata: session.metadata,
+    },
+    { project: loaded.row },
+  );
 
   const runtimeMetadata = { restarted_at: new Date().toISOString() };
   allocateSessionRuntime({
@@ -362,6 +370,7 @@ async function provisionReplacementRuntime(
         // A restarted My Kortix session must keep its runtime and config.
         platformMetaAgent: isMyKortixAgentName(session.agentName ?? ''),
         repositoryAccess,
+        repositoryAccessByView,
       }),
     resolveGitProject: async () => withProjectGitAuth(loaded.row as any),
   });

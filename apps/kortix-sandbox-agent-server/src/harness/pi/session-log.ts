@@ -417,6 +417,8 @@ function deriveThread(input: {
     if (failure) {
       const data = failure.data as { message?: string } | undefined
       m.error = { code: failure.code ?? failure.name, message: data?.message ?? msg.errorMessage ?? '' }
+      // A safety stop is classified by pi's raw stop reason (turn-events.ts): a restore writes it back.
+      if (failure.code === 'content_filter') m.ext = { pi: { version: PI_VERSION, data: { rawStopReason: msg.rawStopReason } } }
     }
     if (msg.stopReason === 'error') m.status = 'error'
     if (msg.stopReason === 'aborted') m.status = 'aborted'

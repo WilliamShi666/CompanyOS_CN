@@ -49,14 +49,14 @@ describe('turning config_volume on imports first', () => {
     // A change merged into git before the switch: the volume has it.
     const tip = await repo.push({ 'agents/worker.md': 'The worker, changed in git before the switch.\n' });
     expect(await findConfigVolume(projectId)).toBeNull();
-    await writeProjectFeatureFlag(projectId, 'config_volume', true);
+    await writeProjectFeatureFlag(projectId, 'config_volume', true, { operatorChecked: true });
     expect(await flagOn(projectId)).toBe(true);
     expect(await headMessage(projectId)).toBe(`Import from git ${tip}`);
   });
 
   test('an import that refuses (git has no manifest) throws, and the flag stays off with no volume', async () => {
     const { projectId } = await workspace('switch-refused', { 'agents/worker.md': 'No manifest.\n' }, { manifestPath: 'kortix.yaml' });
-    const refused = await refusalOf(writeProjectFeatureFlag(projectId, 'config_volume', true));
+    const refused = await refusalOf(writeProjectFeatureFlag(projectId, 'config_volume', true, { operatorChecked: true }));
     expect(refused).toMatchObject({ code: 'config_import_no_manifest', status: 409 });
     expect(await flagOn(projectId)).toBe(false);
     expect(await findConfigVolume(projectId)).toBeNull();
@@ -76,7 +76,7 @@ describe('turning config_volume on imports first', () => {
 
   test('a volume head git does not have yet (the switch to off ended before the export): the switch keeps it, imports nothing, and turns the flag on', async () => {
     const { projectId, repo } = await workspace('switch-unexported', { ...CONFIG_FILES });
-    await writeProjectFeatureFlag(projectId, 'config_volume', true);
+    await writeProjectFeatureFlag(projectId, 'config_volume', true, { operatorChecked: true });
     const cv = (await findConfigVolume(projectId))!;
     const saved = await saveConfigVersionBytes(cv, {
       files: [{ path: 'agents/worker.md', bytes: new TextEncoder().encode('The worker, changed by a person.\n') }],
@@ -89,7 +89,7 @@ describe('turning config_volume on imports first', () => {
     await db.update(projects).set({ metadata: {} }).where(eq(projects.projectId, projectId));
     await repo.push({ 'agents/worker.md': 'The worker, changed in git while the flag was off.\n' });
     platinum.reset();
-    await writeProjectFeatureFlag(projectId, 'config_volume', true);
+    await writeProjectFeatureFlag(projectId, 'config_volume', true, { operatorChecked: true });
     expect(await flagOn(projectId)).toBe(true);
     expect(platinum.writes()).toEqual([]);
     expect((await findConfigVolume(projectId))!.head).toBe(personHead);
@@ -100,7 +100,7 @@ describe('turning config_volume on imports first', () => {
     await importWorkspaceConfigFromGit(projectId);
     await db.delete(configVersionPaths).where(eq(configVersionPaths.projectId, projectId));
     const tip = await repo.push({ 'agents/worker.md': 'The worker, changed in git after the import.\n' });
-    await writeProjectFeatureFlag(projectId, 'config_volume', true);
+    await writeProjectFeatureFlag(projectId, 'config_volume', true, { operatorChecked: true });
     expect(await flagOn(projectId)).toBe(true);
     expect(await headMessage(projectId)).toBe(`Import from git ${tip}`);
   });
@@ -125,7 +125,7 @@ describe('turning config_volume on imports first', () => {
     const switchBefore = config.KORTIX_CONFIG_VOLUMES;
     try {
       config.KORTIX_CONFIG_VOLUMES = 'off';
-      await writeProjectFeatureFlag(projectId, 'config_volume', true);
+      await writeProjectFeatureFlag(projectId, 'config_volume', true, { operatorChecked: true });
       expect(await flagOn(projectId)).toBe(false);
     } finally {
       config.KORTIX_CONFIG_VOLUMES = switchBefore;
@@ -137,9 +137,9 @@ describe('turning config_volume on imports first', () => {
 
   test('a write that leaves the flag on with a volume imports nothing', async () => {
     const { projectId } = await workspace('switch-noop', { ...CONFIG_FILES });
-    await writeProjectFeatureFlag(projectId, 'config_volume', true);
+    await writeProjectFeatureFlag(projectId, 'config_volume', true, { operatorChecked: true });
     platinum.reset();
-    await writeProjectFeatureFlag(projectId, 'config_volume', true);
+    await writeProjectFeatureFlag(projectId, 'config_volume', true, { operatorChecked: true });
     expect(platinum.writes()).toEqual([]);
     expect(await importConfigForSwitch(projectId, { wasOn: true, actorUserId: null })).toBeNull();
   });

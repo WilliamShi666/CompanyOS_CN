@@ -4,11 +4,12 @@
  * Pure data: unit-tested under `bun test`, so no icons here. Kind icons are
  * resolved in `components/review/review-icons.ts`.
  */
-import type {
-  ReviewItemKind,
-  ReviewItemStatus,
-  ReviewSegment,
-  ReviewVerdict,
+import {
+  isSuggestionReviewStale,
+  type ReviewItemKind,
+  type ReviewItemStatus,
+  type ReviewSegment,
+  type ReviewVerdict,
 } from '@kortix/sdk';
 
 export const REVIEW_SEGMENTS: { key: ReviewSegment; label: string }[] = [
@@ -101,6 +102,17 @@ export function reviewVerdictToast(kind: ReviewItemKind, verdict: ReviewVerdict,
     if (verdict === 'changes') return number != null ? `Changes requested on #${number}` : 'Changes requested';
   }
   return VERDICT_TOAST[verdict];
+}
+
+/**
+ * The toast for a verdict the server refused. A suggestion that changed after
+ * the person read it (409 `suggestion_changed`; 400
+ * `expected_revision_required`) merged nothing and is read again: say so in
+ * one sentence. Any other refusal shows the server's sentence.
+ */
+export function reviewVerdictError(error: unknown): string {
+  if (isSuggestionReviewStale(error)) return 'This suggestion changed: review it again before you accept it.';
+  return (error as Error | undefined)?.message ?? 'The review action failed';
 }
 
 /** Requesting changes sends text back to the agent, so it needs that text. */

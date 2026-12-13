@@ -125,7 +125,7 @@ export async function reconcileRuntimeWakeFences(now = new Date()): Promise<{
   for (const row of rows) {
     const externalId = row.externalId;
     if (!externalId) continue;
-    if (!(config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(row.provider)) continue;
+    if (!config.runsProvider(row.provider)) continue;
     const provider = getProvider(row.provider as SandboxProviderName);
     const metadata = (row.metadata ?? {}) as Record<string, unknown>;
     const leaseExpiresAt =

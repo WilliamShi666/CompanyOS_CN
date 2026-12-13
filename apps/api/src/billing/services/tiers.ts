@@ -501,6 +501,20 @@ export function paidMonthlyUsd(
   return fromSubscription > 0 || !row ? fromSubscription : planMonthlyUsd(row);
 }
 
+/**
+ * The monthly credits (USD) a plan grants from this subscription: on a paid
+ * plan, the subscription's own amount plus its volume bonus (`planCreditsUsd`;
+ * a comped $0 subscription keeps the row's amount); the plan's fixed grant
+ * otherwise (free = $5). A signup trial grants its own (`grantSignupTrial`).
+ */
+export function allowanceForSubscription(
+  tierKey: string,
+  subscription: { items: { data: SubscriptionItemLike[] } },
+  row?: Parameters<typeof paidMonthlyUsd>[1],
+): number {
+  return tierKey === 'free' ? getTier('free').monthlyCredits : planCreditsUsd(paidMonthlyUsd(subscription, row));
+}
+
 // ─── Tier helpers ────────────────────────────────────────────────────────────
 
 /** The plan config a stored tier key means. Legacy keys resolve to `credits`. */

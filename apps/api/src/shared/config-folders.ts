@@ -34,6 +34,19 @@ export const CONFIG_FOLDERS = [
 export type ConfigFolder = (typeof CONFIG_FOLDERS)[number];
 
 /**
+ * A repository path as a file read opens it: empty and `.` segments dropped
+ * (`memory//a`, `./memory/a`, `memory/./a`, `memory/a/` → `memory/a`), and
+ * nothing else. The one normalizer of the git store (`normalizeTreePath`,
+ * projects/git/mirror.ts, which re-exports it), of the config volume's reads
+ * (`volumeReadPath`, projects/config-volume/index.ts) and of the AD49 walk
+ * (`openedPath`, projects/config-source/config-paths.ts). Each caller refuses
+ * a leading `/` and `..` itself.
+ */
+export function canonicalTreePath(input: string): string {
+  return input.split('/').filter((segment) => segment !== '' && segment !== '.').join('/');
+}
+
+/**
  * The repository-relative form of `path`: leading `/` and `./` removed.
  * Null for a path that names no file (`''`, `'/'`) or climbs (`..`).
  */

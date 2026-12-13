@@ -1,3 +1,4 @@
+import { storageBackendProblem } from './shared/storage-public-base';
 import { hydrateEnvironmentSecret } from '@kortix/shared';
 import { z } from '@hono/zod-openapi';
 import { SLACK_BOT_SCOPES } from './channels/slack-manifest';
@@ -49,7 +50,10 @@ process.env.GIT_NO_LAZY_FETCH = '1';
 // Platinum is the only sandbox provider. Daytona (removed 2026-12) and E2B
 // (removed 2026-10) remain in the DB enum only so old rows stay readable; a
 // session on either opens on a fresh Platinum box (`allocateRuntimeOnOpen`).
-export type SandboxProviderName = 'platinum';
+// `managed_pi` is not a box: the session's runtime is a Platinum Managed PI
+// session (flag `managed_pi`). It is never picked by the balancer or listed
+// in ALLOWED_SANDBOX_PROVIDERS; session-create chooses it for a flagged project.
+export type SandboxProviderName = 'platinum' | 'managed_pi';
 type InternalKortixEnv = 'dev' | 'staging' | 'prod' | 'preview';
 
 // ─── Zod Helpers ────────────────────────────────────────────────────────────
@@ -454,8 +458,9 @@ const envSchema = z.object({
   ),
   // A Kortix CLI older than CLI_MIN_VERSION (`major.minor.patch`) gets `426`
   // with the update command on every /v1 request (middleware/cli-min-version.ts).
-  // It only raises the built-in minimum (BUILT_IN_CLI_MIN_VERSION, 0.14.13);
-  // unset or lower: the built-in minimum. A malformed value is a boot error, as above.
+  // It only raises the built-in minimum (BUILT_IN_CLI_MIN_VERSION, capped at this
+  // server's own release); unset or lower: the built-in minimum. A malformed
+  // value is a boot error, as above.
   CLI_MIN_VERSION: optStr.refine(
     (v) => v.trim() === '' || /^v?\d+(\.\d+){0,2}$/.test(v.trim()),
     {
@@ -901,6 +906,30 @@ const envSchema = z.object({
   // route streams the bytes when that host is loopback or private.
   KORTIX_CONFIG_ARCHIVE_PUBLIC_URL: optUrl(''),
 
+  // ── File buckets on an S3-compatible object store (optional) ───────────
+  // The API's Storage buckets (session-attachments, staged-files,
+  // app-artifacts, app-sites, branding, avatars) go through
+  // src/object-store/bucket-storage.ts. Unset or `supabase` = Supabase
+  // Storage, exactly as before. `s3` = the same bucket names (or their
+  // KORTIX_STORAGE_S3_BUCKETS mapping) on the endpoint below. Object keys are
+  // the same in both stores; copy the objects before switching.
+  KORTIX_STORAGE_BACKEND: z.enum(['', 'supabase', 's3']).optional().default(''),
+  /** S3-compatible endpoint. Empty = the AWS regional endpoint. */
+  KORTIX_STORAGE_S3_ENDPOINT: optUrl(''),
+  /** The endpoint browsers and sandboxes reach for signed URLs, when it differs from the API's. */
+  KORTIX_STORAGE_S3_PUBLIC_ENDPOINT: optUrl(''),
+  /** Origin of anonymous reads of public buckets (`<url>/<bucket>/<key>`). Empty = the public endpoint, else the endpoint. */
+  KORTIX_STORAGE_S3_PUBLIC_URL: optUrl(''),
+  KORTIX_STORAGE_S3_REGION: optStr,
+  KORTIX_STORAGE_S3_FORCE_PATH_STYLE: optBoolFalse,
+  /** Explicit key pair. Both empty = the AWS SDK default credential chain. */
+  KORTIX_STORAGE_S3_ACCESS_KEY_ID: optStr,
+  KORTIX_STORAGE_S3_SECRET_ACCESS_KEY: optStr,
+  /** `storage-bucket=s3-bucket,...` for buckets whose S3 name differs. Unmapped = same name. */
+  KORTIX_STORAGE_S3_BUCKETS: optStr,
+  /** JSON secret keyed by logical bucket, each value containing accessKeyId and secretAccessKey. */
+  KORTIX_STORAGE_S3_BUCKET_CREDENTIALS: optStr,
+
   // ── Kortix Capture (optional) ───────────────────────────────────────────
   // Devices write the Kortix Capture format to this bucket under
   // `orgs/<account_id>/<device_id>/`. The API reads it
@@ -960,6 +989,21 @@ const envSchema = z.object({
   // closes compute billing the instant a box stops; the reaper sweep is the
   // backstop, so this is optional.
   PLATINUM_WEBHOOK_SECRET: optStr,
+  // Managed PI (flag `managed_pi`): sessions on Platinum's /v1/agents and
+  // /v1/sessions instead of kortixd. `off` is the kill switch: the flag then
+  // resolves off for every project. Unset or `on` leaves it to each project
+  // (default off). It uses PLATINUM_API_URL and PLATINUM_API_KEY unless the
+  // two overrides below name another Platinum (a local control plane in dev).
+  // The key must be minted by an owner or admin of a Platinum org that has the
+  // `agents` grant: each session stores its gateway credential as a Platinum
+  // secret, and a member or userless key gets 403 owner_admin_only.
+  KORTIX_MANAGED_PI: optStr,
+  MANAGED_PI_API_URL: optStr,
+  MANAGED_PI_API_KEY: optStr,
+  // `<provider>/<id>` of a model Platinum serves itself (for example its
+  // scripted `platinum-test/scripted`), instead of the Kortix LLM gateway.
+  // Empty = the gateway's default model through a per-session secret.
+  MANAGED_PI_MODEL: optStr,
   // Local development switch. `local` points the provider at a Platinum
   // control plane on this machine (PLATINUM_API_URL_LOCAL / _KEY_LOCAL);
   // unset or `prod` keeps PLATINUM_API_URL / PLATINUM_API_KEY above.
@@ -1249,7 +1293,9 @@ type EnvIssue = { var: string; message: string; level: 'error' | 'warn' };
 // ALLOWED_SANDBOX_PROVIDERS — adding a new provider is a one-place change
 // here plus a case in `getProvider()` in platform/providers/index.ts.
 // `daytona` and `e2b` are not listed: both were removed, so an entry is ignored.
-export const KNOWN_PROVIDERS: readonly SandboxProviderName[] = ['platinum'] as const;
+// `managed_pi` is not listed: it builds no templates and is never in
+// ALLOWED_SANDBOX_PROVIDERS; providers/index.ts `isProviderName` accepts it.
+export const KNOWN_PROVIDERS: readonly Exclude<SandboxProviderName, 'managed_pi'>[] = ['platinum'] as const;
 
 /**
  * Providers this API once ran. A deployment whose secrets still name one
@@ -1280,6 +1326,9 @@ export function parseAllowedProviders(
     .filter(Boolean);
   const valid: SandboxProviderName[] = [];
   for (const n of names) {
+    // Managed PI is chosen per project (flag `managed_pi`), never by the list
+    // or the balancer: a session on it has no box to fail over from. Ignored here.
+    if (n === 'managed_pi') continue;
     if ((KNOWN_PROVIDERS as readonly string[]).includes(n)) {
       const known = n as SandboxProviderName;
       if (!valid.includes(known)) valid.push(known);
@@ -1409,6 +1458,12 @@ function validateEnv(): z.infer<typeof envSchema> {
         level: 'error',
       });
     }
+  }
+
+  // ── Storage buckets on S3 → an absolute public origin and a key pair ────
+  {
+    const problem = storageBackendProblem(raw as Record<string, unknown>);
+    if (problem) issues.push({ ...problem, level: 'error' });
   }
 
   // ── Conditional: GitHub App configured → need its OAuth client too ─────
@@ -1826,6 +1881,16 @@ export const config = {
   KORTIX_CONFIG_ARCHIVE_S3_PREFIX: env.KORTIX_CONFIG_ARCHIVE_S3_PREFIX,
   KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT: env.KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT,
   KORTIX_CONFIG_ARCHIVE_PUBLIC_URL: env.KORTIX_CONFIG_ARCHIVE_PUBLIC_URL,
+  KORTIX_STORAGE_BACKEND: env.KORTIX_STORAGE_BACKEND,
+  KORTIX_STORAGE_S3_ENDPOINT: env.KORTIX_STORAGE_S3_ENDPOINT,
+  KORTIX_STORAGE_S3_PUBLIC_ENDPOINT: env.KORTIX_STORAGE_S3_PUBLIC_ENDPOINT,
+  KORTIX_STORAGE_S3_PUBLIC_URL: env.KORTIX_STORAGE_S3_PUBLIC_URL,
+  KORTIX_STORAGE_S3_REGION: env.KORTIX_STORAGE_S3_REGION,
+  KORTIX_STORAGE_S3_FORCE_PATH_STYLE: env.KORTIX_STORAGE_S3_FORCE_PATH_STYLE,
+  KORTIX_STORAGE_S3_ACCESS_KEY_ID: env.KORTIX_STORAGE_S3_ACCESS_KEY_ID,
+  KORTIX_STORAGE_S3_SECRET_ACCESS_KEY: env.KORTIX_STORAGE_S3_SECRET_ACCESS_KEY,
+  KORTIX_STORAGE_S3_BUCKETS: env.KORTIX_STORAGE_S3_BUCKETS,
+  KORTIX_STORAGE_S3_BUCKET_CREDENTIALS: env.KORTIX_STORAGE_S3_BUCKET_CREDENTIALS,
   KORTIX_PROJECT_SNAPSHOT_MAX_ARCHIVE_BYTES: env.KORTIX_PROJECT_SNAPSHOT_MAX_ARCHIVE_BYTES,
 
   // Sandbox lifecycle intervals (minutes) — see schema comment above.
@@ -1841,6 +1906,10 @@ export const config = {
   PLATINUM_TEMPLATE: env.PLATINUM_TEMPLATE,
   PLATINUM_TEMPLATE_QUOTA: env.PLATINUM_TEMPLATE_QUOTA,
   PLATINUM_WEBHOOK_SECRET: env.PLATINUM_WEBHOOK_SECRET,
+  KORTIX_MANAGED_PI: env.KORTIX_MANAGED_PI,
+  MANAGED_PI_API_URL: env.MANAGED_PI_API_URL,
+  MANAGED_PI_API_KEY: env.MANAGED_PI_API_KEY,
+  MANAGED_PI_MODEL: env.MANAGED_PI_MODEL,
   // ─── Sandbox Provisioning (Platform) ──────────────────────────────────────
   KORTIX_URL: env.KORTIX_URL,
   ARTIFACT_CONTENT_URL: env.ARTIFACT_CONTENT_URL.replace(/\/+$/, ''),
@@ -2001,6 +2070,8 @@ export const config = {
   // ─── Helper Methods ────────────────────────────────────────────────────────
 
   isProviderEnabled(name: SandboxProviderName): boolean {
+    // Managed PI is chosen per project (flag `managed_pi`), never from the list.
+    if (name === 'managed_pi') return this.isManagedPiAvailable();
     if (!this.ALLOWED_SANDBOX_PROVIDERS.includes(name)) return false;
     switch (name) {
       case 'platinum':
@@ -2020,6 +2091,51 @@ export const config = {
    */
   getDefaultProvider(): SandboxProviderName {
     return this.ALLOWED_SANDBOX_PROVIDERS[0] ?? 'platinum';
+  },
+
+  /**
+   * A session on this provider runs here: a provider in ALLOWED_SANDBOX_PROVIDERS
+   * with its key, or `managed_pi` while Managed PI is available (it is never in
+   * the list: the `managed_pi` flag chooses it per project).
+   */
+  runsProvider(name: string): boolean {
+    if (name === 'managed_pi') return this.isManagedPiAvailable();
+    return (this.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(name);
+  },
+
+  /**
+   * Where Managed PI is called, for the `managed_pi` provider only. The override is a
+   * pair: either MANAGED_PI_API_URL or MANAGED_PI_API_KEY set means both come from
+   * MANAGED_PI_* (one of them missing is no target, never a Platinum key sent to
+   * another host). Neither set: PLATINUM_API_URL / PLATINUM_API_KEY. Nothing else
+   * reads the overrides.
+   */
+  managedPiTarget(): { url: string; key: string } | null {
+    const override = !!(this.MANAGED_PI_API_URL || this.MANAGED_PI_API_KEY);
+    const url = override ? this.MANAGED_PI_API_URL : this.PLATINUM_API_URL;
+    const key = override ? this.MANAGED_PI_API_KEY : this.PLATINUM_API_KEY;
+    return url && key ? { url: url.replace(/\/+$/, ''), key } : null;
+  },
+
+  /** Managed PI can be reached (`managedPiTarget`): enough to remove, stop and read its sessions, whatever the switch says. */
+  isManagedPiConfigured(): boolean {
+    return this.managedPiTarget() !== null;
+  },
+
+  /** Managed PI can be used for sessions here: configured, and the kill switch (KORTIX_MANAGED_PI=off) not off. */
+  isManagedPiAvailable(): boolean {
+    if ((this.KORTIX_MANAGED_PI ?? '').trim().toLowerCase() === 'off') return false;
+    return this.isManagedPiConfigured();
+  },
+
+  /**
+   * A box on this provider can be removed from here: a provider this deployment
+   * runs, or `managed_pi` while Managed PI is configured (also with the kill
+   * switch off, so a deleted session still cleans up on Platinum).
+   */
+  canRemoveOnProvider(name: string): boolean {
+    if (name === 'managed_pi') return this.isManagedPiConfigured();
+    return (this.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(name);
   },
 
   isPlatinumEnabled(): boolean {

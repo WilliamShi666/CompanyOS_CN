@@ -335,6 +335,18 @@
   },
   {
     "method": "DELETE",
+    "path": "/v1/auth/avatar",
+    "typed": true,
+    "operation_id": "auth.avatar.delete",
+    "action": "none",
+    "exposure": "human",
+    "summary": "Remove the signed-in user’s profile pictures",
+    "tags": [
+      "auth"
+    ]
+  },
+  {
+    "method": "DELETE",
     "path": "/v1/auth/mfa/factors/:factorId",
     "typed": true,
     "operation_id": "auth.mfa.factors.delete",
@@ -1039,7 +1051,7 @@
     "typed": true,
     "operation_id": "gateway.keys.delete",
     "action": "project.gateway.keys.manage",
-    "exposure": "human",
+    "exposure": "agent",
     "summary": "Revoke a workspace LLM gateway API key",
     "tags": [
       "workspaces"
@@ -1365,6 +1377,18 @@
     "action": "project.session.stop",
     "exposure": "agent",
     "summary": "Delete a session (restorable until restore_until; then its content and branch are deleted)",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "DELETE",
+    "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-reminders/:reminderId",
+    "typed": true,
+    "operation_id": "sessions.chatReminders.delete",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "Cancel a reminder on an agent's own chat",
     "tags": [
       "workspaces"
     ]
@@ -4195,6 +4219,18 @@
   },
   {
     "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/artifacts/:artifactId/canvas",
+    "typed": true,
+    "operation_id": "artifacts.canvas.get",
+    "action": "project.artifact.read",
+    "exposure": "agent",
+    "summary": "Read a canvas",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/v1/workspaces/:workspaceId/artifacts/:artifactId/content",
     "typed": true,
     "operation_id": "artifacts.content.get",
@@ -4351,6 +4387,30 @@
   },
   {
     "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/bot-tasks",
+    "typed": true,
+    "operation_id": "bots.tasks.list",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "List the caller's Bot tasks",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/bot-tasks/:taskId",
+    "typed": true,
+    "operation_id": "bots.tasks.get",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "Read one of the caller's Bot tasks",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/v1/workspaces/:workspaceId/bots",
     "typed": true,
     "operation_id": "bots.list",
@@ -4417,6 +4477,18 @@
     "action": "project.read",
     "exposure": "human",
     "summary": "List the members of a Bot (retired)",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/bots/:botId/messages",
+    "typed": true,
+    "operation_id": "bots.messages.list",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "Read your chat with an agent",
     "tags": [
       "workspaces"
     ]
@@ -5561,7 +5633,7 @@
     "typed": true,
     "operation_id": "gateway.keys.list",
     "action": "project.gateway.keys.manage",
-    "exposure": "human",
+    "exposure": "agent",
     "summary": "List workspace LLM gateway API keys",
     "tags": [
       "workspaces"
@@ -6613,6 +6685,30 @@
   },
   {
     "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-messages",
+    "typed": true,
+    "operation_id": "sessions.chatMessages.list",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "Read an agent's chat from one of its sessions",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-reminders",
+    "typed": true,
+    "operation_id": "sessions.chatReminders.list",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "List the reminders on an agent's own chat",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/config",
     "typed": true,
     "operation_id": "sessions.config.get",
@@ -7583,6 +7679,18 @@
     "action": "account.write",
     "exposure": "agent",
     "summary": "Pause or resume every automation of the workspace",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/workspaces/:workspaceId/bot-tasks/:taskId",
+    "typed": true,
+    "operation_id": "bots.tasks.update",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "Rename, close or re-open a Bot task, or start or dismiss a suggestion",
     "tags": [
       "workspaces"
     ]
@@ -8765,7 +8873,7 @@
     "typed": true,
     "operation_id": "billing.subscription.cancel",
     "action": "billing.write",
-    "exposure": "human",
+    "exposure": "agent",
     "summary": "Cancel the active subscription",
     "tags": [
       "billing"
@@ -8965,7 +9073,7 @@
     "typed": true,
     "operation_id": "billing.subscription.reactivate",
     "action": "billing.write",
-    "exposure": "human",
+    "exposure": "agent",
     "summary": "Reactivate a cancelled subscription",
     "tags": [
       "billing"
@@ -10697,6 +10805,18 @@
   },
   {
     "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/artifacts/:artifactId/canvas",
+    "typed": true,
+    "operation_id": "artifacts.canvas.ops",
+    "action": "project.artifact.write",
+    "exposure": "agent",
+    "summary": "Change a canvas with ops",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
     "path": "/v1/workspaces/:workspaceId/artifacts/:artifactId/restore",
     "typed": true,
     "operation_id": "artifacts.restore",
@@ -10883,6 +11003,30 @@
     "action": "project.read",
     "exposure": "human",
     "summary": "Mark the caller's chat with a Bot read",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/bots/:botId/suggestions",
+    "typed": true,
+    "operation_id": "bots.suggestions.request",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "Ask a Bot what it can do now",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/bots/:botId/tasks",
+    "typed": true,
+    "operation_id": "bots.tasks.create",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "Add a task for a Bot",
     "tags": [
       "workspaces"
     ]
@@ -12695,6 +12839,42 @@
   },
   {
     "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-messages",
+    "typed": true,
+    "operation_id": "sessions.chatMessages.create",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "Post to an agent's chat",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-reminders",
+    "typed": true,
+    "operation_id": "sessions.chatReminders.create",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "Set a reminder on an agent's own chat",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/chat-suggestions",
+    "typed": true,
+    "operation_id": "sessions.chatSuggestions.create",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "Suggest a task to the person",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
     "path": "/v1/workspaces/:workspaceId/sessions/:sessionId/commit-push",
     "typed": true,
     "operation_id": "sessions.commit_push",
@@ -13525,6 +13705,18 @@
     "summary": "Set provider failover config",
     "tags": [
       "admin"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/auth/avatar",
+    "typed": true,
+    "operation_id": "auth.avatar.upload",
+    "action": "none",
+    "exposure": "human",
+    "summary": "Store a profile picture for the signed-in user",
+    "tags": [
+      "auth"
     ]
   },
   {

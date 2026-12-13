@@ -9,6 +9,8 @@ import { releaseProjectEventSubscriptions } from '../trigger-events/subscription
 import { releaseProjectChannels } from '../../channels/install-store';
 import { ACCOUNT_ACTIONS, PROJECT_ACTIONS, assertAuthorized, authorize } from '../../iam';
 import { actorFor, actorOf } from '../../iam/actor';
+import { approvedOperationPerson } from '../../iam/approved-operation-person';
+import { PERSON_APPROVED_OPERATION } from '../../iam/kortix-rules';
 import { isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { isUuid } from '../../shared/validate';
 import { auth, errors, json, lenientBody } from '../../openapi';
@@ -71,7 +73,14 @@ import {
 } from '../provider-transition/provider-transition-service';
 import { capturePersonEvent } from './product-events';
 import { workspaceIdParam } from '../../shared/route-params';
-import { accountsView, metadataMerge, metadataMergeSubtree, projectsView, updateProjectRowsReturning } from '../../workspaces/rows';
+import {
+  accountsView,
+  metadataMerge,
+  metadataMergeSubtree,
+  projectsView,
+  stampProjectOnboardingOnce,
+  updateProjectRowsReturning,
+} from '../../workspaces/rows';
 import { analyticsSource } from '../../middleware/analytics-source';
 import { installKortixPayments, installKortixVault } from '../../connectors/kortix-agent/provision';
 import { installKortixBrowser } from '../../connectors/kortix-agent/browser/accounts';
@@ -216,7 +225,8 @@ const patchFeatureFlagHandler = async (c: Context<AppEnv>) => {
   }
   let row: Awaited<ReturnType<typeof writeProjectFeatureFlag>>;
   try {
-    row = await writeProjectFeatureFlag(projectId, feature, enabled);
+    // An operator-only flag reached here only past the operator check above.
+    row = await writeProjectFeatureFlag(projectId, feature, enabled, { operatorChecked: true });
   } catch (err) {
     // A flag that builds on another is refused while that one is off (registry `requires`).
     if (err instanceof FeatureFlagRequiresError) return c.json({ error: err.message, code: err.code, feature: err.feature, requires: err.requires }, 409);
@@ -308,7 +318,10 @@ export function registerProjectSettingsRoutes(): void {
         request: {
           params: z.object({ workspaceId: z.string() }),
           body: { content: { 'application/json': { schema: lenientBody({
-              completed: z.boolean().optional().openapi({ description: 'true marks onboarding complete; false clears it.' }),
+              completed: z.boolean().optional().openapi({
+                description:
+                  'true marks onboarding complete, once: the response carries `onboarding_completed_now`, true only for the request that stamped it. false clears it.',
+              }),
               profile: z.record(z.string(), z.any()).optional().openapi({ description: 'Onboarding answers to merge.' }),
             }) } } },
         },
@@ -337,13 +350,25 @@ export function registerProjectSettingsRoutes(): void {
       // two concurrent writers into DIFFERENT sub-keys lose each other's update
       // one level down.
       metadataExpr = metadataMergeSubtree('onboarding', profile);
+    } else if (body.completed === true) {
+      // The first completion wins (KRTX-5732): only an unstamped project is
+      // stamped, in one statement. The request that stamped it is told
+      // `onboarding_completed_now: true` and starts the onboarding chat; two
+      // tabs finishing together get one true and one false.
+      const stamped = await stampProjectOnboardingOnce(projectId);
+      const row = stamped ?? (await loadProjectForUser(c, projectId, 'read'))?.row;
+      if (!row || row.status === 'archived') return c.json({ error: 'Not found' }, 404);
+      return c.json(
+        {
+          ...serializeProject(row, { projectRole: loaded.projectRole, effectiveRole: loaded.effectiveRole }),
+          onboarding_completed_now: stamped !== null,
+        },
+        200,
+      );
     } else if ('completed' in body) {
-      // FIX-J: SQL-side atomic merge of ONLY `onboarding_completed_at` (set /
-      // delete) so this write can't revert a routing pin written concurrently.
-      metadataExpr =
-        body.completed === true
-          ? metadataMerge({ onboarding_completed_at: new Date().toISOString() })
-          : metadataMerge({}, ['onboarding_completed_at']);
+      // FIX-J: SQL-side atomic delete of ONLY `onboarding_completed_at`, so
+      // this write can't revert a routing pin written concurrently.
+      metadataExpr = metadataMerge({}, ['onboarding_completed_at']);
     } else {
       // Nothing survived the allowlist and no completion flag was sent. Return
       // the project unchanged rather than issue a no-op UPDATE that would still
@@ -382,7 +407,7 @@ export function registerProjectSettingsRoutes(): void {
     createRoute({
       method: 'delete',
       path: '/{workspaceId}',
-      operationId: 'workspaces.delete',
+      operationId: PERSON_APPROVED_OPERATION.CLOSE_WORKSPACE,
       'x-kortix-action': ACCOUNT_ACTIONS.ACCOUNT_DELETE,
       'x-kortix-exposure': 'agent',
       tags: ['projects'],
@@ -404,22 +429,33 @@ export function registerProjectSettingsRoutes(): void {
             }),
             'Deleted',
           ),
-          ...errors(404, 500, 502),
+          ...errors(403, 404, 409, 500, 502),
       },
     }),
     async (c) => {
     const projectId = workspaceIdParam(c);
     const loaded = await loadProjectForUser(c, projectId, 'read');
     if (!loaded) return c.json({ error: 'Not found' }, 404);
-    // project.delete is the gate; the load above only proves membership.
-    await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_DELETE);
+    const session = isProjectSessionPrincipal(c);
+    // Only the reversible workspace-close path supports agent approval. The
+    // split-pending branch below may delete a managed repository immediately.
+    if (session && loaded.row.splitPending) return c.json({ error: 'Close a legacy shared-account workspace yourself.' }, 409);
+    if (!session) await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_DELETE);
 
     if (!loaded.row.splitPending) {
-      // Deleting a workspace closes its account: billing, members, keys. That is
-      // the owner's alone (account.delete), like Slack; an admin or a manager
-      // holds project.delete but not this.
-      await assertAuthorized(await actorOf(c, loaded.row.accountId), ACCOUNT_ACTIONS.ACCOUNT_DELETE);
-      const closed = await closeWorkspace({ workspaceId: asWorkspaceId(projectId), actorUserId: loaded.userId });
+      const actor = await actorOf(c, loaded.row.accountId);
+      // A manager can approve the card, but only a person holding both
+      // permissions can close the workspace. Recheck under the close lock.
+      if (!session) await assertAuthorized(actor, ACCOUNT_ACTIONS.ACCOUNT_DELETE);
+      const closed = await closeWorkspace({ workspaceId: asWorkspaceId(projectId), actorUserId: loaded.userId },
+        session ? async (workspace) => {
+          if (workspace.accountId !== actor.accountId) throw new HTTPException(403, { message: 'The workspace changed accounts.' });
+          const { person } = await approvedOperationPerson(actor, projectId, PERSON_APPROVED_OPERATION.CLOSE_WORKSPACE);
+          await assertAuthorized(person, PROJECT_ACTIONS.PROJECT_DELETE, { type: 'project', id: projectId });
+          await assertAuthorized(person, ACCOUNT_ACTIONS.ACCOUNT_DELETE);
+          return person.userId;
+        } : undefined,
+      );
       return c.json({
         ok: true,
         deleted: true,

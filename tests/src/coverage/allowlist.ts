@@ -39,11 +39,30 @@ const SETUP_ROUTES: Array<[string, string]> = [
   ["POST", "/v1/setup/setup-wizard-step"],
 ];
 
+/** One reason for the 10 Managed PI ingress routes (#14410). */
+const MANAGED_PI_REASON =
+  "Managed PI ingress: the daemon contract answered for a `managed_pi` session, behind the `managed_pi` flag (off everywhere, stage 1). Only the provider's ingress calls it (the /v1/p proxy, prompt delivery, readiness, the event relay), with the session's service key; never a user. No local test profile has Platinum Managed PI. The translation and session logic is covered by apps/api/src/managed-pi/{session,translate,target}.test.ts.";
+
+/** The Managed PI routes MANAGED_PI_REASON covers, as [method, path] pairs. */
+const MANAGED_PI_ROUTES: Array<[string, string]> = [
+  ["ALL", "/internal/managed-pi/:*/*"],
+  ["POST", "/internal/managed-pi/:*/kortix/abort"],
+  ["GET", "/internal/managed-pi/:*/kortix/health"],
+  ["GET", "/internal/managed-pi/:*/kortix/runtime/agents"],
+  ["GET", "/internal/managed-pi/:*/kortix/runtime/events"],
+  ["GET", "/internal/managed-pi/:*/kortix/runtime/log"],
+  ["GET", "/internal/managed-pi/:*/kortix/runtime/log/messages/:*"],
+  ["GET", "/internal/managed-pi/:*/kortix/runtime/pending"],
+  ["POST", "/internal/managed-pi/:*/kortix/runtime/sessions/:*/abort"],
+  ["POST", "/internal/managed-pi/:*/kortix/runtime/sessions/:*/prompt"],
+];
+
 const allowFor = (routes: Array<[string, string]>, reason: string): AllowEntry[] =>
   routes.map(([method, path]) => ({ method, path, reason }));
 
 export const uncoveredAllow: AllowEntry[] = [
     ...allowFor(DRIVE_SYNC_ROUTES, DRIVE_SYNC_REASON),
+    ...allowFor(MANAGED_PI_ROUTES, MANAGED_PI_REASON),
   // A session's own box wakes its session (a background job finished, a
   // Monitor saw an event): called only by the in-guest daemon with its session
   // sandbox credential, the drive-sync case.

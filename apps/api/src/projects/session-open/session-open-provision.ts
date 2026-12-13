@@ -6,6 +6,7 @@
  */
 import type { SessionStartResult } from '@kortix/api-contract';
 import { projectSessions, sessionSandboxes } from '@kortix/db';
+import { isMyKortixAgentName } from '@kortix/shared';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { type SandboxProviderName, config } from '../../config';
 import { type SandboxStatus, getProvider } from '../../platform/providers';
@@ -19,7 +20,7 @@ import { withProjectGitAuth } from '../lib/git';
 import { EU_BOUNDARY_SANDBOX_PROVIDER } from '../lib/provider-precedence';
 import { type ProjectRow } from '../lib/serializers';
 import { allocateSessionRuntime } from '../lib/session-runtime-allocator';
-import { refreshSessionRepositoryAccess } from '../lib/session-repository-access';
+import { refreshSessionRepositoryVerdict } from '../lib/session-repository-access';
 import {
   projectImageAllowedForSession,
   sandboxSlugFromSessionMetadata,
@@ -67,7 +68,11 @@ export async function allocateRuntimeOnOpen(
   /** Extra keys for the new sandbox row (an ephemeral wake carries its create attempt). */
   extraRuntimeMetadata?: Record<string, unknown>,
 ): Promise<void> {
-  const allowedProviders = config.ALLOWED_SANDBOX_PROVIDERS as readonly string[];
+  // A Managed PI session stays on Managed PI while it can run here.
+  const allowedProviders = [
+    ...(config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]),
+    ...(config.isManagedPiAvailable() ? ['managed_pi'] : []),
+  ] as readonly string[];
   let providerName = session.sandboxProvider as SandboxProviderName;
   if (
     providerName !== EU_BOUNDARY_SANDBOX_PROVIDER &&
@@ -101,14 +106,18 @@ export async function allocateRuntimeOnOpen(
   if (sandboxCallbackUnreachableReason()) return;
   await transitionSession('provision', sessionId, { error: null });
   // A new box takes its env and image from the agent's grant of NOW, both ways.
-  const repositoryAccess = await refreshSessionRepositoryAccess({
-    sessionId,
-    projectId,
-    accountId: loaded.row.accountId,
-    agentName: session.agentName,
-    createdBy: session.createdBy ?? null,
-    metadata: session.metadata,
-  });
+  // View mode is decided first from the row this request read: in view mode no roster read decides (M1).
+  const { access: repositoryAccess, byView: repositoryAccessByView } = await refreshSessionRepositoryVerdict(
+    {
+      sessionId,
+      projectId,
+      accountId: loaded.row.accountId,
+      agentName: session.agentName,
+      createdBy: session.createdBy ?? null,
+      metadata: session.metadata,
+    },
+    { project: loaded.row },
+  );
   const sessionModel =
     typeof session.metadata?.model === 'string' ? session.metadata.model : null;
   const runtimeMetadata = { opened_at: new Date().toISOString(), ...(extraRuntimeMetadata ?? {}) };
@@ -153,7 +162,10 @@ export async function allocateRuntimeOnOpen(
         defaultBranch: loaded.row.defaultBranch,
         manifestPath: loaded.row.manifestPath,
         projectMetadata: loaded.row.metadata,
+        // A reopened My Kortix session keeps its runtime and config, as a restart does.
+        platformMetaAgent: isMyKortixAgentName(session.agentName ?? ''),
         repositoryAccess,
+        repositoryAccessByView,
       }),
     resolveGitProject: async () => withProjectGitAuth(loaded.row),
   });
@@ -463,7 +475,7 @@ export async function retryTransientProvisionFailure(
   const canAllocate =
     deps.canAllocate ??
     (() =>
-      (config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(visible.row.sandboxProvider) &&
+      config.runsProvider(visible.row.sandboxProvider) &&
       !sandboxCallbackUnreachableReason());
   const metadata = sandboxMetadata(row);
   const failure = sessionStartFailureFromSandbox(row);

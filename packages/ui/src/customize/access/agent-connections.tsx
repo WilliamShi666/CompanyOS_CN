@@ -9,10 +9,17 @@
  *
  * "Add connection" gives it an account the workspace has, or connects a new
  * one in one dialog. Every change saves at once.
+ *
+ * With `path_access` on, the agent's access is its YAML block
+ * (`agents/<name>.yaml`: `accounts`, `policy_sets`), and the same controls
+ * write it there (A7.4): a change the person may save is saved, a change that
+ * needs a higher level is sent as a suggestion (202) and saves nothing. With
+ * it off, what the block declares that applies either way (its own sets
+ * written inline) is listed read-only under the list.
  */
 
-import { connectorAccountVisibility, getProjectDetail, listConnectors, type AdminConnector } from '@kortix/sdk';
-import { contract, qk, useProjectAccountId } from '@kortix/sdk/react';
+import { connectorAccountVisibility, connectorRulesHeld, getProjectDetail, listConnectors, type AdminConnector, type AgentConfigBlock } from '@kortix/sdk';
+import { contract, qk, useFeatureFlag, useProjectAccountId } from '@kortix/sdk/react';
 import { CaretRightIcon, DotsThreeIcon, LockSimpleIcon, MagnifyingGlassIcon, PlusIcon, UsersThreeIcon } from '@phosphor-icons/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -37,7 +44,7 @@ import { Input } from '../../primitives/input';
 import { Label } from '../../primitives/label';
 import { Modal, ModalBody, ModalContent, ModalDescription, ModalHeader, ModalTitle } from '../../primitives/modal';
 import { Skeleton } from '../../primitives/skeleton';
-import { errorToast, successToast } from '../../primitives/toast';
+import { errorToast, infoToast, successToast } from '../../primitives/toast';
 import { agentLocationHref } from '../agents/agent-tabs';
 import { agentGrantHref, rememberPendingAgentGrant, takePendingAgentGrant } from '../connectors/add-for-agent';
 import { connectorHref } from '../connectors/connector-routes';
@@ -50,10 +57,27 @@ import type { AccessLevel } from './access-level';
 import { ConnectAccountDialog } from './connect-account-dialog';
 import { CustomizeToolsDialog, type CustomizeTarget } from './customize-tools-dialog';
 import { agentRuleSetName } from '../connectors/detail/connector-tools';
+import { humanizeToolName } from '../connectors/tools/tool-groups';
+import { agentBlockFile, isAgentOwnStoredSet } from '../connectors/tools/policy-sets';
+import { declaredAccessRows, type DeclaredRules } from './declared-access';
 import { useConnectorLogos } from './use-connector-logos';
 import { useAgentConnections, useConnectorAgents, type ConnectionRow, type ConnectorAccount, type LevelPick } from './use-agent-connections';
 
 type Preset = Exclude<AccessLevel, 'custom'> | 'base';
+
+/**
+ * Report an access write that did not save. A change the API holds for a
+ * person (202, `path_access` on) is a suggestion, not a failure: it says so
+ * with the API's sentence.
+ */
+function useWriteFailed(): (error: unknown) => void {
+  const t = useTranslations('agentConnections');
+  return (error: unknown) => {
+    const held = connectorRulesHeld(error);
+    if (held) infoToast(t('suggested'), { description: held.message });
+    else errorToast((error as Error)?.message || t('saveFailed'));
+  };
+}
 
 /** Where Customize… was opened: a given row, or an account about to be given. */
 /** Customize…'s target: `assign` gives the saved set to the account, the first time too. */
@@ -66,6 +90,7 @@ export function AgentConnections({
   kortixHref,
   canEdit,
   onSaved,
+  block,
 }: {
   projectId: string;
   agentName: string;
@@ -76,9 +101,12 @@ export function AgentConnections({
   canEdit?: boolean;
   /** A change saved: it may have edited the agent's kortix.yaml block. */
   onSaved?: () => void;
+  /** The agent's block as the page loaded it: what it declares is listed read-only. */
+  block?: AgentConfigBlock | null;
 }) {
   const t = useTranslations('agentConnections');
   const agentAccess = useAgentAccess(projectId);
+  const accessInYaml = useFeatureFlag(projectId, 'path_access').enabled;
   const editable = canEdit ?? agentAccess.canEdit;
   const queryClient = useQueryClient();
   const data = useAgentConnections(projectId, agentName, onSaved);
@@ -87,7 +115,7 @@ export function AgentConnections({
   const [customizing, setCustomizing] = useState<Customizing | null>(null);
   const connect = useConnectFlow(projectId, agentName, agentLabel, data);
 
-  const fail = (e: unknown) => errorToast((e as Error)?.message || t('saveFailed'));
+  const fail = useWriteFailed();
   const pick = (row: ConnectionRow, level: LevelPick, giving: boolean) =>
     (giving ? data.give : data.setLevel).mutateAsync({ row, pick: level }).then(
       () => successToast(giving ? t('given', { account: row.label, agent: agentLabel }) : t('levelSaved', { account: row.label })),
@@ -101,7 +129,9 @@ export function AgentConnections({
       <header className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h2 className="text-sm font-medium">{t('title')}</h2>
-          <p className="text-muted-foreground text-sm text-pretty">{t('description', { agent: agentLabel })}</p>
+          <p className="text-muted-foreground text-sm text-pretty">
+            {t('description', { agent: agentLabel })}
+          </p>
         </div>
         {editable ? (
           <Button variant="secondary" onClick={() => setAdding(true)} data-testid="add-connection">
@@ -145,6 +175,9 @@ export function AgentConnections({
         </ul>
       )}
 
+      {/* Path access on: the list above is what the block declares, and it edits it. */}
+      {block && !accessInYaml ? <DeclaredAccess agentName={agentName} block={block} rows={[...data.given, ...data.available]} logoOf={logoOf} /> : null}
+
       {adding ? (
         <AddConnectionDialog
           projectId={projectId}
@@ -184,6 +217,58 @@ export function AgentConnections({
 function secondaryOf(row: ConnectionRow, runsAs: string, title: string): string {
   if (row.builtIn) return runsAs;
   return [row.label !== title ? row.label : null, row.identity && row.identity !== row.label ? row.identity : null].filter(Boolean).join(' · ');
+}
+
+/**
+ * What the agent's YAML block declares, read-only: each account it runs as
+ * (with path access on) and each own set written inline. Only the block
+ * writes them; nothing here edits or drops them.
+ */
+function DeclaredAccess({
+  agentName,
+  block,
+  rows,
+  logoOf,
+}: {
+  agentName: string;
+  block: AgentConfigBlock;
+  /** The view's rows, for each connector's name. */
+  rows: readonly ConnectionRow[];
+  logoOf: ReturnType<typeof useConnectorLogos>;
+}) {
+  const t = useTranslations('agentConnections');
+  const tSets = useTranslations('connectorPolicySets');
+  // Path access off: the block's accounts have no effect, so only its inline sets are listed.
+  const declared = useMemo(() => declaredAccessRows(block, { accounts: false }), [block]);
+  if (declared.length === 0) return null;
+  const nameOf = (slug: string) => rows.find((row) => row.slug === slug)?.connectorName ?? slug;
+  const rulesOf = (rules: DeclaredRules) =>
+    rules.kind === 'own' ? t('declaredOwnRules', { count: rules.count }) : rules.kind === 'set' ? humanizeToolName(rules.name) : tSets('baseRules');
+  return (
+    <section className="space-y-2" data-testid="agent-declared-access">
+      <h3 className="text-sm font-medium">{t('declaredTitle', { file: agentBlockFile(agentName, false) })}</h3>
+      <ul className="divide-y rounded-xl border">
+        {declared.map((row) => (
+          <li key={row.key} className="flex items-center gap-3 px-4 py-3" data-testid={`declared-${row.key}`}>
+            <span className="shrink-0">
+              <ConnectorLogo source={logoOf(row.slug)} size="md" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2">
+                <span className="truncate text-sm font-medium">{nameOf(row.slug)}</span>
+                {row.isDefault ? <span className="text-muted-foreground shrink-0 text-xs">{t('default')}</span> : null}
+              </span>
+              {row.account ? <span className="text-muted-foreground block truncate text-xs">{row.account}</span> : null}
+            </span>
+            <span className="text-muted-foreground hidden w-48 shrink-0 text-xs sm:block">
+              {row.account ? t(row.private ? 'reachPrivate' : 'reachShared') : null}
+            </span>
+            <span className="text-muted-foreground w-48 shrink-0 text-right text-xs">{rulesOf(row.rules)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 /** Who may use the account: the same column as a connector's Accounts tab. */
@@ -259,7 +344,7 @@ function GivenRow({
           // Kortix has one editor, its own page: the role, and Allow, Ask or Block by topic.
           <Button variant="ghost" asChild className="text-muted-foreground hover:text-foreground">
             <Link href={kortixHref}>
-              {row.policySet === agentRuleSetName(row.agent) ? tAccess('ownRules') : tSets('baseRules')}
+              {row.policySet === agentRuleSetName(row.agent) || isAgentOwnStoredSet(row.policySet, row.agent) ? tAccess('ownRules') : tSets('baseRules')}
               <CaretRightIcon className="size-3.5 shrink-0" />
             </Link>
           </Button>
@@ -420,6 +505,7 @@ function AddConnectionDialog({
  */
 function useConnectFlow(projectId: string, agentName: string, agentLabel: string, data: ReturnType<typeof useAgentConnections>) {
   const t = useTranslations('agentConnections');
+  const fail = useWriteFailed();
   const queryClient = useQueryClient();
   const accountId = useProjectAccountId(projectId);
   const canManage = useProjectCan(projectId, PROJECT_ACTIONS.PROJECT_CONNECTOR_CONNECTIONS_MANAGE, { accountId }).allowed === true;
@@ -461,7 +547,7 @@ function useConnectFlow(projectId: string, agentName: string, agentLabel: string
     for (const row of added) {
       data.give.mutateAsync({ row, pick: waiting.level }).then(
         () => successToast(t('given', { account: row.label, agent: agentLabel })),
-        (e: unknown) => errorToast((e as Error)?.message || t('saveFailed')),
+        fail,
       );
     }
     // Once per added account.
@@ -481,7 +567,7 @@ function useConnectFlow(projectId: string, agentName: string, agentLabel: string
     if (pending && spare.length === 1 && !holds) {
       data.give.mutateAsync({ row: spare[0]!, pick: pending.level }).then(
         () => successToast(t('given', { account: spare[0]!.label, agent: agentLabel })),
-        (e: unknown) => errorToast((e as Error)?.message || t('saveFailed')),
+        fail,
       );
     } else if (spare.length === 0 && !holds) {
       setConnecting(connector);
@@ -572,8 +658,10 @@ function useConnectFlow(projectId: string, agentName: string, agentLabel: string
  * `GivenRow` an agent's own Connectors view shows. A built-in connector has no
  * account: it lists its agent rows only.
  */
-export function ConnectorAgents({ projectId, slug, canEdit }: { projectId: string; slug: string; canEdit: boolean }) {
+export function ConnectorAgents({ projectId, slug, canEdit: canEditAccess }: { projectId: string; slug: string; canEdit: boolean }) {
   const t = useTranslations('agentConnections');
+  // Path access on: each agent's access is its YAML block, and these controls write it there (A7.4).
+  const canEdit = canEditAccess;
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tSharing = useTranslations('accessSharing');
   const data = useConnectorAgents(projectId, slug);
@@ -584,7 +672,7 @@ export function ConnectorAgents({ projectId, slug, canEdit }: { projectId: strin
   const share = useShareTarget(projectId);
   const connectorName = data.connector?.name ?? slug;
   const builtIn = data.connector?.built_in ?? false;
-  const fail = (e: unknown) => errorToast((e as Error)?.message || t('saveFailed'));
+  const fail = useWriteFailed();
   const pick = (row: ConnectionRow, level: LevelPick, give: boolean) =>
     (give ? data.give : data.setLevel).mutateAsync({ row, pick: level }).then(
       () => successToast(give ? t('given', { account: row.label, agent: agentDisplayName(row.agent) }) : t('levelSaved', { account: row.label })),

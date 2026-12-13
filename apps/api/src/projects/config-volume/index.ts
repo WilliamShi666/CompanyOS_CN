@@ -76,6 +76,7 @@ import { logger } from '../../lib/logger';
 import { resolveProjectSandboxRegion } from '../../platform/services/sandbox-region';
 import { db } from '../../shared/db';
 import { errorSqlstate } from '../../shared/error-cause';
+import { canonicalTreePath } from '../../shared/config-folders';
 import { sortUtf8By } from '../../shared/utf8-order';
 import { projectsView } from '../../workspaces/rows';
 import { ConfigPathInvalidError, ConfigVersionInvalidError, type ConfigTreeEntry, type ConfigWrite, type ConfigWriteResult } from '../config-source/types';
@@ -504,13 +505,14 @@ function volumePath(path: string): string {
  * The volume path of a config path a READ names. It refuses only what can
  * leave the config root: a leading `/` and a `..` segment. A `..` inside a
  * name (`team/v1..2.yaml`) is a name like any other, as git reads it, so a
- * version that holds such a file compiles as it does on git. Throws
- * {@link ConfigPathInvalidError}.
+ * version that holds such a file compiles as it does on git. Empty and `.`
+ * segments are dropped as the git store drops them ({@link canonicalTreePath}).
+ * Throws {@link ConfigPathInvalidError}.
  */
 function volumeReadPath(path: string): string {
-  const segments = path.split('/').filter((segment) => segment !== '' && segment !== '.');
-  if (path.startsWith('/') || segments.length === 0 || segments.includes('..')) throw new ConfigPathInvalidError(path);
-  return `/${segments.join('/')}`;
+  const canonical = canonicalTreePath(path);
+  if (path.startsWith('/') || !canonical || canonical.split('/').includes('..')) throw new ConfigPathInvalidError(path);
+  return `/${canonical}`;
 }
 
 /** Run a read, again while Platinum answers `409 index_pending` (right after a commit). An aborted `signal` sends no read again. */

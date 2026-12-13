@@ -80,6 +80,7 @@ export const FeatureFlagMapSchema = z.object({
   desktop_tabs: z.boolean(),
   review_swipe: z.boolean(),
   platinum_cache: z.boolean(),
+  managed_pi: z.boolean(),
   sidebar_rail: z.boolean(),
   kortix_bot: z.boolean(),
   agent_rail: z.boolean(),
@@ -100,6 +101,8 @@ export const FeatureFlagMapSchema = z.object({
   untrusted_sessions: z.boolean(),
   /** Artifact editors: docs, sheets and slides open as editors, and Create makes them. Off: they open read-only. Off by default. */
   artifact_feature_flag: z.boolean(),
+  /** Canvas: the canvas artifact type, its editor, its ops API, `kortix canvas` and the kortix-canvas skill. Off by default. */
+  canvas: z.boolean(),
 });
 export type FeatureFlagMap = z.infer<typeof FeatureFlagMapSchema>;
 

@@ -216,6 +216,7 @@ function CommandBlock({
  */
 function BashTrigger({
   title,
+  described,
   failed,
   command,
   commandPreview,
@@ -223,6 +224,8 @@ function BashTrigger({
   live,
 }: {
   title: string;
+  /** The title is the call's own description, not a generic verb. */
+  described: boolean;
   failed: boolean;
   command: string;
   commandPreview: string;
@@ -246,14 +249,13 @@ function BashTrigger({
           </TextShimmer>
         ) : (
           <>
-            <span className="text-foreground shrink-0 text-xs">
+            {/* The verb is meta ink; the command is the subject. No colour
+                class on the shimmer: a text colour replaces its transparent
+                fill and the sweep stops showing. */}
+            <span className="text-muted-foreground shrink-0 text-xs">
               {tI18nComplete.raw('text2afb17673ff9')}
             </span>
-            <TextShimmer
-              duration={1}
-              spread={2}
-              className="text-muted-foreground min-w-0 truncate font-mono text-xs"
-            >
+            <TextShimmer duration={1} spread={2} className="min-w-0 truncate font-mono text-xs">
               {commandPreview}
             </TextShimmer>
           </>
@@ -272,19 +274,32 @@ function BashTrigger({
         {/* `truncate`, not `shrink-0`: a description title is a sentence, and
             on a narrow row a rigid one would be clipped mid-word by the
             trigger's `overflow-hidden` instead of ending in an ellipsis. */}
-        {/* On the side panel the command is what the reader scans for: the verb
-            is meta ink and the command is the bright text. The chat keeps the
-            verb bright, the command quiet. */}
-        <span className={cn('min-w-0 truncate', valueFirst ? 'text-muted-foreground' : 'text-foreground')}>
+        {/* Verb + subject. In the chat a description is the subject: it says
+            what the call did, so it is the bright text and the command under
+            it is a dim secondary. Without one, the generic verb ("Ran
+            command") is meta ink and the command is the subject. On the side
+            panel the command is always what the reader scans for. Open, the
+            title stands alone and keeps the ink. */}
+        <span
+          className={cn(
+            'min-w-0 truncate',
+            !open && (valueFirst || !described) ? 'text-muted-foreground' : 'text-foreground',
+          )}
+        >
           {title}
         </span>
         {!open && (
           <>
-            <span className={cn('min-w-0 truncate font-mono', valueFirst ? 'text-foreground' : 'text-muted-foreground')}>
+            <span
+              className={cn(
+                'min-w-0 truncate font-mono',
+                valueFirst || !described ? 'text-foreground' : 'text-muted-foreground/70',
+              )}
+            >
               {commandPreview}
             </span>
             {extraLines > 0 && (
-              <span className="text-muted-foreground shrink-0 tabular-nums">+{extraLines}</span>
+              <span className="text-muted-foreground/70 shrink-0 tabular-nums">+{extraLines}</span>
             )}
           </>
         )}
@@ -401,6 +416,12 @@ export function BashTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
         ) : commandPreview ? (
           <BashTrigger
             title={title}
+            described={
+              !send &&
+              !failed &&
+              typeof input.description === 'string' &&
+              input.description.trim() !== ''
+            }
             failed={failed && !recovered}
             command={command}
             commandPreview={send ? (sendText ?? send.file ?? '') : commandPreview}

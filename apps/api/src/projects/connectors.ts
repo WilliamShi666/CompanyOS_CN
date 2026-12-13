@@ -49,9 +49,11 @@ import {
   parseConnectorHeaders,
   policySetNameError,
   type PolicyArgCondition,
+  agentOwnPolicySetName,
   areValidConditions,
 } from '@kortix/manifest-schema';
 import { normalizeConditions } from '../connectors/policy';
+import { canonicalConnectorAlias } from '../shared/connector-alias';
 import { isValidSecretName } from './secrets';
 import { MANIFEST_FILENAME, type ParsedManifest } from './triggers';
 import { reservedKortixAgentSlugRefusal } from '../connectors/kortix-agent/host';
@@ -288,6 +290,79 @@ export function extractConnectors(manifest: ParsedManifest): LoadedConnectors {
   specs.sort((a, b) => a.slug.localeCompare(b.slug));
   errors.sort((a, b) => a.slug.localeCompare(b.slug));
   return { specs, errors };
+}
+
+/** The agents' own sets by connector slug (canonical), and the inline sets that do not parse. */
+export interface AgentOwnPolicySets {
+  sets: Map<string, ConnectorPolicySetSpec[]>;
+  errors: ConnectorParseError[];
+}
+
+/**
+ * The agents' own rule sets (Drive-style Access Plan A1.6, decision AD41):
+ * each `agents.<a>.policy_sets.<slug>` written inline as `{ description?,
+ * policies }`, as the set `@<a>` (`agentOwnPolicySetName`) of connector
+ * `<slug>` in its canonical spelling (`email` is `kortix_email`). The
+ * connector sync stores them beside the connector's declared sets, and the
+ * grant names `@<a>` (`readAgentPolicySets`), so the gateway reads them as
+ * any set. Never throws.
+ *
+ * A set that does not parse is left out and reported, and so is a set that
+ * two keys of one agent give the same connector (`email` and
+ * `kortix_email`). The grant still names `@<a>` for it: the gateway finds no
+ * row and blocks that agent on that connector (fail closed), never the base
+ * rules, and the connector stays whole for every other agent.
+ */
+export function extractAgentOwnPolicySets(manifest: ParsedManifest): AgentOwnPolicySets {
+  const out: AgentOwnPolicySets = { sets: new Map(), errors: [] };
+  const agents = manifest.raw.agents;
+  if (!agents || typeof agents !== 'object' || Array.isArray(agents)) return out;
+  const filename = manifest.path || MANIFEST_FILENAME;
+  for (const [agent, block] of Object.entries(agents as Record<string, unknown>)) {
+    const map = block && typeof block === 'object' && !Array.isArray(block) ? (block as Record<string, unknown>).policy_sets : undefined;
+    if (!SLUG_RE.test(agent) || !map || typeof map !== 'object' || Array.isArray(map)) continue;
+    const declaredIn = manifest.imports?.origins.agents[agent] ?? filename;
+    const mine = new Map<string, ConnectorPolicySetSpec | null>();
+    for (const [key, value] of Object.entries(map as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const slug = canonicalConnectorAlias(key.trim());
+      const path = `${declaredIn}#agents.${agent}.policy_sets.${key}`;
+      const parsed = parseAgentOwnPolicySet(agent, slug, value as Record<string, unknown>, path);
+      if (mine.has(slug)) {
+        out.errors.push({ slug, path, error: `agent "${agent}" gives connector "${slug}" two inline sets; neither applies, and the agent is blocked on it` });
+        mine.set(slug, null);
+      } else if (!parsed.ok) {
+        out.errors.push(parsed.error);
+        mine.set(slug, null);
+      } else {
+        mine.set(slug, parsed.value);
+      }
+    }
+    for (const [slug, set] of mine) {
+      if (!set) continue;
+      out.sets.set(slug, [...(out.sets.get(slug) ?? []), set]);
+    }
+  }
+  return out;
+}
+
+/** One inline set: the keys, description and rules a connector's set takes, `policies` required. */
+function parseAgentOwnPolicySet(
+  agent: string,
+  slug: string,
+  set: Record<string, unknown>,
+  path: string,
+): { ok: true; value: ConnectorPolicySetSpec } | ParseErr {
+  const fail = (message: string): ParseErr => ({ ok: false, error: { slug, path, error: `agent "${agent}"'s inline set: ${message}` } });
+  const extra = Object.keys(set).find((key) => key !== 'description' && key !== 'policies');
+  if (extra !== undefined) return fail(`unknown key "${extra}" (a set holds description and policies)`);
+  if (set.description !== undefined && set.description !== null && typeof set.description !== 'string') return fail('description must be a string');
+  if (set.policies === undefined || set.policies === null) return fail('policies is required');
+  const policies = parsePolicies(slug, set.policies, path, 'policies');
+  if (!policies.ok) return fail(policies.error.error);
+  if (policies.value.length > MAX_RULES_PER_POLICY_SET) return fail(`at most ${MAX_RULES_PER_POLICY_SET} rules`);
+  const description = typeof set.description === 'string' && set.description.trim() ? set.description.trim() : null;
+  return { ok: true, value: { name: agentOwnPolicySetName(agent), description, policies: policies.value } };
 }
 
 /**

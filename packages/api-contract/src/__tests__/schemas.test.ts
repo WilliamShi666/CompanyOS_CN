@@ -175,6 +175,7 @@ function projectFixture(overrides: Record<string, unknown> = {}) {
       desktop_tabs: false,
       review_swipe: false,
       platinum_cache: false,
+      managed_pi: false,
       sidebar_rail: false,
       kortix_bot: false,
       agent_rail: false,
@@ -189,6 +190,7 @@ function projectFixture(overrides: Record<string, unknown> = {}) {
       library: false,
       untrusted_sessions: false,
       artifact_feature_flag: false,
+      canvas: false,
     },
     experimental_features: [],
     default_sandbox_provider: null,
@@ -993,6 +995,7 @@ describe('envelopes', () => {
       'desktop_tabs',
       'review_swipe',
       'platinum_cache',
+      'managed_pi',
       'sidebar_rail',
       'kortix_bot',
       'agent_rail',
@@ -1006,6 +1009,7 @@ describe('envelopes', () => {
       'library',
       'untrusted_sessions',
       'artifact_feature_flag',
+      'canvas',
     ]);
   });
 

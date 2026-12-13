@@ -261,9 +261,22 @@ export {
   listProjectBranches,
 } from '@kortix/sdk';
 
-/** Mobile calls this with a bare `message?: string`; the SDK takes `{ message? }`. */
-export function mergeChangeRequest(projectId: string, crId: string, message?: string) {
-  return sdk.mergeChangeRequest(projectId, crId, message ? { message } : undefined);
+/**
+ * Merge a change request; for a held change, accept it. `expectedRevision`:
+ * the revision paired with the diff the person reviewed (`reviewedRevision`).
+ * With no message and no revision (a git change request; `path_access` off)
+ * the body is `{}`, as before.
+ */
+export function mergeChangeRequest(
+  projectId: string,
+  crId: string,
+  options: { message?: string; expectedRevision?: number } = {},
+) {
+  const input = {
+    ...(options.message ? { message: options.message } : {}),
+    ...(options.expectedRevision !== undefined ? { expected_revision: options.expectedRevision } : {}),
+  };
+  return sdk.mergeChangeRequest(projectId, crId, Object.keys(input).length > 0 ? input : undefined);
 }
 
 export { updateChangeRequest as patchChangeRequest } from '@kortix/sdk';

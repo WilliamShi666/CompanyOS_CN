@@ -155,6 +155,8 @@ export type FeatureFlagKey =
   | 'calendar'
   /** Workspace cache: a new session's /workspace starts from the project's saved cache on Platinum (checkout, node_modules, pnpm store). Experimental, off by default. */
   | 'platinum_cache'
+  /** Managed PI: this project's sessions run on Platinum's managed PI agents instead of kortixd. Experimental, internal, off by default. */
+  | 'managed_pi'
   /** Sidebar rail: a fixed icon rail (Home, Search, More) beside the sidebar panel on desktop. Client-only, off by default. */
   | 'sidebar_rail'
   | 'kortix_bot'
@@ -182,6 +184,8 @@ export type FeatureFlagKey =
   | 'untrusted_sessions'
   /** Artifact editors: docs, sheets and slides open as editors in the app, and Create makes them. Off, they open read-only. Client-only, off by default. */
   | 'artifact_feature_flag'
+  /** Canvas: the canvas artifact type (canvas.json with HTML artboards), its editor, its ops API (`getCanvas`, `applyCanvasOps`), `kortix canvas` and the kortix-canvas skill. Off by default. */
+  | 'canvas'
   /** @deprecated Withdrawn — agents messaging people left the product. The API no longer lists, resolves, or accepts it. Removed in the next major. */
   | 'human_messaging';
 
@@ -251,6 +255,7 @@ export const FEATURE_FLAG_KEYS: readonly FeatureFlagKey[] = [
   'desktop_tabs',
   'review_swipe',
   'platinum_cache',
+  'managed_pi',
   'sidebar_rail',
   'kortix_bot',
   'agent_rail',
@@ -264,6 +269,7 @@ export const FEATURE_FLAG_KEYS: readonly FeatureFlagKey[] = [
   'library',
   'untrusted_sessions',
   'artifact_feature_flag',
+  'canvas',
 ] as const;
 
 /**
@@ -1432,9 +1438,18 @@ export async function updateTemplateWarmPool(
   throw retiredEndpointError('updateTemplateWarmPool');
 }
 
+/**
+ * Mark the workspace's onboarding complete, or clear it. Completing is
+ * once-only on the server: `onboarding_completed_now` is true only for the
+ * call that stamped it, so of two tabs finishing together one starts the
+ * onboarding chat. An older API omits it.
+ */
 export async function setWorkspaceOnboardingComplete(projectId: string, completed: boolean) {
   return unwrap(
-    await backendApi.patch<KortixProject>(`/workspaces/${projectId}/onboarding`, { completed }),
+    await backendApi.patch<KortixProject & { onboarding_completed_now?: boolean }>(
+      `/workspaces/${projectId}/onboarding`,
+      { completed },
+    ),
   );
 }
 

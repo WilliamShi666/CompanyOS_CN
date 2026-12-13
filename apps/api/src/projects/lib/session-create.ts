@@ -108,6 +108,7 @@ import { botSessionCreateMarks, withoutBotContextKeys } from './bots/keys';
 import { botChildRuntimeContext, botSessionRuntimeContext } from './bots/context';
 import { recordBotChatRun, recordBotChildRun } from './bots/runs';
 import { AGENT_CHAT_NOTE_CONTEXT_KEY } from '@kortix/api-contract';
+import { SUBAGENT_NOTIFY_PARENT_KEY } from '@kortix/api-contract/runtime-relay';
 import { agentChatChildContext, agentChatSessionContext } from './agent-bots/session-hooks';
 import { recordAgentChatChildRun, recordAgentChatSessionRun } from './agent-bots/runs';
 import { resolveMyKortixSandbox } from './my-kortix-agent';
@@ -124,7 +125,7 @@ import {
 import { buildSessionSandboxEnvVars } from './session-sandbox-env-build';
 import { sandboxCallbackUnreachableReason, sandboxCallbackDeadTunnelReason } from './session-callback-probe';
 import type { Actor } from '../../iam/actor';
-import { repositoryAccessFor } from './session-repository-access';
+import { REPOSITORY_ACCESS_BY_VIEW, repositoryAccessDecidedByView, repositoryAccessFor } from './session-repository-access';
 import { loadVisibleSession, sessionIsTombstoned } from './session-visibility';
 import { HUMAN_SESSION_SURFACES } from './session-surface';
 import { isWorkflowRunnerContext, sessionIsWorkflowRunner } from './workflow-runner';
@@ -862,6 +863,7 @@ async function resolveSessionAgent(params: {
         : { kind: 'person', userId: input.userId },
     accountId: project.accountId,
     projectId,
+    project: { projectId, manifestPath: project.manifestPath, metadata: project.metadata },
   });
 
   const configVersion = sessionConfigPin(project, loadedAgents);
@@ -1318,8 +1320,24 @@ async function resolveSessionSandboxPlacement(params: {
   }
   // The agent's environment network. My Kortix runs on its own sandbox with open internet.
   const network = platformMetaAgent ? null : networkFromLoadedAgents(agentName, loadedAgents);
+  const euBoundary = await accountDataBoundary(project.accountId);
+  // Managed PI (flag `managed_pi`, experimental): the session's runtime is a
+  // Platinum Managed PI session. Chosen here once per session, locked (it has
+  // no box to fail over), for every agent of the workspace; never for an
+  // explicit provider, an account under the EU data boundary, or an agent whose
+  // environment declares a network policy (Managed PI cannot enforce one: that
+  // session takes the normal path, which enforces it or refuses).
+  if (
+    !euBoundary &&
+    !network &&
+    !normalizeString(body.provider) &&
+    resolveFeatureFlag(project.metadata, 'managed_pi') &&
+    config.isManagedPiAvailable()
+  ) {
+    return { sandboxSlug, providerLocked: true, providerName: 'managed_pi', network: null };
+  }
   // EU data boundary: Platinum (EU) only, locked so no failover leaves the EU.
-  if (await accountDataBoundary(project.accountId)) {
+  if (euBoundary) {
     const eu = euBoundarySessionProvider(picked, (p) => config.isProviderEnabled(p as SandboxProviderName));
     if ('refused' in eu) return { error: { status: 403, body: { ...dataBoundaryRefusal('sandbox_provider') } } };
     return { sandboxSlug, providerLocked: true, providerName: eu.provider, network };
@@ -1482,6 +1500,8 @@ function buildSessionCreateMetadata(params: {
   sessionModelSource: ModelSource | null;
   parentSession: ParentSession;
   repositoryAccess: boolean;
+  /** View mode decided `repositoryAccess` ({@link REPOSITORY_ACCESS_BY_VIEW}). */
+  repositoryAccessByView: boolean;
   sandboxSlug: string;
   /** Filed into a space: the first prompt is stored for the channel timeline. */
   filed: boolean;
@@ -1507,6 +1527,7 @@ function buildSessionCreateMetadata(params: {
     sessionModelSource,
     parentSession,
     repositoryAccess,
+    repositoryAccessByView,
     sandboxSlug,
     filed,
     workspaceVolume,
@@ -1601,6 +1622,8 @@ function buildSessionCreateMetadata(params: {
     ...(input.callerSessionId ? { spawned_by_session: input.callerSessionId } : {}),
     ...(sessionSource && sessionSource !== invocationSource ? { source: sessionSource } : {}),
     repository_access: repositoryAccess,
+    // View mode decided it (M1): a repository route's gate decides a stored `true` again (session-repository-access.ts).
+    ...(repositoryAccessByView ? { [REPOSITORY_ACCESS_BY_VIEW]: true } : {}),
     repository_generation: repositoryGeneration(project.metadata as Record<string, unknown>),
     // Rollback compatibility: older API replicas must also enforce this restriction.
     workspace_mode: repositoryAccess ? 'branch' : 'runtime',
@@ -1867,6 +1890,8 @@ async function provisionCreatedSession(params: {
   sessionModel: string | null;
   platformMetaAgent: boolean;
   repositoryAccess: boolean;
+  /** View mode decided `repositoryAccess` (M1): the box's `repos_skipped` says why. */
+  repositoryAccessByView: boolean;
   providerName: SandboxProviderName;
   providerLocked: boolean;
   initialTurn: ReturnType<typeof prepareInitialSandboxTurn> | null;
@@ -1885,6 +1910,7 @@ async function provisionCreatedSession(params: {
     sessionModel,
     platformMetaAgent,
     repositoryAccess,
+    repositoryAccessByView,
     providerName,
     providerLocked,
     initialTurn,
@@ -1917,6 +1943,7 @@ async function provisionCreatedSession(params: {
       projectMetadata: project.metadata,
       configPin: configVersion,
       repositoryAccess,
+      repositoryAccessByView,
     })
       .then((envVars) => {
         tl.mark('env-vars');
@@ -2074,6 +2101,8 @@ export async function createProjectSession(rawInput: {
   analyticsSource?: AnalyticsSource;
   /** `CreateSessionCommand.botChatId`: set only by `ensureBotChat`. Never read from a request body. */
   botChatId?: string | null;
+  /** `CreateSessionCommand.botTaskId`: set only by `createAgentChatTask`. Never read from a request body. */
+  botTaskId?: string | null;
 }): Promise<{
   row?: ProjectSessionRow;
   error?: SessionCreateError;
@@ -2318,6 +2347,8 @@ export async function createProjectSession(rawInput: {
           bootClaimUntil: new Date(Date.now() + BOOT_CLAIM_WINDOW_MS),
         })
       : identity.pendingPromptConversion;
+  // View mode in full (flag, seed, served volume); off or unseeded: no query.
+  const repositoryAccessByView = await repositoryAccessDecidedByView({ projectId, manifestPath: project.manifestPath, metadata: project.metadata });
   const { initiator, metadata } = buildSessionCreateMetadata({
     input,
     projectId,
@@ -2336,6 +2367,7 @@ export async function createProjectSession(rawInput: {
     sessionModelSource,
     parentSession,
     repositoryAccess,
+    repositoryAccessByView,
     sandboxSlug,
     filed: requestedSpace.filed,
     configVersion,
@@ -2465,7 +2497,14 @@ export async function createProjectSession(rawInput: {
   if (sessionRow.parentSessionId && input.callerSessionId && sessionRow.parentSessionId === input.callerSessionId) {
     await recordBotChildRun({ sessionId, parentSessionId: sessionRow.parentSessionId, title: titleSourceForCreate(body) ?? null });
     // v1: a child of a Bot chat session or of one of its child runs (agent-bots/runs.ts). Nothing while `kortix_bot` is off.
-    await recordAgentChatChildRun({ projectMetadata: project.metadata, sessionId, parentSessionId: sessionRow.parentSessionId, brief: titleSourceForCreate(body) ?? null });
+    await recordAgentChatChildRun({
+      projectMetadata: project.metadata,
+      sessionId,
+      parentSessionId: sessionRow.parentSessionId,
+      brief: titleSourceForCreate(body) ?? null,
+      notifyParent: (sessionRow.metadata as Record<string, unknown> | null)?.[SUBAGENT_NOTIFY_PARENT_KEY] === true,
+      botTaskId: input.botTaskId ?? null,
+    });
   }
   // A v1 Bot chat session (`ensureAgentChat` only): its `chat` run is recorded before the box boots.
   if (agentChatSession) {
@@ -2562,6 +2601,7 @@ export async function createProjectSession(rawInput: {
     sessionModel,
     platformMetaAgent,
     repositoryAccess,
+    repositoryAccessByView,
     providerName,
     providerLocked,
     initialTurn,

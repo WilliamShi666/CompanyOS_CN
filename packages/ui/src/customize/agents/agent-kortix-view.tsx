@@ -34,6 +34,7 @@ import { agentDisplayName } from '../../internal/components/agent-mark';
 import { useAgentConnectorAccess } from '../access/use-connector-access';
 import { toArray } from '../shared/utils';
 import { ConnectorTools, type RulesDraftHost } from '../connectors/detail/connector-tools';
+import { ruleSetsForAgent } from '../connectors/tools/policy-sets';
 import { EditorSection, SettingBlock, SettingRow } from '../sections/view/agent-editor-primitives';
 
 /** Actions every agent with Kortix on holds, whatever its role (`agent-principal.ts`). */
@@ -77,8 +78,13 @@ export function AgentKortixView({
   /**
    * `agents`: only what this agent may do to other agents (the Agents view).
    * `operations`: the Kortix API switch, role and operation rules.
+   * `all`: both under one rules editor, so one draft holds them (the one
+   * agent editor's In Kortix row). With the Kortix API off it still shows
+   * what the agent may do to other agents.
+   * `access`: the Kortix API switch and the role, no rules (the editor's In
+   * Kortix row). `rules`: the rules alone, as `all` holds them (its Rules row).
    */
-  part?: 'agents' | 'operations';
+  part?: 'agents' | 'operations' | 'all' | 'access' | 'rules';
 }) {
   const t = useI18nTranslations('agentRole');
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
@@ -150,7 +156,7 @@ export function AgentKortixView({
     [detail.data?.config?.agents, agentName],
   );
 
-  const rulesEditor = (editorPart: 'agents' | 'operations') =>
+  const rulesEditor = (editorPart: 'agents' | 'operations' | undefined) =>
     rulesHidden ? (
       <p className="text-muted-foreground text-sm text-pretty" data-testid="agent-rules-hidden">
         {tI18nComplete.raw('textdb7d057a2f68')} {kortix?.name ?? 'Kortix'} {tI18nComplete.raw('text24984f203fd7')}
@@ -183,7 +189,7 @@ export function AgentKortixView({
           name: agentName,
           label: agentLabel,
           ruleSet: kortixCell.policy_set,
-          ruleSets: kortixCell.policy_sets,
+          ruleSets: ruleSetsForAgent(kortixCell.policy_sets, agentName),
           outsideRole,
           roleLabel,
           otherAgents,
@@ -195,6 +201,27 @@ export function AgentKortixView({
 
   // The boundary holds whether or not the agent calls the Kortix API itself.
   if (part === 'agents') return <div data-testid="agent-agents">{rulesEditor('agents')}</div>;
+
+  const rulesBody = !kortixOn ? (
+    <>
+      <p className="text-muted-foreground text-sm text-pretty" data-testid="agent-kortix-off">
+        {t('kortixOff', { agent: agentLabel })}
+      </p>
+      {part === 'operations' ? null : rulesEditor('agents')}
+    </>
+  ) : (
+    rulesEditor(part === 'operations' ? 'operations' : undefined)
+  );
+  if (part === 'rules') {
+    return (
+      <div data-testid="agent-kortix-rules">
+        {/* Bare: the rules draw their own tables, so no box around them. */}
+        <EditorSection title={t('rulesTitle')} description={t('rulesDescription', { agent: agentLabel })} bare>
+          {rulesBody}
+        </EditorSection>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8" data-testid="agent-kortix">
@@ -208,9 +235,9 @@ export function AgentKortixView({
           />
         </SettingRow>
         <SettingRow label={t('role')} help={t('roleHelp')}>
-          <div className="sm:w-64" data-testid="agent-role-select">
+          <div className="flex sm:justify-end" data-testid="agent-role-select">
             {isLoading || detail.isPending ? (
-              <Skeleton className="h-9 w-full rounded-xl" />
+              <Skeleton className="h-8 w-40 rounded-lg" />
             ) : hidden || !accountId ? (
               <span className="text-muted-foreground text-sm">{t('roleHidden')}</span>
             ) : !mine ? (
@@ -255,15 +282,11 @@ export function AgentKortixView({
         </EditorSection>
       ) : null}
 
-      <EditorSection title={t('rulesTitle')} description={t('rulesDescription', { agent: agentLabel })}>
-        {!kortixOn ? (
-          <p className="text-muted-foreground text-sm text-pretty" data-testid="agent-kortix-off">
-            {t('kortixOff', { agent: agentLabel })}
-          </p>
-        ) : (
-          rulesEditor('operations')
-        )}
-      </EditorSection>
+      {part === 'access' ? null : (
+        <EditorSection title={t('rulesTitle')} description={t('rulesDescription', { agent: agentLabel })}>
+          {rulesBody}
+        </EditorSection>
+      )}
     </div>
   );
 }

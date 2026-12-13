@@ -8,17 +8,17 @@ import { WebhookError } from '../../errors';
 import { applyStripeSync, isClosedBillingAccount } from './account-write-owner';
 import { getCreditAccount } from '../repositories/credit-accounts';
 import { cancelFreeSubscriptionForUpgrade } from './subscriptions';
-import { calculateNextCreditGrant } from './credit-grant-schedule';
 import { getCustomerByStripeId } from '../repositories/customers';
 import { updatePurchaseStatus, getPurchaseByPaymentIntent } from '../repositories/transactions';
-import { billingPeriodForSubscription, canonicalTier, monthlyUsdForSubscription, paidMonthlyUsd, planCreditsUsd, planForSubscription, planMonthlyUsd } from './tiers';
+import { allowanceForSubscription, billingPeriodForSubscription, monthlyUsdForSubscription, planForSubscription } from './tiers';
 import { grantForPaidProrationInvoice } from './proration-grants';
+import { grantPaidPeriod } from './period-grant';
 import { wallet } from '../wallet';
 import { isPayingSubscriptionStatus } from './billing-state';
 import { bindIntegrationPrincipal } from '../../shared/audit-scope';
 import { isUuid } from '../../shared/validate';
 import { handleChargeRefunded, handleDisputeClosed, handleDisputeCreated } from './refund-clawback';
-import { planKeyFromMetadata, activateSubscriptionForAccount, allowanceForSubscription, grantSignupTrial, isSignupTrial } from './stripe-checkout-webhooks';
+import { planKeyFromMetadata, activateSubscriptionForAccount, grantSignupTrial, isSignupTrial } from './stripe-checkout-webhooks';
 import { captureAccountProductEvent } from '../../iam/account-analytics';
 
 export async function handleCheckoutCompleted(session: Stripe.Checkout.Session) {
@@ -585,64 +585,31 @@ async function handleInvoicePaid(invoice: Stripe.Invoice) {
   }
 
   if (billingReason === 'subscription_update') {
-    await grantForPaidProrationInvoice(accountId, invoice);
+    const billed = trialConversionLines(invoice, subscription);
+    if (!billed) await grantForPaidProrationInvoice(accountId, invoice);
+    else await grantPaidPeriod(accountId, subscription, invoice, billed[0].period.start,
+      billed.map((line) => ({ price: line.price, quantity: line.quantity ?? 1 })));
     return;
   }
-
-  const account = await getCreditAccount(accountId);
-  if (!account || isClosedBillingAccount(account)) return;
 
   // The period this renewal OPENS. Stripe dates a subscription_cycle invoice
   // by the period that ended (`period_start` is that period's start, which
   // activation already recorded), so `period_end` is the new period's start.
   // Keying on `period_start` skipped the first renewal after activation.
-  const periodStart = invoice.period_end;
-  if (account.lastRenewalPeriodStart && account.lastRenewalPeriodStart >= periodStart) {
-    console.log(`[Webhook] Renewal already processed for period ${periodStart}`);
-    return;
-  }
+  await grantPaidPeriod(accountId, subscription, invoice, invoice.period_end);
+}
 
-  // The allowance comes from the subscription that was billed, not from the
-  // stored row: a quantity change since the last renewal takes effect here.
-  const tierName = planForSubscription(subscription) ?? canonicalTier(account.tier ?? 'free');
-  const allowance = allowanceForSubscription(tierName, subscription, account);
-  // Rollover (paid plan only): the unused part of LAST month's allowance
-  // carries one month. It is capped at last month's allowance (its credits,
-  // bonus included), so a carry never compounds. Free resets to its $5.
-  // ponytail: reads the balance outside the wallet's row lock; a debit landing
-  // between the read and the reset can carry a few cents too many.
-  const expiringNow = tierName === 'credits' ? (await wallet.balance(accountId))?.expiring ?? 0 : 0;
-  const carried = Math.max(0, Math.min(expiringNow, planCreditsUsd(planMonthlyUsd(account))));
-  const credits = Math.round((allowance + carried) * 100) / 100;
-
-  if (credits > 0) {
-    const description = carried > 0
-      ? `Monthly renewal: ${Math.round(allowance * 100)} credits + ${Math.round(carried * 100)} rolled over`
-      : `Monthly renewal: ${Math.round(allowance * 100)} credits`;
-    await wallet.reset({ accountId, amount: credits, description, key: { event: invoice.id } });
-  }
-
-  const planType = account.planType ?? 'monthly';
-  const nextCreditGrant = planType === 'yearly'
-    ? calculateNextCreditGrant(new Date()).toISOString()
-    : new Date(subscription.current_period_end * 1000).toISOString();
-
-  await applyStripeSync(
-    accountId,
-    {
-      ...(tierName === 'credits' ? { planMonthlyUsd: String(paidMonthlyUsd(subscription, account)) } : {}),
-      // A scheduled cut takes effect with this renewal.
-      scheduledMonthlyUsd: null,
-      scheduledTierChangeDate: null,
-      lastRenewalPeriodStart: periodStart,
-      lastProcessedInvoiceId: invoice.id,
-      lastGrantDate: new Date().toISOString(),
-      nextCreditGrant,
-    },
-    { account, mode: 'update', reason: 'invoice.paid:renewal' },
-  );
-
-  console.log(`[Webhook] Renewal processed: ${credits} credits for ${accountId}`);
+/**
+ * The plan lines an update invoice bills in full because it ended a trial
+ * (`setPlan` during a trial: `trial_end: 'now'`), or null. Such a line starts
+ * when the trial ended; a $0 update inside a running trial starts before its
+ * end, and a mid-period raise bills only proration lines.
+ */
+function trialConversionLines(invoice: Stripe.Invoice, subscription: Stripe.Subscription): Stripe.InvoiceLineItem[] | null {
+  const trialEnd = subscription.trial_end;
+  if (!trialEnd) return null;
+  const lines = (invoice.lines?.data ?? []).filter((line) => line.type === 'subscription' && !line.proration && line.period.start >= trialEnd);
+  return lines.length > 0 ? lines : null;
 }
 
 async function activateOnFirstInvoicePaid(

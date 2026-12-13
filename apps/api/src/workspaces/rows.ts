@@ -110,6 +110,22 @@ export async function updateProjectRowsReturning(
   return executor.update(projects).set(set).where(named(where)).returning();
 }
 
+/**
+ * Stamp `metadata.onboarding_completed_at` on a project that has none, and
+ * return the row; null when it was already stamped (KRTX-5732). The check is
+ * the UPDATE's own WHERE: two concurrent callers serialize on the row lock,
+ * and Postgres re-checks the WHERE on the row the first one wrote, so exactly
+ * one of them stamps. That caller is the one that starts the onboarding chat.
+ */
+export async function stampProjectOnboardingOnce(projectId: string, executor: RowsExecutor = db): Promise<ProjectRow | null> {
+  const [row] = await executor
+    .update(projects)
+    .set({ metadata: metadataMerge({ onboarding_completed_at: new Date().toISOString() }), updatedAt: new Date() })
+    .where(and(eq(projects.projectId, projectId), sql`${projects.metadata} ->> 'onboarding_completed_at' IS NULL`))
+    .returning();
+  return row ?? null;
+}
+
 /** Insert one project row and return it. */
 export async function insertProjectRow(values: ProjectRowInsert, executor: RowsExecutor = db): Promise<ProjectRow> {
   const [row] = await executor.insert(projects).values(values).returning();

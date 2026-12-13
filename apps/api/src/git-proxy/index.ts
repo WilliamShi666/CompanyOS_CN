@@ -124,6 +124,11 @@ function unauthorized(c: Context<AppEnv>, message: string) {
   return c.text(message, 401);
 }
 
+/** A refusal's stable code (`git_needs_manage`, owner decision M1) as `X-Kortix-Error-Code`; none otherwise. */
+function refusalCodeHeader(auth: Extract<GitProxyAuth, { ok: false }>): Record<string, string> {
+  return auth.code ? { 'X-Kortix-Error-Code': auth.code } : {};
+}
+
 function validProjectIdOrResponse(c: Context<AppEnv>, raw: string): string | Response {
   const projectId = normalizeProjectId(raw);
   if (!isValidGitProxyProjectId(raw)) {
@@ -196,7 +201,7 @@ async function forward(c: Context<AppEnv>, projectId: string, scope: GitScope, s
     if (auth.status === 401) return unauthorized(c, auth.message);
     return new Response(auth.message, {
       status: auth.status,
-      headers: { 'Content-Type': 'text/plain; charset=UTF-8' },
+      headers: { 'Content-Type': 'text/plain; charset=UTF-8', ...refusalCodeHeader(auth) },
     });
   }
   return forwardAuthorized(c, auth, scope, suffix, c.req.raw.body);
@@ -939,7 +944,7 @@ gitProxyApp.openapi(
     const auth = await authorize(c, projectId, 'read');
     if (!auth.ok) {
       if (auth.status === 401) return unauthorized(c, auth.message);
-      return c.text(auth.message, auth.status as 403 | 404);
+      return c.text(auth.message, auth.status as 403 | 404, refusalCodeHeader(auth));
     }
     const res = await forwardAuthorized(c, auth, 'read', '/git-upload-pack', c.req.raw.body);
     annotateGitTransfer({
@@ -992,7 +997,7 @@ gitProxyApp.openapi(
     const auth = await authorize(c, projectId, 'read');
     if (!auth.ok) {
       if (auth.status === 401) return unauthorized(c, auth.message);
-      return c.text(auth.message, auth.status === 404 ? 404 : 403);
+      return c.text(auth.message, auth.status === 404 ? 404 : 403, refusalCodeHeader(auth));
     }
     if (!projectSnapshotStorageConfigured()) {
       return c.json({ error: 'project snapshot storage is not configured' }, 503);
@@ -1035,7 +1040,7 @@ gitProxyApp.openapi(
     const auth = await authorize(c, projectId, 'write');
     if (!auth.ok) {
       if (auth.status === 401) return unauthorized(c, auth.message);
-      return c.text(auth.message, auth.status as 403 | 404);
+      return c.text(auth.message, auth.status as 403 | 404, refusalCodeHeader(auth));
     }
     // The ref-scope resolver reads the agent grant off the request context, the
     // same slot the ordinary auth middleware fills on every non-git route. This

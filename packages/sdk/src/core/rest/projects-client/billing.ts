@@ -1028,15 +1028,18 @@ export interface SetBillingPlanParams {
  * - `kept`: a scheduled lower amount was cancelled.
  * - `none`: the amount equals the one in effect.
  * - `checkout`: no paid subscription yet (preview only).
+ * - `converted`: the subscription was in its trial. The trial ends now, the
+ *   amount is charged in full and its credits are added at once.
  */
-export type PlanChange = 'raised' | 'scheduled' | 'kept' | 'none' | 'checkout';
+export type PlanChange = 'raised' | 'scheduled' | 'kept' | 'none' | 'checkout' | 'converted';
 
 /**
  * Result of {@link setBillingPlan}.
  * - `checkout_created`: no paid subscription yet. Redirect to `checkout_url`.
  * - `updated` / `unchanged`: an existing subscription changed in place;
  *   `change` says how (optional: absent on an older API).
- * - `payment_pending`: the raise needs payment confirmation with `client_secret`.
+ * - `payment_pending`: the raise or trial conversion needs payment
+ *   confirmation with `client_secret`.
  */
 export type SetBillingPlanResult =
   | { status: 'checkout_created'; checkout_url: string; monthly_usd: number }
@@ -1046,9 +1049,9 @@ export type SetBillingPlanResult =
       change?: PlanChange;
       /** `scheduled`: when the lower amount takes effect (the next renewal). */
       effective_at?: string;
-      /** `raised`: USD charged now. */
+      /** `raised` / `converted`: USD charged now. */
       charged_usd?: number;
-      /** `raised`: credits added now (1 credit = $0.01). */
+      /** `raised` / `converted`: credits added now (1 credit = $0.01). */
       credits_added?: number;
     }
   | { status: 'payment_pending'; monthly_usd: number; client_secret: string };
@@ -1060,7 +1063,7 @@ export interface PlanChangePreview {
   monthly_usd: number;
   /** The amount in effect this period. Null without a paid subscription. */
   current_monthly_usd: number | null;
-  /** USD due now: the prorated raise, or the first month at checkout. */
+  /** USD due now: the prorated raise, the first month at checkout, or the whole amount of a trial conversion. */
   due_now_usd: number;
   /** Credits added now (1 credit = $0.01). */
   credits_now: number;

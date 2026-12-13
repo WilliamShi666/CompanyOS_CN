@@ -22,7 +22,7 @@ const password = 'E2eOnboardingChat123!';
 const api = createApiJsonClient(apiBase);
 const authOptions = { supabaseUrl, password };
 
-/** The project home composer's editor. The onboarding chat holds "Onboard me" in it. */
+/** The project home composer's editor. With no model, the first chat holds "Onboard me" in it. */
 const composerEditor = (page: Parameters<typeof installBrowserSessionDirect>[0]) =>
   page.locator('[contenteditable="true"]').last();
 
@@ -147,7 +147,7 @@ const heading = (page: Parameters<typeof installBrowserSessionDirect>[0], name: 
 test.describe('50 — a new project opens on the setup wizard, then the first chat', () => {
   // Model availability comes from the real target: billing-disabled local
   // stacks can expose runnable models even to an unfunded account.
-  test('the wizard saves the profile, resumes after a reload, and opens the first chat unsent', async ({
+  test('the wizard saves the profile, resumes after a reload, and opens the first chat on the kickoff', async ({
     page,
   }) => {
     test.skip(!process.env.E2E_SUPABASE_URL, 'E2E_SUPABASE_URL is required');
@@ -203,13 +203,19 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
       await page.getByRole('button', { name: 'Open workspace', exact: true }).click();
       expect((await stamp).status()).toBe(200);
 
-      // The first chat opens with the kickoff in the composer, unsent.
-      await expect(composerEditor(page)).toHaveText('Onboard me', { timeout: 60_000 });
-      await expect(page.getByRole('heading', { level: 1, name: /I['’]m Kortix\./ })).toBeVisible();
-      await expect(page.getByRole('link', { name: 'Your first chat with Kortix' })).toBeVisible();
-      await expect.poll(() => new URL(page.url()).searchParams.get('chat')).toBe('first');
-      if (!modelReady) await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
-      expect(new URL(page.url()).pathname).toBe(`/workspaces/${user.projectId}`);
+      if (modelReady) {
+        // A runnable model sends the kickoff by itself: the onboarding session opens.
+        await expect(page).toHaveURL(new RegExp(`/workspaces/${user.projectId}/sessions/`), { timeout: 60_000 });
+      } else {
+        // No model: the first chat holds the kickoff, unsent, until one is connected.
+        await expect(composerEditor(page)).toHaveText('Onboard me', { timeout: 60_000 });
+        await expect(page.getByRole('heading', { level: 1, name: /I['’]m Kortix\./ })).toBeVisible();
+        await expect(page.getByRole('link', { name: 'Your first chat with Kortix' })).toBeVisible();
+        await expect.poll(() => new URL(page.url()).searchParams.get('chat')).toBe('first');
+        await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
+        await expect(page.getByRole('button', { name: /Connect ChatGPT/ })).toBeVisible();
+        expect(new URL(page.url()).pathname).toBe(`/workspaces/${user.projectId}`);
+      }
       expect(writes).toEqual(['profile', 'completed']);
 
       // Stamped: the next visit is the usual home, never the wizard again.
@@ -231,9 +237,9 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
     }
   });
 
-  // With a usable model the wizard says so, and the first chat's kickoff is
-  // the person's to send: it opens a session.
-  test('with a model: the wizard reads the model as ready and the first send opens a session', async ({
+  // With a usable model the wizard says so, and the first chat sends its
+  // kickoff by itself, once: it opens the onboarding session (KRTX-5732).
+  test('with a model: the wizard reads the model as ready and the kickoff opens a session once', async ({
     page,
   }) => {
     test.skip(!process.env.E2E_SUPABASE_URL, 'E2E_SUPABASE_URL is required');
@@ -258,12 +264,16 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
       );
       await page.getByRole('button', { name: 'Open workspace', exact: true }).click();
       expect((await stamp).status()).toBe(200);
-      await expect(composerEditor(page)).toHaveText('Onboard me', { timeout: 60_000 });
-      await page.getByRole('button', { name: 'Send message', exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`/workspaces/${user.projectId}/sessions/`), {
         timeout: 60_000,
       });
       await expect(page.getByText('Onboard me').first()).toBeVisible({ timeout: 30_000 });
+
+      // Back on the first chat, nothing sends again: the kickoff ran once.
+      await page.goto(`/workspaces/${user.projectId}?chat=first`);
+      await expect(page.getByRole('heading', { level: 1, name: /I['’]m Kortix\./ })).toBeVisible({ timeout: 60_000 });
+      await page.waitForTimeout(5_000);
+      expect(new URL(page.url()).pathname).toBe(`/workspaces/${user.projectId}`);
     } finally {
       await cleanup(user);
     }

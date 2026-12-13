@@ -56,7 +56,7 @@ import {
   StopCircleIcon,
 } from '@phosphor-icons/react';
 import { AnimatePresence, m } from 'motion/react';
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AfterFirstPromptContext } from './after-first-prompt';
 import { type TranscriptAuthor, TranscriptRowsContext } from './transcript-rows';
 import { messageWorkerIds, WorkerStatusRows } from './show-work';
@@ -73,7 +73,7 @@ import {
   stripSystemPtyText,
 } from './message-parsing';
 import { ActivityBurst, LiveStepsContext, burstDrawsRow } from '../turn/activity-burst';
-import { TurnWorkFold, WorkFoldContext } from '../turn/turn-work-accordion';
+import { TurnWorkFold, WORK_FOLD_REVEAL, WorkFoldContext } from '../turn/turn-work-accordion';
 import { CompactionFailedRow, CompactionMarker, compactionReset } from '../turn/compaction-card';
 import { ExpandableOutput } from '../turn/expandable-output';
 import { isPlanWriteTool } from '../turn/plan-anchor';
@@ -1847,6 +1847,11 @@ function TurnToolBlocks(
     [foldFinishedWork, segments, working],
   );
   const folded = useMemo(() => new Set(workSplit?.work ?? []), [workSplit]);
+  const foldId = useId();
+  const workIds = useMemo(
+    () => segments.flatMap((segment, index) => (folded.has(segment) && segmentRendersSomething(segment) ? [`${foldId}-${index}`] : [])).join(' '),
+    [segments, folded, foldId],
+  );
   const [ownOpen, setOwnOpen] = useState(false);
   // A turn of an agent run folds under the run's one line (KRTX-4975).
   const runOpen = useContext(RunWorkFoldContext);
@@ -1946,10 +1951,11 @@ function TurnToolBlocks(
                     durationMs={sessionTurnDurationMs(turn)}
                     open={workOpen}
                     onToggle={() => setOwnOpen((open) => !open)}
+                    controls={workIds}
                   />
                 )}
                 {/* Folded work stays mounted, hidden: a toggle remounts nothing. */}
-                <div className={cn('min-w-0', isWork && !workOpen && 'hidden')}>
+                <div id={isWork ? `${foldId}-${index}` : undefined} className={cn('min-w-0', isWork && (workOpen ? WORK_FOLD_REVEAL : 'hidden'))}>
                   {/* A run of steps names what it did ("Ran 9 commands, read 2 files"). */}
                   <WorkFoldContext.Provider value={segment.kind !== 'text'}>{node}</WorkFoldContext.Provider>
                 </div>

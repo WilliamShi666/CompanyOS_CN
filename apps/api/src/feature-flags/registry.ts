@@ -700,6 +700,32 @@ const FLAGS: readonly FeatureFlagDef[] = [
       'new session only; saved entries stay in Platinum until their idle TTL.',
   },
   {
+    key: 'managed_pi',
+    name: 'Managed PI',
+    description:
+      "This workspace's new sessions run on Platinum's managed PI agents (/v1/agents, /v1/sessions) instead of the Kortix daemon in the sandbox. Kortix turns it on, one workspace at a time.",
+    stability: 'experimental',
+    wip: true,
+    // Managed PI is a Platinum product: no Platinum, no Managed PI.
+    // KORTIX_MANAGED_PI=off is the kill switch.
+    // The same predicate as selection (config.isManagedPiAvailable): a Platinum URL and key
+    // for Managed PI (MANAGED_PI_API_* or PLATINUM_API_*), and the switch not off.
+    available: () => config.isManagedPiAvailable() && managedPiSwitch() !== 'off',
+    platformDefault: () => false,
+    // Internal-only while it is experimental: a Kortix operator sets one
+    // project's choice (PUT /v1/admin/api/projects/:id/features).
+    catalogHidden: true,
+    enforcement: 'behavioral',
+    enforcementNote:
+      'Decided once, at POST /sessions (projects/lib/session-create.ts): with the flag on, the session is created with ' +
+      "sandbox_provider 'managed_pi' (not for an explicit provider or under the EU data boundary). Stage 1: the provider " +
+      '(platform/providers/managed-pi/provider.ts) creates one Platinum agent per session with a fixed system prompt and the ' +
+      'Kortix LLM gateway default model (or MANAGED_PI_MODEL), and a Platinum managed PI session of it. The in-API adapter ' +
+      '(managed-pi/routes.ts) answers /kortix/health, /kortix/abort and /kortix/runtime/{pending,agents,prompt,abort,log,events} from it; ' +
+      'other daemon routes answer 501, so kortix.yaml agents, tools, permissions, questions and project env do not apply yet. ' +
+      'Turning it off changes the next new session only; running managed PI sessions keep their provider.',
+  },
+  {
     key: 'sidebar_rail',
     name: 'Sidebar rail',
     description:
@@ -715,9 +741,9 @@ const FLAGS: readonly FeatureFlagDef[] = [
   },
   {
     key: 'kortix_bot',
-    name: 'Kortix Bot',
+    name: 'Agents',
     description:
-      'Bots: a Bot is a primary agent you chat with. Each person has their own one-to-one chat with each Bot, in the sidebar. The Bot does the work in ' +
+      'Agents: an agent in the sidebar is one you chat with. Each person has their own one-to-one chat with each agent. The agent does the work in ' +
       'background tasks, lists what waits on you under Needs you, and keeps its files in its own Drive folder. ' +
       'Not ready yet: it still needs testing across different use cases before it is turned on for a workspace.',
     stability: 'experimental',
@@ -726,8 +752,10 @@ const FLAGS: readonly FeatureFlagDef[] = [
     platformDefault: () => false,
     enforcement: 'routes',
     enforcementNote:
-      'API: every /bots, /bot-runs and /needs-you route answers 403 feature_disabled while off. A Bot is a primary agent in kortix.yaml; ' +
-      'tables agent_profiles, agent_chats, agent_chat_runs (migration 20261210094330822_agent_bots.sql) hold its owner, switches, per-person chat and tasks. ' +
+      'API: every /bots, /bot-runs, /bot-tasks and /needs-you route answers 403 feature_disabled while off. A Bot is a primary agent in kortix.yaml; ' +
+      'tables agent_profiles, agent_chats, agent_chat_runs (migration 20261210094330822_agent_bots.sql) hold its owner, switches, per-person chat and runs; ' +
+      'agent_chat_tasks (migration 20261211173254000_agent_chat_tasks.sql) holds the tasks a person sees, opens and closes; ' +
+      'agent_chat_messages (migration 20261211173255000_agent_chat_messages.sql) holds the stored DM of each chat. ' +
       'Turning it off hides the Bots surfaces and the /Agents/<slug> Drive mount; a stored per-Bot capability list stays enforced. No data is lost.',
   },
   {
@@ -977,12 +1005,32 @@ const FLAGS: readonly FeatureFlagDef[] = [
     wip: true,
     available: () => true,
     platformDefault: () => false,
-    enforcement: 'ui-only',
+    enforcement: 'behavioral',
     enforcementNote:
-      'UI-ONLY: on, the web app opens a doc artifact in the page editor and an .xlsx/.csv/.tsv artifact in the sheet editor, ' +
+      'BEHAVIORAL: off, PATCH …/artifacts/:id refuses a new editor in edit_user_ids (403 feature_disabled) and a share to edit grants no write ' +
+      '(artifacts/service.ts sharedToEdit reads Viewer.editShares). UI: on, the web app opens a doc artifact in the page editor and an .xlsx/.csv/.tsv artifact in the sheet editor, ' +
       'and the library Create menu and the sidebar + make a doc or a sheet and offer Slides (a new agent session). Off, a doc opens as its rendered page ' +
       'and a sheet in the read-only file preview, Create offers none of the three, and the sidebar + is hidden. The publish and save routes stay open: an agent ' +
-      'still publishes and edits docs and sheets. No route reads it. BOX: listed in KORTIX_FEATURE_FLAGS like every enabled flag; nothing in the box reads it.',
+      'still publishes and edits docs and sheets. BOX: listed in KORTIX_FEATURE_FLAGS like every enabled flag; nothing in the box reads it.',
+  },
+  {
+    key: 'canvas',
+    name: 'Canvas',
+    description:
+      'A canvas artifact: live HTML artboards beside stickies, text, shapes, sections, arrows, pen and tasks on an infinite canvas. People edit it in the app (double-click a board to edit its page in place); agents build and change it with `kortix canvas` and claim its tasks. Work in progress.',
+    stability: 'experimental',
+    // Work in progress (2026-12-11): the canvas ships dark until it is tested further.
+    wip: true,
+    // A canvas is files in the project's Drive: every drive is a Platinum volume.
+    available: () => Boolean(config.PLATINUM_API_KEY),
+    platformDefault: () => false,
+    enforcement: 'routes',
+    enforcementNote:
+      'ROUTES: GET and POST /v1/workspaces/:id/artifacts/:artifactId/canvas answer 403 `feature_disabled` when off (projects/routes/artifacts.ts). ' +
+      'BEHAVIORAL: off, publishing, sharing or saving an artifact whose entry is canvas.json answers 403 `feature_disabled`, and GET …/artifacts/types ' +
+      'lists no canvas type (artifacts/service.ts, routes/artifacts.ts). A canvas made while the flag was on stays a listed artifact and its served page still opens read-only. ' +
+      'BOX: off, a session box has no kortix-canvas skill and its CLI hides `kortix canvas` (KORTIX_FEATURE_FLAGS → kortixd). ' +
+      'UI: off, the web app offers no Canvas in Create, no Canvas tab, and opens a canvas as its read-only page instead of the editor; mobile shows no Canvas filter.',
   },
 ];
 
@@ -1129,6 +1177,14 @@ export function buildFeatureFlagCatalog(metadata: unknown): FeatureFlagView[] {
  * volume version id (`vc_…`, a session or release pinned to one) still reaches
  * Platinum, because git cannot serve that version (`configSourceFor`).
  */
+/** KORTIX_MANAGED_PI: `off` is the kill switch for the `managed_pi` flag; anything else leaves it to each project. */
+export function managedPiSwitch(): 'on' | 'off' | null {
+  const value = (config.KORTIX_MANAGED_PI ?? '').trim().toLowerCase();
+  if (/^(1|on|true|yes)$/.test(value)) return 'on';
+  if (/^(0|off|false|no)$/.test(value)) return 'off';
+  return null;
+}
+
 export function configVolumesSwitch(): 'on' | 'off' | null {
   const value = (config.KORTIX_CONFIG_VOLUMES ?? '').trim().toLowerCase();
   if (/^(1|on|true|yes)$/.test(value)) return 'on';

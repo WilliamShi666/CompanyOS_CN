@@ -124,6 +124,7 @@ const NOT_WORKERS: Record<string, string> = {
   'qualiloop/index.ts': 'keepalive whitespace for one open QualiLoop response; cleared when that turn settles',
   'apps/public-proxy-handler.ts': 'stamps app activity while one proxied request streams; runs inside that request',
   'apps/ws-proxy.ts': 'stamps app activity for one open WebSocket; runs inside that connection',
+  'managed-pi/routes.ts': 'SSE heartbeat for one open Managed PI event stream; cleared when that stream ends',
   'channels/discord/gateway.ts': 'heartbeat of the one Discord Gateway WebSocket the leader holds; runs inside that connection',
   'projects/git/push-manifest-check.ts': 'bounds pack bytes while one push check indexes git objects; cleared when that child exits',
   'projects/git/object-store.ts': 'measures the pack one git fetch downloads, every 50 ms while it runs; runs inside that call',

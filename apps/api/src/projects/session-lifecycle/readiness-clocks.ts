@@ -90,6 +90,17 @@ export const RUNTIME_READINESS_CLOCK_KEYS = [
 export const STALE_RUNTIME_BOOT_HARD_MS = 10 * 60 * 1000;
 
 /**
+ * How long a runtime may stay not ready in one phase before /start parks it.
+ * A Managed PI session (provider `managed_pi`) reports no boot phases while
+ * Platinum builds its image (minutes after each worker update), and Platinum
+ * marks a failed start itself (`boot_error`): it waits for the hard ceiling.
+ */
+export function notReadyBudgetMs(provider: string, reason: 'unreachable' | 'not_ready', defaults: { unreachableMs: number; notReadyMs: number }): number {
+  if (provider === 'managed_pi') return STALE_RUNTIME_BOOT_HARD_MS;
+  return reason === 'unreachable' ? defaults.unreachableMs : defaults.notReadyMs;
+}
+
+/**
  * How long a repair that reports itself RUNNING holds the readiness clock off.
  *
  * Mirrors `LEGACY_BOOTSTRAP_CONVERGE_BUDGET_MS` in

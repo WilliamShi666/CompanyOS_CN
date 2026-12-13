@@ -1,4 +1,5 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
+import { ApiError } from '../../http/api/errors';
 import { configureKortix } from '../../http/config';
 import {
   activateConnection,
@@ -56,6 +57,7 @@ import {
   getConnectorAccessView,
   listConnectorAccess,
   setAgentConnectorAccess,
+  connectorRulesHeld,
   type AgentConnectorAccessCell,
   setConnectorOAuth2ClientCredentials,
   type ConnectorAgentRow,
@@ -1820,4 +1822,46 @@ test('launchConnectionOAuth2Authorization sends the ticket with the browser cook
   expect(init?.credentials).toBe('include');
   expect(JSON.parse(String(init?.body))).toEqual({ ticket: 'signed.ticket' });
   expect(result.authorization_url).toBe('https://identity.example.com/authorize?state=s');
+});
+
+// ─── A held rule change is a suggestion, never a saved one ──────────────────
+
+/** The 202 body of a rule change the API holds for a person (`heldChangeAnswer`): no `status` field on the wire. */
+const HELD_WIRE = {
+  held: true as const,
+  change_request: { cr_id: 'cr-9', number: 9, url: 'https://kortix.example.test/review?id=cr:cr-9' },
+  reason: { code: 'config_level_insufficient', text: 'Saving this change needs manage on /Agents/support.yaml; the writer has write there.' },
+  message: 'Nothing was saved yet: a person must merge change request #9 to apply this change.',
+};
+const caughtError = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error);
+
+test('every rule change the API holds (202) throws the held answer: access, rules, set create, rename and delete', async () => {
+  const writes: Array<[string, () => Promise<unknown>]> = [
+    ['access', () => setAgentConnectorAccess('P1', 'support', 'gmail', [{ connection_id: 'c1', policy_set: '@support' }])],
+    ['rules', () => setConnectorPolicies('P1', 'gmail', [], { policySet: '@support' })],
+    ['create', () => upsertConnectorPolicySet('P1', 'gmail', '@support', { description: 'Own rules' })],
+    ['rename', () => renameConnectorPolicySet('P1', 'gmail', 'outreach', 'sales')],
+    ['delete', () => deleteConnectorPolicySet('P1', 'gmail', '@support')],
+  ];
+  for (const [name, write] of writes) {
+    calls = [];
+    nextResponse = { status: 202, body: HELD_WIRE };
+    const error = await caughtError(write());
+    expect([name, error instanceof ApiError]).toEqual([name, true]);
+    expect(error).toMatchObject({ status: 202, code: 'connector_rules_held', message: HELD_WIRE.message });
+    expect(connectorRulesHeld(error)).toEqual({ status: 'held', ...HELD_WIRE });
+    expect(calls).toHaveLength(1);
+  }
+});
+
+test('a saved rule change resolves as before; only the full held shape is a suggestion', async () => {
+  nextResponse = { status: 200, body: { ok: true, agent: 'support', slug: 'gmail', accounts: [] } };
+  expect(await setAgentConnectorAccess('P1', 'support', 'gmail', [])).toEqual({ ok: true, agent: 'support', slug: 'gmail', accounts: [] } as never);
+  // A body with `held: true` and no change request is not a held answer.
+  nextResponse = { status: 200, body: { ok: true, held: true, message: 'x' } };
+  expect(await setConnectorPolicies('P1', 'gmail', [])).toEqual({ ok: true, held: true, message: 'x' } as never);
+  // Another error is no suggestion.
+  expect(connectorRulesHeld(new ApiError('Not found', { status: 404, code: 'agent_not_found' }))).toBeNull();
+  expect(connectorRulesHeld(new Error('x'))).toBeNull();
+  expect(connectorRulesHeld(null)).toBeNull();
 });

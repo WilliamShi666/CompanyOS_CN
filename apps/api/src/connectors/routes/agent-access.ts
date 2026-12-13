@@ -6,13 +6,18 @@
  */
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
+import { resolveFeatureFlag } from '../../feature-flags/registry';
+import { actsAsFullIdentity } from '../../iam/person-credential';
+import { requestConfigWriter } from '../../middleware/config-writer';
 import { auth, errors, json } from '../../openapi';
-import { AGENT_FILE_MANAGE_ACTION } from '../../iam/path-access';
+import { HELD_CHANGE_RESPONSE, heldBodyOf } from '../../projects/surface';
 import { workspaceIdParam } from '../../shared/route-params';
 import { setAgentConnectorAccess } from '../agent-access';
+import { setAgentConnectorAccessInYaml } from '../agent-access-yaml';
 import { agentAccessView } from '../agent-access-view';
-import { assertProjectUserWith } from '../http-principal';
-import { manifestAgentGrantsFor } from '../manifest-policies';
+import { assertAgentFileManager } from '../http-principal';
+import { manifestAgentGrantsOf } from '../manifest-policies';
+import { isRequestAgentName } from '../request-names';
 import type { ConnectorRouterDeps } from '../router';
 import { OpaqueSchema, ProjectParam, ProjectSlugParam } from './shared';
 
@@ -120,9 +125,11 @@ export function registerAgentAccessRoutes(app: OpenAPIHono, deps: ConnectorRoute
       'x-kortix-exposure': 'human',
       tags: ['connector'],
       summary: 'Set the accounts an agent runs a connector as, each with its rule set; [] returns it to kortix.yaml',
+      description:
+        'With `path_access` on, the agent\'s file holds its accounts and rule sets (`accounts`, `policy_sets` in `agents/<name>.yaml`): this route writes them there. Manage on the file saves (200); a lower level makes it a suggestion (202, the held change); a person who does not see the agent gets 404. 409 `agent_access_in_yaml`: the account\'s name is not unique on the connector, and the file names an account by its name. The save keeps every account the caller does not see (another member\'s private account the body does not name); 409 `default_account_not_yours`: such an account is the default and the body marks another, or the save would make it the default.',
       ...auth,
       request: { params: AgentSlugParam, body: { content: { 'application/json': { schema: AccessInputSchema } } } },
-      responses: { 200: json(OpaqueSchema, 'Access set'), ...errors(400, 403, 404) },
+      responses: { 200: json(OpaqueSchema, 'Access set'), ...HELD_CHANGE_RESPONSE, ...errors(400, 403, 404, 409, 422, 502, 503) },
     }),
     async (c: Context) => {
       const projectId = workspaceIdParam(c)!;
@@ -130,14 +137,45 @@ export function registerAgentAccessRoutes(app: OpenAPIHono, deps: ConnectorRoute
       const slug = c.req.param('slug')!;
       const admin = await deps.resolveAdmin(c, projectId);
       if (!admin) return c.json({ error: 'forbidden' }, 403);
-      // The agent's permission lines (AD13): `project.agent.write`, flag on or off. A config grant of manage on
-      // the agent's file does not open this route: deciding `path_access` here would read the project row, which
-      // the refused path never read before (flag off stays today's SQL).
-      if (!(await assertProjectUserWith(c, projectId, AGENT_FILE_MANAGE_ACTION))) return c.json({ error: 'forbidden' }, 403);
+      // The agent's permission lines (AD13, M4): manage on its file `/Agents/<name>.yaml`. `project.agent.write`
+      // gives it; with `path_access` on, the person's level on the file decides (A2.11, A7.4).
+      const gate = await assertAgentFileManager(c, projectId, agentName);
+      if (!gate) return c.json({ error: 'forbidden' }, 403);
+      // A person who does not see the agent learns nothing of it: the answer of an agent that does not exist.
+      if (gate.level === 'none') return c.json({ error: `No agent "${agentName}" in kortix.yaml.`, code: 'agent_not_found' }, 404);
       const parsed = AccessInputSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'invalid body', code: 'invalid_body' }, 400);
-      const grants = await manifestAgentGrantsFor(projectId);
-      if (!grants?.has(agentName)) return c.json({ error: `No agent "${agentName}" in kortix.yaml.`, code: 'agent_not_found' }, 404);
+      const read = await manifestAgentGrantsOf(projectId);
+      if (!read?.grants?.has(agentName)) return c.json({ error: `No agent "${agentName}" in kortix.yaml.`, code: 'agent_not_found' }, 404);
+      // With path_access on, the agent's file holds its access (A1.5): the write is a change of it (A7.4).
+      if (resolveFeatureFlag(read.metadata, 'path_access')) {
+        // The YAML path writes `agents[agentName]`: a key of Object.prototype (`constructor`, `prototype`) is no agent
+        // it writes, the answer of an agent that does not exist. The flag-off database path answers as before.
+        if (!isRequestAgentName(agentName)) return c.json({ error: `No agent "${agentName}" in kortix.yaml.`, code: 'agent_not_found' }, 404);
+        const writer = requestConfigWriter(c, admin.accountId);
+        const who = await writer();
+        if (!who) return c.json({ error: 'forbidden' }, 403);
+        const saved = await setAgentConnectorAccessInYaml({
+          projectId,
+          accountId: admin.accountId,
+          agentName,
+          slug,
+          entries: parsed.data.accounts,
+          writer,
+          // AD51: the person acting with their full identity gives their own private account. An agent session's
+          // change is held for the account's owner by the save.
+          giver: who.sessionPrincipal ? undefined : actsAsFullIdentity(who.authType, who.actor) ? { userId: who.actor.userId } : null,
+          // AD53: the save keeps the entries this person's access view does not show them.
+          saverUserId: admin.userId,
+        });
+        if (!saved.ok) {
+          // A suggestion (202): the held answer alone, as every config write answers it.
+          const held = heldBodyOf(saved);
+          if (held) return c.json(held, 202);
+          return c.json((saved.body ?? { error: saved.error }) as { error: string; code?: string }, saved.status as 400 | 403 | 404 | 409 | 422 | 502 | 503);
+        }
+        return c.json({ ok: true, agent: agentName, slug, accounts: saved.entries }, 200);
+      }
       const result = await setAgentConnectorAccess({
         projectId,
         accountId: admin.accountId,
@@ -147,7 +185,7 @@ export function registerAgentAccessRoutes(app: OpenAPIHono, deps: ConnectorRoute
         entries: parsed.data.accounts,
       });
       if (!result.ok) return c.json({ error: result.error, code: result.code }, result.status);
-      return c.json({ ok: true, agent: agentName, slug, accounts: result.entries });
+      return c.json({ ok: true, agent: agentName, slug, accounts: result.entries }, 200);
     },
   );
 }

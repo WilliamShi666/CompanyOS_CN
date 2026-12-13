@@ -403,6 +403,8 @@ export async function markCommandFailed(
     attempts: number;
     sessionId?: string | null;
     result?: Record<string, unknown>;
+    /** The prompt was fenced by goal state, not by an unhealthy session. */
+    keepSession?: boolean;
     /** The row gave up because its runtime could not be reached. On a
      *  `failed` session the prompts behind it give up with it
      *  (`deadLetterPromptsOfFailedSession`). */
@@ -469,7 +471,7 @@ export async function markCommandFailed(
   // A channel reply or a question answer showed its failure where it was sent;
   // the direct call it replaced never parked the session either.
   const isDirectFollowUp = (row.payload as { directFollowUp?: unknown } | null)?.directFollowUp === true;
-  if (row.commandType === 'continue_session' && row.sessionId && !isInboxPrompt && !isDirectFollowUp) {
+  if (row.commandType === 'continue_session' && row.sessionId && !isInboxPrompt && !isDirectFollowUp && !opts.keepSession) {
     // Park the target session 'failed': findReusableTriggerSession skips failed
     // sessions, so a `session_mode = "reuse"` trigger's next fire creates a
     // FRESH session instead of re-aiming prompts at a wedged one — the proven

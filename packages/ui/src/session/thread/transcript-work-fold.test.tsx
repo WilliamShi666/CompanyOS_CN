@@ -111,6 +111,10 @@ describe('Fold finished work', () => {
     act(() => fold!.props.onClick());
     expect(folds(root)[0]!.props['aria-expanded']).toBe(true);
     expect(hiddenText(root, 'Running the synthetic check first.')).toBe(false);
+    // `aria-controls` names the folded segments, and each id is in the tree.
+    const controls = String(folds(root)[0]!.props['aria-controls'] ?? '').split(' ').filter(Boolean);
+    expect(controls.length).toBeGreaterThan(0);
+    for (const id of controls) expect(root.findAll((node) => node.props.id === id)).toHaveLength(1);
   });
 
   test('on, while the turn works: nothing folds', () => {

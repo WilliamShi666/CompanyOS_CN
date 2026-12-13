@@ -63,8 +63,15 @@ const catalog = (): DiscoverConnector[] => [
 const saveProfile = mock(async (_id: string, profile: OnboardingProfile) =>
   project({ onboarding: profile }),
 );
-const stamp = mock(async (_id: string, _completed: boolean) =>
-  project({ onboarding_completed_at: "2026-11-27T00:00:00Z" }),
+// The server stamps once and names the request that did (KRTX-5732).
+const stamp = mock(
+  async (
+    _id: string,
+    _completed: boolean,
+  ): Promise<KortixProject & { onboarding_completed_now?: boolean }> => ({
+    ...project({ onboarding_completed_at: "2026-11-27T00:00:00Z" }),
+    onboarding_completed_now: true,
+  }),
 );
 const connectApp = mock(
   async (_input: unknown, _deps?: unknown, _onCreated?: () => void) => {},
@@ -162,7 +169,7 @@ const { defaultUiMessages } = await import("../../i18n");
 const host = document.createElement("div");
 document.body.append(host);
 const root = createRoot(host);
-const onFinished = mock(() => {});
+const onFinished = mock((_started: boolean) => {});
 let renderedClient: QueryClient;
 // Every client a render made: an earlier one's in-flight query can resolve after
 // teardown removes `window`, and its notification then throws (CI, 2026-12-04).
@@ -494,6 +501,28 @@ test("while the stamp is in flight the passed steps are disabled, so a late answ
   );
   await settle();
   expect(onFinished).toHaveBeenCalledTimes(1);
+});
+
+test("finishing first starts the onboarding; a tab that finishes after another does not", async () => {
+  await render({ use_case: "founder" });
+  await click("Skip for now");
+  await click("Open workspace");
+  expect(onFinished).toHaveBeenLastCalledWith(true);
+
+  // Another tab or member stamped it first: the server answers the stamped
+  // row with `onboarding_completed_now: false`.
+  stamp.mockImplementationOnce(async () => ({
+    ...project({ onboarding_completed_at: "2026-11-27T00:00:00Z" }),
+    onboarding_completed_now: false,
+  }));
+  await render({ use_case: "founder" }, "synthetic-project-2");
+  await click("Skip for now");
+  await click("Open workspace");
+  expect(onFinished).toHaveBeenLastCalledWith(false);
+  // The cached row is the stamp, without the one-request flag.
+  expect(renderedClient.getQueryData(sdkReact.qk.project.summary("synthetic-project-2"))).toEqual(
+    project({ onboarding_completed_at: "2026-11-27T00:00:00Z" }),
+  );
 });
 
 test("a profile saved with only a team size resumes past the profile", async () => {

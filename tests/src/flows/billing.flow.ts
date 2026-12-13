@@ -6,6 +6,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { flow } from '../core/flow';
 import { subscribe } from '../fixtures/billing';
+import { createDatabaseProject } from '../fixtures/database-project';
 import { PASSWORD } from '../fixtures/principals';
 import { passwordGrantSession } from '../fixtures/supabase';
 
@@ -320,23 +321,28 @@ flow(
   'BILL-24',
   {
     domain: 'billing',
+    requires: ['database'],
     routes: ['POST /v1/workspaces/trial', 'GET /v1/workspaces'],
   },
   async (ctx) => {
-    const owner = ctx.client.as(ctx.P.OWNER);
+    const person = await ctx.fixtures.user({ label: 'BILL24-OWNER' });
+    if (!person.accountId || !person.userId) throw new Error('BILL-24 requires a user with a first account');
+    const project = await createDatabaseProject(ctx.env, { accountId: person.accountId, userId: person.userId, name: ctx.fixtures.name('bill24') });
+    ctx.track('database-project', project.id);
+    const owner = ctx.client.as(person);
     const body = { name: 'Trial probe', success_url: 'https://example.com/w/{WORKSPACE_ID}?ok={ACCOUNT_ID}', cancel_url: 'https://example.com/cancel' };
-    const before = await owner.get('/v1/workspaces');
-    before.status(200);
-    const count = (before.json() as unknown[]).length;
+    const assertOnlyFirstWorkspace = async () => {
+      const workspaces = (await owner.get('/v1/workspaces')).status(200).json<Array<{ workspace_id: string }>>();
+      if (workspaces.length !== 1 || workspaces[0]?.workspace_id !== project.id) {
+        throw new Error(`expected only the first workspace, got ${workspaces.length} workspaces`);
+      }
+    };
+    await ctx.step('the isolated owner lists only their first workspace', assertOnlyFirstWorkspace);
     await ctx.step('OWNER whose first workspace has a project asks for a trial workspace → 200 unavailable', async () => {
       const r = await owner.post('/v1/workspaces/trial', body);
       r.status(200).body().has('$.status', 'unavailable').has('$.checkout_url', undefined).has('$.workspace_id', undefined);
     });
-    await ctx.step('nothing was created: the workspace list has the same rows', async () => {
-      const r = await owner.get('/v1/workspaces');
-      r.status(200);
-      if ((r.json() as unknown[]).length !== count) throw new Error(`workspace count changed: ${count} → ${(r.json() as unknown[]).length}`);
-    });
+    await ctx.step('nothing was created: only the same first workspace is listed', assertOnlyFirstWorkspace);
     await ctx.step('no name → 400; no return URLs → 400', async () => {
       (await owner.post('/v1/workspaces/trial', { ...body, name: ' ' })).status(400);
       (await owner.post('/v1/workspaces/trial', { name: 'Trial probe' })).status(400);

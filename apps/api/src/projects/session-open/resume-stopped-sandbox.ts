@@ -115,7 +115,7 @@ export async function resumeStoppedSandbox(
   knownProviderStatus?: string | null,
 ): Promise<boolean> {
   if (!row.externalId) return false;
-  if (!(config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(row.provider)) return false;
+  if (!config.runsProvider(row.provider)) return false;
   // Resolved before the claim: a provider this deployment cannot construct
   // has no box to wake, and a claim won for it would block the row for a lease.
   const provider = tryGetProvider(row.provider);
@@ -562,7 +562,7 @@ export async function resumeHibernatedOnOpen(
   const provider =
     row?.status === 'stopped' &&
     row.externalId &&
-    (config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(row.provider)
+    config.runsProvider(row.provider)
       ? tryGetProvider(row.provider)
       : null;
   if (row && row.externalId && provider) {

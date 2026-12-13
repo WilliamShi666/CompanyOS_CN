@@ -65,6 +65,8 @@ export async function mutateManifestWithRetry(
   mutate: (manifest: EditableManifest) => ManifestMutationResult | Promise<ManifestMutationResult>,
   /** Who writes: a manifest read from the config volume is saved there as this writer (`commitManifest`). */
   writer?: ConfigWriterRef,
+  /** Filled with the id of the config version the save made (`commitManifest`). */
+  savedVersion?: { id?: string },
 ): Promise<ManifestCommitResult> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     if (attempt > 0) await manifestRetry.sleep(Math.floor(50 * attempt * (1 + Math.random())));
@@ -97,7 +99,7 @@ export async function mutateManifestWithRetry(
       return { ok: true };
     }
 
-    const committed = await commitManifest(project, manifest, change.commitMessage, attemptWriter);
+    const committed = await commitManifest(project, manifest, change.commitMessage, attemptWriter, savedVersion);
     const result: ManifestCommitResult =
       'error' in committed
         ? {
@@ -140,10 +142,12 @@ export async function mutateProjectConnectorManifest(
   onlySlug?: string,
   /** Who writes (`mutateManifestWithRetry`). */
   writer?: ConfigWriterRef,
+  /** Filled with the id of the config version the save made (`commitManifest`). */
+  savedVersion?: { id?: string },
 ): Promise<CrudResult> {
   const row = await loadRow(projectId);
   if (!row) return { ok: false, error: 'project not found', status: 404 };
-  const result = await mutateManifestWithRetry(row, operation, mutate, writer);
+  const result = await mutateManifestWithRetry(row, operation, mutate, writer, savedVersion);
   if (!result.ok) return result;
   const sync = await syncProjectConnectors(projectId, accountId, onlySlug ? { onlySlugs: new Set([onlySlug]) } : {});
   return { ok: true, sync };

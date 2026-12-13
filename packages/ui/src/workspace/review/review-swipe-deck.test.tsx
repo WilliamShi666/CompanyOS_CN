@@ -3,6 +3,9 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import type { ReviewVerdict } from '@kortix/sdk';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ProjectFilesProvider } from '../../files/project/context';
+import { changeRequestKeys } from '../../files/project/hooks/use-change-requests';
 import { IntlTestProvider } from '../../test-utils/intl';
 import { TestUiHost } from '../../test-utils/ui-host';
 import type { ReviewItem } from './types';
@@ -75,21 +78,55 @@ afterEach(() => {
 
 function mount(
   items: ReviewItem[],
-  onDecide: (item: ReviewItem, verdict: ReviewVerdict, feedback?: string) => void,
+  onDecide: (
+    item: ReviewItem,
+    verdict: ReviewVerdict,
+    feedback?: string,
+    reviewed?: { expectedRevision: number | undefined },
+  ) => void,
+  options: { client?: QueryClient; projectId?: string } = {},
 ) {
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  const client = options.client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const deck = <ReviewSwipeDeck items={items} allows={() => true} onDecide={onDecide} onOpen={() => {}} />;
   act(() =>
     root!.render(
-      <IntlTestProvider>
-        <TestUiHost>
-          <ReviewSwipeDeck items={items} allows={() => true} onDecide={onDecide} onOpen={() => {}} />
-        </TestUiHost>
-      </IntlTestProvider>,
+      <QueryClientProvider client={client}>
+        <IntlTestProvider>
+          <TestUiHost>
+            {options.projectId ? (
+              <ProjectFilesProvider value={{ projectId: options.projectId, ref: 'main' }}>{deck}</ProjectFilesProvider>
+            ) : (
+              deck
+            )}
+          </TestUiHost>
+        </IntlTestProvider>
+      </QueryClientProvider>,
     ),
   );
   return host;
+}
+
+/** A client whose cache holds the diff of `cr:synthetic-1` read with `revision` (the record first). */
+function pairedAt(revision: number) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const diff = {
+    cr_id: 'synthetic-1',
+    base_ref: 'main',
+    head_ref: 'held:person',
+    base_sha: 'vc_base1',
+    head_sha: '',
+    merge_base: 'vc_base1',
+    files: [{ path: 'agents/scout.yaml', status: 'modified', additions: 1, deletions: 1 }],
+    files_changed: 1,
+    additions: 1,
+    deletions: 1,
+    patch: '+description: synthetic\n',
+  };
+  client.setQueryData(changeRequestKeys.diff('p1', 'synthetic-1'), { diff, revision });
+  return client;
 }
 
 const button = (host: HTMLElement, label: string) =>
@@ -150,4 +187,50 @@ test('leaving the page while the card flies off still sends its verdict', () => 
   act(() => root?.unmount());
   root = null;
   expect(decided).toEqual(['approve']);
+});
+
+// Drive-style Access Plan A6.9: a swipe accepts a suggestion at the revision
+// of the summary the card shows (files, +/−), captured at the swipe: a read
+// in the Undo window does not move it.
+test('a change card shows the files and lines of the diff it is paired with, and Merge sends that revision', () => {
+  jest.useFakeTimers();
+  const decided: unknown[][] = [];
+  const host = mount([change], (item, verdict, feedback, reviewed) => decided.push([item.id, verdict, feedback, reviewed]), {
+    client: pairedAt(4),
+    projectId: 'p1',
+  });
+  const card = host.querySelector('[data-testid="review-swipe-card"]')?.textContent ?? '';
+  expect(card).toContain('1 file');
+  expect(card).toContain('+1');
+  expect(card).not.toContain('+12');
+
+  act(() => button(host, 'Merge')!.click());
+  act(() => jest.advanceTimersByTime(6_000));
+  expect(decided).toEqual([['cr:synthetic-1', 'approve', undefined, { expectedRevision: 4 }]]);
+});
+
+test('a read of the diff during the Undo window does not move the revision the swipe captured', () => {
+  jest.useFakeTimers();
+  const client = pairedAt(4);
+  const decided: unknown[] = [];
+  mount([change], (_item, _verdict, _feedback, reviewed) => decided.push(reviewed), { client, projectId: 'p1' });
+  const host = document.body.lastElementChild as HTMLElement;
+
+  act(() => button(host, 'Merge')!.click());
+  act(() => jest.advanceTimersByTime(1_000));
+  act(() => {
+    const read = client.getQueryData<{ diff: unknown; revision: number }>(changeRequestKeys.diff('p1', 'synthetic-1'));
+    client.setQueryData(changeRequestKeys.diff('p1', 'synthetic-1'), { ...read, revision: 5 });
+  });
+  act(() => jest.advanceTimersByTime(5_000));
+  expect(decided).toEqual([{ expectedRevision: 4 }]);
+});
+
+test('a change swiped before its diff was read names no revision: the server decides', () => {
+  jest.useFakeTimers();
+  const decided: unknown[] = [];
+  const host = mount([change], (_item, _verdict, _feedback, reviewed) => decided.push(reviewed));
+  act(() => button(host, 'Merge')!.click());
+  act(() => jest.advanceTimersByTime(6_000));
+  expect(decided).toEqual([{ expectedRevision: undefined }]);
 });

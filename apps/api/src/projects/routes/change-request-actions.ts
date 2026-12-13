@@ -16,7 +16,8 @@ import { mayAcceptSuggestion } from '../../iam/path-access';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { projectsApp } from '../lib/app';
 import { mergeNoticeFilterFor } from '../lib/change-request-prompt';
-import { changeRequestReadFilter, heldChangeScope, readableCr } from '../lib/change-request-read';
+import { changeRequestHideAt, changeRequestReadFilter, heldChangeScope, readableCr } from '../lib/change-request-read';
+import { viewHeldRecordHides, viewHistoryHides } from '../lib/workspace-git-access';
 import { normalizeString } from '../lib/serializers';
 import { readJsonObject } from '../../shared/http-body';
 import { workspaceIdParam } from '../../shared/route-params';
@@ -45,13 +46,13 @@ export function registerChangeRequestActionsRoutes(): void {
             }),
             expected_revision: z.number().int().min(1).optional().openapi({
               description:
-                "A person's suggestion (`head_ref` `held:person`): the revision the caller read (`metadata.held_change.revision`). A later write of its author joins the suggestion as a new revision; when the suggestion is at another revision, 409 `suggestion_changed`, nothing merged. Ignored for any other request.",
+                "A person's suggestion (`head_ref` `held:person`): the revision the caller read (`metadata.held_change.revision`). A later write of its author joins the suggestion as a new revision; when the suggestion is at another revision, 409 `suggestion_changed`, nothing merged. With `path_access` on it is required: without it, 400 `expected_revision_required` (with `revision`, the one it is at), nothing merged. Ignored for any other request.",
             }),
           }) } } },
       },
       responses: {
         200: json(z.any(), '`{change_request, merge, also_merged}`. `also_merged` lists the other open requests on the same base whose commits the merge carried and that the caller may read; each is now merged.'),
-        ...errors(403, 404, 409, 422, 502, 503),
+        ...errors(400, 403, 404, 409, 422, 502, 503),
       },
     }),
     async (c) => {
@@ -141,9 +142,14 @@ export function registerChangeRequestActionsRoutes(): void {
         );
       }
 
+      // In view mode, for a caller without `project.file.read` (M1, `viewHistoryHides`): no answer names a path, an
+      // agent or a skill the request's diff or record leaves out for them. Null, with no query, outside view mode.
+      const viewHides = await viewHistoryHides(loaded.actor, loaded.row);
+      const recordHides = viewHides ? await viewHeldRecordHides(loaded.actor, loaded.row) : null;
       const merged = held
         ? // `applyConfigChange` with the held files and base, as this person, within their agent and skill scope:
-          // a held path it hides answers 404, as the diff leaves it out (held-changes.ts).
+          // a held path it hides answers 404, as the diff leaves it out (held-changes.ts). In view mode a held path
+          // the diff leaves out for the person's level answers 403 (`viewHistoryHides`, M1).
           await mergeHeldChange({
             actor: await actorOf(c, loaded.row.accountId),
             authType: c.get('authType') as string | undefined,
@@ -153,6 +159,8 @@ export function registerChangeRequestActionsRoutes(): void {
             allowSecrets: body.allow_secrets === true,
             mergedBy: loaded.userId,
             scope: heldChangeScope(loaded, 'write'),
+            viewHides,
+            recordHides,
             ...(typeof body.expected_revision === 'number' ? { expectedRevision: body.expected_revision } : {}),
           })
         : await mergeChangeRequest({
@@ -173,6 +181,8 @@ export function registerChangeRequestActionsRoutes(): void {
             mayNotifySession: mergeNoticeFilterFor(c, loaded),
             // `also_merged` names only what the caller may read, as GET does.
             visibleTo: await changeRequestReadFilter(c, loaded),
+            // A conflict, a refused path or a finding names only what the caller's diff names.
+            ...(viewHides ? { hideAt: changeRequestHideAt(loaded, viewHides) } : {}),
           });
       if (!merged.ok) {
         if (merged.rethrow) throw merged.rethrow;
@@ -180,7 +190,8 @@ export function registerChangeRequestActionsRoutes(): void {
         // journal 429 (KRTX-2737): the deadline may have answered already.
         return c.json(merged.body, merged.status, merged.headers);
       }
-      return c.json(merged.body);
+      // The merged request as GET serves it to this caller.
+      return c.json(recordHides ? { ...merged.body, change_request: serializeChangeRequest(merged.row, null, recordHides) } : merged.body);
     },
   );
 
@@ -279,6 +290,8 @@ export function registerChangeRequestActionsRoutes(): void {
         );
       }
 
+      // In view mode, for a caller without `project.file.read`: no answer names a path its diff leaves out (M1).
+      const viewHides = await viewHistoryHides(loaded.actor, loaded.row);
       const reverted = await revertChangeRequest({
         caller: {
           actor: await actorOf(c, loaded.row.accountId),
@@ -293,6 +306,7 @@ export function registerChangeRequestActionsRoutes(): void {
         revertedBy: loaded.userId,
         // `also_reverted` and the carrier of a refusal name only what the caller may read.
         visibleTo: await changeRequestReadFilter(c, loaded),
+        ...(viewHides ? { hideAt: changeRequestHideAt(loaded, viewHides) } : {}),
       });
       if (!reverted.ok) {
         if (reverted.rethrow) throw reverted.rethrow;
@@ -301,7 +315,9 @@ export function registerChangeRequestActionsRoutes(): void {
         return c.json(reverted.body, reverted.status, reverted.headers);
       }
       annotateAuditEvent({ metadata: reverted.audit });
-      return c.json(reverted.body);
+      // The reverted request as GET serves it to this caller.
+      const recordHides = viewHides ? await viewHeldRecordHides(loaded.actor, loaded.row) : null;
+      return c.json(recordHides ? { ...reverted.body, change_request: serializeChangeRequest(reverted.row, null, recordHides) } : reverted.body);
     },
   );
 
@@ -346,7 +362,7 @@ export function registerChangeRequestActionsRoutes(): void {
         // The row moved after the read: a merge that raced the close wins,
         // and a close that raced another close answers with that close.
         const now = await getCrById(cr.crId, projectId);
-        if (now?.status === 'closed') return c.json(serializeChangeRequest(now));
+        if (now?.status === 'closed') return c.json(serializeChangeRequest(now, null, await viewHeldRecordHides(loaded.actor, loaded.row)));
         // Still open: a merge of its held config change claims it (P4.4). No version lands on a closed request.
         if (now?.status === 'open' && isHeldChangeRequest(now)) {
           return c.json(
@@ -360,7 +376,7 @@ export function registerChangeRequestActionsRoutes(): void {
         return c.json({ error: 'Cannot close a merged change request' }, 409);
       }
       const row = closed.row;
-      return c.json(serializeChangeRequest(row));
+      return c.json(serializeChangeRequest(row, null, await viewHeldRecordHides(loaded.actor, loaded.row)));
     },
   );
 
@@ -416,7 +432,7 @@ export function registerChangeRequestActionsRoutes(): void {
         return c.json({ error: `Cannot reopen a ${now?.status ?? cr.status} change request` }, 409);
       }
       const row = reopened.row;
-      return c.json(serializeChangeRequest(row));
+      return c.json(serializeChangeRequest(row, null, await viewHeldRecordHides(loaded.actor, loaded.row)));
     },
   );
 }
