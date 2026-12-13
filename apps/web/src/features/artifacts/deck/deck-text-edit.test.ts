@@ -181,6 +181,21 @@ describe('setLink', () => {
     expect(safeHref('data:text/html,x')).toBeNull();
     expect(safeHref('')).toBeNull();
   });
+
+  test('safeHref reads the scheme as the browser does: a tab, a newline or an edge control char does not hide it', () => {
+    expect(safeHref('data:image/svg+xml,<svg/>')).toBeNull();
+    expect(safeHref('data\t:image/svg+xml,<svg/>')).toBeNull();
+    expect(safeHref('\u0001data:image/svg+xml,<svg/>')).toBeNull();
+    expect(safeHref('fi\nle:///etc/hosts')).toBeNull();
+    expect(safeHref('ht\ttps://a.test/x')).toBe('https://a.test/x');
+    expect(safeHref('/\t/cdn.test/a')).toBe('https://cdn.test/a');
+  });
+
+  test('a data: URL hidden by a tab is refused', () => {
+    const { root, range } = setup('<p>[x]</p>');
+    setLink(root, range, 'data\t:image/svg+xml,<svg/>');
+    expect(root.innerHTML).toBe('x');
+  });
 });
 
 describe('setColor', () => {

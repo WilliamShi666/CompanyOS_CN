@@ -45,7 +45,13 @@ export function elements(doc: Document): Element[] {
   return [doc.documentElement, ...Array.from(doc.documentElement.querySelectorAll('*'))];
 }
 
+/**
+ * A tid arrives in a message from the page's frame, whose own scripts can
+ * post anything: only an index names an element (`__proto__` would name
+ * `Array.prototype`, and an edit to it would reach every array of the app).
+ */
 export function byTid(doc: Document, tid: number): Element | null {
+  if (typeof tid !== 'number' || !Number.isInteger(tid) || tid < 0) return null;
   return elements(doc)[tid] ?? null;
 }
 
@@ -278,7 +284,7 @@ export function rootVariables(src: HtmlSource): Array<{ name: string; value: str
 
 /** Change a `:root` custom property where it is declared (its first plain `:root` block). */
 export function setRootVariable(src: HtmlSource, name: string, value: string): void {
-  const esc = name.replace(/[-]/g, '\\-');
+  const esc = name.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
   for (const style of Array.from(src.doc.querySelectorAll('style'))) {
     const css = style.textContent ?? '';
     const re = new RegExp(`((?:^|})\\s*:root\\s*\\{[^}]*?${esc}\\s*:\\s*)([^;}]+)`);

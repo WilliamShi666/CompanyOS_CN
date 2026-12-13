@@ -30311,7 +30311,7 @@
       },
       "open": "打开任务 {title}，{status}",
       "planning": "正在规划步骤…",
-      "earlierSteps": "{count, plural, one {# 个之前的步骤} other {# 个之前的步骤}}"
+      "earlierSteps": "{count, plural, other {# 个之前的步骤}}"
     }
   },
   "botTasks": {

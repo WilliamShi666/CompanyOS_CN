@@ -50,8 +50,9 @@ export function encodeSlides(slides: readonly { html: string; title: string }[])
 }
 
 /**
- * The slides in clipboard HTML, each a `section.slide` with no `data-slide` and fresh `data-el`
- * ids, ready for `pasteSlides`. Null when the HTML holds no Kortix slides.
+ * The slides in clipboard HTML, sanitized (no scripts, handlers, script URLs or style sheets),
+ * each a `section.slide` with no `data-slide` and fresh `data-el` ids, ready for `pasteSlides`
+ * (which sanitizes again). Null when the HTML holds no Kortix slides.
  */
 export function decodeSlides(html: string): string[] | null {
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -71,6 +72,7 @@ export function decodeSlides(html: string): string[] | null {
       .parseFromString(`<body>${markup}</body>`, 'text/html')
       .querySelector('body > section.slide');
     if (!slide) continue;
+    sanitize(slide);
     slide.removeAttribute('data-slide');
     // Slide markup only: style sheets inside a slide would restyle the target deck.
     for (const el of slide.querySelectorAll('style, link')) el.remove();

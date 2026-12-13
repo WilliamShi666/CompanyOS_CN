@@ -106,17 +106,26 @@ function clone(doc: CanvasDoc): CanvasDoc {
   return structuredClone(doc);
 }
 
+/**
+ * The item an op names, from the canvas's own keys only. Ids come from any
+ * writer: `id in doc.notes` is true for `__proto__` or `constructor`, and an
+ * update of that "item" would write to a prototype every object shares.
+ */
+function own<T>(items: Record<string, T>, id: string): T | undefined {
+  return Object.hasOwn(items, id) ? items[id] : undefined;
+}
+
 function requireItem(doc: CanvasDoc, id: string): void {
-  if (!(id in doc.boards) && !(id in doc.notes)) throw new CanvasError(`No item "${id}" on the canvas. Read it again (kortix canvas get) for the current ids.`, 'not_found');
+  if (!own(doc.boards, id) && !own(doc.notes, id)) throw new CanvasError(`No item "${id}" on the canvas. Read it again (kortix canvas get) for the current ids.`, 'not_found');
 }
 
 function requireUnlocked(doc: CanvasDoc, id: string): void {
-  const item = doc.boards[id] ?? doc.notes[id];
+  const item = own(doc.boards, id) ?? own(doc.notes, id);
   if (item?.locked) throw new CanvasError(`"${id}" is locked: a person unlocks it on the canvas`, 'locked');
 }
 
 function requireTask(doc: CanvasDoc, id: string): CanvasNote {
-  const note = doc.notes[id];
+  const note = own(doc.notes, id);
   if (!note || noteKind(note) !== 'task') throw new CanvasError(`"${id}" is not a task`, 'not_a_task');
   return note;
 }
@@ -231,9 +240,9 @@ function addItem(doc: CanvasDoc, item: AddBoard | AddNote, files: Record<string,
 
 function moveIds(doc: CanvasDoc, ids: string[], dx: number, dy: number): void {
   for (const id of ids) {
-    const board = doc.boards[id];
+    const board = own(doc.boards, id);
     if (board) { board.x += dx; board.y += dy; continue; }
-    const note = doc.notes[id]!;
+    const note = own(doc.notes, id)!;
     note.x += dx; note.y += dy;
   }
 }
@@ -264,7 +273,7 @@ function applyOne(doc: CanvasDoc, op: CanvasOp, files: Record<string, string>, c
       return { op: op.op, ids: [addItem(doc, op.item, files, ctx)] };
     case 'update': {
       requireItem(doc, op.id);
-      const board = doc.boards[op.id];
+      const board = own(doc.boards, op.id);
       const allowed = board ? BOARD_FIELDS : NOTE_FIELDS;
       const bad = [...Object.keys(op.set ?? {}), ...(op.unset ?? [])].filter((k) => !allowed.has(k));
       if (bad.length) throw new CanvasError(`"${op.id}" has no field ${bad.join(', ')}. Fields: ${[...allowed].join(', ')}`, 'bad_field');
@@ -273,7 +282,7 @@ function applyOne(doc: CanvasDoc, op: CanvasOp, files: Record<string, string>, c
       if ('page' in (op.set ?? {})) checkPage(doc, op.set.page);
       for (const end of ['from', 'to'] as const) if (typeof op.set?.[end] === 'string') requireItem(doc, op.set[end] as string);
       if ('status' in (op.set ?? {}) && !(TASK_STATUSES as readonly string[]).includes(op.set.status as string)) throw new CanvasError(`status must be one of ${TASK_STATUSES.join(', ')}`, 'bad_field');
-      const target = (board ?? doc.notes[op.id]!) as unknown as Record<string, unknown>;
+      const target = (board ?? own(doc.notes, op.id)!) as unknown as Record<string, unknown>;
       Object.assign(target, op.set ?? {});
       for (const key of op.unset ?? []) delete target[key];
       if (board && op.html !== undefined) files[op.id] = op.html;
@@ -297,7 +306,7 @@ function applyOne(doc: CanvasDoc, op: CanvasOp, files: Record<string, string>, c
       // An arrow joined to a removed item goes with it.
       for (const [id, note] of Object.entries(doc.notes)) if ((note.from && gone.has(note.from)) || (note.to && gone.has(note.to))) gone.add(id);
       for (const id of gone) {
-        if (id in doc.boards) { delete doc.boards[id]; doc.order = doc.order.filter((f) => f !== id); }
+        if (own(doc.boards, id)) { delete doc.boards[id]; doc.order = doc.order.filter((f) => f !== id); }
         else delete doc.notes[id];
       }
       if (doc.noteOrder) doc.noteOrder = doc.noteOrder.filter((id) => !gone.has(id));
@@ -340,8 +349,8 @@ function applyOne(doc: CanvasDoc, op: CanvasOp, files: Record<string, string>, c
     }
     case 'order': {
       for (const id of op.ids) requireItem(doc, id);
-      const boards = op.ids.filter((id) => id in doc.boards);
-      const notes = op.ids.filter((id) => id in doc.notes);
+      const boards = op.ids.filter((id) => own(doc.boards, id));
+      const notes = op.ids.filter((id) => own(doc.notes, id));
       const rest = doc.order.filter((f) => !boards.includes(f));
       doc.order = op.to === 'front' ? [...rest, ...boards] : [...boards, ...rest];
       if (notes.length) {

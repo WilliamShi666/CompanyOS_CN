@@ -4,16 +4,22 @@
  * each host frames them itself (an iframe must stay mounted while people work).
  */
 import { arrowHead, fillColor, inkColor, inlineMarkdown, noteFontPx, penPath, shapePath } from './look';
-import { arrowEnds, claimLive, itemBox, noteKind, type CanvasDoc, type CanvasNote } from './model';
+import { arrowEnds, claimLive, finite, itemBox, noteKind, type CanvasDoc, type CanvasNote } from './model';
 import { labelPoint, routeArrow } from './route';
 
+/**
+ * canvas.json comes from any writer (a person, an agent, a script), and this
+ * markup goes into the web app's own page: every value in an attribute is
+ * escaped or a number.
+ */
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const ALIGNS = ['left', 'center', 'right'];
 
 function textStyle(note: CanvasNote): string {
   const parts = [`font-size:${noteFontPx(note)}px`];
   if (note.bold) parts.push('font-weight:650');
   if (note.italic) parts.push('font-style:italic');
-  if (note.align) parts.push(`text-align:${note.align}`);
+  if (note.align && ALIGNS.includes(note.align)) parts.push(`text-align:${note.align}`);
   if (note.color && noteKind(note) !== 'sticky') parts.push(`color:${inkColor(note.color)}`);
   return parts.join(';');
 }
@@ -45,7 +51,8 @@ export function noteHtml(doc: CanvasDoc, id: string, opts: { now?: number; resol
       const box = itemBox(doc, id)!;
       const fill = note.fill ? fillColor(note.fill) : 'var(--cv-card)';
       const stroke = note.color ? inkColor(note.color) : 'var(--cv-line)';
-      const svg = `<svg viewBox="0 0 ${box.w} ${box.h}" preserveAspectRatio="none"><path d="${shapePath(kind, box.w, box.h)}" fill="${fill}" stroke="${stroke}" stroke-width="${note.width ?? 1.5}" vector-effect="non-scaling-stroke"${note.dash ? ' stroke-dasharray="6 5"' : ''}/></svg>`;
+      const width = finite(note.width) ? note.width : 1.5;
+      const svg = `<svg viewBox="0 0 ${box.w} ${box.h}" preserveAspectRatio="none"><path d="${esc(shapePath(kind, box.w, box.h))}" fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="${width}" vector-effect="non-scaling-stroke"${note.dash ? ' stroke-dasharray="6 5"' : ''}/></svg>`;
       return { className: 'cv-shape', style: `${textStyle(note)};isolation:isolate`, html: `${svg}<div>${inlineMarkdown(text)}</div>` };
     }
     case 'section': {
@@ -67,7 +74,7 @@ export function noteHtml(doc: CanvasDoc, id: string, opts: { now?: number; resol
       return {
         className: 'cv-task',
         style: note.fill ? `box-shadow:inset 3px 0 0 ${fillColor(note.fill)},0 0 0 1px var(--cv-line),0 2px 6px -2px rgba(0,0,0,.12)` : '',
-        html: `<div class="cv-task-title" style="${textStyle(note)}">${inlineMarkdown(text)}</div>${details}<div class="cv-task-meta"><span class="cv-chip" data-status="${status}">${status === 'doing' ? 'In progress' : status === 'todo' ? 'To do' : status === 'blocked' ? 'Blocked' : 'Done'}</span>${owner}${due}</div>`,
+        html: `<div class="cv-task-title" style="${esc(textStyle(note))}">${inlineMarkdown(text)}</div>${details}<div class="cv-task-meta"><span class="cv-chip" data-status="${esc(status)}">${status === 'doing' ? 'In progress' : status === 'todo' ? 'To do' : status === 'blocked' ? 'Blocked' : 'Done'}</span>${owner}${due}</div>`,
       };
     }
     default:
@@ -80,12 +87,12 @@ export function inkSvg(doc: CanvasDoc, id: string): { svg: string; label?: { x: 
   const note = doc.notes[id];
   if (!note) return null;
   const kind = noteKind(note);
-  const color = inkColor(note.color);
-  const width = note.width ?? (kind === 'pen' ? 3 : 2);
+  const color = esc(inkColor(note.color));
+  const width = finite(note.width) ? note.width : kind === 'pen' ? 3 : 2;
   const dash = note.dash ? ' stroke-dasharray="8 6"' : '';
   if (kind === 'pen') {
-    const d = penPath(note.points ?? []);
-    return { svg: `<path data-id="${esc(id)}" transform="translate(${note.x} ${note.y})" d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>` };
+    const d = esc(penPath(note.points ?? []));
+    return { svg: `<path data-id="${esc(id)}" transform="translate(${finite(note.x) ? note.x : 0} ${finite(note.y) ? note.y : 0})" d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>` };
   }
   if (kind !== 'arrow' && kind !== 'line') return null;
   // Joined at both ends: around what lies between. Otherwise one straight leg.
@@ -96,12 +103,12 @@ export function inkSvg(doc: CanvasDoc, id: string): { svg: string; label?: { x: 
     route = [ends[0], ends[1]];
   }
   const a = route[0]!, b = route[route.length - 1]!;
-  const d = route.map((p, i) => `${i ? 'L' : 'M'}${p.x} ${p.y}`).join('');
+  const d = esc(route.map((p, i) => `${i ? 'L' : 'M'}${p.x} ${p.y}`).join(''));
   const head = kind === 'arrow' ? note.head ?? 'end' : 'none';
   const heads = [
     head === 'end' || head === 'both' ? arrowHead(route[route.length - 2]!, b) : '',
     head === 'both' ? arrowHead(route[1]!, a) : '',
-  ].filter(Boolean).map((h) => `<path d="${h}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
+  ].filter(Boolean).map((h) => `<path d="${esc(h)}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
   const at = labelPoint(route);
   const svg = `<g data-id="${esc(id)}"><path d="${d}" fill="none" stroke="transparent" stroke-width="14"/><path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"${dash}/>${heads}</g>`;
   return { svg, label: note.text ? { x: at.x, y: at.y, text: note.text } : undefined };

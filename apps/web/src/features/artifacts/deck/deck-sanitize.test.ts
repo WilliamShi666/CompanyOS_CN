@@ -137,6 +137,55 @@ describe('isScriptUrl', () => {
       expect(isScriptUrl(v)).toBe(false);
     }
   });
+
+  test('flags every data: URL that can open as a document; a picture, video or sound is not one', () => {
+    for (const v of [
+      'data:application/xhtml+xml,<x/>',
+      'data:text/xml,<x/>',
+      'data:application/xml,<x/>',
+      'DATA:Application/XHTML+XML;base64,AA',
+      'da\nta:text/xml,<x/>',
+      'data:,x',
+      'data:text/plain,x',
+    ]) {
+      expect(isScriptUrl(v)).toBe(true);
+    }
+    for (const v of [
+      'data:image/svg+xml,%3Csvg%3E%3C/svg%3E',
+      'data:image/webp;base64,AA',
+      'data:video/mp4;base64,AA',
+      'data:audio/mpeg;base64,AA',
+    ]) {
+      expect(isScriptUrl(v)).toBe(false);
+    }
+  });
+});
+
+describe('sanitize: data: URLs', () => {
+  test('drops a data: URL that is not a picture, video or sound, and every data: URL of an SVG <use>', () => {
+    const doc = clean(`<section class="slide">
+      <a data-el="x1aaaaa" href="data:application/xhtml+xml,&lt;x/&gt;">a</a>
+      <a data-el="x2aaaaa" href="data:text/xml,&lt;x/&gt;">b</a>
+      <img data-el="x3aaaaa" src="data:image/svg+xml,%3Csvg%3E%3C/svg%3E">
+      <video data-el="x4aaaaa" poster="data:image/svg+xml,%3Csvg%3E%3C/svg%3E" src="data:video/mp4;base64,AA"></video>
+      <svg data-el="x5aaaaa"><use id="u1" href="data:image/svg+xml;base64,PHN2Zz4=#x"></use><use id="u2" xlink:href="data:image/svg+xml,x#y"></use><use id="u3" href="#icon"></use></svg>
+    </section>`);
+    expect(doc.querySelector('[data-el="x1aaaaa"]')!.hasAttribute('href')).toBe(false);
+    expect(doc.querySelector('[data-el="x2aaaaa"]')!.hasAttribute('href')).toBe(false);
+    expect(doc.querySelector('[data-el="x3aaaaa"]')!.getAttribute('src')).toBe('data:image/svg+xml,%3Csvg%3E%3C/svg%3E');
+    const video = doc.querySelector('[data-el="x4aaaaa"]')!;
+    expect(video.getAttribute('poster')).toBe('data:image/svg+xml,%3Csvg%3E%3C/svg%3E');
+    expect(video.getAttribute('src')).toBe('data:video/mp4;base64,AA');
+    expect(doc.getElementById('u1')!.hasAttribute('href')).toBe(false);
+    expect(doc.getElementById('u2')!.hasAttribute('xlink:href')).toBe(false);
+    expect(doc.getElementById('u3')!.getAttribute('href')).toBe('#icon');
+  });
+
+  test('a layout placeholder picture is not active content; a data: SVG in <use> is', () => {
+    expect(hasActiveContent('<section class="slide"><img src="data:image/svg+xml,%3Csvg%3E%3C/svg%3E"></section>')).toBe(false);
+    expect(hasActiveContent('<section class="slide"><svg><use href="data:image/svg+xml,x#y"></use></svg></section>')).toBe(true);
+    expect(hasActiveContent('<section class="slide"><a href="data:application/xhtml+xml,x">a</a></section>')).toBe(true);
+  });
 });
 
 describe('hasActiveContent', () => {
