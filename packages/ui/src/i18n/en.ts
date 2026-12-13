@@ -892,6 +892,10 @@ const catalog = {
           "name": "Workspace cache",
           "description": "New sessions start with /workspace restored from this workspace's saved cache on Platinum: a prepared checkout with its node_modules and pnpm store, in about a second instead of minutes of setup. A workspace admin saves a prepared session as the cache. Off, every session starts with an empty /workspace."
         },
+        "managed_pi": {
+          "name": "Managed PI",
+          "description": "New sessions in this workspace run on Platinum's managed PI agents instead of the Kortix daemon in the sandbox. Kortix turns it on, one workspace at a time."
+        },
         "sidebar_rail": {
           "name": "Sidebar rail",
           "description": "On desktop, a fixed icon rail sits beside the sidebar: Home, Search and More at the top, Help, Customize and the panel toggle at the bottom. More lists every other page, and a pin on a row puts that page on the rail. With the panel collapsed, hovering Home, Spaces or Customize shows the panel on that list."

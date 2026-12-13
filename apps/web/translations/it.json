@@ -1392,6 +1392,10 @@
           "name": "Cache dello spazio di lavoro",
           "description": "Le nuove sessioni partono con /workspace ripristinato dalla cache salvata di questo spazio di lavoro su Platinum: un checkout pronto con node_modules e lo store di pnpm, in circa un secondo invece di minuti di preparazione. Un amministratore dello spazio di lavoro salva una sessione pronta come cache. Disattivata, ogni sessione parte con /workspace vuoto."
         },
+        "managed_pi": {
+          "name": "Managed PI",
+          "description": "Le nuove sessioni di questo spazio di lavoro girano sugli agenti PI gestiti di Platinum invece che sul daemon Kortix nella sandbox. Kortix lo attiva, uno spazio di lavoro alla volta."
+        },
         "sidebar_rail": {
           "name": "Barra di icone laterale",
           "description": "Su desktop, una barra di icone fissa si trova accanto alla barra laterale: Home, Cerca e Altro in alto; Aiuto, Personalizza e il pulsante del pannello in basso. Altro elenca tutte le altre pagine, e la puntina su una riga mette quella pagina sulla barra. Con il pannello compresso, passare il mouse su Home, Spazi o Personalizza mostra il pannello su quell'elenco."

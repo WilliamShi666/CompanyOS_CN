@@ -14,6 +14,7 @@ const EXCLUDED: Array<{ route: RegExp; reason: string }> = [
   { route: /^ALL \/v1\/router\/[a-z0-9]+(\/\*)?$/, reason: 'third-party provider API passthrough' },
   { route: /^(ALL|GET|OPTIONS) \/v1\/p\//, reason: 'sandbox preview and public-share proxy: bytes of a sandbox port' },
   { route: /^POST \/internal\/gateway\//, reason: 'internal RPC between the LLM gateway and the API' },
+  { route: /^(ALL|GET|POST) \/internal\/managed-pi\//, reason: "Managed PI ingress: the daemon contract for a managed_pi session, called only by the provider's ingress with the session's service key" },
   { route: /^GET \/\.well-known\//, reason: 'OAuth/OIDC discovery documents (RFC 8414, RFC 9728) and security.txt (RFC 9116)' },
   { route: /^GET \/(robots\.txt|sitemap\.xml)$/, reason: 'crawler discovery files (RFC 9309, sitemaps.org)' },
   { route: /^GET (\/v1)?\/health\/(live|ready)$|^GET \/metrics$/, reason: 'orchestrator probes and Prometheus scrape' },

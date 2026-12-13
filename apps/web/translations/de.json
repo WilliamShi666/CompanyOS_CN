@@ -1392,6 +1392,10 @@
           "name": "Workspace-Cache",
           "description": "Neue Sessions starten mit /workspace aus dem gespeicherten Workspace-Cache dieses Workspaces auf Platinum: ein vorbereiteter Checkout mit node_modules und pnpm-Store, in etwa einer Sekunde statt minutenlangem Setup. Ein Workspace-Admin speichert eine vorbereitete Session als Cache. Aus: Jede Session startet mit leerem /workspace."
         },
+        "managed_pi": {
+          "name": "Managed PI",
+          "description": "Neue Sessions dieses Workspaces laufen auf den verwalteten PI-Agenten von Platinum statt auf dem Kortix-Daemon in der Sandbox. Kortix schaltet es für jeweils einen Workspace ein."
+        },
         "sidebar_rail": {
           "name": "Icon-Leiste der Seitenleiste",
           "description": "Auf dem Desktop steht eine feste Icon-Leiste neben der Seitenleiste: oben Startseite, Suchen und Mehr, unten Hilfe, Anpassen und der Schalter für das Panel. Mehr listet alle anderen Seiten auf, und die Nadel an einer Zeile legt diese Seite auf die Leiste. Bei eingeklapptem Panel zeigt ein Hover über Startseite, Spaces oder Anpassen das Panel mit dieser Liste."
