@@ -160,7 +160,7 @@ export function noteKind(note: CanvasNote): NoteKind {
 
 export function textSize(size: CanvasNote["size"], fallback: number = CANVAS_SIZES.m): number {
   if (typeof size === 'number' && Number.isFinite(size)) return Math.max(6, Math.min(400, size));
-  if (typeof size === 'string' && size in CANVAS_SIZES) return CANVAS_SIZES[size as CanvasSizeName];
+  if (typeof size === 'string' && Object.hasOwn(CANVAS_SIZES, size)) return CANVAS_SIZES[size as CanvasSizeName];
   return fallback;
 }
 
@@ -180,7 +180,8 @@ export function defaultSize(kind: NoteKind): { w: number; h: number } {
   }
 }
 
-const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+/** A number canvas.json may hold: a field written as anything else is treated as left out. */
+export const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 
 /**
  * Parse and check a canvas.json. Unknown keys are kept; what cannot be drawn
@@ -282,13 +283,14 @@ export function itemBox(doc: CanvasDoc, id: string): Box | null {
     return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
   }
   const size = defaultSize(kind);
-  const w = note.w ?? (kind === 'title1' && note.maxW ? note.maxW : size.w);
-  return { x: note.x, y: note.y, w, h: note.h ?? (kind === 'text' ? estimateTextHeight(note) : size.h) };
+  // Every box is numbers: routes, labels and the drawn markup are built from it.
+  const w = finite(note.w) ? note.w : kind === 'title1' && finite(note.maxW) && note.maxW ? note.maxW : size.w;
+  return { x: note.x, y: note.y, w, h: finite(note.h) ? note.h : kind === 'text' ? estimateTextHeight(note) : size.h };
 }
 
 export function estimateTextHeight(note: CanvasNote): number {
   const px = textSize(note.size);
-  const w = note.w ?? 320;
+  const w = finite(note.w) ? note.w : 320;
   const perLine = Math.max(1, Math.floor(w / (px * 0.52)));
   const lines = (note.text ?? '').split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0);
   return Math.ceil(lines * px * 1.4);

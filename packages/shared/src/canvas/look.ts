@@ -31,14 +31,18 @@ export const INK_CSS: Record<(typeof CANVAS_INKS)[number], string> = {
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
+/** A palette entry by name: own keys only, so `constructor` or `__proto__` is no colour. */
+const named = <T extends Record<string, string>>(palette: T, name: unknown): string | undefined =>
+  typeof name === 'string' && Object.hasOwn(palette, name) ? palette[name as keyof T] : undefined;
+
 export function fillColor(fill: string | undefined, fallback = 'yellow'): string {
   if (fill && HEX.test(fill)) return fill;
-  return FILL_HEX[(fill ?? fallback) as keyof typeof FILL_HEX] ?? FILL_HEX[fallback as keyof typeof FILL_HEX] ?? FILL_HEX.yellow;
+  return named(FILL_HEX, fill ?? fallback) ?? named(FILL_HEX, fallback) ?? FILL_HEX.yellow;
 }
 
 export function inkColor(color: string | undefined): string {
   if (color && HEX.test(color)) return color;
-  return INK_CSS[(color ?? 'ink') as keyof typeof INK_CSS] ?? INK_CSS.ink;
+  return named(INK_CSS, color ?? 'ink') ?? INK_CSS.ink;
 }
 
 /** A note's default fill: stickies yellow, shapes and sections plain. */
@@ -116,8 +120,9 @@ export function inlineMarkdown(text: string): string {
   const out: string[] = [];
   let list: string[] | null = null;
   for (const line of text.split('\n')) {
-    const item = /^\s*[-*]\s+(.*)$/.exec(line);
-    if (item) { (list ??= []).push(`<li>${inline(item[1]!)}</li>`); continue; }
+    // `\s+` then `\S`: the spaces and the words cannot trade characters, so a long run of tabs reads in linear time.
+    const item = /^\s*[-*]\s+(\S.*)?$/.exec(line);
+    if (item) { (list ??= []).push(`<li>${inline(item[1] ?? '')}</li>`); continue; }
     if (list) { out.push(`<ul>${list.join('')}</ul>`); list = null; }
     out.push(inline(line));
   }

@@ -154,4 +154,25 @@ describe('edits', () => {
     setRootVariable(src, '--accent', '#ff5500');
     expect(serializeSource(src)).toContain(':root { --accent: #ff5500; --radius: 12px; }');
   });
+
+  test('a variable name is matched as written, never as a pattern', () => {
+    const src = parseSource('<html><head><style>:root { --aa: 1px; --b: 2px; }</style></head><body></body></html>');
+    setRootVariable(src, '--a+', '9px');
+    setRootVariable(src, '--b\\', '9px');
+    expect(rootVariables(src)).toEqual([{ name: '--aa', value: '1px' }, { name: '--b', value: '2px' }]);
+  });
+
+  test('a tid that is not an element index names nothing: a message from the page cannot reach a prototype', () => {
+    const holders = [Array.prototype, Array] as unknown as Record<string, unknown>[];
+    try {
+      const src = parseSource(PAGE);
+      for (const tid of ['__proto__', 'constructor', 'length', -1, 1.5, Number.NaN] as unknown as number[]) {
+        expect(byTid(src.doc, tid)).toBeNull();
+        expect(() => setText(src, tid, '<b>x</b>')).toThrow(/No element/);
+      }
+      for (const holder of holders) expect(Object.hasOwn(holder, 'innerHTML')).toBe(false);
+    } finally {
+      for (const holder of holders) delete holder.innerHTML;
+    }
+  });
 });

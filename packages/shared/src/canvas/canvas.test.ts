@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { applyOps, canvasOutline, emptyCanvas, mergeCanvas, parseCanvas, renderCanvasPage, routeArrow, serializeCanvas, type CanvasDoc } from './index';
+import { applyOps, canvasOutline, emptyCanvas, inkSvg, inlineMarkdown, mergeCanvas, noteHtml, parseCanvas, renderCanvasPage, routeArrow, serializeCanvas, type CanvasDoc, type CanvasOp } from './index';
 
 const NOW = Date.parse('2026-12-11T12:00:00Z');
 
@@ -263,5 +263,69 @@ describe('renderCanvasPage', () => {
     expect(html).toContain('data-src="Main.html"');
     expect(html).toContain('&#60;script&#62;alert(1)&#60;/script&#62; <b>b</b>');
     expect(html).not.toContain('<script>alert(1)');
+  });
+});
+
+describe('untrusted canvas input', () => {
+  // canvas.json and ops come from any writer: a person, an agent, a script on the API.
+  const EVIL = '"><img src=x onerror=alert(1)>';
+
+  test('an op that names an inherited key (__proto__, constructor, toString) is refused and changes no prototype', () => {
+    const holders = [Object.prototype, Object, Object.prototype.toString] as unknown as Record<string, unknown>[];
+    try {
+      for (const id of ['__proto__', 'constructor', 'toString']) {
+        const ops: CanvasOp[] = [
+          { op: 'update', id, set: { title: 'polluted' } },
+          { op: 'update', id, set: {}, unset: ['title'] },
+          { op: 'move', ids: [id], dx: 5 },
+          { op: 'align', ids: [id], edge: 'left' },
+        ];
+        for (const op of ops) expect(() => applyOps(seeded(), [op])).toThrow(/No item/);
+      }
+      for (const holder of holders) {
+        expect(Object.hasOwn(holder, 'title')).toBe(false);
+        expect(Object.hasOwn(holder, 'x')).toBe(false);
+      }
+    } finally {
+      for (const holder of holders) { delete holder.title; delete holder.x; }
+    }
+  });
+
+  test('a field that is not what the format allows cannot write markup into a note, an ink stroke or the page', () => {
+    const doc = parseCanvas(JSON.stringify({
+      boards: { 'Main.html': { x: 0, y: 0, w: 400, h: 300, radius: EVIL } },
+      notes: {
+        r: { kind: 'rect', x: 0, y: 500, w: EVIL, h: EVIL, width: EVIL, fill: EVIL, color: EVIL, align: EVIL },
+        t: { kind: 'task', x: 0, y: 700, text: 'Ship', align: EVIL, status: 'todo' },
+        s: { x: 600, y: 0, text: 'Hi', align: EVIL, w: EVIL },
+        h: { kind: 'title1', x: 600, y: 400, text: 'Big', maxW: EVIL },
+        p: { kind: 'pen', x: 0, y: 0, points: [0, 0, 10, 10], width: EVIL },
+        a: { kind: 'arrow', x: 0, y: 0, from: 'Main.html', to: 'r', width: EVIL, text: 'goes' },
+      },
+    }));
+    const task = applyOps(doc, [{ op: 'add', item: { type: 'task', id: 'k', x: 0, y: 900, text: 'x', status: EVIL as never } }]).doc;
+    for (const id of ['r', 't', 's', 'h']) {
+      const drawn = noteHtml(doc, id)!;
+      expect(drawn.html).not.toContain('<img');
+      expect(drawn.style).not.toContain('<img');
+      expect(drawn.style).not.toContain('"');
+    }
+    expect(noteHtml(task, 'k')!.html).not.toContain('<img');
+    for (const id of ['p', 'a']) expect(inkSvg(doc, id)!.svg).not.toContain('<img');
+    expect(inkSvg(doc, 'a')!.svg).not.toContain('NaN');
+    expect(renderCanvasPage(doc)).not.toContain('<img');
+  });
+
+  test('a list line reads in linear time, and list lines read as before', () => {
+    const t = performance.now();
+    inlineMarkdown(`*${'\t'.repeat(40_000)}x\r`);
+    expect(performance.now() - t).toBeLessThan(100);
+    expect(inlineMarkdown('- a\n  * b\n-\tc')).toBe('<ul><li>a</li><li>b</li><li>c</li></ul>');
+    expect(inlineMarkdown('text\n- one\n- two\nafter')).toBe('text<ul><li>one</li><li>two</li></ul>after');
+    expect(inlineMarkdown('- ')).toBe('<ul><li></li></ul>');
+    expect(inlineMarkdown('-  b  ')).toBe('<ul><li>b  </li></ul>');
+    expect(inlineMarkdown('-a')).toBe('-a');
+    expect(inlineMarkdown('- a\r')).toBe('- a\r');
+    expect(inlineMarkdown('*bold* and - x')).toBe('<i>bold</i> and - x');
   });
 });

@@ -111,6 +111,15 @@ describe('decodeSlides', () => {
     expect(out).not.toContain('<script');
     expect(out).not.toContain('onclick');
   });
+
+  test('the decoded slides are already sanitized: no script, handler or script URL', () => {
+    const evil = `<section class="slide"><p data-el="eaaaaaa" onclick="x()">Hi</p><script>alert(1)</script><a data-el="ebaaaaa" href="data:application/xhtml+xml,x">a</a></section>`;
+    const [out] = decodeSlides(encodeSlides([{ html: evil, title: 'Hi' }]).html)!;
+    expect(out).not.toContain('<script');
+    expect(out).not.toContain('onclick');
+    expect(out).not.toContain('data:application');
+    expect(out).toContain('>Hi</p>');
+  });
 });
 
 describe('element clipboard', () => {

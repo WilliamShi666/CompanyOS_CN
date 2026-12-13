@@ -338,9 +338,20 @@ export function toggleInline(root: Element, range: Range, format: InlineFormat):
   });
 }
 
-/** `javascript:` and other script URLs are refused; a bare domain gets `https://`. */
+/**
+ * An http(s), mailto, tel or scheme-less link; null for anything else (`javascript:`, `data:`, an
+ * unknown scheme). A bare domain gets `https://`.
+ */
 export function safeHref(value: string): string | null {
-  const v = value.trim();
+  // The URL as the browser reads it: the URL parser drops control chars and spaces at the ends
+  // and tabs and newlines anywhere, so `data\t:x` is a `data:` URL.
+  // A character loop, not `/[\u0000- ]+$/`: that regex is quadratic on a long run of spaces.
+  const trimmed = value.trim();
+  let start = 0;
+  let end = trimmed.length;
+  while (start < end && trimmed.charCodeAt(start) <= 0x20) start += 1;
+  while (end > start && trimmed.charCodeAt(end - 1) <= 0x20) end -= 1;
+  const v = trimmed.slice(start, end).replace(/[\t\n\r]/g, '');
   if (!v || isScriptUrl(v)) return null;
   if (/^(https?:|mailto:|tel:)/i.test(v)) return v;
   // Protocol-relative: the deck opens from a file or a share link, so it is made https.

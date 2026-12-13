@@ -13,17 +13,32 @@ export const BLOCKED_TAGS =
 
 const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'background']);
 
-/** True for `javascript:`, `vbscript:` and `data:text/html` URLs, ignoring whitespace and control chars. */
+/**
+ * The `data:` URLs a deck keeps: a picture, a video or a sound (layout placeholders and pasted
+ * images are `data:image/…`). Any other type (`text/html`, `application/xhtml+xml`, `text/xml`…)
+ * can open as a document that runs script.
+ */
+const MEDIA_DATA_URL = /^data:(image|video|audio)\//;
+
+/**
+ * True for `javascript:`, `vbscript:` and every `data:` URL that is not a picture, video or
+ * sound, ignoring whitespace and control chars.
+ */
 export function isScriptUrl(value: string): boolean {
   const v = value.replace(/[\u0000- ]/g, '').toLowerCase();
-  return v.startsWith('javascript:') || v.startsWith('vbscript:') || v.startsWith('data:text/html');
+  if (v.startsWith('javascript:') || v.startsWith('vbscript:')) return true;
+  return v.startsWith('data:') && !MEDIA_DATA_URL.test(v);
 }
+
+/** True for a `data:` URL, ignoring whitespace and control chars. */
+const isDataUrl = (value: string) => /^data:/i.test(value.replace(/[\u0000- ]/g, ''));
 
 /**
  * Remove script-like elements, `<base>`, `meta[http-equiv]`, every `on*` attribute, SVG
- * animations that rewrite an href, and script URLs. Removes every `<template>` (its content is a
- * separate fragment that `querySelectorAll` does not reach) except `template[data-comments]`,
- * whose content is reduced to its plain text.
+ * animations that rewrite an href, script URLs, and every `data:` URL of an SVG `<use>` (it
+ * inserts that document as live markup, not as a picture). Removes every `<template>` (its
+ * content is a separate fragment that `querySelectorAll` does not reach) except
+ * `template[data-comments]`, whose content is reduced to its plain text.
  */
 export function sanitize(root: Document | DocumentFragment | Element): void {
   for (const el of [...root.querySelectorAll(BLOCKED_TAGS)]) el.remove();
@@ -47,8 +62,10 @@ export function sanitize(root: Document | DocumentFragment | Element): void {
     }
     for (const name of [...el.attributes].map((a) => a.name)) {
       const lower = name.toLowerCase();
+      const value = el.getAttribute(name) ?? '';
       if (lower.startsWith('on')) el.removeAttribute(name);
-      else if (URL_ATTRS.has(lower) && isScriptUrl(el.getAttribute(name) ?? '')) el.removeAttribute(name);
+      else if (URL_ATTRS.has(lower) && (isScriptUrl(value) || (tag === 'use' && isDataUrl(value))))
+        el.removeAttribute(name);
     }
   }
 }

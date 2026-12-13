@@ -30311,7 +30311,7 @@
       },
       "open": "タスク「{title}」を開く、{status}",
       "planning": "手順を計画しています…",
-      "earlierSteps": "{count, plural, one {以前のステップ#件} other {以前のステップ#件}}"
+      "earlierSteps": "{count, plural, other {以前のステップ#件}}"
     }
   },
   "botTasks": {

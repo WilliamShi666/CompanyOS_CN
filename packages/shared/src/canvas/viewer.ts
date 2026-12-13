@@ -5,7 +5,7 @@
  * editor instead. `?thumb=1` draws it fitted with no controls (a card).
  */
 import { CANVAS_CSS } from './look';
-import { itemBox, noteKind, notesInOrder, type CanvasDoc } from './model';
+import { finite, itemBox, noteKind, notesInOrder, type CanvasDoc } from './model';
 import { inkSvg, noteHtml } from './render';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -31,14 +31,15 @@ function itemsHtml(doc: CanvasDoc, now: number): string {
     const drawn = noteHtml(doc, id, { now });
     const box = itemBox(doc, id);
     if (!drawn || !box) return;
-    const size = kind === 'text' || kind === 'title1' ? `width:${note.w ?? note.maxW ?? 'auto'}${note.w || note.maxW ? 'px' : ''}` : `width:${box.w}px;height:${box.h}px`;
-    out.push(`<div class="cv-item ${drawn.className}" data-page="${esc(pageOf(note))}" style="left:${box.x}px;top:${box.y}px;${size};${drawn.style}">${drawn.html}</div>`);
+    const w = finite(note.w) ? note.w : finite(note.maxW) ? note.maxW : null;
+    const size = kind === 'text' || kind === 'title1' ? `width:${w === null ? 'auto' : `${w}px`}` : `width:${box.w}px;height:${box.h}px`;
+    out.push(`<div class="cv-item ${drawn.className}" data-page="${esc(pageOf(note))}" style="left:${box.x}px;top:${box.y}px;${size};${esc(drawn.style)}">${drawn.html}</div>`);
   };
   sections.forEach(pushNote);
   for (const file of doc.order) {
     const b = doc.boards[file]!;
     const name = b.title ? `<b>${esc(b.title)}</b>` : `<b>${esc(file.replace(/\.html$/, ''))}</b>`;
-    out.push(`<div class="cv-item cv-board" id="board-${esc(file)}" data-page="${esc(pageOf(b))}" data-file="${esc(file)}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px;border-radius:${b.radius ?? 0}px"><div class="cv-name">${b.is_interactive ? '<span class="cv-play"></span>' : ''}${name}</div><iframe data-src="${esc(encodePath(file))}" title="${esc(b.title ?? file)}" loading="lazy" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"></iframe><div class="cv-shield"></div></div>`);
+    out.push(`<div class="cv-item cv-board" id="board-${esc(file)}" data-page="${esc(pageOf(b))}" data-file="${esc(file)}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px;border-radius:${finite(b.radius) ? b.radius : 0}px"><div class="cv-name">${b.is_interactive ? '<span class="cv-play"></span>' : ''}${name}</div><iframe data-src="${esc(encodePath(file))}" title="${esc(b.title ?? file)}" loading="lazy" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"></iframe><div class="cv-shield"></div></div>`);
   }
   notes.filter((id) => !sections.includes(id)).forEach(pushNote);
   out.push(`<svg class="cv-ink" width="1" height="1">${ink.join('')}</svg>`, ...labels);
