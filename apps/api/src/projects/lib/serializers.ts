@@ -409,7 +409,7 @@ export function serializeProject(
     // Surface the pin only when it's still USABLE (allowed + key) — mirrors the
     // create path (which ignores a disabled/removed pin and falls back), so the
     // picker never shows a value with no matching option.
-    default_sandbox_provider: ((): SandboxProviderName | null => {
+    default_sandbox_provider: ((): Exclude<SandboxProviderName, 'managed_pi'> | null => {
       const pin = (row.metadata as Record<string, unknown> | null | undefined)
         ?.default_sandbox_provider;
       if (
@@ -419,11 +419,12 @@ export function serializeProject(
         return null;
       }
 
-      const provider = pin as SandboxProviderName;
+      const provider = pin as Exclude<SandboxProviderName, 'managed_pi'>;
       return config.isProviderEnabled(provider) ? provider : null;
     })(),
+    // Managed PI is never in the list: the `managed_pi` flag chooses it.
     available_sandbox_providers: config.ALLOWED_SANDBOX_PROVIDERS.filter(
-      (p) => config.isProviderEnabled(p),
+      (p): p is Exclude<SandboxProviderName, 'managed_pi'> => p !== 'managed_pi' && config.isProviderEnabled(p),
     ),
     // Per-project default reasoning effort (Settings → General). Re-validated
     // on read so a value written before the validator existed, or written

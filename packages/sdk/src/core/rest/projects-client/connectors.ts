@@ -7,7 +7,8 @@ import { ApiError } from '../../http/api/errors';
 import { authenticatedFetch } from '../../http/auth';
 import { platformConfig } from '../../http/config';
 import type { PolicyArgCondition } from './policies';
-import { unwrap } from './shared';
+import type { ConfigChangeHeld } from './config-versions';
+import { errorBody, heldAnswerOf, unwrap } from './shared';
 
 // ─── Connectors ────────────────────────────────────────────────────────────
 
@@ -1456,10 +1457,12 @@ export async function setConnectorPolicies(
   policies: ConnectorPolicyRule[],
   options?: ConnectorPolicySetOptions,
 ) {
-  return unwrap(
-    await backendApi.put<{ ok: boolean; sync?: ConnectorSyncResult }>(
-      connectorPoliciesPath(projectId, slug, options),
-      { policies },
+  return throwIfRulesHeld(
+    unwrap(
+      await backendApi.put<{ ok: boolean; sync?: ConnectorSyncResult }>(
+        connectorPoliciesPath(projectId, slug, options),
+        { policies },
+      ),
     ),
   );
 }
@@ -1503,19 +1506,21 @@ export async function upsertConnectorPolicySet(
   name: string,
   input: { description?: string | null; template?: ConnectorPolicySetTemplate } = {},
 ) {
-  return unwrap(
-    await backendApi.put<{
-      ok: boolean;
-      sync?: ConnectorSyncResult;
-      created: boolean;
-      /** The template applied, when one was sent. */
-      template?: ConnectorPolicySetTemplate;
-      /** How many rules the template wrote. */
-      rules?: number;
-    }>(connectorPolicySetPath(projectId, slug, name), {
-      ...(input.description === undefined ? {} : { description: input.description }),
-      ...(input.template ? { template: input.template } : {}),
-    }),
+  return throwIfRulesHeld(
+    unwrap(
+      await backendApi.put<{
+        ok: boolean;
+        sync?: ConnectorSyncResult;
+        created: boolean;
+        /** The template applied, when one was sent. */
+        template?: ConnectorPolicySetTemplate;
+        /** How many rules the template wrote. */
+        rules?: number;
+      }>(connectorPolicySetPath(projectId, slug, name), {
+        ...(input.description === undefined ? {} : { description: input.description }),
+        ...(input.template ? { template: input.template } : {}),
+      }),
+    ),
   );
 }
 
@@ -1627,6 +1632,13 @@ export interface AgentConnectorAccessInput {
 /**
  * Set the accounts an agent runs a connector as, each with its rule set. Replaces
  * what it had; `[]` returns the agent to its kortix.yaml grant. People only.
+ * `policy_set: '@<agent>'` is the agent's own set.
+ *
+ * With `path_access` on, the agent's file (`agents/<name>.yaml`) holds this:
+ * manage on the file saves it; a lower level makes it a suggestion, thrown as
+ * {@link connectorRulesHeld} reads it. 409 `agent_access_in_yaml`: the
+ * account's name is not unique on the connector, and the file names an
+ * account by its name.
  */
 export async function setAgentConnectorAccess(
   projectId: string,
@@ -1634,10 +1646,12 @@ export async function setAgentConnectorAccess(
   slug: string,
   accounts: AgentConnectorAccessInput[],
 ) {
-  return unwrap(
-    await backendApi.put<{ ok: true; agent: string; slug: string }>(
-      `/connectors/workspaces/${projectId}/agents/${encodeURIComponent(agentName)}/access/${encodeURIComponent(slug)}`,
-      { accounts },
+  return throwIfRulesHeld(
+    unwrap(
+      await backendApi.put<{ ok: true; agent: string; slug: string }>(
+        `/connectors/workspaces/${projectId}/agents/${encodeURIComponent(agentName)}/access/${encodeURIComponent(slug)}`,
+        { accounts },
+      ),
     ),
   );
 }
@@ -1674,21 +1688,57 @@ export async function renameConnectorPolicySet(
   name: string,
   newName: string,
 ) {
-  return unwrap(
-    await backendApi.put<{ ok: boolean; sync?: ConnectorSyncResult }>(
-      `${connectorPolicySetPath(projectId, slug, name)}/name`,
-      { name: newName },
+  return throwIfRulesHeld(
+    unwrap(
+      await backendApi.put<{ ok: boolean; sync?: ConnectorSyncResult }>(
+        `${connectorPolicySetPath(projectId, slug, name)}/name`,
+        { name: newName },
+      ),
     ),
   );
 }
 
 /** Delete a policy set. Answers 409 `policy_set_in_use` (with `agents`) while an agent uses it. */
 export async function deleteConnectorPolicySet(projectId: string, slug: string, name: string) {
-  return unwrap(
-    await backendApi.delete<{ ok: boolean; sync?: ConnectorSyncResult }>(
-      connectorPolicySetPath(projectId, slug, name),
+  return throwIfRulesHeld(
+    unwrap(
+      await backendApi.delete<{ ok: boolean; sync?: ConnectorSyncResult }>(
+        connectorPolicySetPath(projectId, slug, name),
+      ),
     ),
   );
+}
+
+/** `ApiError.code` of a rule change the API held as a suggestion ({@link connectorRulesHeld}). */
+const RULES_HELD_CODE = 'connector_rules_held';
+
+/** Throw a held answer as an error: the change saved nothing, and a caller must not read it as saved. */
+function throwIfRulesHeld<T>(data: T): T {
+  const held = heldAnswerOf(data);
+  if (held) throw new ApiError(held.message, { status: 202, code: RULES_HELD_CODE, details: held, data: held });
+  return data;
+}
+
+/**
+ * The suggestion a connector rule change became, or `null` when the error is
+ * not one.
+ *
+ * With the config volume on, a change of a connector's rules (kortix.yaml)
+ * or of an agent's accounts and own rule set (`agents/<name>.yaml`, with
+ * `path_access` on) that needs a level the writer lacks, or an agent
+ * session's change its agent may not save alone, is held for a person: the
+ * API answers 202 and saves nothing. `setAgentConnectorAccess`,
+ * `setConnectorPolicies`, `upsertConnectorPolicySet`,
+ * `renameConnectorPolicySet` and `deleteConnectorPolicySet` throw that
+ * answer as an `ApiError` (`status` 202, `code` `connector_rules_held`,
+ * `message` the API's sentence), never resolve it as saved: the app-wide
+ * `onError` does not hear it. The answer names the change request a person
+ * accepts (`change_request`, see `listConfigSuggestions`) and why it waits
+ * (`reason`, `ConfigHoldReasonCode`).
+ */
+export function connectorRulesHeld(error: unknown): ConfigChangeHeld | null {
+  if (!error || typeof error !== 'object' || (error as { code?: unknown }).code !== RULES_HELD_CODE) return null;
+  return heldAnswerOf(errorBody(error));
 }
 
 /**

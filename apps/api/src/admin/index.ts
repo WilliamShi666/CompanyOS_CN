@@ -536,7 +536,7 @@ adminApp.openapi(
       "The same version moves each agent's connector access rows into its file (`accounts.<slug>`, the default first; `policy_sets.<slug>` for Kortix and Kortix Toolbox; an agent's own rule set inline): " +
       '409 `agent_split_access_unexpressible` (`rows`: `{ agent, connector, account, reason }`, reason `rule_set_missing`, `account_inactive` or `account_not_givable`; `reasons`: counts) when a row cannot be written there, ' +
       "500 `agent_split_changes_rules` (`pairs`) when what an agent may do on a connector would change, 409 `agent_split_access_moved` when a row changed during the switch; the flag stays off. " +
-      'From then on the connector sync writes the rows from the YAML, and `PUT /v1/connectors/projects/{id}/agents/{agent}/access/{slug}` answers 409 `agent_access_in_yaml`.',
+      "From then on the connector sync writes the rows from the YAML, and `PUT /v1/connectors/projects/{id}/agents/{agent}/access/{slug}` writes the agent's file (200 saved, 202 a suggestion).",
     ...auth,
     request: {
       params: z.object({ id: z.string() }),
@@ -575,7 +575,7 @@ adminApp.openapi(
     const { writeProjectFeatureFlag, FeatureFlagRequiresError } = await import('../feature-flags/write');
     let row: Awaited<ReturnType<typeof writeProjectFeatureFlag>>;
     try {
-      row = await writeProjectFeatureFlag(projectId, feature, enabled, { actorUserId: c.get('userId') ?? null });
+      row = await writeProjectFeatureFlag(projectId, feature, enabled, { actorUserId: c.get('userId') ?? null, operatorChecked: true });
     } catch (err) {
       // A flag that builds on another (`path_access` on `config_volume`) is refused while that one is off.
       if (err instanceof FeatureFlagRequiresError) {

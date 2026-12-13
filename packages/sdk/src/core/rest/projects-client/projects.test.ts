@@ -1070,6 +1070,7 @@ test('FEATURE_FLAG_KEYS lists every flag key exactly once', () => {
     'desktop_tabs',
     'review_swipe',
     'platinum_cache',
+    'managed_pi',
     'sidebar_rail',
     'kortix_bot',
     'agent_rail',

@@ -8,7 +8,7 @@ import { authorize, PROJECT_ACTIONS } from '../iam';
 import { assertAuthorized } from '../iam/authorize';
 import { actorOf, type Actor } from '../iam/actor';
 import { buildDenialError } from '../iam/denial-message';
-import { AGENT_FILE_MANAGE_ACTION, generalAccessOn, pathLevelAtLeast, personAgentFileLevel } from '../iam/path-access';
+import { AGENT_FILE_MANAGE_ACTION, generalAccessOn, personAgentFileLevel, type PathLevel } from '../iam/path-access';
 import { resolveFeatureFlag } from '../feature-flags/registry';
 import { loadProjectForUser } from '../projects/lib/access';
 import { loadProjectRow, loadVisibleSession, servedConfigVolumeHead } from '../projects/surface';
@@ -286,19 +286,24 @@ export async function assertProjectUserWith(
 }
 
 /**
- * Assert that the caller manages agent `agentName`'s file `/Agents/<name>.yaml`
- * (Drive-style Access Plan AD13, M4): a route that writes the agent's
- * permission lines outside its file asks it. IAM's `project.agent.write` gives
- * manage (the role rule); with `path_access` on and the config volume serving
- * the workspace, a person's config grant of manage on the file gives it too
- * (`personAgentFileLevel`). The project row is read only after IAM refused
- * for the role. Null: no such workspace or caller. Throws IAM's 403 otherwise.
+ * The gate of a route that writes agent `agentName`'s permission lines outside
+ * its file (Drive-style Access Plan AD13, M4): manage on the agent's file
+ * `/Agents/<name>.yaml`. IAM's `project.agent.write` gives manage (the role
+ * rule). With `path_access` on and the config volume serving the workspace,
+ * after IAM refused for the role, the person's level on the file decides
+ * (`personAgentFileLevel`, A2.11; PR4b, A7.4): any level the person reads
+ * the file at passes, and the save of the agent's YAML decides between a
+ * save (manage) and a suggestion (below manage), as every config write
+ * does. `level: 'none'`: the person does not see the agent; the route
+ * answers 404. The project row is read only after IAM refused for the role.
+ * Null: no such workspace or caller. Throws IAM's 403 otherwise (the flag
+ * off, or the volume does not serve the workspace: today's answer).
  */
 export async function assertAgentFileManager(
   c: Context,
   projectId: string,
   agentName: string,
-): Promise<{ accountId: string; userId: string } | null> {
+): Promise<{ accountId: string; userId: string; level: PathLevel } | null> {
   if (!isUuid(projectId)) return null;
   const userId = c.get('userId') as string | undefined;
   if (!userId) return null;
@@ -306,21 +311,22 @@ export async function assertAgentFileManager(
   if (!projectAccountId) return null;
   const actor = await actorOf(c, projectAccountId);
   const verdict = await authorize(actor, AGENT_FILE_MANAGE_ACTION, { type: 'project', id: projectId });
-  if (verdict.allowed) return { accountId: projectAccountId, userId };
-  if (verdict.reason === 'project_role_insufficient' && (await managesAgentFileByGrant(actor, projectId, agentName))) {
-    return { accountId: projectAccountId, userId };
+  if (verdict.allowed) return { accountId: projectAccountId, userId, level: 'manage' };
+  if (verdict.reason === 'project_role_insufficient') {
+    const level = await agentFileLevelByGrant(actor, projectId, agentName);
+    if (level !== null) return { accountId: projectAccountId, userId, level };
   }
   throw buildDenialError(AGENT_FILE_MANAGE_ACTION, verdict.reason);
 }
 
 /**
- * Whether `path_access` is on, the config volume serves the workspace, and a config grant gives the person manage on
- * the agent's file. With stored general access (A2.12, the row) their general rows count too.
+ * The person's level on the agent's file when `path_access` is on and the config volume serves the workspace, else
+ * null. With stored general access (A2.12, the row) their general rows count too.
  */
-async function managesAgentFileByGrant(actor: Actor, projectId: string, agentName: string): Promise<boolean> {
+async function agentFileLevelByGrant(actor: Actor, projectId: string, agentName: string): Promise<PathLevel | null> {
   const row = await loadProjectRow(projectId);
-  if (!row || !resolveFeatureFlag(row.metadata, 'path_access') || (await servedConfigVolumeHead(row)) === null) return false;
-  return pathLevelAtLeast(await personAgentFileLevel(actor, projectId, agentName, { general: generalAccessOn(row.metadata) }), 'manage');
+  if (!row || !resolveFeatureFlag(row.metadata, 'path_access') || (await servedConfigVolumeHead(row)) === null) return null;
+  return personAgentFileLevel(actor, projectId, agentName, { general: generalAccessOn(row.metadata) });
 }
 
 // Connector administration (create/delete connectors, write shared credentials,

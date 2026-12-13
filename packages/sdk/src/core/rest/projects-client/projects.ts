@@ -155,6 +155,8 @@ export type FeatureFlagKey =
   | 'calendar'
   /** Workspace cache: a new session's /workspace starts from the project's saved cache on Platinum (checkout, node_modules, pnpm store). Experimental, off by default. */
   | 'platinum_cache'
+  /** Managed PI: this project's sessions run on Platinum's managed PI agents instead of kortixd. Experimental, internal, off by default. */
+  | 'managed_pi'
   /** Sidebar rail: a fixed icon rail (Home, Search, More) beside the sidebar panel on desktop. Client-only, off by default. */
   | 'sidebar_rail'
   | 'kortix_bot'
@@ -253,6 +255,7 @@ export const FEATURE_FLAG_KEYS: readonly FeatureFlagKey[] = [
   'desktop_tabs',
   'review_swipe',
   'platinum_cache',
+  'managed_pi',
   'sidebar_rail',
   'kortix_bot',
   'agent_rail',

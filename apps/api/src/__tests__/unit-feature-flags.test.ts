@@ -427,13 +427,15 @@ describe('buildFeatureFlagCatalog', () => {
  * break (d) and take the operator lever with it.
  */
 describe('catalogHidden', () => {
-  test('four flags are hidden today: hiding one is a dated, reviewed decision', () => {
+  test('five flags are hidden today: hiding one is a dated, reviewed decision', () => {
     // `apps` graduated (2026-10-14), `session_log` (2026-10-22), `session_log_restore` (2026-11-05),
     // `workspace_volume` (2026-11-23) and `meta_agent` was removed (2026-11-02): none is a flag.
     // The Config Volume Plan adds `config_volume`, `change_request_automerge` and
     // `change_request_lifecycle`: operator-only until the plan graduates them.
     // The Drive-style Access Plan adds `path_access` until A8.5 folds it into `config_volume`.
-    expect([...HIDDEN_KEYS].sort()).toEqual(['change_request_automerge', 'change_request_lifecycle', 'config_volume', 'path_access']);
+    // Managed PI adds `managed_pi` (2026-12-11): operator-only while sessions on Platinum's
+    // managed agents are experimental.
+    expect([...HIDDEN_KEYS].sort()).toEqual(['change_request_automerge', 'change_request_lifecycle', 'config_volume', 'managed_pi', 'path_access']);
   });
 
   for (const key of HIDDEN_KEYS) {

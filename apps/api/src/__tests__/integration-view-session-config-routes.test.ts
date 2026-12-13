@@ -243,7 +243,8 @@ describe('view mode: a session keeps the config API at its level; git and worksp
       'files/archive?path=memory',
       'files?path=',
       'files/archive?path=',
-      'files/search?q=daily',
+      // A search at the head answers at the session's level (A4.6, integration-view-session-held-reads-http); at an older version it is git.
+      `files/search?q=daily&ref=${initial}`,
       'files/history?path=agents%2Fb.yaml',
       `files/content?path=agents%2Fb.yaml&ref=${initial}`,
       'branches',

@@ -185,6 +185,12 @@ export interface HeldChangeRecord {
   version_id?: string;
   revision?: number;
   requires?: SuggestionRequirements;
+  /**
+   * A person's suggestion: every write of it acted as the person with their
+   * full identity, so a private account the author owns is theirs to give
+   * (decision AD52, `SUGGESTION_AUTHOR_GIVES_OWN_ACCOUNT`). JSONB: no migration.
+   */
+  author_full_identity?: true;
 }
 
 /**
@@ -214,6 +220,7 @@ export function heldChangeOf(row: Pick<ChangeRequestRow, 'headRef' | 'metadata'>
     ...(typeof raw.version_id === 'string' ? { version_id: raw.version_id } : {}),
     ...(typeof raw.revision === 'number' ? { revision: raw.revision } : {}),
     ...(raw.requires !== undefined ? { requires: readRequirements(raw.requires) ?? FAIL_CLOSED_REQUIREMENTS } : {}),
+    ...(raw.author_full_identity === true ? { author_full_identity: true as const } : {}),
   };
 }
 
@@ -434,9 +441,11 @@ export async function openSuggestionRequirements(projectId: string, reader: stri
 export type HoldResult = { ok: true; cr: ChangeRequestRow; updated: boolean; record: HeldChangeRecord } | HoldRefusal;
 
 /** A person's suggestion's record fields after a hold: the next revision, and its requirements joined with the write's. */
-function suggestionFields(prior: HeldChangeRecord | null, held: ConfigChangeHeld): Pick<HeldChangeRecord, 'revision' | 'requires'> {
+function suggestionFields(prior: HeldChangeRecord | null, held: ConfigChangeHeld): Pick<HeldChangeRecord, 'revision' | 'requires' | 'author_full_identity'> {
   const requires = held.requires ? joinRequirements(prior?.requires ?? null, held.requires) : (prior?.requires ?? FAIL_CLOSED_REQUIREMENTS);
-  return { revision: (prior?.revision ?? 0) + 1, requires };
+  // AD52: the author's full identity holds only while every write of the suggestion had it.
+  const fullIdentity = held.author_full_identity === true && (prior === null || prior.author_full_identity === true);
+  return { revision: (prior?.revision ?? 0) + 1, requires, ...(fullIdentity ? { author_full_identity: true as const } : {}) };
 }
 
 /**
@@ -1409,6 +1418,8 @@ export async function mergeHeldChange(input: HeldMergeInput): Promise<HeldMergeR
         check: triggerAgentCheck(input, files),
         ...(accepting ? { accept: true } : {}),
         ...(accepting && isPersonSuggestion(cr) ? { author: record.author } : {}),
+        // AD52: a private account the suggestion's author owns is theirs to give when they wrote it as the person.
+        ...(accepting && isPersonSuggestion(cr) && record.author.kind === 'person' && record.author.id && record.author_full_identity ? { suggestionAuthor: { userId: record.author.id } } : {}),
       },
     );
   } catch (error) {

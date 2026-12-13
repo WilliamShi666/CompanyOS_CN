@@ -370,10 +370,18 @@ const SEARCH_LINE_MAX_CHARS = 400;
  * line (the git answer has no field for them). A file the listing names no
  * size for is skipped as over budget: its read could not be counted.
  */
-export async function grepVolumeFiles(files: VolumeFiles, projectId: string, pattern: string, limit: number): Promise<RepoGrepMatch[]> {
+export async function grepVolumeFiles(
+  files: VolumeFiles,
+  projectId: string,
+  pattern: string,
+  limit: number,
+  // Only the files whose path this keeps are searched (an agent session in view mode: its level, A4.6); absent: every file.
+  keep?: (path: string) => boolean,
+): Promise<RepoGrepMatch[]> {
   const q = pattern.trim().toLowerCase();
   if (!q) return [];
-  const tree = await files.source.readTree({ at: files.at });
+  const all = await files.source.readTree({ at: files.at });
+  const tree = keep ? all.filter((entry) => keep(entry.path)) : all;
   const skipped = { binary: 0, too_large: 0, over_budget: 0 };
   const searched: ProjectFileEntry[] = [];
   let budget = SEARCH_MAX_BYTES;

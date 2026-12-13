@@ -1,8 +1,9 @@
 import { config } from '../../config';
 
-// Platinum is the only provider. A stored `daytona` or `e2b` row (both
-// removed) resolves through tryGetProvider() to null.
-export type ProviderName = 'platinum';
+// Platinum is the only box provider. A stored `daytona` or `e2b` row (both
+// removed) resolves through tryGetProvider() to null. `managed_pi` hosts a
+// session's runtime on Platinum Managed PI (providers/managed-pi).
+export type ProviderName = 'platinum' | 'managed_pi';
 
 export class WarmRuntimeUnavailableError extends Error {
   constructor(message: string) {

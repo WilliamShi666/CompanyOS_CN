@@ -16,7 +16,7 @@ import { abortableDelay } from '../../http/abort';
 import { platformConfig } from '../../http/config';
 import { isReportedWriteFailure } from '../../http/response-error';
 import { platformRequestHeaders } from '../../http/transport';
-import { unwrap } from './shared';
+import { errorBody, heldAnswerOf, unwrap } from './shared';
 import { stripTrailingSlashes } from '../../../platform/strings';
 
 export type FolderLevel = 'read' | 'write' | 'manage';
@@ -272,12 +272,6 @@ export interface DriveAccessRefusal {
 
 const ACCESS_CODES: ReadonlySet<string> = new Set(DRIVE_ACCESS_REFUSAL_CODES);
 
-/** The error's response body, as `ApiError.details` (or `data`) carries it; `{}` when there is none. */
-function errorBody(error: object): Record<string, unknown> {
-  const e = error as { details?: unknown; data?: unknown };
-  const raw = e.details ?? e.data;
-  return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-}
 
 /**
  * The sharing or config tree refusal an error carries, or `null` when it is
@@ -311,16 +305,6 @@ export function driveAccessRefusal(error: unknown): DriveAccessRefusal | null {
 
 /** `ApiError.code` of a Files write the API held as a suggestion ({@link driveWriteHeld}). */
 const HELD_CODE = 'drive_write_held';
-
-/** The held answer in a write's response body, or null. Only the full shape counts. */
-function heldAnswerOf(data: unknown): ConfigChangeHeld | null {
-  if (!data || typeof data !== 'object') return null;
-  const body = data as { held?: unknown; message?: unknown; change_request?: unknown };
-  if (body.held !== true || typeof body.message !== 'string') return null;
-  const cr = body.change_request as { cr_id?: unknown; number?: unknown; url?: unknown } | null | undefined;
-  if (!cr || typeof cr !== 'object' || typeof cr.cr_id !== 'string' || typeof cr.number !== 'number' || typeof cr.url !== 'string') return null;
-  return data as ConfigChangeHeld;
-}
 
 /** Throw a held answer as an error: the write saved nothing, and a caller must not read it as saved. */
 function throwIfHeld<T>(data: T): T {

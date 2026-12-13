@@ -7,13 +7,14 @@
  *
  * The gate is `project.connector.write`, then manage on the agent's file
  * `/Agents/<name>.yaml` (AD13, M4; A2.11): `project.agent.write` gives it
- * (the role rule), and with `path_access` on a person's config grant of
- * manage on the file gives it too. A grant of write, a grant on another
- * agent's file, or any grant with the flag off opens nothing. The project row
- * is read only after IAM refused `project.agent.write`: run with
- * `KORTIX_SQL_TRACE`, this suite shows the allowed path runs today's SQL.
- * With the flag on, a write the gate lets through answers 409
- * `agent_access_in_yaml`: the agent's file holds its access (A1.5).
+ * (the role rule). With the flag off, a config grant opens nothing. With
+ * `path_access` on, the person's level on the file decides (A7.4): any
+ * level they read the file at passes the gate, and the save of the agent's
+ * YAML decides between a save and a suggestion
+ * (integration-path-access-rules-write). The project row is read only after
+ * IAM refused `project.agent.write`: run with `KORTIX_SQL_TRACE`, this suite
+ * shows the allowed path runs today's SQL. The connector is not synced here:
+ * a write the gate lets through answers 404 `connector_not_found`.
  * Every fixture is synthetic.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
@@ -84,7 +85,7 @@ describe('the agent access route gate: project.connector.write, then manage on t
     expect((await setAccess(w, neither.bearer)).status).toBe(403);
   });
 
-  test('path_access on: a config grant of manage on /Agents/alpha.yaml opens it; write, another agent, or the flag off does not', async () => {
+  test('path_access on: the level on /Agents/alpha.yaml opens it (manage, write, or the read every member has); the flag off: only project.agent.write', async () => {
     const answers: Record<'off' | 'on', Record<string, [number, unknown]>> = { off: {}, on: {} };
     for (const flag of ['off', 'on'] as const) {
       const w = await workspace(flag === 'on');
@@ -106,9 +107,9 @@ describe('the agent access route gate: project.connector.write, then manage on t
       answers[flag]['no connector write'] = [(await setAccess(w, noConnectors.bearer)).status, null];
     }
     const refused: [number, unknown] = [403, 'project_role_insufficient'];
-    // Passed: the gate let the write through. With path_access on the agent's file holds its access (A1.5): 409.
-    const passed: [number, unknown] = [409, 'agent_access_in_yaml'];
+    // Passed: the gate let the write through to the agent's YAML (A7.4); the connector is not synced: 404.
+    const passed: [number, unknown] = [404, 'connector_not_found'];
     expect(answers.off).toEqual({ manage: refused, folder: refused, write: refused, other: refused, 'no connector write': [403, null] });
-    expect(answers.on).toEqual({ manage: passed, folder: passed, write: refused, other: refused, 'no connector write': [403, null] });
+    expect(answers.on).toEqual({ manage: passed, folder: passed, write: passed, other: passed, 'no connector write': [403, null] });
   });
 });

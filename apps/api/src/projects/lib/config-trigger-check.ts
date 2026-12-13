@@ -21,6 +21,7 @@ import { parsedManifestFromFile, runtimeManifest } from '../manifest-io';
 import { extractTriggers } from '../trigger-entry';
 import { triggerAgentRefusal, type ConfigTriggers, type TriggerAgentRefusal, type TriggerCheckCaller } from './handler-agent';
 import type { ProjectRow } from './serializers';
+import { viewHistoryHides } from './workspace-git-access';
 
 /** The triggers of a side that does not compile: none, so every trigger of the other side is new. */
 export const NO_TRIGGERS: ConfigTriggers = { specs: [], defaultAgent: null };
@@ -39,8 +40,9 @@ export function triggersOf(compiled: CompiledVersion): ConfigTriggers | null {
 /**
  * Whether a refusal may name its trigger and agent: the trigger is declared in
  * the root manifest or in a file the change writes, files the writer reads.
- * `readsRoot` false: the reader may not read the root manifest (a merging
- * person in view mode, held-changes.ts), so only a written file names it.
+ * `readsRoot` false: the reader may not read the root manifest at its level
+ * (view mode: a merging person, held-changes.ts; a writer, {@link triggerSaveCheck}),
+ * so only a written file names it.
  */
 export function refusalNamesTrigger(refusal: TriggerAgentRefusal, after: CompiledVersion, written: ReadonlySet<string>, readsRoot = true): boolean {
   const { path } = refusal.trigger;
@@ -69,7 +71,10 @@ function saveRefusalMessage(refusal: TriggerAgentRefusal, named: boolean): strin
  * with the config of the version it saves on and the config it makes, asked
  * as the trigger routes ask `caller` (an agent session's own binding and the
  * person it acts for). A config that does not compile asks nothing (check 6
- * refuses it). `row` reads the workspace only when a trigger is asked.
+ * refuses it). `row` reads the workspace only when a trigger is asked. In
+ * view mode a refusal names a trigger of the root manifest only to a writer
+ * whose level reads it (`viewHistoryHides` with `levelOnly`: an agent
+ * session reads by its grants alone); else "a trigger" and "an agent".
  */
 export function triggerSaveCheck(actor: Actor, caller: TriggerCheckCaller, row: () => Promise<ProjectRow | null>, written: ReadonlySet<string>) {
   return async (before: CompiledVersion, after: CompiledVersion): Promise<ConfigChangeRefused | null> => {
@@ -79,7 +84,9 @@ export function triggerSaveCheck(actor: Actor, caller: TriggerCheckCaller, row: 
     if (!project) throw new Error('The workspace of a config save could not be read for its trigger checks');
     const refusal = await triggerAgentRefusal(actor, { row: project, userId: actor.userId }, triggersOf(before) ?? NO_TRIGGERS, next, caller);
     if (!refusal) return null;
-    const named = refusalNamesTrigger(refusal, after, written);
+    // In view mode the root manifest names the trigger only to a writer who reads it at its level (M1, A4.7); a written file they read.
+    const hides = await viewHistoryHides(actor, project, false, true);
+    const named = refusalNamesTrigger(refusal, after, written, !hides?.(after.manifest?.path ?? ''));
     return { status: 'refused', http_status: 403, code: 'agent_not_accessible', error: saveRefusalMessage(refusal, named), action: refusal.action };
   };
 }

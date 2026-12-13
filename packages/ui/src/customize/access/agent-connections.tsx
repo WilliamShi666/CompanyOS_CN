@@ -11,13 +11,14 @@
  * one in one dialog. Every change saves at once.
  *
  * With `path_access` on, the agent's access is its YAML block
- * (`agents/<name>.yaml`: `accounts`, `policy_sets`) and the access route
- * answers 409 `agent_access_in_yaml`: the view is read-only and says where to
- * edit. Under the list, what the block declares (its accounts, its own sets
- * written inline) is shown read-only.
+ * (`agents/<name>.yaml`: `accounts`, `policy_sets`), and the same controls
+ * write it there (A7.4): a change the person may save is saved, a change that
+ * needs a higher level is sent as a suggestion (202) and saves nothing. With
+ * it off, what the block declares that applies either way (its own sets
+ * written inline) is listed read-only under the list.
  */
 
-import { connectorAccountVisibility, getProjectDetail, listConnectors, type AdminConnector, type AgentConfigBlock } from '@kortix/sdk';
+import { connectorAccountVisibility, connectorRulesHeld, getProjectDetail, listConnectors, type AdminConnector, type AgentConfigBlock } from '@kortix/sdk';
 import { contract, qk, useFeatureFlag, useProjectAccountId } from '@kortix/sdk/react';
 import { CaretRightIcon, DotsThreeIcon, LockSimpleIcon, MagnifyingGlassIcon, PlusIcon, UsersThreeIcon } from '@phosphor-icons/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -43,7 +44,7 @@ import { Input } from '../../primitives/input';
 import { Label } from '../../primitives/label';
 import { Modal, ModalBody, ModalContent, ModalDescription, ModalHeader, ModalTitle } from '../../primitives/modal';
 import { Skeleton } from '../../primitives/skeleton';
-import { errorToast, successToast } from '../../primitives/toast';
+import { errorToast, infoToast, successToast } from '../../primitives/toast';
 import { agentLocationHref } from '../agents/agent-tabs';
 import { agentGrantHref, rememberPendingAgentGrant, takePendingAgentGrant } from '../connectors/add-for-agent';
 import { connectorHref } from '../connectors/connector-routes';
@@ -63,6 +64,20 @@ import { useConnectorLogos } from './use-connector-logos';
 import { useAgentConnections, useConnectorAgents, type ConnectionRow, type ConnectorAccount, type LevelPick } from './use-agent-connections';
 
 type Preset = Exclude<AccessLevel, 'custom'> | 'base';
+
+/**
+ * Report an access write that did not save. A change the API holds for a
+ * person (202, `path_access` on) is a suggestion, not a failure: it says so
+ * with the API's sentence.
+ */
+function useWriteFailed(): (error: unknown) => void {
+  const t = useTranslations('agentConnections');
+  return (error: unknown) => {
+    const held = connectorRulesHeld(error);
+    if (held) infoToast(t('suggested'), { description: held.message });
+    else errorToast((error as Error)?.message || t('saveFailed'));
+  };
+}
 
 /** Where Customize… was opened: a given row, or an account about to be given. */
 /** Customize…'s target: `assign` gives the saved set to the account, the first time too. */
@@ -92,15 +107,15 @@ export function AgentConnections({
   const t = useTranslations('agentConnections');
   const agentAccess = useAgentAccess(projectId);
   const accessInYaml = useFeatureFlag(projectId, 'path_access').enabled;
-  const editable = (canEdit ?? agentAccess.canEdit) && !accessInYaml;
+  const editable = canEdit ?? agentAccess.canEdit;
   const queryClient = useQueryClient();
   const data = useAgentConnections(projectId, agentName, onSaved);
   const logoOf = useConnectorLogos(projectId);
   const [adding, setAdding] = useState(false);
   const [customizing, setCustomizing] = useState<Customizing | null>(null);
-  const connect = useConnectFlow(projectId, agentName, agentLabel, data, !accessInYaml);
+  const connect = useConnectFlow(projectId, agentName, agentLabel, data);
 
-  const fail = (e: unknown) => errorToast((e as Error)?.message || t('saveFailed'));
+  const fail = useWriteFailed();
   const pick = (row: ConnectionRow, level: LevelPick, giving: boolean) =>
     (giving ? data.give : data.setLevel).mutateAsync({ row, pick: level }).then(
       () => successToast(giving ? t('given', { account: row.label, agent: agentLabel }) : t('levelSaved', { account: row.label })),
@@ -116,7 +131,6 @@ export function AgentConnections({
           <h2 className="text-sm font-medium">{t('title')}</h2>
           <p className="text-muted-foreground text-sm text-pretty">
             {t('description', { agent: agentLabel })}
-            {accessInYaml ? <span data-testid="agent-access-in-yaml"> {t('accessInYaml', { file: agentBlockFile(agentName, true) })}</span> : null}
           </p>
         </div>
         {editable ? (
@@ -161,7 +175,8 @@ export function AgentConnections({
         </ul>
       )}
 
-      {block ? <DeclaredAccess agentName={agentName} block={block} accounts={accessInYaml} rows={[...data.given, ...data.available]} logoOf={logoOf} /> : null}
+      {/* Path access on: the list above is what the block declares, and it edits it. */}
+      {block && !accessInYaml ? <DeclaredAccess agentName={agentName} block={block} rows={[...data.given, ...data.available]} logoOf={logoOf} /> : null}
 
       {adding ? (
         <AddConnectionDialog
@@ -212,28 +227,26 @@ function secondaryOf(row: ConnectionRow, runsAs: string, title: string): string 
 function DeclaredAccess({
   agentName,
   block,
-  accounts,
   rows,
   logoOf,
 }: {
   agentName: string;
   block: AgentConfigBlock;
-  /** Path access on: the accounts take effect, so they are listed. */
-  accounts: boolean;
   /** The view's rows, for each connector's name. */
   rows: readonly ConnectionRow[];
   logoOf: ReturnType<typeof useConnectorLogos>;
 }) {
   const t = useTranslations('agentConnections');
   const tSets = useTranslations('connectorPolicySets');
-  const declared = useMemo(() => declaredAccessRows(block, { accounts }), [block, accounts]);
+  // Path access off: the block's accounts have no effect, so only its inline sets are listed.
+  const declared = useMemo(() => declaredAccessRows(block, { accounts: false }), [block]);
   if (declared.length === 0) return null;
   const nameOf = (slug: string) => rows.find((row) => row.slug === slug)?.connectorName ?? slug;
   const rulesOf = (rules: DeclaredRules) =>
     rules.kind === 'own' ? t('declaredOwnRules', { count: rules.count }) : rules.kind === 'set' ? humanizeToolName(rules.name) : tSets('baseRules');
   return (
     <section className="space-y-2" data-testid="agent-declared-access">
-      <h3 className="text-sm font-medium">{t('declaredTitle', { file: agentBlockFile(agentName, accounts) })}</h3>
+      <h3 className="text-sm font-medium">{t('declaredTitle', { file: agentBlockFile(agentName, false) })}</h3>
       <ul className="divide-y rounded-xl border">
         {declared.map((row) => (
           <li key={row.key} className="flex items-center gap-3 px-4 py-3" data-testid={`declared-${row.key}`}>
@@ -490,8 +503,9 @@ function AddConnectionDialog({
  * After a sign-in on the provider's page, the page returns with
  * `?grant=<slug>&level=<level>` and gives it then.
  */
-function useConnectFlow(projectId: string, agentName: string, agentLabel: string, data: ReturnType<typeof useAgentConnections>, canGive: boolean) {
+function useConnectFlow(projectId: string, agentName: string, agentLabel: string, data: ReturnType<typeof useAgentConnections>) {
   const t = useTranslations('agentConnections');
+  const fail = useWriteFailed();
   const queryClient = useQueryClient();
   const accountId = useProjectAccountId(projectId);
   const canManage = useProjectCan(projectId, PROJECT_ACTIONS.PROJECT_CONNECTOR_CONNECTIONS_MANAGE, { accountId }).allowed === true;
@@ -533,7 +547,7 @@ function useConnectFlow(projectId: string, agentName: string, agentLabel: string
     for (const row of added) {
       data.give.mutateAsync({ row, pick: waiting.level }).then(
         () => successToast(t('given', { account: row.label, agent: agentLabel })),
-        (e: unknown) => errorToast((e as Error)?.message || t('saveFailed')),
+        fail,
       );
     }
     // Once per added account.
@@ -550,13 +564,12 @@ function useConnectFlow(projectId: string, agentName: string, agentLabel: string
     const holds = data.given.some((row) => row.slug === grantSlug);
     // Only a flow this browser started gives anything, at the level picked then.
     const pending = takePendingAgentGrant(projectId, agentName, grantSlug);
-    // Access set in the agent's YAML block (path access on): the return only drops the parameter.
-    if (canGive && pending && spare.length === 1 && !holds) {
+    if (pending && spare.length === 1 && !holds) {
       data.give.mutateAsync({ row: spare[0]!, pick: pending.level }).then(
         () => successToast(t('given', { account: spare[0]!.label, agent: agentLabel })),
-        (e: unknown) => errorToast((e as Error)?.message || t('saveFailed')),
+        fail,
       );
-    } else if (canGive && spare.length === 0 && !holds) {
+    } else if (spare.length === 0 && !holds) {
       setConnecting(connector);
     }
     const params = new URLSearchParams(search?.toString() ?? '');
@@ -647,9 +660,8 @@ function useConnectFlow(projectId: string, agentName: string, agentLabel: string
  */
 export function ConnectorAgents({ projectId, slug, canEdit: canEditAccess }: { projectId: string; slug: string; canEdit: boolean }) {
   const t = useTranslations('agentConnections');
-  // Path access on: each agent's access is its YAML block, and the access route answers 409.
-  const accessInYaml = useFeatureFlag(projectId, 'path_access').enabled;
-  const canEdit = canEditAccess && !accessInYaml;
+  // Path access on: each agent's access is its YAML block, and these controls write it there (A7.4).
+  const canEdit = canEditAccess;
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tSharing = useTranslations('accessSharing');
   const data = useConnectorAgents(projectId, slug);
@@ -660,7 +672,7 @@ export function ConnectorAgents({ projectId, slug, canEdit: canEditAccess }: { p
   const share = useShareTarget(projectId);
   const connectorName = data.connector?.name ?? slug;
   const builtIn = data.connector?.built_in ?? false;
-  const fail = (e: unknown) => errorToast((e as Error)?.message || t('saveFailed'));
+  const fail = useWriteFailed();
   const pick = (row: ConnectionRow, level: LevelPick, give: boolean) =>
     (give ? data.give : data.setLevel).mutateAsync({ row, pick: level }).then(
       () => successToast(give ? t('given', { account: row.label, agent: agentDisplayName(row.agent) }) : t('levelSaved', { account: row.label })),
@@ -695,7 +707,6 @@ export function ConnectorAgents({ projectId, slug, canEdit: canEditAccess }: { p
         <Label>{tI18nComplete.raw('textec5ba0abb717')}</Label>
         <p className="text-muted-foreground text-sm text-pretty">
           {builtIn ? t('connectorAgentsBuiltIn', { connector: connectorName }) : t('connectorAccessDescription', { connector: connectorName })}
-          {accessInYaml ? <span data-testid="connector-access-in-yaml"> {t('connectorAccessInYaml')}</span> : null}
         </p>
       </header>
       {data.isLoading ? (

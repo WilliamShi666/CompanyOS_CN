@@ -146,7 +146,7 @@ export async function convergeStuckProvisioningRuntimes(now = new Date()): Promi
   for (const { row, sessionMetadata } of rows) {
     const externalId = row.externalId;
     if (!externalId) continue;
-    if (!(config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(row.provider)) continue;
+    if (!config.runsProvider(row.provider)) continue;
     const metadata = (row.metadata ?? {}) as Record<string, unknown>;
     const ownerLapsed = provisioningOwnerLapsed(metadata, row.updatedAt, now);
     if (!ownerLapsed) continue;

@@ -11,7 +11,7 @@
  * edited here.
  */
 
-import { listConnectors } from '@kortix/sdk';
+import { connectorRulesHeld, listConnectors } from '@kortix/sdk';
 import { contract, qk } from '@kortix/sdk/react';
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -113,6 +113,9 @@ export function CustomizeToolsDialog({
               setSaving(true);
               try {
                 if (await draft.save()) onOpenChange(false);
+              } catch (error) {
+                // Sent as a suggestion (202): the rules editor said so. Any other failure: it showed the error.
+                if (connectorRulesHeld(error)) onOpenChange(false);
               } finally {
                 setSaving(false);
               }

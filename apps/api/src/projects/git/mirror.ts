@@ -30,6 +30,7 @@ import { getRequestContext } from '../../lib/request-context';
 import { timeStage } from '../../lib/server-timing';
 import { registerGitStore } from '../../lib/config-git-reads';
 import { traceGitCall } from '../../lib/git-trace';
+import { canonicalTreePath } from '../../shared/config-folders';
 
 export const execFileAsync = promisify(execFile);
 
@@ -1693,10 +1694,10 @@ export async function mirrorHoldsBranch(project: GitBackedProject, branch: strin
  * without leading or trailing `/`. '' is the root. Every check that matches a
  * caller's path against repo paths (the resource denier) must use this, the
  * same function the git reads use, or a respelled path slips past the check.
+ * It lives in shared/config-folders.ts, where the config volume's reads and
+ * the AD49 walk read it too.
  */
-export function canonicalTreePath(input: string): string {
-  return input.split('/').filter((segment) => segment !== '' && segment !== '.').join('/');
-}
+export { canonicalTreePath };
 
 /** `canonicalTreePath` of a caller's path; null for the root. Throws on an absolute or traversal path. */
 export function normalizeTreePath(input?: string | null) {

@@ -244,6 +244,7 @@ export const FEATURE_FLAG_GROUPS: Partial<Record<FeatureFlagKey, FeatureFlagGrou
   evals: 'platform',
   path_access: 'platform',
   platinum_cache: 'platform',
+  managed_pi: 'platform',
   program_agents: 'platform',
   shared_drives: 'platform',
   us_region: 'platform',

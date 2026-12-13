@@ -43,7 +43,7 @@ import {
 } from '../git/files';
 import { createRoute, z } from '@hono/zod-openapi';
 import { assertProjectCapability, loadProjectForUser, type ConfigVolumeRequest } from '../lib/access';
-import { assertConfigRead } from '../lib/http-project-access';
+import { assertConfigRead, sessionReadsConfigOnly } from '../lib/http-project-access';
 import { resourceDenierAtRef } from '../lib/project-resources';
 import { viewHistoryHides, withViewHides } from '../lib/workspace-git-access';
 import { CommitSchema, projectsApp } from '../lib/app';
@@ -61,7 +61,8 @@ import { ConfigPathInvalidError, ConfigVersionInvalidError, configVolumeUnavaila
 import { VOLUME_VERSION_ID } from '../config-source/volume';
 import { RepoFileNotFoundError, rankFileNameMatches } from '../git/files';
 import { CONFIG_VOLUME_SERVED_CODE } from '../manifest-io';
-import { refusedServedConfigPaths, servedConfigWriteRule, volumeServedWriteRule } from '../lib/config-volume-head';
+import { levelReadRules, refusedServedConfigPaths, servedConfigWriteRule, volumeServedWriteRule } from '../lib/config-volume-head';
+import { levelOpensPath } from '../config-source/config-paths';
 import { configFolderOf } from '../../shared/config-folders';
 import type { ProjectRow } from '../lib/serializers';
 import { revisionConflictMessage, saveConfigChange } from '../lib/config-save';
@@ -437,6 +438,17 @@ function configFolderAtHead(row: ProjectRow, path: string | null | undefined, re
   return async () => configFolderOf(path ?? '') !== null && (await readsConfigVolumeHead(row, ref));
 }
 
+/**
+ * The paths a search of an agent session in view mode reads (`sessionReadsConfigOnly`, Drive-style Access Plan A4.6):
+ * a config path of the served manifest (`levelOpensPath`, `levelReadRules`) that `denier` (its level's read scope)
+ * does not hide. Workspace content and a file the manifest does not name are `/Project`'s, which is git (M1), at
+ * any config grant: the file reads refuse them to the session too (`configFilesAtHead`).
+ */
+async function configOnlySearch(row: ProjectRow, denier: { isDenied: (path: string) => boolean } | null): Promise<(path: string) => boolean> {
+  const rules = await levelReadRules(row);
+  return (path) => levelOpensPath(path, rules) && !(denier?.isDenied(path) ?? false);
+}
+
 export function registerProjectFilesRoutes(): void {
   projectsApp.openapi(
     createRoute({
@@ -792,7 +804,8 @@ export function registerProjectFilesRoutes(): void {
     const loaded = await loadProjectForUser(c, projectId, 'read');
     if (!loaded) return c.json({ error: 'Not found' }, 404);
     // `project.file.read`, or with `path_access` on a level that reads some config path (A2.11): the results it reads.
-    const { fileRead } = await readUnder(c, loaded, '', c.req.query('ref') || undefined);
+    // In view mode an agent session searches the config volume head at its level (A4.6, M1): never an older version.
+    const { fileRead } = await readUnder(c, loaded, '', c.req.query('ref') || undefined, () => readsConfigVolumeHead(loaded.row, c.req.query('ref') || undefined));
 
     const contentSearch = c.req.query('content') === '1';
     const ref = c.req.query('ref') || loaded.row.defaultBranch;
@@ -804,11 +817,14 @@ export function registerProjectFilesRoutes(): void {
         const files = volumeFilesOf(store, ref);
         // At the head's paths and at the searched version's.
         const denier = await resourceDenierAtRef(denierContext(loaded, projectId, fileRead), files.at);
+        // An agent session in view mode: only the config paths its level reads, chosen before any file is read
+        // (`configOnlySearch`). Workspace content and a file the manifest does not name are never searched.
+        const only = sessionReadsConfigOnly(c) ? await configOnlySearch(loaded.row, denier) : null;
         if (contentSearch) {
-          const matches = await grepVolumeFiles(files, projectId, query, limit);
+          const matches = await grepVolumeFiles(files, projectId, query, limit, only ?? undefined);
           return c.json({ query, ref, content_search: true, results: denier ? matches.filter((m) => !denier.isDenied(m.path)) : matches }, 200);
         }
-        const tree = await listVolumeFiles(files, null);
+        const tree = (await listVolumeFiles(files, null)).filter((f) => only?.(f.path) ?? true);
         const visible = rankFileNameMatches(denier ? tree.filter((f) => !denier.isDenied(f.path)) : tree, query, limit);
         return c.json({ query, ref, content_search: false, results: visible.map((f) => ({ path: f.path })) }, 200);
       } catch (error) {

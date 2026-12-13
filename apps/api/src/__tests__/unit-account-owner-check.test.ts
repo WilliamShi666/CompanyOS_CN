@@ -6,7 +6,7 @@
  * does. Pure: two parsed manifests and the caller. Every fixture is synthetic.
  */
 import { describe, expect, test } from 'bun:test';
-import { PRIVATE_ACCOUNT_RULES_CHANGE_NEEDS_OWNER, ungivablePrivateAccounts } from '../projects/config-source/account-owner';
+import { PRIVATE_ACCOUNT_RULES_CHANGE_NEEDS_OWNER, SUGGESTION_AUTHOR_GIVES_OWN_ACCOUNT, ungivablePrivateAccounts } from '../projects/config-source/account-owner';
 
 const OWNER = '11111111-2222-4333-8444-555555555555';
 const OTHER = '66666666-7777-4888-8999-000000000000';
@@ -90,5 +90,16 @@ describe('a change that gives an agent a private account needs its owner, a pers
   test('a version before that does not read: every private entry of the change needs its owner', () => {
     expect(ungivablePrivateAccounts(null, manifest({ alpha: [shared(), priv()] }), { userId: OTHER })).toHaveLength(1);
     expect(ungivablePrivateAccounts(null, manifest({ alpha: [shared(), priv()] }), { userId: OWNER })).toEqual([]);
+  });
+});
+
+describe(`AD52: the accept of a suggestion its owner wrote (SUGGESTION_AUTHOR_GIVES_OWN_ACCOUNT ${SUGGESTION_AUTHOR_GIVES_OWN_ACCOUNT})`, () => {
+  test("a manager accepts the author's own private account; an account of anyone else still needs its owner", () => {
+    const before = manifest({ alpha: [shared()] });
+    const after = manifest({ alpha: [shared(), priv(), priv({ owner: THIRD })] });
+    expect(names(ungivablePrivateAccounts(before, after, { userId: OTHER }, { userId: OWNER }))).toEqual([`alpha/${CRM} Private inbox ${THIRD}`]);
+    expect(names(ungivablePrivateAccounts(before, after, { userId: OTHER }, null))).toEqual([`alpha/${CRM} Private inbox ${OWNER}`, `alpha/${CRM} Private inbox ${THIRD}`]);
+    // No person merges (an automerge): the author alone gives their own.
+    expect(names(ungivablePrivateAccounts(before, after, null, { userId: OWNER }))).toEqual([`alpha/${CRM} Private inbox ${THIRD}`]);
   });
 });

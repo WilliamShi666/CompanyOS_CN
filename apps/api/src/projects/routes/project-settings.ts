@@ -225,7 +225,8 @@ const patchFeatureFlagHandler = async (c: Context<AppEnv>) => {
   }
   let row: Awaited<ReturnType<typeof writeProjectFeatureFlag>>;
   try {
-    row = await writeProjectFeatureFlag(projectId, feature, enabled);
+    // An operator-only flag reached here only past the operator check above.
+    row = await writeProjectFeatureFlag(projectId, feature, enabled, { operatorChecked: true });
   } catch (err) {
     // A flag that builds on another is refused while that one is off (registry `requires`).
     if (err instanceof FeatureFlagRequiresError) return c.json({ error: err.message, code: err.code, feature: err.feature, requires: err.requires }, 409);

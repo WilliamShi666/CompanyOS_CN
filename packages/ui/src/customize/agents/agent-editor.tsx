@@ -38,6 +38,7 @@ import {
   type AgentConfigBlock,
   type Bot,
   type BotUpdateInput,
+  connectorRulesHeld,
   getAgentConfig,
   isPrimaryAgent,
   modelRefToKey,
@@ -487,6 +488,8 @@ export function AgentEditor({
       successToast(t('dialog.saved', { name }));
       return true;
     } catch (error) {
+      // The rules went as a suggestion (202): the rules editor said so, and the draft went with it.
+      if (connectorRulesHeld(error)) return true;
       errorToast((error as Error)?.message || t('dialog.saveFailed', { name }));
       return false;
     } finally {

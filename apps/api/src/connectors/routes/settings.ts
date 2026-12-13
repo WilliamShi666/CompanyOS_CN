@@ -1,7 +1,7 @@
 /** Admin routes: sync, per-connector settings and policies, and project policies. */
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { Context } from 'hono';
-import { policySetNameError } from '@kortix/manifest-schema';
+import { agentOwnPolicySetName, policySetNameError } from '@kortix/manifest-schema';
 import { auth, errors, json } from '../../openapi';
 import { HELD_CHANGE_RESPONSE } from '../../projects/surface';
 import { areValidConditions, isValidMatcher } from '@kortix/manifest-schema';
@@ -21,6 +21,10 @@ import {
 } from './shared';
 import { workspaceIdParam } from '../../shared/route-params';
 import { requestConfigWriter } from '../../middleware/config-writer';
+import { resolveFeatureFlag } from '../../feature-flags/registry';
+import { agentOfOwnSet, deleteAgentOwnPolicySet, setAgentOwnPolicies, upsertAgentOwnPolicySet } from '../agent-own-rules';
+import { assertAgentFileManager } from '../http-principal';
+import { loadRow } from '../manifest-mutation';
 
 export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: ConnectorRouterDeps): void {
   // ── Admin: re-materialize from kortix.yaml ───────────────────────────────
@@ -255,6 +259,13 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
       if (!admin) return c.json({ error: 'forbidden' }, 403);
       if (!deps.getConnectorPolicies)
         return featureNotSupportedResponse(c, 'connector_policies_read');
+      const own = await ownSetOf(c, projectId, c.req.query('policy_set'));
+      if (own && 'refused' in own) return c.json(own.refused.body, own.refused.status);
+      if (own) {
+        const result = await deps.getConnectorPolicies(projectId, slug, own.set);
+        if (!result) return c.json({ error: 'connector not found' }, 404);
+        return 'error' in result ? c.json(result, 404) : c.json(result);
+      }
       const policySet = policySetQueryOf(c);
       if (policySet && 'error' in policySet) return c.json(policySet, 400);
       const result = await deps.getConnectorPolicies(projectId, slug, policySet?.name ?? null);
@@ -330,6 +341,9 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
       }
       const policies = Array.isArray(body?.policies) ? body.policies : null;
       if (!policies) return c.json({ error: '`policies` must be an array' }, 400);
+      const own = await ownSetOf(c, projectId, c.req.query('policy_set'));
+      if (own && 'refused' in own) return c.json(own.refused.body, own.refused.status);
+      if (own) return crudResponse(c, await setAgentOwnPolicies(projectId, admin.accountId, slug, own.agent, policies, requestConfigWriter(c, admin.accountId)));
       const policySet = policySetQueryOf(c);
       if (policySet && 'error' in policySet) return c.json(policySet, 400);
       const result = await deps.setConnectorPolicies(projectId, admin.accountId, slug, policies, policySet?.name ?? null, requestConfigWriter(c, admin.accountId));
@@ -403,6 +417,31 @@ function policySetQueryOf(c: Context): { name: string } | { error: string; code:
   const name = raw.trim();
   const problem = policySetNameError(name);
   return problem ? { error: problem, code: 'invalid_policy_set_name' } : { name };
+}
+
+/**
+ * With `path_access` on, a policy set route that names `@<agent>` reads or
+ * writes that agent's own set, inline in its file (Drive-style Access Plan
+ * A7.4, `agent-own-rules.ts`), after the gate of the agent's file
+ * (`assertAgentFileManager`): a person who does not see the agent gets 404,
+ * and the save decides between a save and a suggestion. Null: no `@` name, or
+ * the flag off (the route answers as before: one more read of the project row
+ * for an `@<agent>` name, the same answer).
+ */
+async function ownSetOf(
+  c: Context,
+  projectId: string,
+  name: string | undefined,
+): Promise<{ agent: string; set: string } | { refused: { status: 403 | 404; body: { error: string; code?: string } } } | null> {
+  // A name that is no agent name, or a key of Object.prototype (`@__proto__`), is null: the route refuses it as a set name.
+  const agent = agentOfOwnSet(name?.trim());
+  if (!agent) return null;
+  const row = await loadRow(projectId);
+  if (!row || !resolveFeatureFlag(row.metadata, 'path_access')) return null;
+  const gate = await assertAgentFileManager(c, projectId, agent);
+  if (!gate) return { refused: { status: 403, body: { error: 'forbidden' } } };
+  if (gate.level === 'none') return { refused: { status: 404, body: { error: `No agent "${agent}" in kortix.yaml.`, code: 'agent_not_found' } } };
+  return { agent, set: agentOwnPolicySetName(agent) };
 }
 
 function crudResponse(
@@ -511,7 +550,11 @@ function registerConnectorPolicySetRoutes(app: OpenAPIHono, deps: ConnectorRoute
         );
         rules = templatePolicies(body.template, connector?.actions ?? [], connector?.provider);
       }
-      const result = await deps.upsertConnectorPolicySet(projectId, admin.accountId, slug, name, description, rules, requestConfigWriter(c, admin.accountId));
+      const own = await ownSetOf(c, projectId, name);
+      if (own && 'refused' in own) return c.json(own.refused.body, own.refused.status);
+      const result = own
+        ? await upsertAgentOwnPolicySet(projectId, admin.accountId, slug, own.agent, description, rules, requestConfigWriter(c, admin.accountId))
+        : await deps.upsertConnectorPolicySet(projectId, admin.accountId, slug, name, description, rules, requestConfigWriter(c, admin.accountId));
       return crudResponse(
         c,
         result,
@@ -584,7 +627,11 @@ function registerConnectorPolicySetRoutes(app: OpenAPIHono, deps: ConnectorRoute
       const admin = await deps.resolveAdmin(c, projectId);
       if (!admin) return c.json({ error: 'forbidden' }, 403);
       if (!deps.deleteConnectorPolicySet) return featureNotSupportedResponse(c, 'connector_policy_sets');
-      const result = await deps.deleteConnectorPolicySet(projectId, admin.accountId, slug, c.req.param('name')!, requestConfigWriter(c, admin.accountId));
+      const own = await ownSetOf(c, projectId, c.req.param('name'));
+      if (own && 'refused' in own) return c.json(own.refused.body, own.refused.status);
+      const result = own
+        ? await deleteAgentOwnPolicySet(projectId, admin.accountId, slug, own.agent, requestConfigWriter(c, admin.accountId))
+        : await deps.deleteConnectorPolicySet(projectId, admin.accountId, slug, c.req.param('name')!, requestConfigWriter(c, admin.accountId));
       return crudResponse(c, result);
     },
   );

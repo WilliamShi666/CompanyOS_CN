@@ -955,12 +955,29 @@ async function assertObjectAssignable(
  */
 export const CONFIG_ACCESS_VIA_DRIVE = 'config_access_via_drive';
 
-function refuseConfigRow(): never {
-  const error =
-    'Change or remove access to a config path with PUT or DELETE /v1/drives/:driveId/access: both need manage at the path.';
+/**
+ * Drive-style Access Plan A2.14, the error code of a refused Files folder row
+ * (`object_type = 'folder'`): a person's own folder (`/Users/<name>`), a
+ * private channel folder's member grant, a share with an agent, a person or a
+ * team. Only the Drive access routes change one (`PUT /v1/drives/:driveId/access`,
+ * `DELETE /v1/drives/:driveId/access/:grantId`), with the folder rules: a
+ * project admin manages every folder but a private channel's, and people's own
+ * folders only with oversight (drives/folders.ts). The generic assignment
+ * routes would ask `project.members.manage` only. So
+ * {@link assertWriterMayAssign} refuses a folder row to every writer, an owner
+ * too (fail closed), with `path_access` off and on: grant, update and revoke,
+ * as it refuses a config row ({@link CONFIG_ACCESS_VIA_DRIVE}). `SYSTEM_ACTOR`
+ * and the `skipWriterAuthz` callers (the Drive service's own writes, removing
+ * a person from a project) never reach the check; removing a person from the
+ * account and deleting a team delete their rows without it.
+ */
+export const FOLDER_ACCESS_VIA_DRIVE = 'folder_access_via_drive';
+
+/** A row only the Drive access routes change: 403 with `code`. */
+function refuseDriveRow(code: string, error: string): never {
   throw new HTTPException(403, {
     message: error,
-    res: new Response(JSON.stringify({ error, code: CONFIG_ACCESS_VIA_DRIVE }), {
+    res: new Response(JSON.stringify({ error, code }), {
       status: 403,
       headers: { 'content-type': 'application/json' },
     }),
@@ -974,6 +991,8 @@ function refuseConfigRow(): never {
  * side-stepped by picking a different route:
  *   config assignment          -> refused: the Drive access routes only
  *                                 ({@link CONFIG_ACCESS_VIA_DRIVE})
+ *   folder assignment          -> refused: the Drive access routes only
+ *                                 ({@link FOLDER_ACCESS_VIA_DRIVE})
  *   connection assignment      -> project.connector.connections.manage on that
  *                                 project (the same leaf that creates, revokes
  *                                 and re-credentials a shared account)
@@ -991,7 +1010,18 @@ async function assertWriterMayAssign(
   objectType: string | null,
 ): Promise<void> {
   if (writer === SYSTEM_ACTOR) return;
-  if (objectType === 'config') refuseConfigRow();
+  if (objectType === 'config') {
+    refuseDriveRow(
+      CONFIG_ACCESS_VIA_DRIVE,
+      'Change or remove access to a config path with PUT or DELETE /v1/drives/:driveId/access: both need manage at the path.',
+    );
+  }
+  if (objectType === 'folder') {
+    refuseDriveRow(
+      FOLDER_ACCESS_VIA_DRIVE,
+      'Remove access to a Files folder with DELETE /v1/drives/:driveId/access/:grantId, or change it with PUT /v1/drives/:driveId/access: both need manage at the folder.',
+    );
+  }
   const projectObj: Obj = scopeId ? { type: 'project', id: scopeId } : { type: 'account' };
   // Who may use a secret value or a connector account: the same permission
   // for a person and for an agent session acting for one (the person's role ∩

@@ -68,7 +68,11 @@ export async function allocateRuntimeOnOpen(
   /** Extra keys for the new sandbox row (an ephemeral wake carries its create attempt). */
   extraRuntimeMetadata?: Record<string, unknown>,
 ): Promise<void> {
-  const allowedProviders = config.ALLOWED_SANDBOX_PROVIDERS as readonly string[];
+  // A Managed PI session stays on Managed PI while it can run here.
+  const allowedProviders = [
+    ...(config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]),
+    ...(config.isManagedPiAvailable() ? ['managed_pi'] : []),
+  ] as readonly string[];
   let providerName = session.sandboxProvider as SandboxProviderName;
   if (
     providerName !== EU_BOUNDARY_SANDBOX_PROVIDER &&
@@ -471,7 +475,7 @@ export async function retryTransientProvisionFailure(
   const canAllocate =
     deps.canAllocate ??
     (() =>
-      (config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(visible.row.sandboxProvider) &&
+      config.runsProvider(visible.row.sandboxProvider) &&
       !sandboxCallbackUnreachableReason());
   const metadata = sandboxMetadata(row);
   const failure = sessionStartFailureFromSandbox(row);

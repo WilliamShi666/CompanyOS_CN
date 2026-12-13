@@ -89,7 +89,7 @@ export async function stopSession(input: {
   }
   if (
     !sandbox.externalId ||
-    !(config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(sandbox.provider)
+    !config.runsProvider(sandbox.provider)
   ) {
     return {
       status: 400,

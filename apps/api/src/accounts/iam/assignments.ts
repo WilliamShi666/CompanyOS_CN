@@ -16,7 +16,9 @@
 // exactly what five parallel endpoints made possible. A config row (a config
 // grant or a stored general access row) is refused to every writer, 403
 // `config_access_via_drive`: only the Drive access routes change one, with
-// manage at its path (iam/assignments.ts `CONFIG_ACCESS_VIA_DRIVE`).
+// manage at its path (iam/assignments.ts `CONFIG_ACCESS_VIA_DRIVE`). A Files
+// folder row (`object_type` `folder`) is refused the same way, 403
+// `folder_access_via_drive` (`FOLDER_ACCESS_VIA_DRIVE`, A2.14).
 import { onAgentGrantChange } from '../../drives/agent-folder';
 import { propagateProjectSecretsToActiveSandboxes } from '../../projects/lib/sandbox-env-sync';
 import { createRoute, z } from '@hono/zod-openapi';
@@ -345,7 +347,9 @@ export function registerIamAssignmentsRoutes(): void {
       summary: 'Revoke one assignment',
       description:
         'A config row (`object_type` `config`: a config grant, or a stored general access row) answers 403 `config_access_via_drive` to every caller: ' +
-        'remove it with `DELETE /v1/drives/:driveId/access/:grantId`, which needs manage at its path.',
+        'remove it with `DELETE /v1/drives/:driveId/access/:grantId`, which needs manage at its path. ' +
+        'A Files folder grant (`object_type` `folder`: a person\'s own folder, a private channel folder\'s member grant, a share) answers 403 `folder_access_via_drive` to every caller the same way: ' +
+        'remove it with `DELETE /v1/drives/:driveId/access/:grantId` or change it with `PUT /v1/drives/:driveId/access`, which need manage at the folder.',
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string(), assignmentId: z.string() }),

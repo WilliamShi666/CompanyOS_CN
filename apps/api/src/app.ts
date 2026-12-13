@@ -62,6 +62,8 @@ import { projectWebhooksApp, projectsApp, registerAllProjectRoutes, registerSess
 import { router } from './router';
 import { runtimeAssetsApp } from './runtime-assets';
 import { sandboxProxyApp } from './sandbox-proxy';
+import { managedPiRuntimeApp, registerManagedPiRoutes } from './managed-pi/routes';
+import { MANAGED_PI_INGRESS_PREFIX } from './platform/providers/managed-pi/provider';
 import { registerScimRoutes, scimRouter } from './scim';
 import {
   connectorWorkspacesApp,
@@ -463,6 +465,11 @@ app.route('/v1/tunnel', tunnelApp);
 // Auth: unified previewProxyAuth (accepts Supabase JWT and kortix_ tokens).
 // MUST be after all explicit routes (wildcard catch-all).
 app.route('/v1/p', sandboxProxyApp);
+// The daemon contract for a `managed_pi` session (flag `managed_pi`): its
+// provider's ingress points here, so the proxy and every runtime call reach it
+// as they reach kortixd. Authenticated by the session's service key.
+registerManagedPiRoutes();
+app.route(MANAGED_PI_INGRESS_PREFIX, managedPiRuntimeApp);
 
 // Every route is mounted: the agent rule gate can name each request's operation.
 installOperationRegistry(app as never);

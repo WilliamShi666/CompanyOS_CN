@@ -111,26 +111,35 @@ export async function assertWorkspaceGitAllowed(actor: Actor, project: ViewedPro
  * the name its path takes ({@link closedByName}), unless a config grant
  * opens it: for a record that names agents and skills with no file to scope
  * by (a held change's, {@link viewHeldRecordHides}).
+ *
+ * `levelOnly`: the reader reads by its level alone, `project.file.read` or
+ * not (Drive-style Access Plan A4.6, A4.7): an agent session in view mode
+ * (lib/http-project-access.ts `sessionReadsConfigOnly`), whose seeded agent
+ * reads by its config grants only, and the writer a sentence may name a
+ * file to. IAM's real `project.file.read` answer is its rule's read term;
+ * only a path a level opens is read, never workspace content. In view mode
+ * only: null outside it, with no query.
  */
-export async function viewHistoryHides(actor: Actor, project: ProjectRow, byName = false): Promise<((path: string) => boolean) | null> {
+export async function viewHistoryHides(actor: Actor, project: ProjectRow, byName = false, levelOnly = false): Promise<((path: string) => boolean) | null> {
   if (!(await repositoryAccessDecidedByView(project))) return null;
   const may = async (action: string) => (await authorize(actor, action, { type: 'project', id: project.projectId })).allowed;
-  if (await may(PROJECT_ACTIONS.PROJECT_FILE_READ)) return null;
-  // Here `project.file.read` is refused: no write action counts, and no query asks one.
+  const fileRead = await may(PROJECT_ACTIONS.PROJECT_FILE_READ);
+  if (fileRead && !levelOnly) return null;
+  // Without `project.file.read` no write action counts, and no query asks one.
   // Loaded on use: the config store modules must not load with the git proxy's modules.
   const { levelReadRules } = await import('./config-volume-head');
   const root = project.manifestPath ?? MANIFEST_FILENAME;
   const [principal, writes, opens, hidden] = await Promise.all([
     // Stored general access (A2.12, the row, no query): a person's general rows stand for the rule, as in the Files tree.
     loadConfigPrincipal(actor, project.projectId, { general: generalAccessOn(project.metadata) }),
-    configReadWrites(false, may),
+    configReadWrites(fileRead, may),
     levelReadRules(project),
     byName ? closedByName(actor, project.projectId, root) : null,
   ]);
   const access: ConfigAccessFacts = {
     ...principal,
     root,
-    fileRead: false,
+    fileRead,
     seeded: pathAccessSeedOf(project.metadata) !== null,
   };
   return (path) => !levelOpensPath(path, opens) || pathLevel({ config: { writes, hidden, access } }, 'config', path) === 'none';
@@ -162,10 +171,11 @@ async function closedByName(actor: Actor, projectId: string, root: string): Prom
  * `actor` (projects/change-requests.ts `heldRecordFor`), and the held
  * changes a list filtered by a hidden path names (none). A tree path that
  * maps to no config path is hidden. Null, with no query outside view mode,
- * and for a caller with `project.file.read`: the record is served whole.
+ * and for a caller with `project.file.read` (unless `levelOnly`, as
+ * {@link viewHistoryHides}): the record is served whole.
  */
-export async function viewHeldRecordHides(actor: Actor, project: ProjectRow): Promise<((tree: string) => boolean) | null> {
-  const hides = await viewHistoryHides(actor, project, true);
+export async function viewHeldRecordHides(actor: Actor, project: ProjectRow, levelOnly = false): Promise<((tree: string) => boolean) | null> {
+  const hides = await viewHistoryHides(actor, project, true, levelOnly);
   if (!hides) return null;
   const root = project.manifestPath ?? MANIFEST_FILENAME;
   return (tree) => {

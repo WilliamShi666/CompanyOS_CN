@@ -23,6 +23,18 @@ import { canonicalConnectorAlias } from '../../shared/connector-alias';
  */
 export const PRIVATE_ACCOUNT_RULES_CHANGE_NEEDS_OWNER = true;
 
+/**
+ * Decision AD52 (Drive-style Access Plan A7.4): a person who accepts a
+ * suggestion (manage on the agent's file) may accept a private account that
+ * the suggestion's author owns, when the author wrote it as that person with
+ * their full identity (`actsAsFullIdentity`; the held record keeps
+ * `author_full_identity`). The owner gave it by writing it; the manager
+ * decides only whether the agent gets it. An agent session's held change is
+ * no person's suggestion, and still needs the owner to accept it. False:
+ * every accept of a private account needs its owner, as before A7.4.
+ */
+export const SUGGESTION_AUTHOR_GIVES_OWN_ACCOUNT = true;
+
 /** One private entry of an agent's `accounts`: who gives it, and what it runs under. */
 export interface PrivateAccountEntry {
   agent: string;
@@ -75,17 +87,24 @@ export function privateAccountEntries(manifest: unknown): PrivateAccountEntry[] 
  * while {@link PRIVATE_ACCOUNT_RULES_CHANGE_NEEDS_OWNER}, each given entry
  * whose `policy_set` changes or that becomes the default, unless `caller` is
  * its owner. `caller` null: not a person acting with their full identity (an
- * agent session, an automerge): no entry is theirs to give. `before` null: the
+ * agent session, an automerge): no entry is theirs to give. `author`: see
+ * {@link SUGGESTION_AUTHOR_GIVES_OWN_ACCOUNT}. `before` null: the
  * version before does not read, so every private entry counts as added.
  * A change of the rules inside a set (the agent's inline `own` set, or a
  * shared set of the connector) is no change of an entry: it needs no owner,
  * as the access route does not ask the owner for a set's rules either.
  */
-export function ungivablePrivateAccounts(before: unknown, after: unknown, caller: { userId: string } | null): PrivateAccountEntry[] {
+export function ungivablePrivateAccounts(
+  before: unknown,
+  after: unknown,
+  caller: { userId: string } | null,
+  /** AD52: the author of the suggestion being accepted, who gave each private account of theirs by writing it. */
+  author: { userId: string } | null = null,
+): PrivateAccountEntry[] {
   const given = new Map(privateAccountEntries(before).map((e) => [keyOf(e), e]));
-  const userId = caller?.userId.trim().toLowerCase() ?? null;
+  const owners = new Set([caller, SUGGESTION_AUTHOR_GIVES_OWN_ACCOUNT ? author : null].flatMap((who) => (who ? [who.userId.trim().toLowerCase()] : [])));
   return privateAccountEntries(after).filter((entry) => {
-    if (userId !== null && entry.owner === userId) return false;
+    if (owners.has(entry.owner)) return false;
     const was = given.get(keyOf(entry));
     if (!was) return true;
     if (!PRIVATE_ACCOUNT_RULES_CHANGE_NEEDS_OWNER) return false;

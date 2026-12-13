@@ -2453,6 +2453,7 @@
     "connectorFinalize",
     "connectorHeadline",
     "connectorProviderLabel",
+    "connectorRulesHeld",
     "connectorSetupStatus",
     "connectorSignInCalls",
     "connectorSignInRequests",

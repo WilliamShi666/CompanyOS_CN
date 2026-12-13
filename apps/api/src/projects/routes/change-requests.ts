@@ -35,6 +35,7 @@ import { and, eq } from 'drizzle-orm';
 import {
   assertProjectCapability,
   loadProjectForUser,
+  sessionReadsConfigOnly,
 } from '../lib/access';
 import { isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { logger } from '../../lib/logger';
@@ -48,7 +49,8 @@ import { requestDeadlineAt } from '../../middleware/request-deadline';
 import { sandboxTokenMayActOnSession } from '../lib/sandbox-token-session';
 import { ChangeRequestListSchema, ChangeRequestSchema, projectsApp } from '../lib/app';
 import { mayPromptSession } from '../lib/change-request-prompt';
-import { changeRequestHideAt, changeRequestVisibleTo, heldChangeScope, readableCr } from '../lib/change-request-read';
+import { changeRequestHideAt, changeRequestVisibleTo, heldChangeScope, ownHeldChangeRequest, readableCr } from '../lib/change-request-read';
+import { readsConfigVolumeHead } from '../lib/config-volume-files';
 import { withProjectGitAuth } from '../lib/git';
 import { projectReadView } from '../lib/project-read-view';
 import { viewHeldRecordHides, viewHistoryHides } from '../lib/workspace-git-access';
@@ -161,7 +163,10 @@ export function registerChangeRequestsRoutes(): void {
       const projectId = workspaceIdParam(c);
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_GITOPS_READ);
+      // In view mode an agent session lists its own held config changes (A4.6, `changeRequestVisibleTo`): they live on the config volume.
+      await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_GITOPS_READ, undefined, undefined, () =>
+        readsConfigVolumeHead(loaded.row, undefined),
+      );
       const view = await projectReadView(c, loaded);
 
       const statusFilter = normalizeString(c.req.query('status'))?.toLowerCase();
@@ -204,8 +209,8 @@ export function registerChangeRequestsRoutes(): void {
       const tree = rawPath != null ? suggestionTreePath(rawPath) : null;
       if (rawPath != null && tree == null) return c.json({ error: 'Invalid path: name a path in /Agents, /Skills or /Config' }, 400);
       // In view mode, a held change's record names no path the caller may not read, and a path it may not read
-      // filters as one no held change touches (M1, `viewHeldRecordHides`).
-      const hidden = await viewHeldRecordHides(loaded.actor, loaded.row);
+      // filters as one no held change touches (M1, `viewHeldRecordHides`); an agent session's, at its level (A4.6).
+      const hidden = await viewHeldRecordHides(loaded.actor, loaded.row, sessionReadsConfigOnly(c));
 
       return c.json(
         await listChangeRequestsForProject(projectId, {
@@ -696,7 +701,8 @@ export function registerChangeRequestsRoutes(): void {
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
 
-      let cr = await readableCr(c, loaded, crId);
+      // In view mode an agent session reads its own held config change (A4.6, `ownHeldChangeRequest`).
+      let cr = await readableCr(c, loaded, crId, ownHeldChangeRequest(c, loaded, crId));
       if (!cr) return c.json({ error: 'Change request not found' }, 404);
 
       // A held config change has no branch: no tips to refresh (held-changes.ts).
@@ -711,7 +717,7 @@ export function registerChangeRequestsRoutes(): void {
       const replaced = await supersededByFor(projectId, [cr], await changeRequestVisibleTo(c, loaded, view));
 
       // In view mode, its held change's record names no path the caller may not read (M1, `viewHeldRecordHides`).
-      return c.json({ change_request: serializeChangeRequest(cr, replaced.get(cr.crId) ?? null, await viewHeldRecordHides(loaded.actor, loaded.row)) });
+      return c.json({ change_request: serializeChangeRequest(cr, replaced.get(cr.crId) ?? null, await viewHeldRecordHides(loaded.actor, loaded.row, sessionReadsConfigOnly(c))) });
     },
   );
 
@@ -909,10 +915,12 @@ export function registerChangeRequestsRoutes(): void {
       const crId = c.req.param('crId');
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      const cr = await readableCr(c, loaded, crId);
+      // In view mode an agent session reads the diff of its own held config change (A4.6, `ownHeldChangeRequest`).
+      const cr = await readableCr(c, loaded, crId, ownHeldChangeRequest(c, loaded, crId));
       if (!cr) return c.json({ error: 'Change request not found' }, 404);
-      // In view mode, also every changed file the caller may not read at its level (M1, `viewHistoryHides`).
-      const viewHides = await viewHistoryHides(loaded.actor, loaded.row);
+      // In view mode, also every changed file the caller may not read at its level (M1, `viewHistoryHides`); an agent
+      // session's at its level, whatever `project.file.read` says (A4.6).
+      const viewHides = await viewHistoryHides(loaded.actor, loaded.row, false, sessionReadsConfigOnly(c));
 
       if (isHeldChangeRequest(cr)) {
         // An agent or skill file outside the caller's scope is left out of `files`, the counts and the patch: the

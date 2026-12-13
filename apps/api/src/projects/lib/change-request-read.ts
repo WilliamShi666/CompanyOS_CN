@@ -30,8 +30,9 @@ import { PROJECT_ACTIONS } from '../../iam/actions';
 import { generalAccessOn, loadSuggestionAccepter, requirementShortfall, type SuggestionAccepter, type SuggestionRequirements } from '../../iam/path-access';
 import { isProjectSessionPrincipal } from '../../middleware/agent-scope';
 import { changeRequestRowsVisible, getCrById } from '../change-requests';
-import { actsAsPerson, heldChangeOf, isPersonSuggestion, openSuggestionRequirements, PERSON_HELD_HEAD_REF, personSuggests, type HeldScope } from '../held-changes';
-import { assertProjectCapability } from './access';
+import { actsAsPerson, heldChangeOf, heldHeadRef, isPersonSuggestion, openSuggestionRequirements, PERSON_HELD_HEAD_REF, personSuggests, type HeldScope } from '../held-changes';
+import { callerKortixSessionId } from '../../middleware/caller-session';
+import { assertProjectCapability, configOnlySessionId, type ConfigVolumeRequest } from './access';
 import type { DiffHideAt } from '../git';
 import { denierFromConfig, hiddenResourcesForRequest, resourceDenierAtRef, resourceDeniersAtVersions, resourceScopeApplies, type HiddenResources } from './project-resources';
 import { projectReadView, type ProjectReadView } from './project-read-view';
@@ -44,20 +45,39 @@ type ChangeRequestRow = typeof changeRequests.$inferSelect;
  * A change request this caller may read: `project.gitops.read`, and for a
  * non-manager only a CR they opened or whose origin session they may open;
  * for every caller, only a CR whose base and head branches they may open.
- * Null answers 404, the same as a CR that does not exist.
+ * Null answers 404, the same as a CR that does not exist. `configVolume`:
+ * a read that view mode lets an agent session make ({@link ownHeldChangeRequest}).
  */
 export async function readableCr(
   c: Parameters<typeof projectReadView>[0],
   loaded: Parameters<typeof projectReadView>[1],
   crId: string,
+  configVolume?: ConfigVolumeRequest,
 ) {
   const projectId = loaded.row.projectId;
-  await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_GITOPS_READ);
+  await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_GITOPS_READ, undefined, undefined, configVolume);
   const cr = await getCrById(crId, projectId);
   if (!cr) return null;
   const view = await projectReadView(c, loaded);
   if (!(await view.allows({ sessionId: cr.originSessionId, createdBy: cr.createdBy })) && !(await acceptsSuggestion(c, loaded, view, cr))) return null;
   return (await view.refsVisible(cr.baseRef, cr.headRef)) ? cr : null;
+}
+
+/**
+ * A read of change request `crId` as a {@link ConfigVolumeRequest} (Drive-style
+ * Access Plan A4.6, M1): the held config change of the caller's own session
+ * (`held:<session_id>`), which lives on the config volume, never in git. In
+ * view mode an agent session reads it (GET, the diff) at its level; every
+ * other request keeps the repository refusal. Asked only when view mode
+ * refused the session: one read of the row.
+ */
+export function ownHeldChangeRequest(c: Context, loaded: Loaded, crId: string): ConfigVolumeRequest {
+  return async () => {
+    const sessionId = callerKortixSessionId(c);
+    if (!sessionId) return false;
+    const cr = await getCrById(crId, loaded.row.projectId);
+    return cr?.originSessionId === sessionId && cr.headRef === heldHeadRef(sessionId);
+  };
 }
 
 /**
@@ -80,6 +100,9 @@ export async function changeRequestReadFilter(
  */
 export async function changeRequestVisibleTo(c: Context, loaded: Loaded, view: ProjectReadView): Promise<SQL | undefined> {
   const visible = changeRequestRowsVisible(view);
+  // An agent session in view mode reads its own held config changes alone (A4.6, M1): every other request is git's.
+  const configOnly = configOnlySessionId(c);
+  if (configOnly) return and(visible, eq(changeRequests.headRef, heldHeadRef(configOnly)), eq(changeRequests.originSessionId, configOnly));
   if (!visible || !readsSuggestions(c, loaded, view)) return visible;
   const open = await openSuggestionRequirements(loaded.row.projectId, loaded.userId);
   const accepted: string[] = [];

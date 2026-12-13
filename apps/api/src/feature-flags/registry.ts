@@ -700,6 +700,32 @@ const FLAGS: readonly FeatureFlagDef[] = [
       'new session only; saved entries stay in Platinum until their idle TTL.',
   },
   {
+    key: 'managed_pi',
+    name: 'Managed PI',
+    description:
+      "This workspace's new sessions run on Platinum's managed PI agents (/v1/agents, /v1/sessions) instead of the Kortix daemon in the sandbox. Kortix turns it on, one workspace at a time.",
+    stability: 'experimental',
+    wip: true,
+    // Managed PI is a Platinum product: no Platinum, no Managed PI.
+    // KORTIX_MANAGED_PI=off is the kill switch.
+    // The same predicate as selection (config.isManagedPiAvailable): a Platinum URL and key
+    // for Managed PI (MANAGED_PI_API_* or PLATINUM_API_*), and the switch not off.
+    available: () => config.isManagedPiAvailable() && managedPiSwitch() !== 'off',
+    platformDefault: () => false,
+    // Internal-only while it is experimental: a Kortix operator sets one
+    // project's choice (PUT /v1/admin/api/projects/:id/features).
+    catalogHidden: true,
+    enforcement: 'behavioral',
+    enforcementNote:
+      'Decided once, at POST /sessions (projects/lib/session-create.ts): with the flag on, the session is created with ' +
+      "sandbox_provider 'managed_pi' (not for an explicit provider or under the EU data boundary). Stage 1: the provider " +
+      '(platform/providers/managed-pi/provider.ts) creates one Platinum agent per session with a fixed system prompt and the ' +
+      'Kortix LLM gateway default model (or MANAGED_PI_MODEL), and a Platinum managed PI session of it. The in-API adapter ' +
+      '(managed-pi/routes.ts) answers /kortix/health, /kortix/abort and /kortix/runtime/{pending,agents,prompt,abort,log,events} from it; ' +
+      'other daemon routes answer 501, so kortix.yaml agents, tools, permissions, questions and project env do not apply yet. ' +
+      'Turning it off changes the next new session only; running managed PI sessions keep their provider.',
+  },
+  {
     key: 'sidebar_rail',
     name: 'Sidebar rail',
     description:
@@ -1151,6 +1177,14 @@ export function buildFeatureFlagCatalog(metadata: unknown): FeatureFlagView[] {
  * volume version id (`vc_…`, a session or release pinned to one) still reaches
  * Platinum, because git cannot serve that version (`configSourceFor`).
  */
+/** KORTIX_MANAGED_PI: `off` is the kill switch for the `managed_pi` flag; anything else leaves it to each project. */
+export function managedPiSwitch(): 'on' | 'off' | null {
+  const value = (config.KORTIX_MANAGED_PI ?? '').trim().toLowerCase();
+  if (/^(1|on|true|yes)$/.test(value)) return 'on';
+  if (/^(0|off|false|no)$/.test(value)) return 'off';
+  return null;
+}
+
 export function configVolumesSwitch(): 'on' | 'off' | null {
   const value = (config.KORTIX_CONFIG_VOLUMES ?? '').trim().toLowerCase();
   if (/^(1|on|true|yes)$/.test(value)) return 'on';

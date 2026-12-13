@@ -233,6 +233,8 @@ export {
   manifestReadRefusal,
   commitManifest,
 } from './lib/triggers';
+// The owner check of a private account in an agent's YAML (AD51; consumed by connectors/agent-access-yaml.ts).
+export { ungivablePrivateAccounts } from './config-source/account-owner';
 // A config volume version with no kortix.yaml (`loadManifestForEdit` throws it; readers of rules read it as no rule).
 export { ConfigVolumeNoManifestError } from './config-source/volume';
 export { synthesizeBlankManifest } from './manifest-io';

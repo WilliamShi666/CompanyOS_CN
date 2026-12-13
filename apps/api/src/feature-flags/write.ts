@@ -20,7 +20,7 @@ import {
   stampHeldRevisions,
 } from '../projects/surface';
 import { botFoldersInAgents, refuseReservedDriveNames } from '../drives/reserved-names';
-import { RENAMED_FROM, requiredFeatureFlag, resolveFeatureFlag } from './registry';
+import { isOperatorOnlyFeatureFlag, RENAMED_FROM, requiredFeatureFlag, resolveFeatureFlag } from './registry';
 import { runFeatureFlagToggleEffects } from './toggle-effects';
 import { deleteInertProjectFolderGrants, deleteOldPeopleGrants } from '../drives/service';
 import { projectFolderMade } from '../drives/project-folder';
@@ -60,9 +60,14 @@ export async function writeProjectFeatureFlag(
   projectId: string,
   feature: FeatureFlagKey,
   enabled: boolean | null,
-  opts: { actorUserId?: string | null } = {},
+  opts: {
+    actorUserId?: string | null;
+    /** The caller checked that a platform operator asks: an operator-only flag is refused without it. */
+    operatorChecked?: boolean;
+  } = {},
 ) {
   const actorUserId = opts.actorUserId ?? null;
+  if (isOperatorOnlyFeatureFlag(feature) && !opts.operatorChecked) throw new FeatureFlagOperatorOnlyError(feature);
   await refuseWithoutRequiredFlag(projectId, feature, enabled);
   if (feature === 'config_volume') await flushBeforeConfigVolumeOff(projectId, enabled);
   const switchImport = feature === 'config_volume' ? await importBeforeConfigVolumeOn(projectId, enabled, actorUserId) : null;
@@ -204,6 +209,14 @@ function metadataAfterWrite(metadata: unknown, feature: FeatureFlagKey, enabled:
 }
 
 /** A flag turned on while the flag it builds on resolves off: the route answers 409 `feature_requires_flag`. */
+/** An operator-only flag written by a caller that did not check for a platform operator. */
+export class FeatureFlagOperatorOnlyError extends Error {
+  readonly code = 'feature_operator_only';
+  constructor(readonly feature: FeatureFlagKey) {
+    super(`${feature} is managed by Kortix: only a platform operator sets it`);
+  }
+}
+
 export class FeatureFlagRequiresError extends Error {
   readonly status = 409 as const;
   readonly code = 'feature_requires_flag' as const;

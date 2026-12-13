@@ -658,7 +658,10 @@ export async function provisionSessionSandbox(opts: {
   // Cold-only: every session boots from its Dockerfile snapshot (the shared
   // default or a per-project template), resolved by ensureSandboxImage. No warm
   // / stateful-snapshot fast path.
-  state.firstImagePromise = (async () => {
+  // A Managed PI session has no image and no box of its own here: Platinum
+  // runs its sandbox (managedPiAttempt).
+  const managedPi = state.providerName === 'managed_pi';
+  state.firstImagePromise = managedPi ? null : (async () => {
     const gitProject = await resolveGitProject();
     // Parallel branch: note() keeps the main path's deltas truthful. These two
     // marks split what used to show up as one opaque `image-cached` wait.
@@ -674,10 +677,12 @@ export async function provisionSessionSandbox(opts: {
   // The /workspace volume opens in parallel with row+tokens and the env build:
   // it needs only the session row, which exists before provisioning starts.
   // The first attempt awaits it (prepareAttemptVolumes).
-  state.workspaceVolumePromise = import('./workspace-volume').then(({ resolveWorkspaceVolume }) =>
-    resolveWorkspaceVolume(sandboxId),
-  );
-  state.workspaceVolumePromise.catch(() => {});
+  if (!managedPi) {
+    state.workspaceVolumePromise = import('./workspace-volume').then(({ resolveWorkspaceVolume }) =>
+      resolveWorkspaceVolume(sandboxId),
+    );
+    state.workspaceVolumePromise.catch(() => {});
+  }
 
   // Sandbox-row insert + tokens + credit lookup all run in parallel. None of
   // them depend on the others — `sandboxId` is known up front, so even the
@@ -1443,6 +1448,7 @@ async function runProvisionAttempt(
   ctx: SessionProvisionContext,
   state: SessionProvisionState,
 ): Promise<'done' | 'retry'> {
+  if (state.providerName === 'managed_pi') return managedPiAttempt(ctx, state);
   const { opts, sandbox, tl } = ctx;
   const branch = opts.baseRef || opts.gitProject.defaultBranch;
   // The template's `residential_proxy` (residential-proxy.ts), read before the
@@ -1498,6 +1504,39 @@ async function runProvisionAttempt(
   const boot = await recordAttemptBoot(ctx, state, result);
   const timeline = tl.summary();
 
+  if (await settleSandboxStoppedDuringCreate(ctx, state, result, attempts, timeline, boot)) return 'done';
+  await activateProvisionedSandbox(ctx, state, { result, attempts, timeline, firstStage, branch, boot });
+  return 'done';
+}
+
+/**
+ * One attempt of a Managed PI session (flag `managed_pi`): no image, no
+ * volumes, no network policy — Platinum builds and runs the session's sandbox.
+ * The provider creates the Managed PI session; activation is the same as a box's.
+ */
+async function managedPiAttempt(ctx: SessionProvisionContext, state: SessionProvisionState): Promise<'done' | 'retry'> {
+  const { opts, tl } = ctx;
+  // Managed PI enforces no network policy: a restricted environment or a residential IP
+  // is refused here (fail closed), as on any provider that cannot serve it.
+  await resolveSessionNetwork(opts.network, state.providerName);
+  await resolveSessionResidentialProxy(parseResidentialProxy(opts.network?.residential_proxy, ctx.slug), state.providerName);
+  const branch = opts.baseRef || opts.gitProject.defaultBranch;
+  const image: EnsureSandboxImageResult = {
+    snapshotName: 'managed-pi',
+    slug: ctx.slug,
+    contentHash: 'managed-pi',
+    built: false,
+    isDefault: true,
+  };
+  state.imageInfo = { snapshotName: image.snapshotName, slug: image.slug, contentHash: image.contentHash, isDefault: true };
+  const firstStage = state.provider.provisioning.stages[0];
+  const created = await createAttemptSandbox(ctx, state, image, firstStage);
+  if (!created) return 'retry';
+  const { result, attempts } = created;
+  state.bgExternalId = result.externalId;
+  tl.mark(`provider-create:${attempts}x`);
+  const boot = await recordAttemptBoot(ctx, state, result);
+  const timeline = tl.summary();
   if (await settleSandboxStoppedDuringCreate(ctx, state, result, attempts, timeline, boot)) return 'done';
   await activateProvisionedSandbox(ctx, state, { result, attempts, timeline, firstStage, branch, boot });
   return 'done';

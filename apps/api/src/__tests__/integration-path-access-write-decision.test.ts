@@ -561,7 +561,7 @@ describe("security review 8: a session's held change has a revision too; with pa
     expect((await call(w, 'POST', `/v1/projects/${w.projectId}/change-requests/${before.crId}/merge`, {})).status).toBe(200);
     const open = await heldRequest(w, (await change(w, agent.bearer.token, [edit('narrow', 'Held before the switch.')])).body);
     expect(await revisionOf(w, w.token, open.crId)).toBeUndefined();
-    await writeProjectFeatureFlag(w.projectId, 'path_access', true);
+    await writeProjectFeatureFlag(w.projectId, 'path_access', true, { operatorChecked: true });
     clearAuthorizeCaches();
     expect(await revisionOf(w, w.token, open.crId)).toBe(1);
     const unnamed = await call(w, 'POST', `/v1/projects/${w.projectId}/change-requests/${open.crId}/merge`, {});

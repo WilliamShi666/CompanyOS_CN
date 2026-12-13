@@ -68,10 +68,13 @@ export const sandboxStatusEnum = kortixSchema.enum('sandbox_status', [
 
 // `daytona` (removed 2026-12) and `e2b` (removed 2026-10) stay in the enum:
 // historical rows still carry them. New rows default to `platinum`.
+// `managed_pi`: a session whose runtime is a Platinum Managed PI session
+// (feature flag `managed_pi`), not a sandbox running kortixd.
 export const sandboxProviderEnum = kortixSchema.enum('sandbox_provider', [
   'daytona',
   'platinum',
   'e2b',
+  'managed_pi',
 ]);
 
 export const projectStatusEnum = kortixSchema.enum('project_status', ['active', 'archived']);

@@ -1320,8 +1320,24 @@ async function resolveSessionSandboxPlacement(params: {
   }
   // The agent's environment network. My Kortix runs on its own sandbox with open internet.
   const network = platformMetaAgent ? null : networkFromLoadedAgents(agentName, loadedAgents);
+  const euBoundary = await accountDataBoundary(project.accountId);
+  // Managed PI (flag `managed_pi`, experimental): the session's runtime is a
+  // Platinum Managed PI session. Chosen here once per session, locked (it has
+  // no box to fail over), for every agent of the workspace; never for an
+  // explicit provider, an account under the EU data boundary, or an agent whose
+  // environment declares a network policy (Managed PI cannot enforce one: that
+  // session takes the normal path, which enforces it or refuses).
+  if (
+    !euBoundary &&
+    !network &&
+    !normalizeString(body.provider) &&
+    resolveFeatureFlag(project.metadata, 'managed_pi') &&
+    config.isManagedPiAvailable()
+  ) {
+    return { sandboxSlug, providerLocked: true, providerName: 'managed_pi', network: null };
+  }
   // EU data boundary: Platinum (EU) only, locked so no failover leaves the EU.
-  if (await accountDataBoundary(project.accountId)) {
+  if (euBoundary) {
     const eu = euBoundarySessionProvider(picked, (p) => config.isProviderEnabled(p as SandboxProviderName));
     if ('refused' in eu) return { error: { status: 403, body: { ...dataBoundaryRefusal('sandbox_provider') } } };
     return { sandboxSlug, providerLocked: true, providerName: eu.provider, network };

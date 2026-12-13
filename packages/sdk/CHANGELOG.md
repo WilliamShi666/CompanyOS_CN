@@ -5,6 +5,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added (an agent's rules live in its file; flag `path_access`)
+- `connectorRulesHeld(error)`: the suggestion a connector rule change became (`ConfigChangeHeld`), or
+  `null`. With the config volume on, the API holds a rule change that needs a level the writer lacks
+  (HTTP 202, nothing saved). `setAgentConnectorAccess`, `setConnectorPolicies`,
+  `upsertConnectorPolicySet`, `renameConnectorPolicySet` and `deleteConnectorPolicySet` now throw that
+  answer as an `ApiError` (`status` 202, `code` `connector_rules_held`) instead of resolving it as
+  saved. The app-wide `onError` does not hear it. Before, a caller read a held answer as a saved one.
+- With `path_access` on, `setAgentConnectorAccess` writes the agent's file (`agents/<name>.yaml`)
+  and no longer answers 409 `agent_access_in_yaml` for every call: only when the account's name is
+  not unique on the connector. The policy set calls take the agent's own set, `@<agent>`, and write
+  it inline in the agent's file. The call keeps every account the caller does not see (another
+  member's private account the call does not name), with its rule set and default. When such an
+  account is the default and the call marks another, or the call would make it the default, the API
+  answers 409 `default_account_not_yours`.
+
 ### Added (turn errors: a provider content filter)
 - `TURN_ERROR_CODES` and `TurnErrorCode` gain `content_filter`. The daemon writes it with a
   `ContentFilterError` when the model provider's content filter stopped the reply. Such a turn is

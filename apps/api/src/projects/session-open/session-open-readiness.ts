@@ -25,6 +25,7 @@ import {
   RUNTIME_UNREACHABLE_CAUSE_KEYS,
   runtimeBootErrorMessage,
   STALE_RUNTIME_BOOT_HARD_MS,
+  notReadyBudgetMs,
   hasRuntimeReadinessClock,
   readinessValue,
   runtimeReadyWaitPatch,
@@ -412,9 +413,10 @@ export async function judgeBootBudget(
       metadataForBudget,
       ensured.reason,
       Date.now(),
-      ensured.reason === 'unreachable'
-        ? STALE_RUNTIME_UNREACHABLE_MS
-        : STALE_RUNTIME_NOT_READY_MS,
+      notReadyBudgetMs(row.provider, ensured.reason === 'unreachable' ? 'unreachable' : 'not_ready', {
+        unreachableMs: STALE_RUNTIME_UNREACHABLE_MS,
+        notReadyMs: STALE_RUNTIME_NOT_READY_MS,
+      }),
       STALE_RUNTIME_BOOT_HARD_MS,
     );
     if (staleBoot && ensured.reason === 'unreachable') {

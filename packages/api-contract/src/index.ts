@@ -80,6 +80,7 @@ export const FeatureFlagMapSchema = z.object({
   desktop_tabs: z.boolean(),
   review_swipe: z.boolean(),
   platinum_cache: z.boolean(),
+  managed_pi: z.boolean(),
   sidebar_rail: z.boolean(),
   kortix_bot: z.boolean(),
   agent_rail: z.boolean(),

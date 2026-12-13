@@ -66,9 +66,11 @@ export async function assertProjectCapability(
   resource?: { type: 'agent' | 'skill' | 'trigger'; id: string },
   // The config paths the request reads or writes (`project.file.read` only): see {@link ConfigRequestPaths}.
   configPaths?: ConfigRequestPaths,
+  // A repository action that reads only the config volume (a session's own held change, A4.6): see {@link ConfigVolumeRequest}.
+  configVolume?: ConfigVolumeRequest,
 ): Promise<void> {
   if (isRepositoryProjectAction(action)) {
-    await assertAgentSessionWorkspaceAllowsRepository(c, accountId, projectId);
+    await assertAgentSessionWorkspaceAllowsRepository(c, accountId, projectId, undefined, configVolume);
   }
   const actor = await actorOf(c, accountId);
   const obj = { type: 'project' as const, id: projectId, ...(resource ? { resource } : {}) };
@@ -266,6 +268,11 @@ const configOnlyRequests = new WeakSet<Context>();
  */
 export function sessionReadsConfigOnly(c: Context): boolean {
   return configOnlyRequests.has(c);
+}
+
+/** The session of a request that {@link sessionReadsConfigOnly}; null for any other request. */
+export function configOnlySessionId(c: Context): string | null {
+  return configOnlyRequests.has(c) ? agentSessionIdFromRequest(c) : null;
 }
 
 /** Whether `verdict` lets the request through: repository access, or in view mode a {@link ConfigVolumeRequest}. */

@@ -49,6 +49,7 @@ import { KORTIX_CONNECTOR_SLUG } from '@kortix/shared/built-in-connectors';
 
 import {
   type AgentConfigBlock,
+  connectorRulesHeld,
   getAgentConfig,
   getProjectDetail,
   isPrimaryAgent,
@@ -739,6 +740,8 @@ function EditableAgentPage({
       successToast(tI18nComplete('text6b0bbffdbd6e', { value0: name }));
       return true;
     } catch (e) {
+      // The rules went as a suggestion (202): the rules editor said so, and the draft went with it.
+      if (connectorRulesHeld(e)) return true;
       errorToast((e as Error)?.message ?? tI18nComplete.raw('text166442c65e8e'));
       return false;
     }

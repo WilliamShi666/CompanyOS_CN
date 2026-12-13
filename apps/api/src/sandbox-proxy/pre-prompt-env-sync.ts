@@ -375,7 +375,9 @@ export async function runPrePromptEnvSync(
           : turnRefusal(new Error('no reach check is wired'), 'Turn reach check', 'could not check who this turn reaches');
         if (failed) return failed;
       }
-      await deps.syncEnv({
+      // A Managed PI session (provider `managed_pi`) has no daemon to take the
+      // project env: its runtime gets none in stage 1, so nothing is pushed.
+      if (record.provider !== 'managed_pi') await deps.syncEnv({
         projectId: record.projectId,
         sessionId: record.sessionId,
         externalId: record.externalId,

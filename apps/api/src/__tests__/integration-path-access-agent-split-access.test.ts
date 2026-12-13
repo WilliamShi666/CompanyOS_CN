@@ -8,7 +8,8 @@
  * - The rows land in one version: `accounts.<slug>` (the default first, a
  *   private account with its owner), `policy_sets.kortix`, the agent's own
  *   set inline. The rows survive; a row of an undeclared agent goes at the
- *   first access sync. The access PUT answers 409 `agent_access_in_yaml`.
+ *   first access sync. The access PUT now writes the YAML (A7.4): the same
+ *   access saves no version.
  * - On, off, on again saves no version and changes no row.
  * - A row YAML cannot say refuses 409 `agent_split_access_unexpressible`:
  *   nothing is saved, the flag stays off.
@@ -173,7 +174,7 @@ const setsOf = async (connectorId: string) =>
   (await db.select({ name: connectorPolicySets.name }).from(connectorPolicySets).where(eq(connectorPolicySets.connectorId, connectorId))).map((r) => r.name).sort();
 
 describe('M5: the switch moves the access rows into the agents\' files', () => {
-  test('one version holds accounts, the Kortix set and the own set inline; the rows survive; the PUT answers 409; on again changes nothing', async () => {
+  test('one version holds accounts, the Kortix set and the own set inline; the rows survive; the same access PUT saves no version; on again changes nothing', async () => {
     const { w, crm, kortix, shared, personal } = await seeded();
     // Flag off: the PUT writes rows as today.
     expect((await putAccess(w, 'alpha', CRM, [{ connection_id: shared, policy_set: 'alpha', default: true }, { connection_id: personal, policy_set: null }])).status).toBe(200);
@@ -208,9 +209,11 @@ describe('M5: the switch moves the access rows into the agents\' files', () => {
     await until(async () => JSON.stringify(await setsOf(crm)) === JSON.stringify(['@alpha', 'read-only']));
     expect(await setsOf(kortix)).toEqual(['careful']);
 
-    const refused = await putAccess(w, 'alpha', CRM, []);
-    expect([refused.status, refused.body.code]).toEqual([409, 'agent_access_in_yaml']);
-    expect(String(refused.body.error)).toContain('agents/alpha.yaml');
+    // The access PUT writes the agent's YAML (A7.4): the access the file holds already saves no version.
+    const unchangedHead = headOf(w);
+    const same = await putAccess(w, 'alpha', CRM, [{ connection_id: shared, policy_set: '@alpha', default: true }, { connection_id: personal, policy_set: null }]);
+    expect(same.status).toBe(200);
+    expect(headOf(w)).toBe(unchangedHead);
     expect(await accessRows(w)).toEqual(after);
 
     const head = headOf(w);

@@ -2213,6 +2213,13 @@
       "when": 1797019654665,
       "tag": "20261211200734_artifact_canvas_type",
       "breakpoints": true
+    },
+    {
+      "idx": 316,
+      "version": "7",
+      "when": 1797027410758,
+      "tag": "20261211221650_sandbox_provider_add_managed_pi",
+      "breakpoints": true
     }
   ]
 }
