@@ -347,6 +347,7 @@ describe('useFeatureFlags', () => {
     'desktop_tabs',
     'review_swipe',
     'platinum_cache',
+    'managed_pi',
     'sidebar_rail',
     'kortix_bot',
     'agent_rail',

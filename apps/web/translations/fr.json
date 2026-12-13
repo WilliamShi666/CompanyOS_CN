@@ -1392,6 +1392,10 @@
           "name": "Cache de l'espace de travail",
           "description": "Les nouvelles sessions démarrent avec /workspace restauré depuis le cache enregistré de cet espace de travail sur Platinum : un checkout préparé avec ses node_modules et le store pnpm, en une seconde environ au lieu de minutes d'installation. Un administrateur de l’espace de travail enregistre une session préparée comme cache. Désactivé, chaque session démarre avec un /workspace vide."
         },
+        "managed_pi": {
+          "name": "Managed PI",
+          "description": "Les nouvelles sessions de cet espace de travail s'exécutent sur les agents PI gérés de Platinum au lieu du daemon Kortix dans la sandbox. Kortix l'active, un espace de travail à la fois."
+        },
         "sidebar_rail": {
           "name": "Barre d'icônes latérale",
           "description": "Sur ordinateur, une barre d'icônes fixe se place à côté de la barre latérale : Accueil, Rechercher et Plus en haut ; Aide, Personnaliser et le bouton du panneau en bas. Plus liste toutes les autres pages, et l'épingle d'une ligne place cette page sur la barre. Panneau réduit, survoler Accueil, Espaces ou Personnaliser affiche le panneau sur cette liste."
