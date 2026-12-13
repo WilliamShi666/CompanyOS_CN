@@ -1,4 +1,4 @@
-Remove profile photos from both storage providers
+Snapshots can move to a second object store
 
-### Fixed
-- Deleting a profile photo after a storage migration now removes the original Supabase file as well as the S3 copy.
+- New project snapshots can be saved to a second S3-compatible object store. Older snapshots stay readable from the original store.
+- The new store stays off until an operator configures it, so nothing changes by default.

@@ -16,7 +16,7 @@ import { compileNetworkPolicy, type CompiledNetworkPolicy, type EnvironmentNetwo
 import { config } from '../../config';
 import { db } from '../../shared/db';
 import { getConfigArchiveStore } from '../../config-releases/store';
-import { presignProjectSnapshotDownload } from '../../git-proxy/project-snapshot-store';
+import { projectSnapshotProbeUrls } from '../../git-proxy/project-snapshot-store';
 import { resolveLlmGatewayBaseUrl } from '../../llm-gateway/sandbox-base-url';
 import { NETWORK_POLICY_PLATINUM_ONLY_MESSAGE } from './sandbox-provisioning-error';
 
@@ -57,7 +57,7 @@ export async function kortixBoxHosts(): Promise<string[]> {
     [
       config.KORTIX_URL,
       resolveLlmGatewayBaseUrl(config.KORTIX_URL),
-      presignProjectSnapshotDownload(PROBE_KEY, 60).then((signed) => signed.url),
+      ...projectSnapshotProbeUrls(PROBE_KEY),
       // Signed for KORTIX_CONFIG_ARCHIVE_PUBLIC_URL when set: the host the box downloads from.
       getConfigArchiveStore().signedUrl(PROBE_KEY, 60),
     ].map((url) => Promise.resolve(url).catch(() => '')),

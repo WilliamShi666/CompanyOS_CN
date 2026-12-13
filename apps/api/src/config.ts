@@ -818,6 +818,22 @@ const envSchema = z.object({
   // `partial`: commits, then trees and files only when a read names them.
   // `full`: the whole-history clone of before 2026-11-02 (the kill switch).
   KORTIX_GIT_OBJECT_STORE: z.enum(['partial', 'full']).optional().default('partial'),
+  // An optional primary for prebuilt snapshots and package bundles. Keep the
+  // original S3 settings as a read-only fallback until the old objects expire.
+  KORTIX_PROJECT_SNAPSHOT_PLATINUM_BUCKET: optStr,
+  KORTIX_PROJECT_SNAPSHOT_PLATINUM_ENDPOINT: optUrl('').refine((value) => {
+    if (!value) return true;
+    try {
+      const url = new URL(value);
+      const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      return (url.protocol === 'https:' || loopback) && !url.username && !url.password &&
+        !url.search && !url.hash && ['/', '/v1/s3', '/v1/s3/'].includes(url.pathname);
+    } catch {
+      return false;
+    }
+  }, { message: 'Use an HTTPS S3 origin or /v1/s3 endpoint. Only loopback may use HTTP.' }),
+  KORTIX_PROJECT_SNAPSHOT_PLATINUM_ACCESS_KEY_ID: optStr,
+  KORTIX_PROJECT_SNAPSHOT_PLATINUM_SECRET_ACCESS_KEY: optStr,
   KORTIX_PROJECT_SNAPSHOT_S3_BUCKET: optStr,
   KORTIX_PROJECT_SNAPSHOT_S3_REGION: optStr,
   KORTIX_PROJECT_SNAPSHOT_S3_ENDPOINT: optUrl(''),
@@ -1383,6 +1399,25 @@ function validateEnv(): z.infer<typeof envSchema> {
   // Use raw values for conditional checks (schema may have failed)
   const raw = result.success ? result.data : (process.env as Record<string, string | undefined>);
 
+  // A partial override could send default task credentials to the wrong
+  // endpoint, or silently resume writing to the old bucket during a rollout.
+  if (result.success) {
+    const settings = result.data;
+    const target = [
+      settings.KORTIX_PROJECT_SNAPSHOT_PLATINUM_BUCKET,
+      settings.KORTIX_PROJECT_SNAPSHOT_PLATINUM_ENDPOINT,
+      settings.KORTIX_PROJECT_SNAPSHOT_PLATINUM_ACCESS_KEY_ID,
+      settings.KORTIX_PROJECT_SNAPSHOT_PLATINUM_SECRET_ACCESS_KEY,
+    ].map((value) => value.trim());
+    if (target.some(Boolean) && (!target.every(Boolean) || settings.KORTIX_PROJECT_SNAPSHOT_S3_CREATE_BUCKET)) {
+      issues.push({
+        var: 'KORTIX_PROJECT_SNAPSHOT_PLATINUM_BUCKET',
+        message: 'Set the bucket, endpoint and both scoped credentials together, with automatic bucket creation off.',
+        level: 'error',
+      });
+    }
+  }
+
   // ── Conditional: sandbox provider credentials ───────────────────────────
   // On the managed cloud (billing on) a missing provider key is a hard error —
   // sessions are the product. On self-host it is a WARNING: the operator sets
@@ -1838,6 +1873,10 @@ export const config = {
   KORTIX_HOSTING_IN_EU: env.KORTIX_HOSTING_IN_EU,
   KORTIX_PROJECT_SNAPSHOT_MODE: env.KORTIX_PROJECT_SNAPSHOT_MODE,
   KORTIX_GIT_OBJECT_STORE: env.KORTIX_GIT_OBJECT_STORE,
+  KORTIX_PROJECT_SNAPSHOT_PLATINUM_BUCKET: env.KORTIX_PROJECT_SNAPSHOT_PLATINUM_BUCKET,
+  KORTIX_PROJECT_SNAPSHOT_PLATINUM_ENDPOINT: env.KORTIX_PROJECT_SNAPSHOT_PLATINUM_ENDPOINT,
+  KORTIX_PROJECT_SNAPSHOT_PLATINUM_ACCESS_KEY_ID: env.KORTIX_PROJECT_SNAPSHOT_PLATINUM_ACCESS_KEY_ID,
+  KORTIX_PROJECT_SNAPSHOT_PLATINUM_SECRET_ACCESS_KEY: env.KORTIX_PROJECT_SNAPSHOT_PLATINUM_SECRET_ACCESS_KEY,
   KORTIX_PROJECT_SNAPSHOT_S3_BUCKET: env.KORTIX_PROJECT_SNAPSHOT_S3_BUCKET,
   KORTIX_PROJECT_SNAPSHOT_S3_REGION: env.KORTIX_PROJECT_SNAPSHOT_S3_REGION,
   KORTIX_PROJECT_SNAPSHOT_S3_ENDPOINT: env.KORTIX_PROJECT_SNAPSHOT_S3_ENDPOINT,
