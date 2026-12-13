@@ -197,13 +197,24 @@ export function registerPromptAttachmentsRoutes(): void {
       tags: ['sessions'],
       summary: 'Finalize and verify a private prompt attachment',
       ...auth,
-      request: { params: scopeParams },
+      request: {
+        params: scopeParams,
+        body: {
+          required: false,
+          content: {
+            'application/json': {
+              schema: z.object({ expected_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional() }).optional(),
+            },
+          },
+        },
+      },
       responses: { 200: json(metadata, 'Ready attachment'), ...errors(400, 401, 403, 404, 409, 503) },
     }),
     async (c) => {
       const owner = await scope(c);
       if (!owner) return c.json({ error: 'Not found' }, 404);
-      return c.json(await completePromptAttachment(owner, c.req.valid('param').attachmentId), 200);
+      const expected = c.req.valid('json')?.expected_sha256;
+      return c.json(await completePromptAttachment(owner, c.req.valid('param').attachmentId, expected), 200);
     },
   );
 

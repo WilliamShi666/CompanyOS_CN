@@ -248,7 +248,7 @@ describe('signed upload URL', () => {
     expect(data!.headers).toEqual({ 'content-type': 'image/png' });
   });
 
-  test('create-only signs If-None-Match: a second PUT to the same URL is refused, a re-sign writes again', async () => {
+  test('create-only preserves the first upload across re-signs and replay', async () => {
     const server = fakeS3();
     try {
       useS3({ KORTIX_STORAGE_S3_ENDPOINT: server.url, KORTIX_STORAGE_S3_PUBLIC_ENDPOINT: '' });
@@ -276,11 +276,11 @@ describe('signed upload URL', () => {
       expect((await put(first, new TextEncoder().encode('longer body'))).status).toBe(403);
       expect(new TextDecoder().decode(server.objects.get(`/staged-files/${path}`))).toBe('first');
 
-      // A re-sign of an unfinished upload clears the stale object, then writes once.
+      // Completion may have recorded the first object's digest while the re-sign waited.
       const again = (await sign(true)).data!;
-      expect((await put(again, new TextEncoder().encode('again'))).status).toBe(200);
       expect((await put(again, new TextEncoder().encode('again'))).status).toBe(412);
-      expect(new TextDecoder().decode(server.objects.get(`/staged-files/${path}`))).toBe('again');
+      expect((await put(first, body)).status).toBe(412);
+      expect(new TextDecoder().decode(server.objects.get(`/staged-files/${path}`))).toBe('first');
     } finally {
       server.stop();
     }
