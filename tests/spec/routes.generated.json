@@ -1,6 +1,6 @@
 {
   "generatedAt": "static",
-  "count": 2083,
+  "count": 2093,
   "aliases": 832,
   "routes": [
     {
@@ -106,6 +106,46 @@
     {
       "method": "POST",
       "path": "/internal/gateway/usage"
+    },
+    {
+      "method": "ALL",
+      "path": "/internal/managed-pi/:externalId/*"
+    },
+    {
+      "method": "POST",
+      "path": "/internal/managed-pi/:externalId/kortix/abort"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/managed-pi/:externalId/kortix/health"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/managed-pi/:externalId/kortix/runtime/agents"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/managed-pi/:externalId/kortix/runtime/events"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/managed-pi/:externalId/kortix/runtime/log"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/managed-pi/:externalId/kortix/runtime/log/messages/:messageId"
+    },
+    {
+      "method": "GET",
+      "path": "/internal/managed-pi/:externalId/kortix/runtime/pending"
+    },
+    {
+      "method": "POST",
+      "path": "/internal/managed-pi/:externalId/kortix/runtime/sessions/:root/abort"
+    },
+    {
+      "method": "POST",
+      "path": "/internal/managed-pi/:externalId/kortix/runtime/sessions/:root/prompt"
     },
     {
       "method": "GET",
