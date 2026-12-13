@@ -4,7 +4,10 @@ mock.module('../../config-releases/store', () => ({
   getConfigArchiveStore: () => ({ signedUrl: async () => 'https://archive.kortix.test/release.tar?sig=1' }),
 }));
 mock.module('../../git-proxy/project-snapshot-store', () => ({
-  presignProjectSnapshotDownload: async () => ({ url: 'https://snapshots.kortix.test/s.tar?sig=1' }),
+  projectSnapshotProbeUrls: () => [
+    Promise.resolve('https://snapshots.kortix.test/s.tar?sig=1'),
+    Promise.resolve('https://volumes.kortix.test/s.tar?sig=2'),
+  ],
 }));
 mock.module('../../llm-gateway/sandbox-base-url', () => ({
   resolveLlmGatewayBaseUrl: () => 'https://gateway.kortix.test/v1',
@@ -23,7 +26,7 @@ describe('resolveSessionNetwork', () => {
     const option = await resolveSessionNetwork({ allow: ['pypi.org'] }, 'platinum');
     expect(option?.denyOut).toEqual(['0.0.0.0/0']);
     expect(option?.allowOut[0]).toBe('pypi.org');
-    expect(option?.allowOut).toEqual(expect.arrayContaining(['gateway.kortix.test', 'snapshots.kortix.test', 'archive.kortix.test']));
+    expect(option?.allowOut).toEqual(expect.arrayContaining(['gateway.kortix.test', 'snapshots.kortix.test', 'volumes.kortix.test', 'archive.kortix.test']));
   });
 
   test('deny keeps the internet open except the ranges', async () => {
