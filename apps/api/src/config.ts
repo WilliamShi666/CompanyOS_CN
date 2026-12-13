@@ -913,6 +913,7 @@ const envSchema = z.object({
   // Storage, exactly as before. `s3` = the same bucket names (or their
   // KORTIX_STORAGE_S3_BUCKETS mapping) on the endpoint below. Object keys are
   // the same in both stores; copy the objects before switching.
+  KORTIX_STORAGE_DRAIN: z.enum(['', 'enabled']).optional().default(''),
   KORTIX_STORAGE_BACKEND: z.enum(['', 'supabase', 's3']).optional().default(''),
   /** S3-compatible endpoint. Empty = the AWS regional endpoint. */
   KORTIX_STORAGE_S3_ENDPOINT: optUrl(''),
@@ -1881,6 +1882,7 @@ export const config = {
   KORTIX_CONFIG_ARCHIVE_S3_PREFIX: env.KORTIX_CONFIG_ARCHIVE_S3_PREFIX,
   KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT: env.KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT,
   KORTIX_CONFIG_ARCHIVE_PUBLIC_URL: env.KORTIX_CONFIG_ARCHIVE_PUBLIC_URL,
+  KORTIX_STORAGE_DRAIN: env.KORTIX_STORAGE_DRAIN,
   KORTIX_STORAGE_BACKEND: env.KORTIX_STORAGE_BACKEND,
   KORTIX_STORAGE_S3_ENDPOINT: env.KORTIX_STORAGE_S3_ENDPOINT,
   KORTIX_STORAGE_S3_PUBLIC_ENDPOINT: env.KORTIX_STORAGE_S3_PUBLIC_ENDPOINT,
