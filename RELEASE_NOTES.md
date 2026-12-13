@@ -1,7 +1,4 @@
-Safer attachment retries and storage transitions
+Remove profile photos from both storage providers
 
 ### Fixed
-- Retrying a prompt attachment upload now keeps the original file on S3-compatible storage. If a retry finds an existing upload, the client checks that its contents match the selected file before completing it.
-
-### Improved
-- Operators can pause file uploads and other storage changes while moving between storage providers. Reads stay available while writes drain.
+- Deleting a profile photo after a storage migration now removes the original Supabase file as well as the S3 copy.
