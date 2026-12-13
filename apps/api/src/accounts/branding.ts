@@ -37,6 +37,7 @@ import { db } from '../shared/db';
 import { rewriteStorageOrigin } from '../shared/storage-url';
 import { getSupabase } from '../shared/supabase';
 import { bucketStorage, s3PublicBucketPrefix, storageBackend } from '../object-store/bucket-storage';
+import { withStorageWrite } from '../object-store/storage-drain';
 import { AccountIdParam, accountsRouter, getMembership } from './core/app';
 import { readJsonObject } from '../shared/http-body';
 import { auditIam, requireEntitlement } from './iam/http-helpers';
@@ -512,30 +513,35 @@ export function registerBrandingRoutes(): void {
       const before = normalizeBranding(row.branding);
 
       const path = await brandingObjectPath(accountId, kind, bytes, sniffed.ext);
-      const storage = brandingBucket();
-      const { error: uploadError } = await storage.upload(path, bytes, {
-        contentType: sniffed.contentType,
-        // Content-addressed: the URL changes whenever the bytes do.
-        cacheControl: '31536000',
-        upsert: true,
-      });
-      if (uploadError) {
-        console.error('[branding] upload failed', { accountId, kind, error: uploadError.message });
-        return c.json({ error: 'Failed to store the image' }, 500);
-      }
-      // Same rewrite as `toPublicStorageUrl`, via the pure helper: on a
-      // split internal/public self-host the public origin must be what lands
-      // in the row, because that URL goes straight into <img src>.
-      const url = rewriteStorageOrigin(
-        storage.getPublicUrl(path).data.publicUrl,
-        config.SUPABASE_URL,
-        config.SUPABASE_PUBLIC_URL,
-      );
-
       const key = ASSET_URL_KEY[kind];
-      const after = await writeBranding(accountId, { ...before, [key]: url });
-      const previous = brandingObjectPathFromUrl(before[key]);
-      if (previous && previous !== path) await removeObjects([previous]);
+      const saved = await withStorageWrite(async () => {
+        const storage = brandingBucket();
+        const { error: uploadError } = await storage.upload(path, bytes, {
+          contentType: sniffed.contentType,
+          // Content-addressed: the URL changes whenever the bytes do.
+          cacheControl: '31536000',
+          upsert: true,
+        });
+        if (uploadError) {
+          console.error('[branding] upload failed', { accountId, kind, error: uploadError.message });
+          return null;
+        }
+        // Same rewrite as `toPublicStorageUrl`, via the pure helper: on a
+        // split internal/public self-host the public origin must be what lands
+        // in the row, because that URL goes straight into <img src>.
+        const url = rewriteStorageOrigin(
+          storage.getPublicUrl(path).data.publicUrl,
+          config.SUPABASE_URL,
+          config.SUPABASE_PUBLIC_URL,
+        );
+
+        const after = await writeBranding(accountId, { ...before, [key]: url });
+        const previous = brandingObjectPathFromUrl(before[key]);
+        if (previous && previous !== path) await removeObjects([previous]);
+        return { after, url };
+      });
+      if (!saved) return c.json({ error: 'Failed to store the image' }, 500);
+      const { after, url } = saved;
 
       await auditIam(c, {
         accountId,
@@ -578,8 +584,11 @@ export function registerBrandingRoutes(): void {
       if (!row) return c.json({ error: 'Not found' }, 404);
       const before = normalizeBranding(row.branding);
       const key = ASSET_URL_KEY[kind];
-      const after = await writeBranding(accountId, { ...before, [key]: null });
-      await removeObjects([brandingObjectPathFromUrl(before[key])]);
+      const after = await withStorageWrite(async () => {
+        const updated = await writeBranding(accountId, { ...before, [key]: null });
+        await removeObjects([brandingObjectPathFromUrl(before[key])]);
+        return updated;
+      });
 
       if (before[key]) {
         await auditIam(c, {
@@ -621,10 +630,13 @@ export function registerBrandingRoutes(): void {
       const row = await loadBrandingRow(accountId);
       if (!row) return c.json({ error: 'Not found' }, 404);
       const before = normalizeBranding(row.branding);
-      const after = await writeBranding(accountId, {});
-      await removeObjects(
-        BRANDING_ASSET_KINDS.map((k) => brandingObjectPathFromUrl(before[ASSET_URL_KEY[k]])),
-      );
+      const after = await withStorageWrite(async () => {
+        const updated = await writeBranding(accountId, {});
+        await removeObjects(
+          BRANDING_ASSET_KINDS.map((k) => brandingObjectPathFromUrl(before[ASSET_URL_KEY[k]])),
+        );
+        return updated;
+      });
 
       if (!isBrandingEmpty(before)) {
         await auditIam(c, {

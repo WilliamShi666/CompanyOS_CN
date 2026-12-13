@@ -25,19 +25,13 @@ type PromptAttachmentUploadTarget =
 const PROMPT_ATTACHMENT_MAX_PENDING_HANDLES = 40;
 const PROMPT_ATTACHMENT_MAX_UNBOUND_BYTES = 500 * 1024 * 1024;
 /** The upload target for one attachment. The direct URL carries a write token:
- * never log it. A re-sign may overwrite: the row is still `uploading`, its owner
- * asked, and a PUT that landed before its response was lost left an object that
- * Storage would otherwise refuse to sign over (KRTX-2980). Completion verifies
- * whatever is stored. */
+ * never log it. Supabase requires upsert to re-sign a PUT whose response was
+ * lost (KRTX-2980). S3 keeps the first object even on re-sign. */
 async function uploadTarget(
   row: Pick<Row, 'objectPath' | 'mime' | 'sizeBytes'>,
   overwrite = false,
 ): Promise<PromptAttachmentUploadTarget> {
   if (chunkedMode()) return { kind: 'chunked', chunk_size: chunkBytes() };
-  // An S3-compatible store signs the type, length and create-only into the URL,
-  // so the object cannot change after completion records its hash; a re-sign
-  // (overwrite, only while the row is `uploading`) clears the unfinished
-  // object first. Supabase ignores all three and keeps its `upsert` rule.
   const { data, error } = await storage().createSignedUploadUrl(filePath(row), {
     upsert: overwrite,
     contentType: row.mime,
@@ -211,19 +205,25 @@ async function verifyStoredObject(
   return size === row.sizeBytes ? { state: 'verified', sha256: hash.digest('hex') } : { state: 'mismatch' };
 }
 
-export async function completePromptAttachment(scope: PromptAttachmentScope, attachmentId: string) {
-  return chunkedMode()
-    ? completeChunkedPromptAttachment(scope, attachmentId)
-    : completeDirectPromptAttachment(scope, attachmentId);
-}
-
-
-/** Direct mode: verify the object the client PUT. No Storage write, no transaction. */
-async function completeDirectPromptAttachment(scope: PromptAttachmentScope, attachmentId: string) {
+export async function completePromptAttachment(
+  scope: PromptAttachmentScope,
+  attachmentId: string,
+  expectedSha256?: string,
+) {
+  if (chunkedMode()) return completeChunkedPromptAttachment(scope, attachmentId);
+  // A conditional PUT conflict proves that a file exists, not that it is this file.
+  // Never remove it on mismatch. Another request may already have completed it.
+  const checkDigest = (digest: string | null) => {
+    if (expectedSha256 !== undefined && digest !== expectedSha256)
+      throw new PromptAttachmentError('attachment_failed', 'Attachment bytes differ. Attach the file again.', 409);
+  };
   const row = await selectAttachment(attachmentId);
   assertOwner(row, scope);
   assertUnexpired(row, new Date());
-  if (row.status === 'ready') return metadata(row);
+  if (row.status === 'ready') {
+    checkDigest(row.sha256);
+    return metadata(row);
+  }
   if (row.status === 'failed')
     throw new PromptAttachmentError(
       'attachment_failed',
@@ -257,6 +257,7 @@ async function completeDirectPromptAttachment(scope: PromptAttachmentScope, atta
       400,
     );
   }
+  checkDigest(verified.sha256);
   const [ready] = await db
     .update(promptAttachments)
     .set({
@@ -272,7 +273,10 @@ async function completeDirectPromptAttachment(scope: PromptAttachmentScope, atta
   const current = await selectAttachment(attachmentId);
   assertOwner(current, scope);
   assertUnexpired(current, new Date());
-  if (current.status === 'ready') return metadata(current);
+  if (current.status === 'ready') {
+    checkDigest(current.sha256);
+    return metadata(current);
+  }
   throw processingError();
 }
 

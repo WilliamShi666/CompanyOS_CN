@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { bucketStorage, storageBackend, type BucketStorage } from '../object-store/bucket-storage';
+import { withStorageWrite } from '../object-store/storage-drain';
 import { db } from '../shared/db';
 import { getSupabase } from '../shared/supabase';
 
@@ -49,12 +50,14 @@ async function removeLegacyAvatars(userId: string, target: BucketStorage) {
 }
 
 export async function removeAvatar(userId: string, options: { eraseAccount?: boolean } = {}) {
-  const target = avatars();
-  await deleteAvatarsIn(target, userId);
-  if (options.eraseAccount && storageBackend() === 's3') {
-    await deleteAvatarsIn(getSupabase().storage.from('avatars'), userId);
-  }
-  await removeLegacyAvatars(userId, target);
+  return withStorageWrite(async () => {
+    const target = avatars();
+    await deleteAvatarsIn(target, userId);
+    if (options.eraseAccount && storageBackend() === 's3') {
+      await deleteAvatarsIn(getSupabase().storage.from('avatars'), userId);
+    }
+    await removeLegacyAvatars(userId, target);
+  });
 }
 
 // Never accept a client-supplied path. Re-encode a bounded raster to strip
