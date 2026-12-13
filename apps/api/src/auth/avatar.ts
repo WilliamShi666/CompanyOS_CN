@@ -49,11 +49,12 @@ async function removeLegacyAvatars(userId: string, target: BucketStorage) {
   }
 }
 
-export async function removeAvatar(userId: string, options: { eraseAccount?: boolean } = {}) {
+export async function removeAvatar(userId: string) {
   return withStorageWrite(async () => {
     const target = avatars();
     await deleteAvatarsIn(target, userId);
-    if (options.eraseAccount && storageBackend() === 's3') {
+    // Existing public URLs can still point to the original Supabase folder.
+    if (storageBackend() === 's3') {
       await deleteAvatarsIn(getSupabase().storage.from('avatars'), userId);
     }
     await removeLegacyAvatars(userId, target);

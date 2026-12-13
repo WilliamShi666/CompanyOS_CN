@@ -636,7 +636,10 @@ describe('account deletion — auth lifecycle', () => {
     expect(deletedUsers).toEqual([ME]);
   });
 
-  test('a rejected S3 delete preserves legacy ownership evidence and login for retry', async () => {
+  test.each(['profile', 'account'])('%s deletion removes both avatar layouts and retries a rejected S3 delete', async mode => {
+    const { removeAvatar } = await import('../../auth/avatar');
+    const remove = () => mode === 'profile' ? removeAvatar(ME) : deleteAccountImmediately(ME, ME);
+    avatarObjects = ['profile.png'];
     const { config } = await import('../../config');
     const { __resetStorageStoresForTests } = await import('../../object-store/bucket-storage');
     const name = ME + '-1700000000000.png';
@@ -665,14 +668,15 @@ describe('account deletion — auth lifecycle', () => {
     try {
       Object.assign(config, overrides);
       __resetStorageStoresForTests();
-      await expect(deleteAccountImmediately(ME, ME)).rejects.toMatchObject({ message: expect.stringContaining('AccessDenied') });
+      await expect(remove()).rejects.toMatchObject({ message: expect.stringContaining('AccessDenied') });
       expect(flatAvatars).toEqual([{ name, owner_id: ME }]);
       expect(deletedUsers).toEqual([]);
-      await deleteAccountImmediately(ME, ME);
+      await remove();
       expect(deletes).toHaveLength(2);
       for (const body of deletes) expect(body).toContain(`<Key>${name}</Key>`);
       expect(flatAvatars).toEqual([]);
-      expect(deletedUsers).toEqual([ME]);
+      expect(avatarObjects).toEqual([]);
+      expect(deletedUsers).toEqual(mode === 'profile' ? [] : [ME]);
     } finally {
       Object.assign(config, saved);
       __resetStorageStoresForTests();
