@@ -28,9 +28,9 @@ type CheckboxProps = Omit<
   variant?: CheckboxVariant;
 };
 
-// One size everywhere: an 18px box, 6px corners, a round-capped check.
+// One size everywhere: a size-4 box, 4px corners, a round-capped check.
 const checkboxControlClassName = cn(
-  'peer flex size-[18px] shrink-0 items-center justify-center rounded-md border border-muted-foreground/60 bg-transparent text-background',
+  'peer flex size-4 shrink-0 items-center justify-center rounded-sm border border-muted-foreground/60 bg-transparent text-background',
   'transition-[border-color,background-color]',
   'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
   'disabled:cursor-default disabled:opacity-50', // cursor-default: disabled keeps the default cursor (AGENTS.md → States)
@@ -45,7 +45,7 @@ const checkboxVariantClassName: Record<CheckboxVariant, string> = {
 
 function CheckMark({ indeterminate }: { indeterminate: boolean }) {
   return (
-    <svg viewBox="0 0 16 16" fill="none" aria-hidden className="size-3">
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden className="size-2.5">
       <path
         d={indeterminate ? 'M4 8h8' : 'M3.5 8.5l3 3 6-7'}
         stroke="currentColor"

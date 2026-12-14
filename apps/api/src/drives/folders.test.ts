@@ -16,6 +16,7 @@ import {
   reservedRootInUse,
   sessionMountCandidates,
 } from './folders';
+import { splitOwnPicks, withOwnMemory } from './own-files';
 
 describe('folderKnownToTree', () => {
   const grants = [{ path: '/Users/ana' }, { path: '/Research/Q3' }];
@@ -490,5 +491,60 @@ describe('a share with a person reaches the person, never their session (AD12)',
       ).mounts;
       expect(mounts).toEqual([]);
     }
+  });
+});
+
+describe('a person-run session mounts only the folders its person picked (A5.3, A5.5, AD24)', () => {
+  const own = '/Users/ana';
+  const grants: FolderGrant[] = [
+    { path: own, level: 'manage', principalType: 'user', principalId: 'ana', source: 'system' },
+    { path: '/Company', level: 'read', principalType: 'agent', principalId: 'sa', source: 'system' },
+    // A share with the agent inside Ana's folder: the agent's own view, untouched by her picks.
+    { path: `${own}/Shared`, level: 'write', principalType: 'agent', principalId: 'sa', source: 'manual' },
+  ];
+  const plan = (ownPicks: readonly string[] | null, slots = 8) =>
+    planFolderMounts(
+      sessionMountCandidates(grants, {
+        agentId: 'sa', owner: 'ana', groupIds: new Set(), own, channelFolder: null,
+        privateChannelFolders: NO_PRIVATE_CHANNEL_FOLDERS, projectFolderMade: false,
+        ...(ownPicks ? { ownPicks } : {}),
+      }),
+      slots,
+    );
+
+  test('no scope: the whole folder at /drives/me (the agent’s share inside it with it)', () => {
+    expect(plan(null).mounts.map((m) => `${m.path} ${m.mountPath}`)).toEqual([`${own} /drives/me`, '/Company /drives/company']);
+  });
+
+  test('picked folders mount at /drives/me/<path>, read-write at the person’s level, before every other folder', () => {
+    const mounts = plan(['notes', 'projects/q3']).mounts;
+    expect(mounts.map((m) => `${m.path} ${m.mountPath}${m.readOnly ? ':ro' : ''}`)).toEqual([
+      `${own}/notes /drives/me/notes`,
+      `${own}/projects/q3 /drives/me/projects/q3`,
+      '/Company /drives/company:ro',
+      `${own}/Shared /drives/shared`,
+    ]);
+    expect(mounts.filter((m) => m.path.startsWith(own) && m.path !== `${own}/Shared`).every((m) => m.viaPerson)).toBe(true);
+  });
+
+  test('an empty scope mounts none of the folder; the agent’s own share inside it stays', () => {
+    expect(plan([]).mounts.map((m) => m.path)).toEqual(['/Company', `${own}/Shared`]);
+  });
+
+  test('past the mount limit the picks come first and the rest is listed as skipped', () => {
+    const p = plan(['a', 'b'], 2);
+    expect(p.mounts.map((m) => m.path)).toEqual([`${own}/a`, `${own}/b`]);
+    expect(p.skipped).toEqual(['/Company', `${own}/Shared`]);
+  });
+
+  test('the memory folder mounts whatever the scope says, before its first page (AD25 clarification)', () => {
+    // As planSessionDrives splits the scope: the drive holds no Memory folder yet.
+    const picks = (scope: string[]) => splitOwnPicks(withOwnMemory(scope), (rel) => (rel === 'notes' ? 'dir' : null)).folders;
+    expect(plan(picks([])).mounts.map((m) => `${m.path} ${m.mountPath}${m.readOnly ? ':ro' : ''}`)).toEqual([
+      `${own}/Memory /drives/me/Memory`,
+      '/Company /drives/company:ro',
+      `${own}/Shared /drives/shared`,
+    ]);
+    expect(plan(picks(['notes'])).mounts.map((m) => m.mountPath)).toEqual(['/drives/me/Memory', '/drives/me/notes', '/drives/company', '/drives/shared']);
   });
 });

@@ -11,8 +11,8 @@
  */
 
 // Not dynamic itself: one store subscription that loads the heavy dialog body
-// on the first open. A deep import, so the root chunk does not pull the files barrel.
-import { FilePreviewHost } from '@kortix/ui/files';
+// on the first open. Deep import so the root chunk does not pull the files barrel.
+import { FilePreviewHost } from '@kortix/ui/files/file-preview-host';
 // Not dynamic: it must see the requests the first route starts at hydration.
 import { ScreenTimingHost } from '@/components/analytics/screen-timing-host';
 import { isDesktop } from '@kortix/ui/internal/lib/desktop';

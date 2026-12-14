@@ -94,9 +94,9 @@ interface SessionConnectorLineage {
 /**
  * Walk the spawn line nearest-first: the session's own channel source ends it
  * (a channel-created session is the root of a delegation line in practice);
- * every other ancestor contributes its stored grant. A child that runs as a
- * different agent no longer ends the line — the delegate inherits the parent's
- * reach under `principalMayUseConnector` (KRTX-4643).
+ * every other ancestor contributes its stored grant. `principalMayUseConnector`
+ * uses only the entries of the caller's own agent: a child that runs as a
+ * different named agent holds its own access (KRTX-4643).
  *
  * A parent edge is followed only when the row's server-managed
  * `spawned_by_session` equals its `parent_session_id` — the rule
@@ -235,6 +235,7 @@ export async function resolveTokenPrincipal(
       tokenId: result.tokenId ?? null,
       agentGrant,
       onBehalfOfUserId: result.onBehalfOfUserId ?? null,
+      userId: result.userId,
     }),
   };
 }
@@ -317,6 +318,7 @@ export async function rebuildHeldCallPrincipal(held: HeldCallInput): Promise<Hel
     tokenId: token.tokenId,
     agentGrant,
     onBehalfOfUserId: token.onBehalfOfUserId ?? null,
+    userId: token.userId,
   });
   if (!sameAgentPrincipal(held.agent_principal, agentPrincipal)) {
     return { ok: false, reason: 'principal_mode_changed' };

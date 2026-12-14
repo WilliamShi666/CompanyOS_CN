@@ -202,9 +202,9 @@ const CHARS_PER_TICK = 4;
  * counting characters. With neither `at` nor `until`, the replay plays from 0.
  */
 function replayFromUrl() {
-  const params = new URLSearchParams(window.location.search);
+  const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
   const scenario = SCENARIOS.find((s) => s.id === params.get('scenario')) ?? SCENARIOS[0];
-  const text = scenario.text(window.location.origin);
+  const text = scenario.text(typeof window !== 'undefined' ? window.location.origin : '');
   const atParam = params.get('at');
   const until = params.get('until');
   const untilIndex = until ? text.indexOf(until) : -1;
@@ -236,7 +236,10 @@ export function DebugStreamHarness() {
 
   const scenario = SCENARIOS.find((s) => s.id === scenarioId) ?? SCENARIOS[0];
   // Setup links are recognised by origin, so the text carries the real one.
-  const text = useMemo(() => scenario.text(window.location.origin), [scenario]);
+  const text = useMemo(
+    () => scenario.text(typeof window !== 'undefined' ? window.location.origin : ''),
+    [scenario],
+  );
   const playing = play && at < text.length;
 
   useEffect(() => {

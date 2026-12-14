@@ -23,6 +23,16 @@ type ArtifactLinkProps = {
   children: (label: ReactNode, lead: ReactNode | undefined) => ReactElement;
 };
 
+const artifactDateFormatters = new Map<string, Intl.DateTimeFormat>();
+function getArtifactDateFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = artifactDateFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
+    artifactDateFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 export function ArtifactLink(props: ArtifactLinkProps) {
   const client = useContext(QueryClientContext);
   if (!client) return props.children(undefined, undefined);
@@ -83,9 +93,7 @@ function ResolvedArtifactLink({ href, raw, children }: ArtifactLinkProps) {
             <div className="text-muted-foreground">
               <time dateTime={artifact.updated_at}>
                 {t("artifactUpdated", {
-                  date: new Intl.DateTimeFormat(locale, {
-                    dateStyle: "medium",
-                  }).format(updated),
+                  date: getArtifactDateFormat(locale).format(updated),
                 })}
               </time>
             </div>

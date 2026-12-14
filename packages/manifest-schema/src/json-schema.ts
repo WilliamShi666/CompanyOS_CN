@@ -70,6 +70,7 @@ import {
   SANDBOX_CPU_BOUNDS,
   SANDBOX_DISK_BOUNDS,
   SANDBOX_MEMORY_BOUNDS,
+  RESERVED_AGENT_NAMES,
   SLUG_RE,
   SPACE_HEADER_ITEMS,
   SPACE_SLUG_RE,
@@ -1669,8 +1670,8 @@ export function buildManifestSchema(): JsonSchemaFragment {
       agents: {
         type: 'object',
         description:
-          'Agent name → agent block, here or in an imported file. A name is lowercase letters, digits, `-` and `_`, at most 128 characters.',
-        propertyNames: { pattern: SLUG_RE.source },
+          'Agent name → agent block, here or in an imported file. A name is lowercase letters, digits, `-` and `_`, at most 128 characters. `constructor` and `prototype` are reserved.',
+        propertyNames: { pattern: SLUG_RE.source, not: { enum: RESERVED_AGENT_NAMES.filter((name) => SLUG_RE.test(name)) } },
         additionalProperties: agentBlockV3Schema(),
       },
     },

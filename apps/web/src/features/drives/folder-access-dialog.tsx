@@ -1,8 +1,6 @@
 'use client';
 
-import { AgentMark } from '@kortix/ui/internal/components/agent-mark';
 import { Button } from '@kortix/ui/button';
-import { EntityAvatar } from '@kortix/ui/entity-avatar';
 import { Field, FieldLabel } from '@kortix/ui/field';
 import { Alert as BannerAlert, AlertDescription as BannerAlertDescription, AlertMedia as BannerAlertMedia } from '@kortix/ui/alert';
 import Loading from '@kortix/ui/loading';
@@ -16,178 +14,101 @@ import {
   ModalTitle,
 } from '@kortix/ui/modal';
 import { RadioGroup, RadioGroupItem } from '@kortix/ui/radio-group';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kortix/ui/select';
 import { Skeleton } from '@kortix/ui/skeleton';
-import { errorToast, successToast } from '@kortix/ui/toast';
-import { UserAvatar } from '@kortix/ui/user-avatar';
 import { useAuth } from '@/features/providers/auth-provider';
-import { useProjectAgentIdentities } from '@kortix/ui/access/access/agent-principals';
 import {
   EMPTY_PRINCIPAL_SELECTION,
   type PrincipalSelection,
 } from '@kortix/ui/access/access/principal-picker';
 import { PrincipalPicker } from '@kortix/ui/access';
-import { useFolderAccess, useShareFolder, useUnshareFolder } from '@kortix/ui/files';
+import { useFolderAccess } from '@kortix/ui/files';
 import { useTranslations } from '@/i18n/use-translations';
-import { cn } from '@kortix/ui';
-import type { FolderGrant, FolderLevel, FolderPrincipalType } from '@kortix/sdk';
-import { LockIcon, UsersIcon, UsersThreeIcon, XIcon } from '@phosphor-icons/react';
-import { type ReactNode, useId, useMemo, useState } from 'react';
+import type { FolderGrant, FolderLevel } from '@kortix/sdk';
+import { useFeatureFlag } from '@kortix/sdk/react';
+import { LockIcon, XIcon } from '@phosphor-icons/react';
+import { useId, useMemo, useState } from 'react';
 
+import { AccessRow, DerivedAccessRow, GrantAvatar, LevelSelect, NotGrantableNote, folderName } from './access-rows';
+import { ConfigAccessForm } from './config-access-form';
 import {
   type FolderAccessDraft,
   type FolderShareMode,
   type NamedAccess,
-  derivedFrom,
+  type SharePrincipalKind,
   folderAudience,
   grantKey,
-  inProjectFolder,
-  isDerivedGrant,
+  isConfigAccess,
+  isConfigTreePath,
   namedKey,
   planFolderAccess,
+  sharePrincipalKinds,
 } from './folder-audience';
+import { SHARE_PICK_LEVEL, usePickedPrincipals } from './use-picked-principals';
+import { useSaveAccess } from './use-save-access';
 
-const FOLDER_LEVELS: FolderLevel[] = ['read', 'write', 'manage'];
-
-export function folderName(path: string, root: string): string {
-  return path === '/' ? root : (path.split('/').filter(Boolean).pop() ?? root);
-}
-
-/** A grant's avatar: a person's initials, or the team / agent / project glyph. */
-export function GrantAvatar({ type, label }: { type: FolderPrincipalType; label: string }) {
-  if (type === 'user') return <UserAvatar email={label} size="sm" />;
-  // An agent grant's label is the agent's name: its pixel mark, on the `sm` tile's 22px.
-  if (type === 'agent') return <AgentMark slug={label} size={14} tile={22} />;
-  return <EntityAvatar icon={type === 'group' ? UsersIcon : UsersThreeIcon} label={label} size="sm" />;
-}
-
-/** One row of an access list, the same row the agent and account share dialogs draw. */
-export function AccessRow({
-  avatar,
-  label,
-  meta,
-  action,
-  muted = false,
-}: {
-  avatar: ReactNode;
-  label: string;
-  meta?: string;
-  action?: ReactNode;
-  muted?: boolean;
-}) {
-  return (
-    <li className="bg-popover flex items-center gap-2.5 rounded-lg border px-3 py-2">
-      {avatar}
-      <span className="min-w-0 flex-1">
-        <span className={cn('block truncate text-sm font-medium', muted ? 'text-muted-foreground' : 'text-foreground')}>
-          {label}
-        </span>
-        {meta ? <span className="text-muted-foreground block truncate text-xs">{meta}</span> : null}
-      </span>
-      {action}
-    </li>
-  );
-}
+export { AccessRow, DerivedAccessRow, GrantAvatar, NotGrantableNote, folderName } from './access-rows';
 
 /**
- * The caller's own access that Kortix derives on each request (`grantId:
- * null`): why it exists and its level, with no control. No row stores it, so
- * nothing here changes or removes it.
- */
-export function DerivedAccessRow({ grant }: { grant: FolderGrant }) {
-  const t = useTranslations('drives');
-  const { user } = useAuth();
-  return (
-    <AccessRow
-      avatar={<GrantAvatar type={grant.principalType} label={grant.label} />}
-      label={grant.principalId === user?.id ? t('you') : grant.label}
-      meta={t(derivedFrom(grant) === 'repository' ? 'followsRepository' : 'givenByKortix')}
-      action={<span className="text-muted-foreground shrink-0 text-xs">{t(`level.${grant.level}`)}</span>}
-    />
-  );
-}
-
-/**
- * Why a folder cannot be shared here: `/Project` follows repository access;
- * any other such folder holds the tree together. Under it, the caller's own
- * access Kortix derives there or above it (`grantId: null`).
- */
-export function NotGrantableNote({ path, grants, textClassName }: { path: string; grants: readonly FolderGrant[]; textClassName: string }) {
-  const t = useTranslations('drives');
-  const derived = grants.filter(isDerivedGrant);
-  return (
-    <div className="space-y-2">
-      <p className={textClassName}>{t(inProjectFolder(path) ? 'projectFolderNotGrantable' : 'notGrantable')}</p>
-      {derived.length > 0 ? (
-        <ul className="space-y-2">
-          {derived.map((g) => (
-            <DerivedAccessRow key={grantKey(g)} grant={g} />
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  );
-}
-
-function LevelSelect({
-  value,
-  onChange,
-  disabled,
-  label,
-}: {
-  value: FolderLevel;
-  onChange: (level: FolderLevel) => void;
-  disabled?: boolean;
-  label: string;
-}) {
-  const t = useTranslations('drives');
-  return (
-    <Select value={value} onValueChange={(v) => onChange(v as FolderLevel)} disabled={disabled}>
-      <SelectTrigger size="md" className="w-28 shrink-0" aria-label={label}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {FOLDER_LEVELS.map((l) => (
-          <SelectItem key={l} value={l}>
-            {t(`level.${l}`)}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
-/**
- * Which agents get one folder of Files: none (admins only; in a person's own
- * folder, only them) or specific agents, each at view, edit or share. Every
- * session of a picked agent mounts the folder, and everyone who may use that
- * agent can open it. Nothing is shared with a person, a team or the whole
- * project. Nothing is written until Save, and the server checks every write.
+ * Who gets one path of Files.
+ *
+ * - `path_access` off: which agents get the folder, as before: none (admins
+ *   only; in a person's own folder, only them) or specific agents, each at
+ *   view, edit or share. Every session of a picked agent mounts the folder,
+ *   and everyone who may use that agent can open it.
+ * - `path_access` on, a Files folder: people and teams too (agents while
+ *   `shared_drives` is on). `/Project` follows repository access: agents only.
+ * - `path_access` on, a config path (`/Agents`, `/Skills`, `/Config`): its
+ *   people, teams and agents, and its general access ({@link ConfigAccessForm}).
+ *
+ * Nothing is written until Save, and the server checks every write.
  */
 export function FolderAccessDialog({
   driveId,
   projectId,
+  accountId = '',
   path,
   open,
   onOpenChange,
+  sharedDrives = true,
 }: {
   driveId: string;
   projectId: string;
+  /** The workspace's account: the roles general access may name. */
+  accountId?: string;
   path: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** `shared_drives` is on: a Files folder is shared with agents. */
+  sharedDrives?: boolean;
 }) {
   const t = useTranslations('drives');
+  const pathAccess = useFeatureFlag(projectId, 'path_access').enabled;
   const access = useFolderAccess(driveId, path, open);
   const ready = open && !!access.data && access.data.path === path;
+  const config = pathAccess && (ready ? isConfigAccess(access.data!) : isConfigTreePath(path));
+  const kinds = sharePrincipalKinds({ pathAccess, sharedDrives, config, path });
+  const people = kinds.includes('member');
   return (
     <Modal open={open} onOpenChange={onOpenChange}>
-      <ModalContent className="sm:max-w-lg">
+      {/* `path_access` off keeps the dialog as it was; on, it takes the Modal defaults (kortix-design-system overlays.md). */}
+      <ModalContent className={pathAccess ? undefined : 'sm:max-w-lg'}>
         <ModalHeader>
           <ModalTitle>{t('shareTitle', { name: folderName(path, t('files')) })}</ModalTitle>
-          <ModalDescription>{t('folderAccessDescription')}</ModalDescription>
+          <ModalDescription>
+            {config ? t('folderShare.configDescription') : people ? t('folderShare.description') : t('folderAccessDescription')}
+          </ModalDescription>
         </ModalHeader>
-        {ready ? (
+        {ready && config ? (
+          <ConfigAccessForm
+            key={path}
+            driveId={driveId}
+            projectId={projectId}
+            accountId={accountId}
+            path={path}
+            view={access.data!}
+            onDone={() => onOpenChange(false)}
+          />
+        ) : ready ? (
           <FolderAccessForm
             // A fresh draft for every folder and every opening (closing unmounts the form). Never key on
             // the fetch time: every drive mutation on the page refetches the grants mid-edit.
@@ -198,6 +119,8 @@ export function FolderAccessDialog({
             grants={access.data!.grants}
             canManage={access.data!.access === 'manage' && access.data!.grantable}
             grantable={access.data!.grantable}
+            kinds={kinds}
+            pathAccess={pathAccess}
             onDone={() => onOpenChange(false)}
           />
         ) : (
@@ -217,6 +140,8 @@ function FolderAccessForm({
   grants,
   canManage,
   grantable,
+  kinds,
+  pathAccess,
   onDone,
 }: {
   driveId: string;
@@ -225,6 +150,10 @@ function FolderAccessForm({
   grants: FolderGrant[];
   canManage: boolean;
   grantable: boolean;
+  /** Whom the picker offers. */
+  kinds: SharePrincipalKind[];
+  /** `path_access` is on: people and teams join, a pick starts at {@link SHARE_PICK_LEVEL}, a refusal names its code. */
+  pathAccess: boolean;
   onDone: () => void;
 }) {
   const t = useTranslations('drives');
@@ -242,10 +171,11 @@ function FolderAccessForm({
     named: current.named,
   };
   const setDraft = (update: (d: FolderAccessDraft) => FolderAccessDraft) => setEdited((e) => update(e ?? draft));
-  const identities = useProjectAgentIdentities(projectId, canManage);
-  const share = useShareFolder();
-  const unshare = useUnshareFolder();
-  const [saving, setSaving] = useState(false);
+  const pick = usePickedPrincipals(driveId, projectId, canManage, kinds);
+  const { saving, save } = useSaveAccess(driveId, path, pathAccess);
+  // People and teams join the list: the words name them; without them, the words name agents, as before.
+  const people = kinds.includes('member');
+  const withAgents = kinds.includes('agent');
 
   const plan = planFolderAccess(current, draft);
   const dirty = plan.put.length + plan.remove.length > 0;
@@ -264,35 +194,15 @@ function FolderAccessForm({
     ? t('audienceOwnerDescription')
     : current.derivedReason
       ? t(repository ? 'audienceRepositoryDescription' : 'audienceDerivedDescription')
-      : t('audienceAdminsDescription');
+      : people
+        ? t('folderShare.audienceAdminsDescription')
+        : t('audienceAdminsDescription');
   const restrictedResult = current.derivedReason ? t(repository ? 'resultRepository' : 'resultDerived') : t('resultAdmins');
 
-  // New picks join the list at "Can edit"; the picker itself stays empty.
+  // New picks join the list (at "Can edit" with the flag off); the picker itself stays empty.
   const onPick = (next: PrincipalSelection) => {
-    const have = new Set(draft.named.map(namedKey));
-    const added: NamedAccess[] = [];
-    const agentNames = new Map(identities.data?.map((a) => [a.service_account_id, a.agent_name]));
-    for (const saId of next.agentIds ?? []) {
-      // The picker names an agent by its service account; a folder share names it by the agent's name.
-      const name = agentNames.get(saId);
-      if (name) added.push({ type: 'agent', id: name, label: name, level: 'write' });
-    }
-    const fresh = added.filter((n) => !have.has(namedKey(n)));
+    const fresh = pick(next, pathAccess ? SHARE_PICK_LEVEL : 'write', new Set(draft.named.map(namedKey)));
     if (fresh.length) setDraft((d) => ({ ...d, mode: d.mode === 'restricted' ? 'specific' : d.mode, named: [...d.named, ...fresh] }));
-  };
-
-  const save = async () => {
-    setSaving(true);
-    try {
-      for (const p of plan.put) await share.mutateAsync({ driveId, path, ...p });
-      for (const grantId of plan.remove) await unshare.mutateAsync({ driveId, grantId });
-      successToast(t('shared'));
-      onDone();
-    } catch (err) {
-      errorToast(err instanceof Error && err.message ? err.message : t('shareFailed'));
-    } finally {
-      setSaving(false);
-    }
   };
 
   const showNamed = draft.mode !== 'restricted';
@@ -301,7 +211,9 @@ function FolderAccessForm({
         ? current.owner
           ? restrictedLabel
           : restrictedResult
-        : t('resultSpecific', { count: draft.named.length });
+        : people
+          ? t('folderShare.resultSpecific', { count: draft.named.length })
+          : t('resultSpecific', { count: draft.named.length });
 
   return (
     <>
@@ -329,8 +241,12 @@ function FolderAccessForm({
                 <RadioGroupItem
                   value="specific"
                   id={`${id}-specific`}
-                  label={t('audienceSpecific')}
-                  description={t('audienceSpecificDescription')}
+                  label={people ? t('folderShare.audienceSpecific') : t('audienceSpecific')}
+                  description={
+                    people
+                      ? t(withAgents ? 'folderShare.audienceSpecificDescription' : 'folderShare.audienceSpecificPeopleDescription')
+                      : t('audienceSpecificDescription')
+                  }
                   size="lg"
                   variant="outline"
                   disabled={locked}
@@ -348,7 +264,7 @@ function FolderAccessForm({
 
             {showNamed ? (
               <Field className="gap-1.5">
-                <FieldLabel>{t('peopleWithAccess')}</FieldLabel>
+                <FieldLabel>{people ? t('folderShare.peopleWithAccess') : t('peopleWithAccess')}</FieldLabel>
                 {draft.named.length > 0 ? (
                   <ul className="space-y-2">
                     {draft.named.map((n) => (
@@ -361,6 +277,8 @@ function FolderAccessForm({
                           canManage ? (
                             <div className="flex items-center gap-1">
                               <LevelSelect
+                                // With `path_access` on every level label fits; off, the select keeps its width.
+                                wide={pathAccess}
                                 value={n.level}
                                 disabled={locked}
                                 label={t('levelFor', { name: n.label })}
@@ -393,16 +311,20 @@ function FolderAccessForm({
                     ))}
                   </ul>
                 ) : null}
-                {canManage ? (
+                {canManage && kinds.length > 0 ? (
                   <PrincipalPicker
                     scope={{ kind: 'project', projectId }}
                     selection="multi"
-                    kinds={['agent']}
+                    kinds={kinds}
+                    // A person already listed is not offered again (none while the picker offers agents only).
+                    excludeUserIds={people ? draft.named.filter((n) => n.type === 'user').map((n) => n.id) : undefined}
                     value={EMPTY_PRINCIPAL_SELECTION}
                     onChange={onPick}
                     disabled={locked}
                     autoFocus={false}
-                    searchPlaceholder={t('addAccess')}
+                    searchPlaceholder={
+                      people ? t(withAgents ? 'folderShare.addPeopleAgents' : 'folderShare.addPeople') : t('addAccess')
+                    }
                   />
                 ) : null}
               </Field>
@@ -429,16 +351,18 @@ function FolderAccessForm({
             <BannerAlert variant="default" ><BannerAlertMedia><LockIcon /></BannerAlertMedia><BannerAlertDescription>
               <span data-testid="folder-access-result">{result}</span>
             </BannerAlertDescription></BannerAlert>
-            {!canManage ? <p className="text-muted-foreground text-xs">{t('viewOnlyAccess')}</p> : null}
+            {!canManage ? (
+              <p className="text-muted-foreground text-xs">{people ? t('folderShare.viewOnly') : t('viewOnlyAccess')}</p>
+            ) : null}
           </>
         )}
       </ModalBody>
-      <ModalFooter className="sm:justify-between">
+      <ModalFooter className={pathAccess ? undefined : 'sm:justify-between'}>
         <Button type="button" variant="outline" disabled={saving} onClick={onDone}>
           {t('cancel')}
         </Button>
         {canManage ? (
-          <Button type="button" className="gap-1.5" disabled={!dirty || saving} onClick={() => void save()}>
+          <Button type="button" className="gap-1.5" disabled={!dirty || saving} onClick={() => void save(plan, onDone)}>
             {saving ? <Loading className="size-3.5 shrink-0" /> : null}
             {t('save')}
           </Button>

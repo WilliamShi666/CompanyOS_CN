@@ -79,6 +79,11 @@ export const MOBILE_EVENTS = [
    * mobile is login-only (`lib/auth/mobile-admission.ts`). `method`, `reason`.
    */
   'auth_rejected',
+  /**
+   * A new person answered "How did you hear about Kortix?" (`HeardFromQuestion`), as on the
+   * web. `question`: `heard_from`. `answer`: an id of `@kortix/shared/heard-from`, or `skipped`.
+   */
+  'signup_question_answered',
 ] as const;
 
 export type MobileEvent = (typeof MOBILE_EVENTS)[number];

@@ -297,16 +297,18 @@ export function PushNotificationsBridge() {
 
   // This phone's switches → server, debounced.
   useEffect(() => {
+    let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = useNotificationStore.subscribe((state, prev) => {
       if (state.preferences === prev.preferences) return;
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
       timer = setTimeout(() => {
-        if (signedInRef.current) void syncPushPreferences();
+        if (active && signedInRef.current) void syncPushPreferences();
       }, PREFERENCE_SYNC_DEBOUNCE_MS);
     });
     return () => {
-      if (timer) clearTimeout(timer);
+      active = false;
+      clearTimeout(timer);
       unsubscribe();
     };
   }, []);

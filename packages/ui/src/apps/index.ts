@@ -17,6 +17,7 @@ export {
   ensureFrame,
   frameKey,
   framesKeepAlive,
+  getFrameElement,
   pruneFrames,
   reloadFrame,
   requestFrameFullscreen,

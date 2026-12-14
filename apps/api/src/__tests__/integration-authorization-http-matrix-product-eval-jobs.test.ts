@@ -29,7 +29,9 @@ registerAuthorizationMatrix('product-eval-jobs', Object.fromEntries(operations.m
     const member = cell.role !== 'none' || cell.caller === 'service-account';
     const governed = cell.caller === 'named-agent' || cell.caller === 'child' || cell.caller === 'cron';
     const manager = governed || ((cell.caller === 'person' || cell.caller === 'my-kortix') && (cell.role === 'owner' || cell.role === 'manager'));
-    const allowed = member && (!deleting || manager);
+    // A retry starts a session: a member with no agent to run starts none, `oracle` included (its script runs in an agent's sandbox).
+    const mayRunAgent = cell.caller === 'service-account' || cell.role !== 'member';
+    const allowed = member && (!deleting || manager) && (!retrying || mayRunAgent);
     const status = retrying ? 201 : 200;
     const output = operation === 'evals.jobs.list' ? { total: 2, jobs: expect.arrayContaining([expect.objectContaining({ job_id: job.jobId })]) }
       : operation === 'evals.jobs.get' ? { job: { job_id: job.jobId, config: { verifier: { env: { SYNTHETIC_VALUE: '<redacted>' } } } } }

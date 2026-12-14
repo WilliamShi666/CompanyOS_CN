@@ -223,8 +223,9 @@ function SpaceNeedsYou({ projectId, agents }: { projectId: string; agents: strin
   const t = useTranslations('spaces');
   const summary = useSessionsNeedingInput(projectId, { enabled: agents.length > 0 });
   const { sessions } = useProjectSessions(projectId, { enabled: agents.length > 0 && !!summary.data?.total });
+  const agentSet = new Set(agents);
   const count = sessions
-    .filter((session) => session.agent_name && agents.includes(session.agent_name))
+    .filter((session) => session.agent_name && agentSet.has(session.agent_name))
     .reduce((sum, session) => sum + sessionNeedsInputCount(summary.data, session), 0);
   if (!count) return null;
   const href = uiRoutes().sessions(projectId);

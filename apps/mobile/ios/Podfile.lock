@@ -226,6 +226,8 @@ PODS:
     - ExpoModulesCore
     - ExpoModulesWorklets
     - React-RCTFabric
+  - ExpoVideo (58.0.14):
+    - ExpoModulesCore
   - ExpoWebBrowser (58.0.7):
     - ExpoModulesCore
   - EXStructuredHeaders (58.0.1)
@@ -2638,6 +2640,7 @@ DEPENDENCIES:
   - "ExpoSystemUI (from `../../../node_modules/.pnpm/expo-system-ui@58.0.7_expo@58.0.22_react-native-web@0.21.4_react-native@0.88.1/node_modules/expo-system-ui/ios`)"
   - "ExpoTrackingTransparency (from `../../../node_modules/.pnpm/expo-tracking-transparency@58.0.2_expo@58.0.22_react-native@0.88.1/node_modules/expo-tracking-transparency/ios`)"
   - "ExpoUI (from `../../../node_modules/.pnpm/@expo+ui@58.0.26_@babel+core@7.29.7_expo@58.0.22_react-dom@19.3.0_react-native-worklets@0.13._t37uyszqv5hzu637kqd7yd4yie/node_modules/@expo/ui/ios`)"
+  - "ExpoVideo (from `../../../node_modules/.pnpm/expo-video@58.0.14_expo@58.0.22_react-native@0.88.1_react@19.3.0/node_modules/expo-video/ios`)"
   - "ExpoWebBrowser (from `../../../node_modules/.pnpm/expo-web-browser@58.0.7_expo@58.0.22_react-native@0.88.1/node_modules/expo-web-browser/ios`)"
   - "EXStructuredHeaders (from `../../../node_modules/.pnpm/expo-structured-headers@58.0.1/node_modules/expo-structured-headers/ios`)"
   - "EXUpdates (from `../../../node_modules/.pnpm/expo-updates@58.0.20_expo-dev-client@58.0.18_expo@58.0.22_react-native@0.88.1_react@19.3.0/node_modules/expo-updates/ios`)"
@@ -2839,6 +2842,8 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/.pnpm/expo-tracking-transparency@58.0.2_expo@58.0.22_react-native@0.88.1/node_modules/expo-tracking-transparency/ios"
   ExpoUI:
     :path: "../../../node_modules/.pnpm/@expo+ui@58.0.26_@babel+core@7.29.7_expo@58.0.22_react-dom@19.3.0_react-native-worklets@0.13._t37uyszqv5hzu637kqd7yd4yie/node_modules/@expo/ui/ios"
+  ExpoVideo:
+    :path: "../../../node_modules/.pnpm/expo-video@58.0.14_expo@58.0.22_react-native@0.88.1_react@19.3.0/node_modules/expo-video/ios"
   ExpoWebBrowser:
     :path: "../../../node_modules/.pnpm/expo-web-browser@58.0.7_expo@58.0.22_react-native@0.88.1/node_modules/expo-web-browser/ios"
   EXStructuredHeaders:
@@ -3093,6 +3098,7 @@ SPEC CHECKSUMS:
   ExpoSystemUI: bfbae2409cccd81019ac00a8f57a8724f0534cfd
   ExpoTrackingTransparency: 8092242760ec865a6b2995fb6b3ab1c905b45eb0
   ExpoUI: 4858de8884f87c37ff0630b2b903eff83707bd65
+  ExpoVideo: c5e2fee14f8121f42077e3bf24ce7739ab3b8d9a
   ExpoWebBrowser: 2156882323a8634b7f01a8e2595d52187eb42fea
   EXStructuredHeaders: d38b81fb2ff838c15bf28135deb247e76293d2b9
   EXUpdates: 70c7858cd27bbd2b327a36ff3576e054c74061b9

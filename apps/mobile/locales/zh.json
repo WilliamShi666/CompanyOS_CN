@@ -1374,7 +1374,15 @@
       "signInAgain": "重新登录"
     },
     "restoreFailed": "无法恢复此工作区",
-    "setUpFailed": "无法设置此工作区"
+    "setUpFailed": "无法设置此工作区",
+    "heardFrom": {
+      "title": "你是从哪里了解到 Kortix 的？",
+      "google_search": "Google 搜索",
+      "ai_assistant": "AI 助手",
+      "friend_or_colleague": "朋友或同事",
+      "other": "其他途径",
+      "skip": "跳过"
+    }
   },
   "artifacts": {
     "title": "工件",

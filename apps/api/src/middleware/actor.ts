@@ -65,6 +65,7 @@ export async function buildActor(c: Context, accountIdOverride?: string): Promis
         accountId,
         (c.get('sessionId') as string | undefined) ?? null,
         seeded?.tokenId === tokenId ? seeded : undefined,
+        userId,
       ),
       ctx,
     };

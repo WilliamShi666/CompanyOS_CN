@@ -6,9 +6,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
  * watcher. Paid: "Setting up your workspace" over the page, then the
  * workspace opens on its first chat with the onboarding kickoff queued to send
  * (KRTX-5732); the marker stays until then, and a trial not there yet or a
- * failed setup shows Try again in place. Left: a workspace that exists opens
- * on its home with an offer toast and no kickoff; a first workspace with no
- * repository keeps the offer on screen. The trial helpers, SDK, toasts and
+ * failed setup shows Try again in place. Left: a workspace still in its setup
+ * shows the setup again; an onboarded one opens on its home with an offer
+ * toast; a first workspace with no repository keeps the offer on screen. The trial helpers, SDK, toasts and
  * router are the boundary; the first-chat and prefill stores are real.
  */
 type Toast = { title: string; options?: { actions?: Array<{ label: string; onClick: () => void }> } };
@@ -31,6 +31,22 @@ const calls = {
   confetti: 0,
   toasts: [] as Array<Toast & { kind: string }>,
 };
+/** Who the setup's held invites went to, and what the browser stores. */
+const invited: Array<[string, string]> = [];
+const stored = new Map<string, string>();
+const DRAFT = 'kortix:onboarding-draft:w1';
+Object.assign(globalThis, {
+  window: {
+    localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => void stored.set(key, value),
+      removeItem: (key: string) => void stored.delete(key),
+    },
+    // The open workspace takes a new address without a page load.
+    location: { pathname: '/workspaces/w1', origin: 'https://kortix.test' },
+    history: { replaceState: (_: unknown, __: string, url: string) => void calls.replaced.push(url) },
+  },
+});
 const toast = (kind: string) => (title: string, options?: Toast['options']) => void calls.toasts.push({ kind, title, options });
 
 mock.module('next/navigation', () => ({
@@ -56,6 +72,10 @@ mock.module('@kortix/sdk', () => ({
   ...sdk,
   // A copy, as a fetch answers: a later stamp does not change a read already made.
   listWorkspaces: async () => structuredClone(staleRows ?? rows),
+  inviteWorkspaceMember: async (projectId: string, input: { email: string }) => {
+    invited.push([projectId, input.email]);
+    if (input.email.startsWith('taken')) throw new Error('Already a member');
+  },
   // As the server does: the stamp lands on the row once, for every later
   // read, and only the request that wrote it is told so (KRTX-5732).
   setWorkspaceOnboardingComplete: async (projectId: string) => {
@@ -101,19 +121,27 @@ const queued = (projectId: string) => useComposerPrefillStore.getState().prefill
 /** The onboarding kickoff, sent by the composer once a model can run it. */
 const kickoff: { text: string; submit: 'when-ready' } = { text: 'firstChat.kickoff', submit: 'when-ready' };
 
+const client = new QueryClient();
+client.invalidateQueries = async () => undefined;
+const page = () => (
+  <QueryClientProvider client={client}>
+    <SignupTrialReturnWatcher />
+  </QueryClientProvider>
+);
+
 async function mount() {
   let view: ReactTestRenderer | undefined;
-  const client = new QueryClient();
-  client.invalidateQueries = async () => undefined;
   await act(async () => {
-    view = create(
-      <QueryClientProvider client={client}>
-        <SignupTrialReturnWatcher />
-      </QueryClientProvider>,
-    );
+    view = create(page());
   });
   if (!view) throw new Error('watcher did not mount');
   return view;
+}
+
+/** The router got there: the first chat's address is in, without the trial marker. */
+async function arriveAtFirstChat(view: ReactTestRenderer) {
+  search = new URL(firstChatHref('w1'), 'https://kortix.test').searchParams;
+  await act(async () => view.update(page()));
 }
 
 /** The screen the watcher shows over the page, or null. */
@@ -131,6 +159,8 @@ beforeEach(() => {
   staleRows = null;
   for (const list of [calls.wait, calls.ready, calls.checkout, calls.onboarded, calls.stripped, calls.replaced, calls.toasts]) list.length = 0;
   calls.confetti = 0;
+  invited.length = 0;
+  stored.clear();
   signedOut = 0;
   useFirstChatStore.setState(useFirstChatStore.getInitialState(), true);
   useComposerPrefillStore.setState({ prefillByProject: {} });
@@ -146,6 +176,9 @@ test('paid: confetti, the workspace is set up, the marker goes and the first cha
   expect(firstChats()).toEqual(['w1']);
   expect(queued('w1')).toEqual(kickoff);
   expect(calls.toasts.map((t) => [t.kind, t.title])).toEqual([['success', 'signupTrial.startedTitle']]);
+  // It stands until the first chat is in: the usual home never shows between.
+  expect(screenOf(view)).toBe('setting_up');
+  await arriveAtFirstChat(view);
   expect(screenOf(view)).toBeNull();
 });
 
@@ -212,6 +245,7 @@ test('the trial is not on the server yet: Try again in place, marker kept; Try a
   await act(async () => buttonLabeled(view, 'signupTrial.retryAction')!.props.onClick());
   expect(calls.ready).toEqual(['acc-1']);
   expect(calls.replaced).toEqual([firstChatHref('w1')]);
+  await arriveAtFirstChat(view);
   expect(screenOf(view)).toBeNull();
 });
 
@@ -251,20 +285,48 @@ test('left Checkout, first workspace with no repository: the offer stays on scre
   expect(signedOut).toBe(1);
 });
 
-test('left Checkout, the workspace exists: it opens onboarded, the marker goes, a toast offers the trial', async () => {
+test('left Checkout during the setup: the setup shows again, unstamped, and nothing is charged or invited', async () => {
   search = new URLSearchParams({ signup_trial_canceled: 'acc-1' });
   rows = [{ account_id: 'acc-1', project_id: 'w1', metadata: {} }];
+  stored.set(DRAFT, JSON.stringify({ step: 'invite', invites: ['ada@example.test'] }));
   const view = await mount();
-  expect(calls.onboarded).toEqual(['w1']);
+  // The card is required: no stamp, so the wizard is still in front of the workspace.
+  expect(calls.onboarded).toEqual([]);
   expect(calls.stripped).toEqual(['signup_trial_canceled']);
-  // No trial, no onboarding: it starts on the trial's own return, once.
   expect(firstChats()).toEqual([]);
-  expect(queued('w1')).toBeUndefined();
+  expect(screenOf(view)).toBeNull();
+  expect(calls.toasts).toMatchObject([{ kind: 'info', title: 'signupTrial.canceledTitle' }]);
+  expect(calls.toasts[0]?.options?.actions).toBeUndefined();
+  expect(invited).toEqual([]);
+  expect(JSON.parse(stored.get(DRAFT)!)).toEqual({ step: 'invite', invites: ['ada@example.test'] });
+});
+
+test('left Checkout, the workspace is onboarded: it opens, and a toast offers the trial', async () => {
+  search = new URLSearchParams({ signup_trial_canceled: 'acc-1' });
+  rows = [{ account_id: 'acc-1', project_id: 'w1', metadata: { onboarding_completed_at: 'before' } }];
+  const view = await mount();
+  expect(calls.onboarded).toEqual([]);
+  expect(calls.stripped).toEqual(['signup_trial_canceled']);
   expect(screenOf(view)).toBeNull();
   const offer = calls.toasts.at(-1);
   expect(offer).toMatchObject({ kind: 'info', title: 'signupTrial.canceledTitle' });
   offer?.options?.actions?.[0]?.onClick();
   expect(calls.checkout).toEqual([['w1', 'acc-1']]);
+});
+
+test('paid: the teammates named in the setup are invited once, and a refused one is named', async () => {
+  stored.set(DRAFT, JSON.stringify({ step: 'invite', invites: ['ada@example.test', 'taken@example.test'] }));
+  const view = await mount();
+  expect(invited).toEqual([
+    ['w1', 'ada@example.test'],
+    ['w1', 'taken@example.test'],
+  ]);
+  expect(calls.toasts.filter((toast) => toast.kind === 'error').map((toast) => toast.title)).toEqual(['signupTrial.invitesFailed']);
+  // The setup is over: a reopened return invites nobody again.
+  expect(stored.has(DRAFT)).toBe(false);
+  await act(async () => view.unmount());
+  await mount();
+  expect(invited).toHaveLength(2);
 });
 
 test('no marker: nothing happens, and no onboarding chat starts', async () => {

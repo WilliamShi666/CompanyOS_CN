@@ -750,16 +750,44 @@ function ResultCards({ calls, runtimeSessionId }: { calls: ToolCallBlock[]; runt
   return <ShowGroupRenderer calls={calls} sessionId={runtimeSessionId} />;
 }
 
+const fullDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+function getFullDateTimeFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = fullDateTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeStyle: 'short' });
+    fullDateTimeFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+const shortTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+function getShortTimeFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = shortTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' });
+    shortTimeFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+const shortDateFormatters = new Map<string, Intl.DateTimeFormat>();
+function getShortDateFormat(locale: string, includeYear: boolean): Intl.DateTimeFormat {
+  const key = `${locale}\u0000${includeYear ? '1' : '0'}`;
+  let formatter = shortDateFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      month: 'short',
+      day: 'numeric',
+      ...(includeYear ? { year: 'numeric' } : {}),
+    });
+    shortDateFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
 function FullTime({ at }: { at: string }) {
   const locale = useLocale();
-  return (
-    <>
-      {new Intl.DateTimeFormat(locale, {
-        dateStyle: 'full',
-        timeStyle: 'short',
-      }).format(new Date(messageTime(at)))}
-    </>
-  );
+  return <>{getFullDateTimeFormat(locale).format(new Date(messageTime(at)))}</>;
 }
 
 /** The centred time over a run that starts the chat, a new day, or follows a quiet gap: "Today 2:09 AM", "Nov 28 12:47 PM". */
@@ -771,20 +799,13 @@ export function TimeLine({ at }: { at: string }) {
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  const time = new Intl.DateTimeFormat(locale, {
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date);
+  const time = getShortTimeFormat(locale).format(date);
   const label =
     date.toDateString() === today.toDateString()
       ? t('chat.today', { time })
       : date.toDateString() === yesterday.toDateString()
         ? t('chat.yesterday', { time })
-        : `${new Intl.DateTimeFormat(locale, {
-            month: 'short',
-            day: 'numeric',
-            ...(date.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }),
-          }).format(date)} ${time}`;
+        : `${getShortDateFormat(locale, date.getFullYear() !== today.getFullYear()).format(date)} ${time}`;
   return (
     <p className="text-muted-foreground text-center text-xs tabular-nums">
       <time dateTime={iso}>{label}</time>

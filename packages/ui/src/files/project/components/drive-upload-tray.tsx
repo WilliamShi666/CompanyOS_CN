@@ -205,6 +205,7 @@ function UploadStatus({ upload, onRetry }: { upload: DriveUpload; onRetry: () =>
     case 'done':
       return <SolidCheckIcon className="text-kortix-green" />;
     case 'error':
+      if (!upload.retry) return null;
       return (
         <Hint label={upload.error ?? t('uploadFailed', { name: upload.file.name })} side="left">
           <Button

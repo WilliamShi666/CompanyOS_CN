@@ -404,7 +404,7 @@ function CreateGroupDialog({
         onOpenChange(next);
       }}
     >
-      <ModalContent className="sm:max-w-md">
+      <ModalContent className="lg:max-w-md">
         <ModalHeader>
           <ModalTitle>{tHardcodedUi.raw('i18nComplete.texte3c4877576de')}</ModalTitle>
           <ModalDescription>

@@ -6,7 +6,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const Pass = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
 const Empty = () => null;
-mock.module('react-native', () => ({ View: Pass, ScrollView: Pass }));
+mock.module('react-native', () => ({ View: Pass, ScrollView: Pass, FlatList: Pass }));
 mock.module('nativewind', () => ({ useColorScheme: () => ({ colorScheme: 'light' }) }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 mock.module('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));

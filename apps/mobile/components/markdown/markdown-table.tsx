@@ -1,10 +1,11 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { View, useWindowDimensions } from 'react-native';
 import { ScrollView as GHScrollView } from 'react-native-gesture-handler';
 
 import { InlineCode } from '@/components/markdown/inline-code';
 import { InlineMath } from '@/components/markdown/math';
 import { MarkdownText } from '@/components/markdown/markdown-text';
+import { OpenFenceContext, StreamingBlockContext } from '@/components/markdown/markdown-streaming-context';
 import { openExternalLink } from '@/lib/utils/open-link';
 import type { MarkdownPalette } from '@/components/markdown/markdown-theme';
 import { FONT_FAMILY } from '@/lib/utils/fonts';
@@ -93,6 +94,44 @@ function renderCellContent(cell: AstNode, isDark: boolean, palette: MarkdownPale
   });
 }
 
+const EMPTY_MEASURED: Readonly<Record<string, number>> = Object.freeze({});
+
+/**
+ * Lightweight content + inline-type signature for invalidating cached cell widths
+ * when AST node keys stay structurally stable across updates without remounting
+ * the table or running `JSON.stringify` over the entire AST.
+ */
+function inlineSignature(node: AstNode): string {
+  if (!node.children || node.children.length === 0) {
+    return `${node.type}:${node.content ?? ''}`;
+  }
+  let out = `${node.type}(`;
+  for (let i = 0; i < node.children.length; i++) {
+    if (i > 0) out += ',';
+    out += inlineSignature(node.children[i]);
+  }
+  return `${out})`;
+}
+
+function tableSignature(sections: TableSection<AstNode>[]): string {
+  let out = '';
+  for (let s = 0; s < sections.length; s++) {
+    const sec = sections[s];
+    out += sec.isHeader ? 'H[' : 'B[';
+    for (let r = 0; r < sec.rows.length; r++) {
+      if (r > 0) out += ';';
+      const row = sec.rows[r];
+      for (let c = 0; c < row.length; c++) {
+        if (c > 0) out += '|';
+        const cell = row[c];
+        out += `${cell.key}=${inlineSignature(cell)}`;
+      }
+    }
+    out += ']';
+  }
+  return out;
+}
+
 /** Native text measurement decides the mode; the estimate used by GenUI stays separate. */
 export function MarkdownTable({
   node,
@@ -104,10 +143,7 @@ export function MarkdownTable({
   isDark: boolean;
 }) {
   const { fontScale } = useWindowDimensions();
-  // Parser keys follow structural paths, so text and inline formatting must also invalidate widths.
-  return (
-    <MeasuredTable key={`${fontScale}:${JSON.stringify(node)}`} node={node} palette={palette} isDark={isDark} />
-  );
+  return <MeasuredTable key={fontScale} node={node} palette={palette} isDark={isDark} />;
 }
 
 function MeasuredTable({
@@ -120,22 +156,59 @@ function MeasuredTable({
   isDark: boolean;
 }) {
   const fill = useContext(MarkdownSurfaceContext) ?? palette.tableBody;
+  const isOpenFence = useContext(OpenFenceContext);
+  const isStreamingBlock = useContext(StreamingBlockContext);
+  const isStreaming = isOpenFence || isStreamingBlock;
+
   const [viewport, setViewport] = useState(0);
-  const [measured, setMeasured] = useState<Record<string, number>>({});
+  const [measuredState, setMeasuredState] = useState<{
+    signature: string;
+    widths: Readonly<Record<string, number>>;
+  }>({ signature: '', widths: EMPTY_MEASURED });
+
   const sections = useMemo(() => tableSections(node), [node]);
-  const colCount = Math.max(0, ...sections.flatMap((s) => s.rows.map((r) => r.length)));
-  const cells = sections.flatMap((s) => s.rows.flat());
-  const ready = cells.every((cell) => measured[cell.key] !== undefined);
-  const widths = Array.from({ length: colCount }, (_, col) =>
-    Math.ceil(
-      Math.max(0, ...sections.flatMap((s) => s.rows.map((row) => measured[row[col]?.key] ?? 0))) +
-        2 * TABLE_CELL_PADDING_X +
-        MARKDOWN_BORDER_WIDTH
-    )
+  const signature = useMemo(() => (isStreaming ? '' : tableSignature(sections)), [isStreaming, sections]);
+  const measured = !isStreaming && measuredState.signature === signature ? measuredState.widths : EMPTY_MEASURED;
+
+  const colCount = useMemo(
+    () => Math.max(0, ...sections.flatMap((s) => s.rows.map((r) => r.length))),
+    [sections]
+  );
+  const cells = useMemo(() => sections.flatMap((s) => s.rows.flat()), [sections]);
+  const uniqueCellCount = useMemo(() => new Set(cells.map((cell) => cell.key)).size, [cells]);
+  const ready = !isStreaming && cells.length > 0 && cells.every((cell) => measured[cell.key] !== undefined);
+
+  const pendingRef = useRef<{
+    signature: string;
+    widths: Record<string, number>;
+    count: number;
+    raf: number | null;
+  }>({ signature: '', widths: {}, count: 0, raf: null });
+
+  useEffect(
+    () => () => {
+      if (pendingRef.current.raf !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(pendingRef.current.raf);
+        pendingRef.current.raf = null;
+      }
+    },
+    []
+  );
+
+  const widths = useMemo(
+    () =>
+      Array.from({ length: colCount }, (_, col) =>
+        Math.ceil(
+          Math.max(0, ...sections.flatMap((s) => s.rows.map((row) => measured[row[col]?.key] ?? 0))) +
+            2 * TABLE_CELL_PADDING_X +
+            MARKDOWN_BORDER_WIDTH
+        )
+      ),
+    [colCount, sections, measured]
   );
   const fits = ready && viewport > 0 && widths.reduce((sum, width) => sum + width, 0) <= viewport;
-  const colWidths = fitColumnWidths(widths, viewport);
-  const body = sections.filter((section) => !section.isHeader);
+  const colWidths = useMemo(() => fitColumnWidths(widths, viewport), [widths, viewport]);
+  const body = useMemo(() => sections.filter((section) => !section.isHeader), [sections]);
   const headers = sections.find((s) => s.isHeader)?.rows[0] ?? [];
   const label = (col: number) => nodeText(headers[col]).trim() || String(col + 1);
   const textStyle = { ...TYPE.sm, fontFamily: FONT_FAMILY.regular, color: palette.strong };
@@ -144,14 +217,17 @@ function MeasuredTable({
   return (
     <View
       testID="markdown-table"
-      onLayout={(e) => setViewport(e.nativeEvent.layout.width - 2 * MARKDOWN_BORDER_WIDTH)}
+      onLayout={(e) => {
+        const next = e.nativeEvent.layout.width - 2 * MARKDOWN_BORDER_WIDTH;
+        setViewport((prev) => (prev === next ? prev : next));
+      }}
       style={{
         borderWidth: MARKDOWN_BORDER_WIDTH,
         borderColor: palette.border,
         borderRadius: RADIUS.sm,
         backgroundColor: fill,
       }}>
-      {!ready && viewport > 0 ? (
+      {!isStreaming && !ready && viewport > 0 ? (
         // A horizontal content box gives text its intrinsic width on both native engines.
         // It is invisible, non-interactive and absent from the accessibility tree.
         <GHScrollView
@@ -173,9 +249,35 @@ function MeasuredTable({
                   }}
                   onLayout={(e) => {
                     const width = e.nativeEvent.layout.width;
-                    setMeasured((previous) =>
-                      previous[cell.key] === width ? previous : { ...previous, [cell.key]: width }
-                    );
+                    const pending = pendingRef.current;
+                    if (pending.signature !== signature) {
+                      if (pending.raf !== null && typeof cancelAnimationFrame === 'function') {
+                        cancelAnimationFrame(pending.raf);
+                        pending.raf = null;
+                      }
+                      pending.signature = signature;
+                      pending.widths = {};
+                      pending.count = 0;
+                    }
+                    if (pending.widths[cell.key] === undefined) {
+                      pending.count += 1;
+                    }
+                    pending.widths[cell.key] = width;
+                    if (pending.count >= uniqueCellCount) {
+                      if (pending.raf !== null && typeof cancelAnimationFrame === 'function') {
+                        cancelAnimationFrame(pending.raf);
+                        pending.raf = null;
+                      }
+                      const committed = { ...pending.widths };
+                      setMeasuredState({ signature, widths: committed });
+                    } else if (pending.raf === null && typeof requestAnimationFrame === 'function') {
+                      const capturedSignature = signature;
+                      pending.raf = requestAnimationFrame(() => {
+                        pending.raf = null;
+                        if (pending.signature !== capturedSignature) return;
+                        setMeasuredState({ signature: capturedSignature, widths: { ...pending.widths } });
+                      });
+                    }
                   }}>
                   {renderCellContent(cell, isDark, palette)}
                 </MarkdownText>

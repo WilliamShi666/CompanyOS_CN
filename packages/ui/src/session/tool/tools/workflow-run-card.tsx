@@ -193,6 +193,7 @@ export function WorkflowRunRows({
 }) {
   const t = useTranslations('tools.workflow');
   const groups = groupRows(run);
+  const openPhaseSet = openPhases ? new Set(openPhases) : null;
   const unfinished = run.agents.filter((agent) => agent.status === 'running' || agent.status === 'starting').length;
   return (
     // The rows own the type scale (the card's section sets text-xs, but the
@@ -221,7 +222,7 @@ export function WorkflowRunRows({
             phase={group.phase}
             agents={group.agents}
             waits={waits}
-            defaultOpen={openPhases?.includes(group.phase.title) ?? false}
+            defaultOpen={openPhaseSet?.has(group.phase.title) ?? false}
             live={live}
             now={now}
             onOpen={onOpen}

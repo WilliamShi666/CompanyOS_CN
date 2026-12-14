@@ -3,7 +3,20 @@
 import { cn } from '../lib/utils';
 import { AnimatePresence, m, MotionConfig, Transition, Variant, Variants } from 'motion/react';
 import * as React from 'react';
-import { createContext, useCallback, useContext, useId, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useId, useMemo, useRef, useState } from 'react';
+
+export const DISCLOSURE_TRANSITION = { duration: 0.15, ease: 'easeOut' } as const;
+
+const BASE_DISCLOSURE_VARIANTS: Variants = {
+  expanded: {
+    height: 'auto',
+    opacity: 1,
+  },
+  collapsed: {
+    height: 0,
+    opacity: 0,
+  },
+};
 
 export type DisclosureContextType = {
   open: boolean;
@@ -89,12 +102,22 @@ function DisclosureProvider({
   const [uncontrolledOpen, setUncontrolledOpen] = useState<boolean>(defaultOpen);
   const open = isControlled ? openProp : uncontrolledOpen;
 
+  const openRef = useRef(open);
+  openRef.current = open;
+  const isControlledRef = useRef(isControlled);
+  isControlledRef.current = isControlled;
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+
   const toggle = useCallback(() => {
-    const { nextOpen, writesInternalState } = resolveDisclosureToggle({ open, isControlled });
+    const { nextOpen, writesInternalState } = resolveDisclosureToggle({
+      open: openRef.current,
+      isControlled: isControlledRef.current,
+    });
     if (writesInternalState) setUncontrolledOpen(nextOpen);
     // In the event handler, once — never inside a state updater.
-    onOpenChange?.(nextOpen);
-  }, [open, isControlled, onOpenChange]);
+    onOpenChangeRef.current?.(nextOpen);
+  }, []);
 
   /**
    * A fresh object here re-rendered every `useDisclosure()` consumer on every
@@ -157,10 +180,11 @@ export function Disclosure({
   onOpenChange,
   children,
   className,
-  transition,
+  transition = DISCLOSURE_TRANSITION,
   variants,
   variant = 'default',
 }: DisclosureProps) {
+  const childArray = React.Children.toArray(children);
   return (
     <MotionConfig transition={transition}>
       <DisclosureProvider
@@ -175,8 +199,8 @@ export function Disclosure({
             className,
           )}
         >
-          {React.Children.toArray(children)[0]}
-          {React.Children.toArray(children)[1]}
+          {childArray[0]}
+          {childArray[1]}
         </DisclosureRoot>
       </DisclosureProvider>
     </MotionConfig>
@@ -266,21 +290,16 @@ export function DisclosureContent({
 }) {
   const { open, variants, contentId } = useDisclosure();
 
-  const BASE_VARIANTS: Variants = {
-    expanded: {
-      height: 'auto',
-      opacity: 1,
-    },
-    collapsed: {
-      height: 0,
-      opacity: 0,
-    },
-  };
-
-  const combinedVariants = {
-    expanded: { ...BASE_VARIANTS.expanded, ...variants?.expanded },
-    collapsed: { ...BASE_VARIANTS.collapsed, ...variants?.collapsed },
-  };
+  const combinedVariants = useMemo<Variants>(
+    () =>
+      variants
+        ? {
+            expanded: { ...BASE_DISCLOSURE_VARIANTS.expanded, ...variants.expanded },
+            collapsed: { ...BASE_DISCLOSURE_VARIANTS.collapsed, ...variants.collapsed },
+          }
+        : BASE_DISCLOSURE_VARIANTS,
+    [variants],
+  );
 
   return (
     <div

@@ -15,20 +15,22 @@
  * a new message. A person sees every open ask in Review and as "Needs you" on
  * the session a person opens (`surface_session_id`).
  *
- * Four kinds share the model: a question (`session_pending_questions`), a
+ * Five kinds share the model: a question (`session_pending_questions`), a
  * permission ask (`session_pending_permissions`), a connector approval
  * (`connector_calls`, which never held a turn) and the access My Kortix asks
  * for a colleague (`session_colleague_access`, colleague-access.ts, which never
- * held a turn either).
+ * held a turn either), and the standing access a person or an agent asked
+ * for (`access_grant_requests`, grant-requests.ts).
  */
 
-import { connectorCalls, projectSessions, sessionColleagueAccess, sessionPendingPermissions, sessionPendingQuestions } from '@kortix/db';
+import { accessGrantRequests, connectorCalls, projectSessions, sessionColleagueAccess, sessionPendingPermissions, sessionPendingQuestions } from '@kortix/db';
 import { and, desc, eq, gt, inArray, isNull, or, sql, type AnyColumn, type SQL } from 'drizzle-orm';
 import { isUnattendedSessionMetadata } from '../../channels/question-release';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { db } from '../../shared/db';
 import { isUnattendedSession } from '../session-lifecycle/unattended-runtime-recovery';
 import { describeColleagueAccess, listOpenColleagueAccessAsks } from './colleague-access';
+import { grantRequestTitle, listOpenGrantRequests } from './grant-requests';
 
 /** How long an ask holds its call while a person may be watching. Matches kortixd `DEFAULT_LIVE_WAIT_MS`. */
 export const ASK_LIVE_WAIT_MS = 180_000;
@@ -39,7 +41,7 @@ export const ASK_TTL_MS = 24 * 60 * 60 * 1000;
 /** How far `surfaceSessionIdOf` walks up `parent_session_id`. */
 const MAX_SURFACE_DEPTH = 8;
 
-export type AskKind = 'question' | 'permission' | 'approval' | 'access';
+export type AskKind = 'question' | 'permission' | 'approval' | 'access' | 'grant';
 
 /** One open ask, as Review, the session and the "Needs you" state read it. */
 interface AskEnvelope {
@@ -66,6 +68,8 @@ export type SessionAsk = AskEnvelope & (
   | { kind: 'approval'; approval: { action: string } }
   /** Connectors and secrets My Kortix asks to hand a colleague; decided with `{ decision: 'allow' | 'deny' }`. */
   | { kind: 'access'; access: { colleague: string; connectors: string[]; secrets: string[] } }
+  /** Standing access a person or an agent asked for (grant-requests.ts); decided with `{ decision: 'allow' | 'deny' }`. */
+  | { kind: 'grant'; grant: { requester_type: 'agent' | 'user'; agent_name: string | null; resource_type: string; resource_id: string; level: string; reason: string | null } }
 );
 
 /** The session row fields the ask policy reads. */
@@ -123,7 +127,8 @@ export const pendingAskNotExpired = (
     | typeof sessionPendingQuestions.expiresAt
     | typeof sessionPendingPermissions.expiresAt
     | typeof connectorCalls.expiresAt
-    | typeof sessionColleagueAccess.expiresAt,
+    | typeof sessionColleagueAccess.expiresAt
+    | typeof accessGrantRequests.expiresAt,
 ) => or(isNull(column), gt(column, sql`NOW()`));
 
 function questionTitle(questions: unknown): string {
@@ -163,7 +168,7 @@ export async function listOpenAsks(input: {
   const pSurface = input.surfaceSessionId
     ? or(eq(sessionPendingPermissions.surfaceSessionId, input.surfaceSessionId), and(isNull(sessionPendingPermissions.surfaceSessionId), eq(sessionPendingPermissions.sessionId, input.surfaceSessionId)))
     : undefined;
-  const [questions, permissions, approvals, colleagueAccess] = await Promise.all([
+  const [questions, permissions, approvals, colleagueAccess, grants] = await Promise.all([
     db
       .select({
         id: sessionPendingQuestions.id,
@@ -234,6 +239,7 @@ export async function listOpenAsks(input: {
       .orderBy(desc(connectorCalls.createdAt))
       .limit(limit),
     listOpenColleagueAccessAsks({ projectId: input.projectId, sessionIds: input.sessionIds, limit, sessionFilter: (column) => open(column) }),
+    listOpenGrantRequests({ projectId: input.projectId, sessionIds: input.sessionIds, withSession: true, limit, sessionFilter: (column) => open(column) }),
   ]);
 
   // A connector call records only its own session: resolve the surface here.
@@ -251,8 +257,8 @@ export async function listOpenAsks(input: {
       agent_name: null,
       request_id: q.requestId,
       title: questionTitle(q.questions),
-      asked_at: q.askedAt,
-      expires_at: q.expiresAt,
+      asked_at: toIso(q.askedAt),
+      expires_at: q.expiresAt ? toIso(q.expiresAt) : null,
       question: { questions: q.questions },
     })),
     ...permissions.map((p): Extract<SessionAsk, { kind: 'permission' }> => ({
@@ -263,8 +269,8 @@ export async function listOpenAsks(input: {
       agent_name: null,
       request_id: p.requestId,
       title: permissionTitle(p.tool, p.patterns),
-      asked_at: p.askedAt,
-      expires_at: p.expiresAt,
+      asked_at: toIso(p.askedAt),
+      expires_at: p.expiresAt ? toIso(p.expiresAt) : null,
       permission: { tool: p.tool, permission: p.permission, patterns: Array.isArray(p.patterns) ? (p.patterns as string[]) : [], args: p.args },
     })),
     ...approvals
@@ -293,7 +299,27 @@ export async function listOpenAsks(input: {
       expires_at: toIso(a.expiresAt),
       access: { colleague: a.title, connectors: a.connectors, secrets: a.secrets },
     })),
+    ...grants.map((g): Extract<SessionAsk, { kind: 'grant' }> => ({
+      id: `grant:${g.id}`,
+      kind: 'grant',
+      session_id: g.sessionId!,
+      surface_session_id: g.surfaceSessionId ?? g.sessionId!,
+      agent_name: null,
+      request_id: g.id,
+      title: grantRequestTitle(g),
+      asked_at: toIso(g.askedAt),
+      expires_at: toIso(g.expiresAt),
+      grant: {
+        requester_type: g.requesterType as 'agent' | 'user',
+        agent_name: g.agentName,
+        resource_type: g.resourceType,
+        resource_id: g.resourceId,
+        level: g.level,
+        reason: g.reason,
+      },
+    })),
   ].filter((ask) => !input.surfaceSessionId || ask.surface_session_id === input.surfaceSessionId);
+  // Every asked_at is ISO 8601 in UTC (`toIso`), so the text order is the time order.
   asks.sort((a, b) => (a.asked_at < b.asked_at ? 1 : a.asked_at > b.asked_at ? -1 : 0));
   const shown = asks.slice(0, limit);
   // The agent that asks: the agent of the session a person opens. One read for the page.
@@ -319,12 +345,16 @@ function notInClosedBotTask(column: AnyColumn): SQL {
 }
 
 function toIso(value: unknown): string {
-  return value instanceof Date ? value.toISOString() : String(value);
+  if (value instanceof Date) return value.toISOString();
+  // A `mode: 'string'` timestamp reads as Postgres text (`2026-12-13 02:45:24.7+00`): give it as ISO 8601.
+  const text = String(value);
+  const parsed = Date.parse(text.replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00'));
+  return Number.isNaN(parsed) ? text : new Date(parsed).toISOString();
 }
 
 /** Parse `<kind>:<id>`. Null: not an ask id. */
 export function parseAskId(askId: string): { kind: AskKind; id: string } | null {
-  const match = /^(question|permission|approval|access):([A-Za-z0-9_-]{1,128})$/.exec(askId);
+  const match = /^(question|permission|approval|access|grant):([A-Za-z0-9_-]{1,128})$/.exec(askId);
   return match ? { kind: match[1] as AskKind, id: match[2]! } : null;
 }
 

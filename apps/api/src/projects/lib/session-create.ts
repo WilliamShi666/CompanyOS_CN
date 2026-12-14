@@ -40,6 +40,7 @@ import { ProvisionTimeline } from '../../platform/services/provision-timeline';
 import { provisionSessionSandbox } from '../../platform/services/session-sandbox';
 import { resolveSessionPlacement } from '../../platform/services/sandbox-region';
 import {
+  forkWorkspaceVolume,
   recordedWorkspaceVolume,
   startWorkspaceVolume,
   WORKSPACE_VOLUME_SESSION_KEY,
@@ -49,6 +50,7 @@ import {
 
 
 import { db } from '../../shared/db';
+import { logger } from '../../lib/logger';
 import { notifySessionProvisioningFailed } from '../../shared/session-failure-notifier';
 import { DEFAULT_SANDBOX_SLUG, resolveTemplate } from '../../snapshots/builder';
 import {
@@ -149,7 +151,7 @@ import type { AnalyticsSource } from '../../middleware/analytics-source';
 import { markSessionReachedAtCreate } from '../../drives/session-reach';
 /** Every status a failed create answers with. Routes that create a session
  *  declare these, so the published spec lists them. */
-export const SESSION_CREATE_ERROR_STATUSES = [400, 402, 403, 404, 409, 429, 500, 503] as const;
+export const SESSION_CREATE_ERROR_STATUSES = [400, 402, 403, 404, 409, 415, 429, 500, 503] as const;
 export type SessionCreateErrorStatus = (typeof SESSION_CREATE_ERROR_STATUSES)[number];
 
 /** A status from an HTTPException thrown inside the create, narrowed to the
@@ -1470,6 +1472,11 @@ function resolveSessionIdentity(params: {
         authorSessionId: input.callerSessionId ?? null,
       })
     : null;
+  if (pendingPromptConversion?.code) {
+    // The upload type policy refused a file of the first prompt.
+    const { error: message, code } = pendingPromptConversion;
+    return { error: { status: 415, body: { error: message, message, code } } };
+  }
   if (pendingPromptConversion?.error) {
     return {
       error: {
@@ -2143,13 +2150,12 @@ export async function createProjectSession(rawInput: {
     if (err instanceof DataBoundaryError) return { error: { status: err.status, body: { ...err.body } } };
     throw err;
   }
-  const workspaceVolume = startWorkspaceVolume({
+  const forkSource = await forkSourceWorkspaceVolume(projectId, accountId, body.fork_from_session_id);
+  let workspaceVolume = forkSource ? null : startWorkspaceVolume({
     sessionId: identity.sessionId,
     location: sandboxRegion.location,
     // Flag `platinum_cache`: the volume starts as the project's newest saved workspace.
     cacheNamespace: resolveFeatureFlag(project.metadata, 'platinum_cache') ? workspaceCacheNamespace(projectId) : undefined,
-    // A fork's /workspace starts as a copy of its source's.
-    forkFrom: await forkSourceWorkspaceVolume(projectId, accountId, body.fork_from_session_id),
   });
   const requestedSpace = await resolveRequestedSessionSpace(input);
   if (requestedSpace.error) return { error: requestedSpace.error };
@@ -2313,6 +2319,21 @@ export async function createProjectSession(rawInput: {
   if (typeof body.fork_from_session_id === 'string') {
     if (!config.SESSION_LOG_RESTORE_ENABLED || !config.SESSION_LOG_INGEST_ENABLED) {
       return { error: { status: 503, body: { error: 'Session log restore is off' } } };
+    }
+    if (forkSource && providerName !== 'platinum') {
+      return { error: { status: 409, body: {
+        code: 'workspace_provider_mismatch', error: 'The selected sandbox provider cannot mount the source workspace.',
+      } } };
+    }
+    if (forkSource) {
+      try {
+        workspaceVolume = await forkWorkspaceVolume(identity.sessionId, forkSource);
+      } catch (err) {
+        logger.warn('[workspace] could not verify the forked workspace', { sessionId: identity.sessionId, error: String(err) });
+        return { error: { status: 503, body: {
+          code: 'workspace_copy_failed', error: 'Could not copy the workspace. Your original session is unchanged. Please retry.', retry: true,
+        } } };
+      }
     }
     // The source's journal is its complete history, checked under the journal lock during the copy.
   }

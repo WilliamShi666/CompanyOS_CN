@@ -1,12 +1,16 @@
 'use client';
 
-import { createSafeJSONStorage } from '@kortix/ui/internal/lib/storage/managed-storage';
+import {
+  safeGetItem,
+  safeRemoveItem,
+  safeSetItem,
+} from '@kortix/ui/internal/lib/storage/managed-storage';
 import {
   registerPersistedStore,
   resetPersistedStore,
 } from '@kortix/ui/internal/stores/persisted-store-registry';
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
 import { HOME_GROUP, isDocumentGroup, isSessionGroup, tabRoute } from './tab-route';
 
 /**
@@ -396,6 +400,72 @@ function pruneProjects<V>(map: Record<string, V>): Record<string, V> {
   return Object.fromEntries(keys.slice(-MAX_TRACKED_PROJECTS).map((k) => [k, map[k]]));
 }
 
+type PersistedTabs = { byProject: Record<string, ProjectTabs> };
+
+const PERSIST_DEBOUNCE_MS = 250;
+
+/**
+ * Debounced localStorage adapter so rapid tab switches and drag-reorder ticks
+ * do not synchronously JSON.stringify up to 24 projects on every frame. Flushes
+ * any pending snapshot on `pagehide` / `beforeunload`.
+ */
+function createDebouncedTabsStorage(delayMs = PERSIST_DEBOUNCE_MS): PersistStorage<PersistedTabs> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pending: { name: string; value: StorageValue<PersistedTabs> } | null = null;
+  let listenersAttached = false;
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (!pending) return;
+    const { name, value } = pending;
+    pending = null;
+    try {
+      safeSetItem(name, JSON.stringify(value));
+    } catch {
+      /* best-effort */
+    }
+  };
+
+  const ensureFlushListeners = () => {
+    if (listenersAttached || typeof window === 'undefined') return;
+    listenersAttached = true;
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+  };
+
+  return {
+    getItem: (name) => {
+      if (pending && pending.name === name) return pending.value;
+      const raw = safeGetItem(name);
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw) as StorageValue<PersistedTabs>;
+      } catch {
+        return null;
+      }
+    },
+    setItem: (name, value) => {
+      ensureFlushListeners();
+      pending = { name, value };
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(flush, delayMs);
+    },
+    removeItem: (name) => {
+      if (pending && pending.name === name) {
+        pending = null;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      }
+      safeRemoveItem(name);
+    },
+  };
+}
+
 export const useDesktopTabsStore = create<Store>()(
   persist(
     (set, get) => ({
@@ -412,7 +482,7 @@ export const useDesktopTabsStore = create<Store>()(
     {
       name: STORAGE_KEY,
       version: 1,
-      storage: createSafeJSONStorage(),
+      storage: createDebouncedTabsStorage(),
       partialize: (state) => ({ byProject: pruneProjects(state.byProject) }),
       // Never trust what comes back from storage: keep only well-formed tabs.
       merge: (persisted, current) => ({ ...current, ...sanitizePersisted(persisted) }),

@@ -1300,13 +1300,24 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   // Who can open this session, and who wrote each prompt. A new prompt with
   // no recorded author yet makes the authors hook ask once more.
   const participants = useSessionParticipants(projectId, projectSessionId).data;
+  // Keyed by the ids, not by `turns`: a stream delta makes a new `turns` array
+  // with the same ids, and a new array here would re-sort wanted author ids
+  // every 64 ms and remake `renderItem` per delta.
+  const userMessageIdsKey = turns.map((turn) => turn.id).join('\n');
+  const userMessageIds = useMemo(
+    () => (userMessageIdsKey ? userMessageIdsKey.split('\n') : EMPTY_IDS),
+    [userMessageIdsKey],
+  );
+  const queuedAuthorIdsKey = queuedMessages
+    .map((prompt) => (prompt.wire_message_id ? `${prompt.message_id}\n${prompt.wire_message_id}` : prompt.message_id))
+    .join('\n');
   // Every user message and queued prompt on screen wants an author.
   const wantedAuthorIds = useMemo(
     () => [
-      ...turns.map((turn) => turn.id),
-      ...queuedMessages.flatMap((prompt) => [prompt.message_id, ...(prompt.wire_message_id ? [prompt.wire_message_id] : [])]),
+      ...userMessageIds,
+      ...(queuedAuthorIdsKey ? queuedAuthorIdsKey.split('\n') : EMPTY_IDS),
     ],
-    [turns, queuedMessages],
+    [userMessageIds, queuedAuthorIdsKey],
   );
   // `isBusy`: a turn's end reads the authors again, for who stopped it.
   const messageAuthors = useSessionMessageAuthors(projectId, projectSessionId, wantedAuthorIds, isBusy).data;
@@ -1341,13 +1352,6 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   }, [messageAuthors, viewerPerson]);
   // The Kortix session that sent a message (a coordinator, a spawn), same
   // memo rule as `senderOf`.
-  // Keyed by the ids, not by `turns`: a stream delta makes a new `turns` array
-  // with the same ids, and a new array here would remake `renderItem` per delta.
-  const userMessageIdsKey = turns.map((turn) => turn.id).join('\n');
-  const userMessageIds = useMemo(
-    () => (userMessageIdsKey ? userMessageIdsKey.split('\n') : []),
-    [userMessageIdsKey],
-  );
   const sessionAuthorOf = useMemo(() => {
     const cache = new Map<string, ReturnType<typeof messageSessionAuthor>>();
     return (messageId: string) => {
@@ -2335,6 +2339,20 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
     [isCompacting, hasCompactionTurn, hasTurns, showTranscriptBusyRow, sessionId, projectId, projectSessionId, isBusy, endPaddingStyle],
   );
 
+  const listContentContainerStyle = useMemo(() => ({ paddingTop: listTopInset }), [listTopInset]);
+  const refreshControl = useMemo(
+    () => (
+      <RefreshControl
+        refreshing={pulling}
+        onRefresh={handlePullRefresh}
+        // Android draws the spinner over the list: start it below the
+        // floating header and its fade, not under them.
+        progressViewOffset={listTopInset}
+      />
+    ),
+    [pulling, handlePullRefresh, listTopInset],
+  );
+
   const title = sessionTitle ?? (session?.title || 'New Session');
 
   // ── Sub-agent relationship (COR-162) ────────────────────────────────────
@@ -2436,7 +2454,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
           // render unit, so 11 kept far more mounted turns than a fling needs.
           windowSize={7}
           updateCellsBatchingPeriod={32}
-          contentContainerStyle={{ paddingTop: listTopInset }}
+          contentContainerStyle={listContentContainerStyle}
           ListHeaderComponent={olderHistoryHeader ?? undefined}
           maintainVisibleContentPosition={holdPosition ? MAINTAIN_FIRST_VISIBLE : undefined}
           showsVerticalScrollIndicator={false}
@@ -2453,15 +2471,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
           // falls back to 'on-drag' (closes once the user starts scrolling).
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           keyboardShouldPersistTaps="handled"
-          refreshControl={
-            <RefreshControl
-              refreshing={pulling}
-              onRefresh={handlePullRefresh}
-              // Android draws the spinner over the list: start it below the
-              // floating header and its fade, not under them.
-              progressViewOffset={listTopInset}
-            />
-          }
+          refreshControl={refreshControl}
           ListFooterComponent={listFooter}
           onScrollToIndexFailed={handleScrollToIndexFailed}
         />
@@ -2524,6 +2534,8 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
               key={`approvals-${projectId}-${projectSessionId}`}
               projectId={projectId}
               sessionId={projectSessionId}
+              isBusy={isBusy}
+              streamConnected={streamConnected}
             />
           ) : null}
           <SessionChatInput
@@ -2670,7 +2682,7 @@ type TurnBodyRender = (
  * re-renders the working row alone; a run change re-renders the rows whose
  * run props changed (`useAgentRunLayout` keeps the others' objects).
  */
-function TurnRow({
+const TurnRow = React.memo(function TurnRow({
   store,
   item,
   index,
@@ -2688,7 +2700,7 @@ function TurnRow({
   const isWorkingTurn = item.live || (!!runProps.runHosted && !!runProps.runTurns?.some((turn) => turn.live));
   const sessionStatus = useRowStore(store, (live) => (isWorkingTurn ? live.status : undefined));
   return render(item, index, runProps, absorbed, isWorkingTurn, sessionStatus);
-}
+});
 
 /** Web: `ease-[cubic-bezier(0.23,1,0.32,1)]` on the scroll-to-bottom button. */
 const SCROLL_BUTTON_EASING = ReanimatedEasing.bezier(0.23, 1, 0.32, 1);

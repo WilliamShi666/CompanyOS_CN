@@ -36,7 +36,6 @@ import { GlobalUpgradeModal } from '@/features/billing/global-upgrade-modal';
 import { usePermission } from '@kortix/ui/workspace';
 import { BillingAccountProvider } from '@kortix/ui/internal/stores/billing-account-context';
 import { useTranslations } from '@/i18n/use-translations';
-import Link from 'next/link';
 import { SettingsTabHeader } from '@kortix/ui/customize/settings/settings-tab-header';
 
 export function PlanTab({ accountId }: { accountId: string | undefined }) {

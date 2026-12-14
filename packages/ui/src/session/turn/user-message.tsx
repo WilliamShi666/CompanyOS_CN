@@ -792,11 +792,14 @@ function StoredAttachmentFile({ file }: { file: NormalizedAttachment }) {
   const download = async () => {
     if (downloading) return;
     setDownloading(true);
+    let objectUrl: string | null = null;
+    let revokeScheduled = false;
     try {
       const stored = isSessionAttachmentRef(file.src);
-      const url = stored
-        ? URL.createObjectURL(await fetchSessionAttachment(file.src!))
-        : sentAttachmentPreview(file.id);
+      if (stored) {
+        objectUrl = URL.createObjectURL(await fetchSessionAttachment(file.src!));
+      }
+      const url = objectUrl ?? sentAttachmentPreview(file.id);
       if (!url) return;
       const link = document.createElement('a');
       link.href = url;
@@ -804,8 +807,13 @@ function StoredAttachmentFile({ file }: { file: NormalizedAttachment }) {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      if (stored) setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      if (objectUrl) {
+        const toRevoke = objectUrl;
+        revokeScheduled = true;
+        setTimeout(() => URL.revokeObjectURL(toRevoke), 30_000);
+      }
     } catch (error) {
+      if (objectUrl && !revokeScheduled) URL.revokeObjectURL(objectUrl);
       errorToast(error instanceof Error ? error.message : tI18nComplete('text7f755292bf51'));
     } finally {
       setDownloading(false);

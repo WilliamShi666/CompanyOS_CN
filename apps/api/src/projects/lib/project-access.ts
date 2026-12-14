@@ -327,7 +327,10 @@ async function resolveProjectGate(
   // standing role is ever consulted); fall through to the verdict check.
   const { isServiceAccount } = request;
 
-  if (!membership && !isServiceAccount) {
+  // An agent acting as itself (its token names its service account: a run
+  // nobody drives) has no membership either: the verdict alone decides.
+  const tokenNamesAgent = actor.credential.kind === 'agent_session' && actor.userId === actor.credential.serviceAccountId;
+  if (!membership && !isServiceAccount && !tokenNamesAgent) {
     throw new HTTPException(403, { message: 'You do not have access to this workspace' });
   }
 

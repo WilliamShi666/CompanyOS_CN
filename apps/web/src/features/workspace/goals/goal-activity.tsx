@@ -13,7 +13,7 @@ import { useLocale, useTranslations } from '@/i18n/use-translations';
 import { generateSessionId, type ProjectGoal, type ProjectGoalEvent, type ProjectGoalStatus } from '@kortix/sdk';
 import { useProjectGoalEvents } from '@kortix/sdk/react';
 import { ArrowUpIcon, CaretDownIcon, CaretRightIcon, ChatTextIcon, CheckCircleIcon } from '@phosphor-icons/react';
-import { useRef, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { type GoalActions } from './goal-controls';
 import { parseGoalLog, withoutTitle } from './goal-log';
@@ -215,9 +215,32 @@ function Activity({ projectId, goal, files, actions }: { projectId: string; goal
   );
 }
 
+const MAX_FORMATTER_CACHE = 32;
+const exactTimeFmtCache = new Map<string, Intl.DateTimeFormat>();
+const logTimeSameYearFmtCache = new Map<string, Intl.DateTimeFormat>();
+const logTimeWithYearFmtCache = new Map<string, Intl.DateTimeFormat>();
+
+function getCachedFmt(
+  cache: Map<string, Intl.DateTimeFormat>,
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  let cached = cache.get(locale);
+  if (cached) return cached;
+  if (cache.size >= MAX_FORMATTER_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cached = new Intl.DateTimeFormat(locale, options);
+  cache.set(locale, cached);
+  return cached;
+}
+
 /** The exact local date and time, for a hint: "Wednesday, November 4, 2026 at 11:22:06 PM GMT+5:30". */
 function exactTime(iso: string, locale: string): string {
-  return new Date(iso).toLocaleString(locale, { dateStyle: 'full', timeStyle: 'long' });
+  return getCachedFmt(exactTimeFmtCache, locale, { dateStyle: 'full', timeStyle: 'long' }).format(
+    new Date(iso),
+  );
 }
 
 /** A feed entry's relative time; hover or focus shows the exact date and time. */
@@ -233,24 +256,40 @@ function FeedTime({ at, label }: { at: string; label: string }) {
 }
 
 /** A log time in the reader's time zone: "Nov 4, 11:22 PM"; the year only when it is not this one. */
-function formatLogTime(iso: string, locale: string, now: number): string {
+function formatLogTime(iso: string, locale: string, nowYear: number): string {
   const date = new Date(iso);
-  const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return date.toLocaleString(locale, { month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric', hour: 'numeric', minute: '2-digit' });
+  const sameYear = date.getFullYear() === nowYear;
+  const fmt = sameYear
+    ? getCachedFmt(logTimeSameYearFmtCache, locale, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : getCachedFmt(logTimeWithYearFmtCache, locale, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+  return fmt.format(date);
 }
 
 /** The agent's log in file order: a timed line is a row (its local time, then what happened); other Markdown stays as written. */
 function GoalLog({ markdown }: { markdown: string }) {
   const locale = useLocale();
   const now = useGoalClock();
+  const nowYear = new Date(now).getFullYear();
+  const blocks = useMemo(() => parseGoalLog(markdown), [markdown]);
   return (
     <div className="flex max-w-prose flex-col gap-2 text-sm">
-      {parseGoalLog(markdown).map((block, index) =>
+      {blocks.map((block, index) =>
         block.kind === 'entry' ? (
           <div key={`${block.at}:${index}`} className="flex gap-4">
             <Hint label={exactTime(block.at, locale)} side="top" align="start" alignOffset={0} sideOffset={6}>
               <time dateTime={block.at} className="text-muted-foreground min-w-32 shrink-0 leading-6 whitespace-nowrap tabular-nums">
-                {formatLogTime(block.at, locale, now)}
+                {formatLogTime(block.at, locale, nowYear)}
               </time>
             </Hint>
             <div className="text-foreground min-w-0 flex-1">

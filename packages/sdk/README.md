@@ -1658,6 +1658,11 @@ try {
 }
 ```
 
+- A held write rejects with an `ApiError` of `status` 202: `isHeldWrite(err)`
+  is true for every kind (`driveWriteHeld`, `agentConfigHeld`,
+  `connectorRulesHeld` read the suggestion). It is an outcome, not a
+  failure: a retry policy skips it, since a second send joins the same
+  suggestion again.
 - `DRIVE_ACCESS_REFUSAL_CODES` lists every code. The SDK names the
   refusals an API sends without a code:
   - `level_insufficient` (403): the caller has less than write to write.
@@ -1740,17 +1745,20 @@ await changeRequests.close(change_request.cr_id); // reject
   (`CONFIG_HOLD_REASON_CODES`): `config_level_insufficient` (a level below
   the change's need), `removal_needs_manage` (the change removes what
   another person, team or agent holds a grant on: AD37),
-  `skill_not_readable` (the change adds a skill to an agent's list, and
-  the writer does not read that skill: AD39), `automerge` (an agent may
+  `skill_not_readable` (the change gives an agent a skill, a prompt file, a
+  tool, an extension or a command, and the writer does not read its file:
+  AD39), `automerge` (an agent may
   not save it alone), or another check's code.
-- `held.requires.reads` lists the skill folders an accepter must read
-  (`/Skills/<name>`, or `/Skills` for a list that gives an agent every
-  skill). It is absent when the suggestion adds no skill to an agent.
+- `held.requires.reads` lists the Files paths an accepter must read: a
+  skill's folder (`/Skills/<name>`, or `/Skills` for a list that gives an
+  agent every skill), or the file of a prompt, a tool, an extension or a
+  command (`/Config/...`). It is absent when the suggestion gives an agent
+  none of them.
 - `CONFIG_SUGGESTION_REFUSAL_CODES` lists every code:
   - `config_level_insufficient`, `removal_needs_manage` (403; `action`
     names the workspace action the caller is missing);
   - `skill_not_readable` (403, `action` `project.file.read`: the
-    accepter does not read a skill the suggestion adds to an agent);
+    accepter does not read a skill or a file the suggestion gives an agent);
   - `CR_HELD_NEEDS_PERSON` (403: a session, a service account or a bot key
     never accepts one);
   - `suggestion_changed` (409, `revision`: read it again);
@@ -2027,8 +2035,10 @@ reaches a used App's endpoint through `/_kortix/apps/<slug>` on the same origin.
 `readKortixMember` reads every shape Kortix vouches with (gate answer, signed
 header, sign-in token) into one `KortixMember`: `userId`, `email`, `name`,
 `picture`, `groups`, `groupIds`, `role`, `accountId`, `projectId`.
-`requireKortixMember` throws `KortixMemberError` (`unauthenticated` |
-`forbidden`). In React, read the member with a `members:me` query (`readKortixMember(await ctx.auth.getUserIdentity())` in `convex/members.ts`, then `useQuery(api.members.me)`: `undefined` loading, `null` signed out). Never call `useConvexAuth()`: it throws under a plain `ConvexProvider`. Kortix injects `KORTIX_AUTH_ISSUER`, `KORTIX_AUTH_AUDIENCE` (the App's own id) and `KORTIX_AUTH_JWKS` into every server App, so do not set `KORTIX_AUTH_*` in its `env`. `verifyKortixToken` takes the key set inline or as an https URL
+An agent's call adds `agent` (`name`, `serviceAccountId`, `sessionId`,
+`onBehalfOf`, `actsForPerson`): the agent is its own principal (`userId` is its
+service account) and `onBehalfOf` records who asked. `requireKortixMember` throws `KortixMemberError` (`unauthenticated` |
+`forbidden`); `{ humanOnly: true }` refuses every agent call. In React, read the member with a `members:me` query (`readKortixMember(await ctx.auth.getUserIdentity())` in `convex/members.ts`, then `useQuery(api.members.me)`: `undefined` loading, `null` signed out). Never call `useConvexAuth()`: it throws under a plain `ConvexProvider`. Kortix injects `KORTIX_AUTH_ISSUER`, `KORTIX_AUTH_AUDIENCE` (the App's own id) and `KORTIX_AUTH_JWKS` into every server App, so do not set `KORTIX_AUTH_*` in its `env`. `verifyKortixToken` takes the key set inline or as an https URL
 (`auth.jwks_uri`), and refuses every token when no audience is set (option or
 `KORTIX_AUTH_AUDIENCE`): one project key signs every App's tokens, so `aud` is
 the only thing that keeps another App's token out. `audience: false` opts out. WebCrypto only; no dependency. Guide: <https://kortix.com/docs/#build-on-apps-from-typescript>.

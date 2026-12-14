@@ -25,6 +25,10 @@
  *   folder before keeps it in its record, so every retry is refused until a
  *   new box, which records none. The creator's own turns on a synced box run
  *   and queue nothing. The deadline runs on a fake clock.
+ * - A box that holds copies of files the creator picked (drives/own-files.ts)
+ *   and no folder of the creator: copies cannot be taken out of a box, so
+ *   another person's turn is refused like a folder that stays, and the box's
+ *   pass is queued. The creator's own turn runs.
  * - The refusal names its cause: 502 `personal_folders_leaving`.
  * - A mount pass that planned `/drives/me` before the mark and attaches it
  *   while the turn arrives: the drop waits for that pass's lease, then
@@ -82,6 +86,7 @@ const {
   syncedBoxMayHold,
 } = await import('../drives/service');
 const { sessionReachLockKey } = await import('../drives/session-reach');
+const { DRIVE_COPIES_METADATA_KEY, recordedDriveCopies } = await import('../drives/own-files');
 const { markSessionReachedByTurn } = await import('../projects/lib/on-behalf-of');
 const { forwardToSandbox } = await import('../sandbox-proxy/routes/preview');
 const { __resetPromptDedupe } = await import('../sandbox-proxy/prompt-dedupe');
@@ -396,6 +401,42 @@ async function leaseFreed(sessionId: string): Promise<{ leased: boolean; persona
   for (let i = 0; i < 2_000 && state.leased; i++) state = await boxState(sessionId);
   return state;
 }
+
+describe("a box that holds copies of the creator's picked files and no folder of the creator", () => {
+  test("the creator's own turn runs; another member's turn is refused with 502 like a folder that stays, the drop queues the box's pass, the copies stay recorded, and every later turn is refused until a new box", async () => {
+    const { w, launcher, box } = await creatorBox('turn-refused-copies');
+    // The box as a narrowed session's boot can leave it: the creator's picked file as a copy, no folder of the creator.
+    const [row] = await db.select({ metadata: sessionSandboxes.metadata }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
+    const mounts = recordedDriveMounts(row?.metadata);
+    const own = mounts.find((m) => m.role === 'me')!;
+    const copies = { driveId: own.driveId, mountPath: '/drives/me', subdir: own.subdir, files: ['a.md'], readOnly: false };
+    await db
+      .update(sessionSandboxes)
+      .set({ metadata: { ...(row?.metadata as Record<string, unknown>), [DRIVE_MOUNTS_METADATA_KEY]: mounts.filter((m) => m.role !== 'me' && !m.viaPerson), [DRIVE_COPIES_METADATA_KEY]: copies } })
+      .where(eq(sessionSandboxes.sandboxId, box.sessionId));
+    platinum.sandboxes.get(box.ext)?.delete('/drives/me');
+    expect(await recordsPersonal(box.sessionId)).toBe(false);
+    platinum.reset();
+    expect((await prompt(w, box, launcher)).status).toBe(200);
+    expect(platinum.requests).toContain(FORWARD);
+    expect(await queuedPass(box.sessionId)).toBeNull();
+    const member = await person(w, 'member', { projectRole: 'member' });
+    platinum.reset();
+    await expectRefused(await prompt(w, box, member));
+    expect(await markOf(box.sessionId)).toBeInstanceOf(Date);
+    const [after] = await db.select({ metadata: sessionSandboxes.metadata }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
+    expect(recordedDriveCopies(after?.metadata)?.files).toEqual(['a.md']);
+    // The drop itself queues the box's pass (the turn's own follow then ran it: nothing it can take out).
+    await db.delete(driveMountRevocations).where(eq(driveMountRevocations.sandboxId, box.sessionId));
+    expect(await dropPersonalFoldersOfReachedSession(box.sessionId)).toBe(false);
+    expect(await queuedPass(box.sessionId)).toBeInstanceOf(Date);
+    // Copies never leave a box: like a synced box that keeps a folder, every turn of the marked session is refused until a new box.
+    platinum.reset();
+    await expectRefused(await prompt(w, box, member));
+    platinum.reset();
+    await expectRefused(await prompt(w, box, launcher));
+  });
+});
 
 describe('the drop decides under the box mount lease', () => {
   // A queued turn no person starts (a trigger fire) marks and drops through

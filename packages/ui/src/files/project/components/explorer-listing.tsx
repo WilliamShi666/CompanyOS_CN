@@ -127,6 +127,10 @@ export interface DriveListingProps {
   isDrive?: (path: string) => boolean;
   /** Paths still uploading. */
   uploadingPaths?: ReadonlySet<string>;
+  /** Share one item from its menu. Absent, or `canShare` false for the item: no Share. */
+  onShare?: (node: FileNode) => void;
+  /** The items `onShare` serves. */
+  canShare?: (path: string) => boolean;
 }
 
 /** The write handlers a listing passes to its rows: none when it is `readOnly`. */

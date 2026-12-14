@@ -24,6 +24,7 @@ import { type SourceItem, assembleNeedsYou, sessionIdsOf } from './map';
 import {
   type NeedsYouCaller,
   readOpenAsks,
+  readOpenSessionlessGrants,
   readOpenGoals,
   readOpenReview,
   readResolvedAsks,
@@ -99,7 +100,7 @@ export async function listNeedsYou(input: {
   const failed: NeedsYouSource[] = [];
   const [{ roster, usable }, openAsks, openReview, openGoals, openTasks, doneAsks, doneReview, doneGoals, doneTasks] = await Promise.all([
     rosterAndUsable(project, caller.userId, caller.actor),
-    isolated('asks', 'asks', failed, id, () => readOpenAsks(caller)),
+    isolated('asks', 'asks', failed, id, async () => [...(await readOpenAsks(caller)), ...(await readOpenSessionlessGrants(caller))]),
     isolated('review', 'review', failed, id, () => readOpenReview(caller)),
     isolated('goals', 'goals', failed, id, () => readOpenGoals(caller)),
     isolated('tasks', 'tasks', failed, id, () => readOpenTasks(project, caller)),

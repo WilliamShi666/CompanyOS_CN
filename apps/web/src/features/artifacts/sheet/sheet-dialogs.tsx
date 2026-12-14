@@ -3,6 +3,7 @@
 import { Button } from '@kortix/ui/button';
 import { Field, FieldDescription, FieldLabel } from '@kortix/ui/field';
 import { Input } from '@kortix/ui/input';
+import Loading from '@kortix/ui/loading';
 import { Kbd, KbdGroup } from '@kortix/ui/kbd';
 import {
   Modal,
@@ -22,9 +23,10 @@ import { useModKey } from '../doc-chrome';
 export const GOOGLE_SHEET_URL = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]{10,}/;
 
 /**
- * Import from Google Sheets: the person pastes the sheet's link and Kortix
- * brings it in through the project's Google connection (the chat asks to
- * connect it when it is missing). The prompt names the link and this sheet.
+ * Import from Google Sheets: the person pastes the sheet's link and its workbook loads here.
+ * A sheet shared with "Anyone with the link" downloads straight from Google; a private one
+ * reads through the project's Google Drive connection, and without one Kortix brings it in
+ * (the chat asks to connect it). `onImport` throws when the link gives no workbook.
  */
 export function GoogleSheetImportDialog({
   open,
@@ -33,20 +35,38 @@ export function GoogleSheetImportDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onImport: (url: string) => void;
+  onImport: (url: string) => Promise<void>;
 }) {
   const t = useTranslations('artifacts.sheet');
   const [url, setUrl] = useState('');
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
   const valid = GOOGLE_SHEET_URL.test(url.trim());
-  const submit = (e: FormEvent) => {
+  const close = (next: boolean) => {
+    if (pending) return;
+    if (!next) {
+      setUrl('');
+      setFailed(false);
+    }
+    onOpenChange(next);
+  };
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!valid) return;
-    onImport(url.trim());
-    setUrl('');
-    onOpenChange(false);
+    if (!valid || pending) return;
+    setPending(true);
+    setFailed(false);
+    try {
+      await onImport(url.trim());
+      setUrl('');
+      onOpenChange(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
   };
   return (
-    <Modal open={open} onOpenChange={onOpenChange}>
+    <Modal open={open} onOpenChange={close}>
       <ModalContent className="lg:max-w-md">
         <ModalHeader>
           <ModalTitle>{t('importGoogle')}</ModalTitle>
@@ -62,17 +82,24 @@ export function GoogleSheetImportDialog({
                 inputMode="url"
                 placeholder="https://docs.google.com/spreadsheets/d/…"
                 value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                aria-invalid={url.trim() !== '' && !valid}
+                disabled={pending}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  setFailed(false);
+                }}
+                aria-invalid={(url.trim() !== '' && !valid) || failed}
               />
-              <FieldDescription>{t('googleHint')}</FieldDescription>
+              <FieldDescription className={failed ? 'text-destructive' : undefined}>
+                {failed ? t('googleFailed') : t('googleHint')}
+              </FieldDescription>
             </Field>
           </ModalBody>
           <ModalFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" disabled={pending} onClick={() => close(false)}>
               {t('cancel')}
             </Button>
-            <Button type="submit" disabled={!valid}>
+            <Button type="submit" disabled={!valid || pending} aria-busy={pending || undefined}>
+              {pending ? <Loading /> : null}
               {t('importAction')}
             </Button>
           </ModalFooter>

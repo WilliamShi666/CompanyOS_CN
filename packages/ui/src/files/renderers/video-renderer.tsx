@@ -27,6 +27,8 @@ interface VideoRendererProps {
   autoPlay?: boolean;
   loop?: boolean;
   onDownload?: () => void;
+  /** Owns a load failure (a stream falls back to a Blob read) instead of the error state. */
+  onError?: () => void;
 }
 
 function formatTime(seconds: number): string {
@@ -60,6 +62,7 @@ export function VideoRenderer({
   autoPlay = false,
   loop = false,
   onDownload,
+  onError,
 }: VideoRendererProps) {
   const tHardcodedUi = useTranslations('hardcodedUi');
   // `null` outside a <PreviewFitProvider> — see image-renderer.tsx for why
@@ -157,6 +160,10 @@ export function VideoRenderer({
         url: videoElement.src?.slice(0, 100),
         networkState: videoElement.networkState,
       });
+    }
+    if (onError) {
+      onError();
+      return;
     }
     setHasError(true);
     setIsLoading(false);

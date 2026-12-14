@@ -19,6 +19,7 @@
 
 import { isClaudeAgentModelRef } from '@kortix/api-contract/claude-agent';
 import { buildContinueSessionCommandValues } from './store';
+import type { UploadRejectionCode } from '../../shared/upload-type-policy';
 import { flattenPromptText, sanitizeInboxPromptParts } from './prompt-parts';
 import { mintWireMessageId } from '../wire-message-id';
 import type { SessionInvocationSource } from './types';
@@ -42,6 +43,8 @@ export interface PendingPromptConversion {
   /** A part-level refusal (size cap, malformed list). The caller maps it to a
    *  400 rather than silently dropping an attachment. */
   error: string | null;
+  /** Set when the upload type policy refused a file: the caller answers 415 with it. */
+  code?: UploadRejectionCode;
 }
 
 export function convertPendingPromptToInboxRow(input: {
@@ -68,7 +71,7 @@ export function convertPendingPromptToInboxRow(input: {
     return { rowValues: null, metadataPicks, error: null };
   }
   const sanitized = sanitizeInboxPromptParts(effectiveRaw);
-  if ('error' in sanitized) return { rowValues: null, metadataPicks, error: sanitized.error };
+  if ('error' in sanitized) return { rowValues: null, metadataPicks, error: sanitized.error, ...(sanitized.code ? { code: sanitized.code } : {}) };
 
   const model = pendingPrompt.model as { providerID?: unknown; modelID?: unknown } | null;
   const overrides = {

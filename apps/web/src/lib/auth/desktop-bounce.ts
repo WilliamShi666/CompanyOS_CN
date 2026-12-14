@@ -58,9 +58,10 @@ export function buildNativeDeepLink(
 ): string {
   const forwardParams = new URLSearchParams();
   const fragmentParams = new URLSearchParams();
+  const fragmentKeySet = new Set(fragmentKeys);
   for (const [k, v] of searchParams) {
     if (transportFlag && k === transportFlag) continue;
-    (fragmentKeys.includes(k) ? fragmentParams : forwardParams).set(k, v);
+    (fragmentKeySet.has(k) ? fragmentParams : forwardParams).set(k, v);
   }
   const qs = forwardParams.toString();
   const hash = fragmentParams.toString();

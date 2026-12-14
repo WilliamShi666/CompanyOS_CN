@@ -15,6 +15,16 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { confirmPendingPlanPayment, loadStripeJs } from './confirm-plan-payment';
 
+const USD_FORMATS = new Map<string, Intl.NumberFormat>();
+function getUsdFormat(locale: string): Intl.NumberFormat {
+  let formatter = USD_FORMATS.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD' });
+    USD_FORMATS.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /**
  * Choose or change the credits plan: `POST /v1/billing/plan` through the SDK's
  * `useSetBillingPlan`, then the one outcome the response names.
@@ -83,7 +93,7 @@ export function useChangeCreditPlan() {
         } else if (result.change === 'raised' || result.change === 'converted') {
           successToast(t('raised', { amount }), {
             description: t('raisedDescription', {
-              due: new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD' }).format(result.charged_usd ?? 0),
+              due: getUsdFormat(locale).format(result.charged_usd ?? 0),
               credits: formatCredits(result.credits_added ?? 0, { locale }),
             }),
           });

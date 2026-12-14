@@ -2,7 +2,10 @@
 
 import { useFeatureFlag } from '@kortix/sdk/react';
 import { isDesktop } from '@kortix/ui/internal/lib/desktop';
+import { usePathname } from 'next/navigation';
 import { Component, type ReactNode } from 'react';
+import { EMPTY_PROJECT_TABS, useDesktopTabsStore } from './desktop-tabs-store';
+import { stripVisible } from './tab-route';
 
 /**
  * Whether this project's window draws the tab strip: the desktop shell, with
@@ -12,6 +15,18 @@ import { Component, type ReactNode } from 'react';
 export function useDesktopTabsEnabled(projectId: string): boolean {
   const flag = useFeatureFlag(projectId, 'desktop_tabs');
   return isDesktop() && flag.enabled;
+}
+
+/**
+ * Whether the strip shows, for the shell: the same synchronous rule the strip
+ * uses (`stripVisible`), from the store and the current path, so the shell's
+ * title-band layout and the strip switch in the same render without pulling
+ * `DesktopTabStrip` (and `Reorder` from `motion/react`) into web bundles.
+ */
+export function useDesktopTabsVisible(projectId: string): boolean {
+  const path = usePathname() ?? '';
+  const tabs = useDesktopTabsStore((s) => s.byProject[projectId]?.tabs ?? EMPTY_PROJECT_TABS.tabs);
+  return stripVisible(tabs, path, projectId);
 }
 
 /**

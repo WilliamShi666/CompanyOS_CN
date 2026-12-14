@@ -6,6 +6,7 @@
 
 import { HTTPException } from 'hono/http-exception';
 import { toWorkspaceAction } from '@kortix/shared/workspace-actions';
+import { isRequestableResourceType, requestAccessFields } from './request-access';
 import { markAccountMfaDenial, markAgentGrantDenial, markPersonRoleDenial } from '../shared/dead-credential-log';
 
 const MFA_DENIAL_MESSAGE =
@@ -58,7 +59,7 @@ export function denialReasonMessage(rawAction: string, reason?: string): string 
     case 'agent_scope_insufficient':
       // The agent-session token's own grant denied it, at any role. Mirrors the
       // wording assertAgentScope already uses for the same constraint.
-      return `This agent session is not granted "${action}". Add it to the agent's kortix_permissions in kortix.yaml and merge the change.`;
+      return `This agent session is not granted "${action}". Ask for it: ${requestAccessFields('permission', rawAction).ask}`;
     case 'agent_ceiling_insufficient':
       // Agent-principal model: the manifest lists the action, the role an admin
       // bound to the agent's service account does not. Editing kortix.yaml
@@ -129,7 +130,7 @@ export function buildDenialError(
   action: string,
   reason?: string,
   messageOverride?: string,
-  opts: { workspaceName?: string | null } = {},
+  opts: { workspaceName?: string | null; resource?: { type: string; id: string } } = {},
 ): HTTPException {
   const workspaceAction = toWorkspaceAction(action);
   if (reason === 'account_mfa_required') {
@@ -152,7 +153,12 @@ export function buildDenialError(
       : humanizePermissionDenial(action));
   // A caller who belongs to the workspace already knows its name; the route
   // passes it only then, never on a no-access denial (no existence probe).
-  const message = opts.workspaceName ? `${base.replace(/\.$/, '')} in "${opts.workspaceName}".` : base;
+  const resourceAsk =
+    reason === 'resource_scope_insufficient' && opts.resource && isRequestableResourceType(opts.resource.type)
+      ? requestAccessFields(opts.resource.type, opts.resource.id)
+      : null;
+  const named = resourceAsk && !messageOverride ? `You are not granted access to this ${opts.resource!.type}. Ask for it: ${resourceAsk.ask}` : base;
+  const message = opts.workspaceName ? `${named.replace(/\.$/, '')} in "${opts.workspaceName}".` : named;
   // Every 403 from
   // `authorize` names its verdict reason (`code`) and the `action`. The body
   // keeps the global error handler's `{error, message, status}` shape and adds
@@ -168,6 +174,10 @@ export function buildDenialError(
       // `action` stays the legacy name for old clients; `workspace_action` is the name to show.
       action,
       workspace_action: workspaceAction,
+      // An agent that lacks a permission asks for it (POST /workspaces/:id/grant-requests).
+      ...(reason === 'agent_scope_insufficient' ? requestAccessFields('permission', action) : {}),
+      // A person below the manager tier lacks a per-object grant: they ask for that object.
+      ...(resourceAsk ?? {}),
     }),
   });
   // A stable agent-principal denial is the one 4xx a caller can receive

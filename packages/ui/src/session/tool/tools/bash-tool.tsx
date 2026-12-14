@@ -89,19 +89,44 @@ export { bashRowTitle, dedentCommand };
  */
 function CommandBlock({
   command,
-  output,
-  richOutput,
+  rawOutput,
   exitCode,
   settled,
 }: {
   command: string;
-  output: string;
-  richOutput: React.ReactNode;
+  rawOutput: string;
   exitCode?: number;
   /** The call has finished. Until it has, silence means "not yet", not "none". */
   settled: boolean;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+
+  // Output parsing lives inside CommandBlock so collapsed bash rows perform
+  // zero ANSI stripping, JSON/session parsing, or structured-output scanning.
+  const strippedOutput = useMemo(() => (rawOutput ? stripAnsi(rawOutput) : ''), [rawOutput]);
+  const sessionMeta = useMemo(() => parseSessionMetadataOutput(strippedOutput), [strippedOutput]);
+  const sessionMessages = useMemo(
+    () => (sessionMeta ? null : parseSessionMessagesOutput(strippedOutput)),
+    [strippedOutput, sessionMeta],
+  );
+  const structuredSections = useMemo(() => {
+    if (sessionMeta || sessionMessages || !strippedOutput) return null;
+    const normalized = normalizeToolOutput(strippedOutput);
+    if (!hasStructuredContent(normalized)) return null;
+    return parseStructuredOutput(normalized);
+  }, [strippedOutput, sessionMeta, sessionMessages]);
+  const output = useMemo(() => {
+    if (!strippedOutput || sessionMeta || sessionMessages || structuredSections) return '';
+    return formatBashOutput(strippedOutput).content;
+  }, [strippedOutput, sessionMeta, sessionMessages, structuredSections]);
+  const richOutput = sessionMeta ? (
+    <SessionMetadataList sessions={sessionMeta} />
+  ) : sessionMessages ? (
+    <InlineSessionMessagesList messages={sessionMessages} />
+  ) : structuredSections ? (
+    <StructuredOutput sections={structuredSections} />
+  ) : null;
+
   const hasOutput = Boolean(richOutput || output);
   const failed = typeof exitCode === 'number' && exitCode !== 0;
   // On the panel the row card is the frame and the disclosure body is the
@@ -313,7 +338,6 @@ export function BashTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
   const input = partInput(call);
   const streamingInput = partStreamingInput(call);
   const metadata = partMetadata(call);
-  const output = partOutput(call);
   const status = partStatus(call);
   const running = useContext(ToolRunningContext);
   const indent = useToolIndent();
@@ -332,34 +356,6 @@ export function BashTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
   // (`preserve-manual-memoization`) — a far worse trade than re-splitting a
   // one-line string.
   const command = dedentCommand(rawCommand);
-  const strippedOutput = useMemo(() => (output ? stripAnsi(output) : ''), [output]);
-
-  const sessionMeta = useMemo(() => parseSessionMetadataOutput(strippedOutput), [strippedOutput]);
-
-  const sessionMessages = useMemo(
-    () => (sessionMeta ? null : parseSessionMessagesOutput(strippedOutput)),
-    [strippedOutput, sessionMeta],
-  );
-
-  const structuredSections = useMemo(() => {
-    if (sessionMeta || sessionMessages || !strippedOutput) return null;
-    const normalized = normalizeToolOutput(strippedOutput);
-    if (!hasStructuredContent(normalized)) return null;
-    return parseStructuredOutput(normalized);
-  }, [strippedOutput, sessionMeta, sessionMessages]);
-
-  const plainOutput = useMemo(() => {
-    if (!strippedOutput || sessionMeta || sessionMessages || structuredSections) return '';
-    return formatBashOutput(strippedOutput).content;
-  }, [strippedOutput, sessionMeta, sessionMessages, structuredSections]);
-
-  const richOutput = sessionMeta ? (
-    <SessionMetadataList sessions={sessionMeta} />
-  ) : sessionMessages ? (
-    <InlineSessionMessagesList messages={sessionMessages} />
-  ) : structuredSections ? (
-    <StructuredOutput sections={structuredSections} />
-  ) : null;
 
   const isStalePending = !command && !running && (status === 'pending' || status === 'running');
 
@@ -447,8 +443,7 @@ export function BashTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
         <div className={cn(indent && 'mt-1.5', indent)}>
           <CommandBlock
             command={command}
-            output={plainOutput}
-            richOutput={richOutput}
+            rawOutput={partOutput(call)}
             exitCode={exitCode}
             settled={status === 'completed' || status === 'error'}
           />

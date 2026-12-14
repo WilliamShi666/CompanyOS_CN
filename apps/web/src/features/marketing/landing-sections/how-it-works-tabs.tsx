@@ -1,11 +1,21 @@
 'use client';
 
-import { StepComputer } from '@/features/marketing/how-it-work/step/step-computer';
+import dynamic from 'next/dynamic';
 import { StepConnectors } from '@/features/marketing/how-it-work/step/step-connectors';
 import { StepApps } from '@/features/marketing/how-it-work/step/step-apps';
 import { StepModels } from '@/features/marketing/how-it-work/step/step-models';
 import { StepSourceOfTruth } from '@/features/marketing/how-it-work/step/step-source-of-truth';
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+
+// Tab 4 pulls `@kortix/ui/session` and `@kortix/ui/markdown` (streamdown/katex/shiki).
+// Load its chunk only when the visitor selects that tab.
+const StepComputer = dynamic(
+  () =>
+    import('@/features/marketing/how-it-work/step/step-computer').then(
+      (mod) => mod.StepComputer,
+    ),
+  { ssr: false },
+);
 
 // Copy accuracy: connector credentials are brokered server-side; a session machine is "its
 // own isolated machine", never a microVM.

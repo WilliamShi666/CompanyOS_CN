@@ -12,7 +12,9 @@
 // Every response is a CSP sandbox. On the API origin it has no same-origin: the
 // page runs in an opaque origin and reaches no Kortix cookie, storage or API
 // session. On ARTIFACT_CONTENT_URL (another site) the page keeps that origin, so
-// an embedded player that needs an origin (YouTube, Vimeo) plays.
+// an embedded player that needs an origin (YouTube, Vimeo) plays. A page a
+// browser shows (a navigation) ends with `OUTBOUND_LINKS_SCRIPT`: a link to
+// another site opens in a new tab and the page stays.
 import { createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { config } from '../config';
@@ -53,13 +55,13 @@ const isHtmlPath = (path: string) => /^(text\/html|application\/xhtml\+xml)\b/i.
 
 /**
  * Read one file of the artifact, trying `x/index.html` and `x.html` for a path without one. Null
- * when none exists. The entry page, and on a public link every HTML page, is always read whole,
- * whatever path names it: a public page is cut (`stripPublicDeck`) from the whole file, so a Range
- * read must never reach it.
+ * when none exists. The entry page, and with `wholePages` every HTML page, is always read whole,
+ * whatever path names it: a public page is cut (`stripPublicDeck`) and a shown page gets the link
+ * script (`OUTBOUND_LINKS_SCRIPT`) from the whole file, so a Range read must never reach it.
  */
-async function readFirst(row: ArtifactRow, paths: string[], at: string | null, range: string | undefined, publicView: boolean) {
+async function readFirst(row: ArtifactRow, paths: string[], at: string | null, range: string | undefined, wholePages: boolean) {
   for (const path of paths) {
-    const whole = path === row.entry || (publicView && isHtmlPath(path));
+    const whole = path === row.entry || (wholePages && isHtmlPath(path));
     try {
       return { path, response: await readArtifactFile(row, path, at, whole ? undefined : range) };
     } catch (err) {
@@ -75,6 +77,17 @@ function sandboxCsp(c: Context): string {
   const own = config.ARTIFACT_CONTENT_URL && new URL(config.ARTIFACT_CONTENT_URL).host === new URL(c.req.url).host;
   return own ? `${PUBLIC_SHARE_SANDBOX_CSP} allow-same-origin` : PUBLIC_SHARE_SANDBOX_CSP;
 }
+
+/**
+ * The end of every page a viewer shows in its frame. A click on a link to another site (http or
+ * https) that would load in the frame itself (no target, `_self`, `_top`, `_parent`) opens it in a
+ * new tab: most sites refuse to be framed, and the frame went blank. The page stays as it was. A
+ * link within the artifact (a fragment, another of its pages) and a named target keep their own
+ * behavior. The parser moves a script after `</html>` into the body.
+ */
+export const OUTBOUND_LINKS_SCRIPT =
+  '<script>addEventListener("click",function(e){var a=e.target instanceof Element&&e.target.closest("a[href]");' +
+  'if(a&&/^https?:$/.test(a.protocol)&&a.origin!==location.origin&&/^(_self|_top|_parent)?$/i.test(a.target))a.target="_blank"},true)</script>';
 
 /**
  * Remove every element `<tag …>` whose open tag passes `match`, up to its matching close tag.
@@ -121,8 +134,13 @@ async function serve(c: Context, row: ArtifactRow | null, at: string | null, res
   if (!row || !driveStorageAvailable() || !(await contentServed(row))) return notFound(c);
   const wanted = rest === '' ? row.entry : normalizeArtifactPath(rest.endsWith('/') ? `${rest}index.html` : rest);
   if (!wanted) return notFound(c);
+  const download = c.req.query('download') === '1';
+  // A page a viewer shows is a navigation (`Sec-Fetch-Dest` document, iframe or frame): it ends with
+  // the link script. A script's read of the source (an editor saves what it reads) and a download
+  // get the file as written.
+  const shown = !download && /^(document|iframe|frame)$/.test(c.req.header('sec-fetch-dest') ?? '');
   // A Range read (a video seeking) passes through; the entry page is always read whole (`readFirst`).
-  const found = await readFirst(row, /\.[a-z0-9]+$/i.test(wanted) ? [wanted] : [wanted, `${wanted}/index.html`, `${wanted}.html`], at, c.req.header('range'), publicView);
+  const found = await readFirst(row, /\.[a-z0-9]+$/i.test(wanted) ? [wanted] : [wanted, `${wanted}/index.html`, `${wanted}.html`], at, c.req.header('range'), publicView || shown);
   if (!found) return notFound(c);
   const headers: Record<string, string> = {
     'Content-Type': contentTypeFor(found.path),
@@ -132,12 +150,14 @@ async function serve(c: Context, row: ArtifactRow | null, at: string | null, res
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Cache-Control': cache,
     'Access-Control-Allow-Origin': '*',
+    // A page differs by `shown`: a cache must never give a script the page a frame got.
+    Vary: 'Sec-Fetch-Dest',
   };
-  const download = c.req.query('download') === '1';
+  const links = shown ? OUTBOUND_LINKS_SCRIPT : '';
   if (download) headers['Content-Disposition'] = attachmentDisposition(found.path);
   if (found.path === row.entry && row.type === 'doc' && !download) {
     const html = renderDoc(await found.response.text(), { print: c.req.query('print') === '1' });
-    return c.body(html, 200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' });
+    return c.body(html + links, 200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' });
   }
   if (found.path === row.entry && row.type === 'canvas' && !download && c.req.query('raw') !== '1') {
     // The canvas as a page: every board framed by its relative path, so the folder serves the rest.
@@ -149,14 +169,26 @@ async function serve(c: Context, row: ArtifactRow | null, at: string | null, res
       if (!(err instanceof CanvasError)) throw err;
       html = `<!doctype html><meta charset="utf-8"><title>Canvas</title><body style="font:14px system-ui;color:#666;display:grid;place-items:center;height:90vh;margin:0">This canvas cannot be drawn: ${err.message.replace(/[<>&"]/g, (ch) => `&#${ch.charCodeAt(0)};`)}</body>`;
     }
-    return c.body(html, 200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' });
+    return c.body(html + links, 200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' });
   }
+  // An XHTML document stays as written: a script after its root breaks the XML.
+  const page = shown && /^text\/html\b/i.test(contentTypeFor(found.path));
   // Every HTML page a public link serves, not only the entry: a copy of the deck under another
   // name carries the same comments and notes. `?download=1` too.
   if (publicView && isHtmlPath(found.path)) {
-    return c.body(stripPublicDeck(await found.response.text()), 200, headers);
+    const cut = stripPublicDeck(await found.response.text());
+    return c.body(page ? cut + OUTBOUND_LINKS_SCRIPT : cut, 200, headers);
   }
-  for (const name of ['content-length', 'content-range', 'etag', 'last-modified']) {
+  for (const name of ['etag', 'last-modified']) {
+    const value = found.response.headers.get(name);
+    if (value) headers[name] = value;
+  }
+  if (page) {
+    // Weak: the file's bytes and the link script, the same page.
+    if (headers.etag && !headers.etag.startsWith('W/')) headers.etag = `W/${headers.etag}`;
+    return c.body((await found.response.text()) + OUTBOUND_LINKS_SCRIPT, 200, headers);
+  }
+  for (const name of ['content-length', 'content-range']) {
     const value = found.response.headers.get(name);
     if (value) headers[name] = value;
   }

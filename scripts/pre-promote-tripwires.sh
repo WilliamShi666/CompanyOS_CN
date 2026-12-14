@@ -46,6 +46,9 @@ check "api tripwires" bash -c 'cd apps/api && bash scripts/test.sh \
   src/__tests__/unit-mock-module-targets.test.ts \
   src/__tests__/unit-skills-offered.test.ts \
   src/__tests__/unit-workspace-route-params.test.ts \
+  src/__tests__/unit-worker-scope-wiring.test.ts \
+  src/__tests__/unit-openapi-route-coverage.test.ts \
+  src/__tests__/unit-operation-catalog.test.ts \
   src/shared/sql-correlated-subquery-guard.test.ts'
 check "api lint" pnpm --filter kortix-api lint
 
@@ -63,6 +66,12 @@ check "web translations lint" pnpm --dir apps/web run lint:i18n
 check "web route registries" bash -c 'cd apps/web && bun test --isolate \
   src/components/iam/audit-display-helpers.test.ts \
   src/middleware-locale-routing.test.ts'
+# Every feature flag has a name and a description in every locale. v0.18.8: a
+# new flag failed the release gate's web and SDK lanes; no other tripwire reads it.
+check "feature flag registry" bash -c 'cd apps/web && bun test --isolate \
+  src/lib/feature-flag-translations.test.ts \
+  src/i18n/i18n-complete.test.tsx \
+  && cd ../../packages/sdk && bun test src/react/use-feature-flag.test.ts'
 
 # Packages: exports, catalogs, layers, budgets, public surface.
 check "ui exports" node packages/ui/scripts/gen-exports.mjs --check

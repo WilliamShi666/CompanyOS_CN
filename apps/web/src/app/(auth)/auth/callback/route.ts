@@ -20,6 +20,7 @@ import { emailLinkPageUrl, isEmailLinkType, RECOVERY_LANDING_PATH } from '@/lib/
 import { sameOriginRequest } from '@/lib/auth/submit-auth';
 import { getServerPublicEnv } from '@/lib/public-env-server';
 import { createClient } from '@/lib/supabase/server';
+import { decodeSignupSource, SIGNUP_SOURCE_KEY } from '@kortix/shared/signup-source';
 import { ACTIVE_INSTANCE_COOKIE, fetchAccountStateWithToken } from '@kortix/sdk';
 import type { EmailOtpType } from '@supabase/supabase-js';
 import type { NextRequest } from 'next/server';
@@ -297,19 +298,28 @@ async function handleCallback(request: NextRequest, searchParams: URLSearchParam
           }
         }
 
-        if (termsAccepted) {
-          const currentMetadata = data.user.user_metadata || {};
-          if (!currentMetadata.terms_accepted_at) {
-            try {
-              await supabase.auth.updateUser({
-                data: {
-                  ...currentMetadata,
-                  terms_accepted_at: new Date().toISOString(),
-                },
-              });
-            } catch (updateError) {
-              console.warn('Failed to save terms acceptance:', updateError);
-            }
+        // Both are written once, on one request: the terms stamp, and where a
+        // new person came from. Google and SSO bring the source in the callback
+        // URL (lib/analytics/signup-source.ts); an email sign-up already has it.
+        // Awaited: the API reads it on the browser's first request after this
+        // redirect (`user_signed_up`).
+        const currentMetadata = data.user.user_metadata || {};
+        const signupSource =
+          authEvent === 'signup' && !currentMetadata[SIGNUP_SOURCE_KEY]
+            ? decodeSignupSource(searchParams.get(SIGNUP_SOURCE_KEY))
+            : null;
+        const stampTerms = termsAccepted && !currentMetadata.terms_accepted_at;
+        if (stampTerms || signupSource) {
+          try {
+            await supabase.auth.updateUser({
+              data: {
+                ...currentMetadata,
+                ...(stampTerms ? { terms_accepted_at: new Date().toISOString() } : {}),
+                ...(signupSource ? { [SIGNUP_SOURCE_KEY]: signupSource } : {}),
+              },
+            });
+          } catch (updateError) {
+            console.warn('Failed to save sign-up metadata:', updateError);
           }
         }
 

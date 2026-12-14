@@ -8,9 +8,11 @@
  *   `POST /v1/projects/:id/config/changes`. The status and outcome are the
  *   same; an agent held today stays held (T3). A held change names the
  *   write decision's level (`config_level_insufficient`, PR4) on both sides.
- *   One answer differs, by design: an agent whose list lacks
+ *   Two answers differ, by design: an agent whose list lacks
  *   `project.file.write` passes the operation gate (T9) and meets the
- *   route's own `project.file.read` check.
+ *   route's own `project.file.read` check; an agent that reads no agent file
+ *   but its own (AD56) gets 404 for the removal of another, as for a file
+ *   that does not exist.
  * - After the seed, an agent's `kortix_permissions` move no level (T10): a
  *   list that adds the write actions opens no path, a list that drops one
  *   closes none.
@@ -39,7 +41,7 @@ afterAll(() => world.teardown());
 const view = (a: Answer) => ({ agent: a.agent, change: a.change, status: a.status, outcome: a.outcome });
 
 describe('across the seed: the same status and outcome for every agent and change', () => {
-  test('writer saves everything, drafter stays held, reader stays refused; one answer changes by design', async () => {
+  test('writer saves everything, drafter stays held, reader stays refused; two answers change by design', async () => {
     const live = await workspaceAt('unseeded');
     const seeded = await workspaceAt('seeded');
     const answers = { live: [] as Answer[], seeded: [] as Answer[] };
@@ -49,7 +51,9 @@ describe('across the seed: the same status and outcome for every agent and chang
         answers.seeded.push(await send(seeded, agent, change));
       }
     }
-    expect(answers.seeded.map(view)).toEqual(answers.live.map(view));
+    // By design (AD56): after the seed drafter reads no agent file but its own, so a file it would remove is not there for it.
+    const blind = { agent: 'drafter', change: 'remove-agent' };
+    expect(answers.seeded.map(view)).toEqual(answers.live.map(view).map((a) => (a.agent === blind.agent && a.change === blind.change ? { ...blind, status: 404, outcome: 'refused' } : a)));
 
     const at = (side: 'live' | 'seeded', agent: string, change: string) => {
       const a = answers[side].find((x) => x.agent === agent && x.change === change)!;
@@ -60,7 +64,7 @@ describe('across the seed: the same status and outcome for every agent and chang
       // Its list lacks project.agent.write: below write before and after (PR4's write decision), held for a person.
       if (change.endsWith('-agent')) {
         expect(at('live', 'drafter', change)).toMatchObject({ status: 202, reason: 'config_level_insufficient' });
-        expect(at('seeded', 'drafter', change)).toMatchObject({ status: 202, reason: 'config_level_insufficient' });
+        expect(at('seeded', 'drafter', change)).toMatchObject(change === 'remove-agent' ? { status: 404, code: 'config_file_not_found' } : { status: 202, reason: 'config_level_insufficient' });
       }
     }
     // Held for want of automerge before (its live rule reads, T3); its grants (read) after: the same level reason.

@@ -59,6 +59,7 @@ import {
 } from './split-runner';
 import { checkWorkspaceInvariants } from './invariants';
 import { setConfigGrant, withConfigGrantLock } from '../../iam/path-access';
+import { staleConfigGrants } from '../../projects/path-access-seed';
 import { workspaceSplitNotice } from './notice';
 import { getAccountModelDefaults } from '../../repositories/model-preferences';
 import { listCostByProject } from '../../shared/cost-rollups';
@@ -486,6 +487,46 @@ withDb('workspace split', () => {
     expect([...configRows]).toEqual([{ account_id: target, principal_type: 'group', principal_id: copied.groups[GROUP]!, object_id: '/Agents' }]);
     const report = await checkWorkspaceInvariants();
     expect(Object.fromEntries(Object.entries(report).map(([id, r]) => [id, r.violations]))).toEqual({ I1: 0, I2: 0, I3: 0, I4: 0, I5: 0, I6: 0, I7: 0, I8: 0, I9: 0, I10: 0, I11: 0, I12: 0 });
+  });
+
+  test('general access role rows on /Agents, /Skills and /Config follow the copied custom role, the next prune keeps them, and a reverse points them back (Drive-style Access Plan A2.13)', async () => {
+    const general = (path: string, principal: { type: 'project' | 'role'; id: string }, level: 'read' | 'write') =>
+      withConfigGrantLock(MOVED, () => setConfigGrant({ accountId: LEGACY, projectId: MOVED, path, principal, level, source: 'seed', grantedBy: null }));
+    // AD40: one workspace row per top folder, plus a row per role that gets more.
+    for (const path of ['/Agents', '/Skills', '/Config']) {
+      await general(path, { type: 'project', id: MOVED }, 'read');
+      await general(path, { type: 'role', id: CUSTOM_ROLE }, 'write');
+    }
+    const generalRows = async () =>
+      [...(await db.execute<{ account_id: string; principal_type: string; principal_id: string; object_id: string }>(sql`
+        SELECT account_id::text, principal_type, principal_id::text, object_id FROM kortix.role_assignments
+         WHERE object_type = 'config' AND scope_id = ${MOVED}::uuid AND principal_type IN ('project', 'role')
+         ORDER BY object_id, principal_type`))];
+    const expectRows = (accountId: string, roleId: string) =>
+      ['/Agents', '/Config', '/Skills'].flatMap((path) => [
+        { account_id: accountId, principal_type: 'project', principal_id: MOVED, object_id: path },
+        { account_id: accountId, principal_type: 'role', principal_id: roleId, object_id: path },
+      ]);
+
+    await processWorkspaceSplits({ mode: 'apply', deps: { siteStorage: storage } });
+    const run = (await runFor(MOVED))!;
+    const target = run.toAccountId!;
+    const copy = (run.copiedIds as unknown as SplitCopiedIds).roles[CUSTOM_ROLE]!;
+    expect(copy).toBeTruthy();
+    expect(await generalRows()).toEqual(expectRows(target, copy));
+    // The next switch's prune (`staleConfigGrants`) finds no stale row: the role each row names is the target's.
+    const ground = { version: 'synthetic-version', root: '', agents: new Set<string>() };
+    expect(await staleConfigGrants({ accountId: target, projectId: MOVED }, ground)).toEqual([]);
+    const report = await checkWorkspaceInvariants();
+    expect(Object.fromEntries(Object.entries(report).map(([id, r]) => [id, r.violations]))).toEqual({ I1: 0, I2: 0, I3: 0, I4: 0, I5: 0, I6: 0, I7: 0, I8: 0, I9: 0, I10: 0, I11: 0, I12: 0 });
+
+    // The repair pass runs the move again: nothing left on the source, nothing changes.
+    await repairWorkspaceSplitRun(run.runId);
+    expect(await generalRows()).toEqual(expectRows(target, copy));
+
+    await reverseWorkspaceSplitRun(run.runId);
+    expect(await generalRows()).toEqual(expectRows(LEGACY, CUSTOM_ROLE));
+    expect(await staleConfigGrants({ accountId: LEGACY, projectId: MOVED }, ground)).toEqual([]);
   });
 
   test('a project secret that does not decrypt moves unchanged, marked for a reconnect; the split still lands', async () => {

@@ -40,6 +40,7 @@ import { buildProjectSeedFiles, defaultAgentFromSeedFiles } from './seed-files';
 import { remoteBranchExists } from './git';
 import { configVolumeUnavailableBody, volumeReadUnavailable } from './config-source';
 import { saveStarterConfigVersion } from './config-volume/starter';
+import { startPathAccess } from './path-access-seed';
 import { DriveStorageError } from '../drives/volumes';
 import { resolveFeatureFlag } from '../feature-flags/registry';
 import { config } from '../config';
@@ -606,6 +607,8 @@ async function provisionWithoutRepository(
       template: starterTemplate,
       manifestPath: row.manifestPath,
     });
+    // Created with `path_access` on: the workspace starts closed to everyone but its admins and its creator (AD55).
+    if (resolveFeatureFlag(row.metadata, 'path_access')) await startPathAccess(row, scope.userId);
     const seed = buildManagedRepoSeedState({ seeded: true, expected: true, reason: 'seeded', at: new Date().toISOString(), template: starterTemplate });
     const defaultAgent = starter.defaultAgent ? { default_agent: starter.defaultAgent } : {};
     await updateProjectRows(eq(projectsView.projectId, row.projectId), { metadata: metadataMergeGitSeed(seed, defaultAgent), updatedAt: new Date() });

@@ -50,7 +50,7 @@ mock.module('../drives/volumes', () => ({
 
 const { app } = await import('../index');
 const { createAccountToken } = await import('../repositories/account-tokens');
-const { deleteOldPeopleGrants, ensurePersonalFolder, ensureProjectDrive, listFolderGrants, openVolumeFor, planSessionDrives, releaseMemberDrives, setFolderGrant } = await import('../drives/service');
+const { deleteOldPeopleGrants, ensurePersonalFolder, ensureProjectDrive, listFolderGrants, openVolumeFor, planSessionDrives, setFolderGrant } = await import('../drives/service');
 const { clearAuthorizeCaches } = await import('../iam/authorize');
 
 const ACCOUNT = crypto.randomUUID();
@@ -338,7 +338,7 @@ describe('removing a person ends the shares with them: added back, a share no lo
 });
 
 describe("an owner's takeover of a departed member's folder is Kortix's: it counts whatever its date, and the cleanup keeps it", () => {
-  test('a member left before 2026-11-03: path_access on, the owner reads and writes their folder; off, today\'s answer; --apply and the cleanup keep the takeover', async () => {
+  test('a member removed through the route: path_access on, the owner reads and writes their folder, also with the takeover dated before 2026-11-03; off, today\'s answer; --apply and the cleanup keep the takeover', async () => {
     const drive = await ensureProjectDrive(ACCOUNT, PROJECT);
     const fay = crypto.randomUUID();
     await insertIntoView(db, accountMembers, { userId: fay, accountId: ACCOUNT, accountRole: 'member', isSuperAdmin: false });
@@ -350,14 +350,23 @@ describe("an owner's takeover of a departed member's folder is Kortix's: it coun
     const ownerBefore = [await read('owner', fayFolder), await write('owner', fayFolder)];
     // The owner has no oversight policy: another person's own folder is private from them.
     expect(ownerBefore.every((status) => status >= 400)).toBe(true);
-    // The release as offboarding ran it before 2026-10-14, while the member's own grant still stood: the
-    // takeover (`manage`, `manual`, no granter, to the owner) is written, and dated before the cutoff.
-    await releaseMemberDrives(ACCOUNT, fay);
+    // An owner removes Fay through the route a person uses: offboarding writes the takeover (`manage`,
+    // `manual`, no granter, to the owner), and Fay's own `system` grant stays, the record of whose folder it is.
+    const removed = await app.request(`/v1/accounts/${ACCOUNT}/members/${fay}`, { method: 'DELETE', headers: { Authorization: `Bearer ${tokens.owner}` } });
+    expect(removed.status).toBe(200);
     const [takeover] = await db
       .select({ id: roleAssignments.assignmentId, source: roleAssignments.source, grantedBy: roleAssignments.grantedBy })
       .from(roleAssignments)
       .where(and(eq(roleAssignments.accountId, ACCOUNT), eq(roleAssignments.objectType, 'folder'), eq(roleAssignments.objectId, fayFolder), eq(roleAssignments.principalId, OWNER)));
     expect([takeover?.source, takeover?.grantedBy]).toEqual(['manual', null]);
+    const record = await db
+      .select({ source: roleAssignments.source })
+      .from(roleAssignments)
+      .where(and(eq(roleAssignments.accountId, ACCOUNT), eq(roleAssignments.objectType, 'folder'), eq(roleAssignments.objectId, fayFolder), eq(roleAssignments.principalId, fay)));
+    expect(record).toEqual([{ source: 'system' }]);
+    clearAuthorizeCaches();
+    expect([await read('owner', fayFolder), await write('owner', fayFolder)]).toEqual([200, 200]);
+    // Dated before the cutoff, as a takeover written before 2026-11-03: it still counts, Kortix made it.
     await backdate(takeover!.id);
     clearAuthorizeCaches();
     expect([await read('owner', fayFolder), await write('owner', fayFolder)]).toEqual([200, 200]);
@@ -376,6 +385,32 @@ describe("an owner's takeover of a departed member's folder is Kortix's: it coun
     expect(await deleteOldPeopleGrants(PROJECT)).toBe(0);
     expect((await liveIds()).has(takeover!.id)).toBe(true);
     expect(await read('owner', fayFolder)).toBe(200);
+  });
+});
+
+describe("a promotion to admin keeps the person's own folder; their other folder grants go, as before", () => {
+  test('promoted to admin: the own folder grant is the same row, with no revoke event; the share with them is revoked once', async () => {
+    await setFlag(ON);
+    const drive = await ensureProjectDrive(ACCOUNT, PROJECT);
+    const gus = crypto.randomUUID();
+    await insertIntoView(db, accountMembers, { userId: gus, accountId: ACCOUNT, accountRole: 'member', isSuperAdmin: false });
+    await insertIntoView(db, projectMembers, { accountId: ACCOUNT, projectId: PROJECT, userId: gus, projectRole: 'member' });
+    const gusFolder = await ensurePersonalFolder(drive, gus);
+    const own = (await listFolderGrants(drive)).find((g) => g.path === gusFolder)!.grantId!;
+    const share = await setFolderGrant({ drive, path: '/Gus notes', principal: { type: 'user', id: gus }, level: 'write', grantedBy: OWNER, source: 'manual' });
+    tokens.owner ??= (await createAccountToken({ accountId: ACCOUNT, userId: OWNER, name: 'people-owner' })).secretKey;
+    const promoted = await as('owner', `/v1/accounts/${ACCOUNT}/members/${gus}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'admin' }) });
+    expect(promoted.status).toBe(200);
+    const live = await liveIds();
+    expect([live.has(own), live.has(share)]).toEqual([true, false]);
+    const revoked = async (id: string) =>
+      ((await db.execute(sql`select resource_id from kortix.audit_events where account_id = ${ACCOUNT} and action = 'iam.assignment.revoked' and resource_id = ${id}`)) as unknown as unknown[]).length;
+    expect([await revoked(own), await revoked(share)]).toEqual([0, 1]);
+    // His next visit opens the same folder: no second one is made.
+    tokens.gus = (await createAccountToken({ accountId: ACCOUNT, userId: gus, name: 'people-gus' })).secretKey;
+    clearAuthorizeCaches();
+    expect(await read('gus', gusFolder)).toBe(200);
+    expect((await listFolderGrants(drive)).filter((g) => g.principalId === gus && g.source === 'system').map((g) => g.grantId)).toEqual([own]);
   });
 });
 

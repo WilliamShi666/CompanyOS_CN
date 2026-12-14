@@ -38,6 +38,10 @@ const defaults = { ...state, cell: { ...state.cell } };
 /** The rule writes sent, as `call target`. */
 const writes: string[] = [];
 const toasts: Array<[string, string, string | undefined]> = [];
+/** The actions of the success toasts shown (the held toast's Open). */
+const toastActions: Array<{ label: string; onClick: () => void }> = [];
+/** The in-app paths the router was sent to. */
+const pushed: string[] = [];
 
 /** The 202 body of a rule change the API holds for a person. */
 const HELD = {
@@ -56,7 +60,10 @@ const realToast = await import('../../primitives/toast');
 mock.module('../../primitives/toast', () => ({
   ...realToast,
   infoToast: (message: string, options?: { description?: string }) => void toasts.push(['info', message, options?.description]),
-  successToast: (message: string) => void toasts.push(['success', message, undefined]),
+  successToast: (message: string, options?: { description?: string; actions?: Array<{ label: string; onClick: () => void }> }) => {
+    toasts.push(['success', message, options?.description]);
+    toastActions.push(...(options?.actions ?? []));
+  },
   errorToast: (message: string) => void toasts.push(['error', message, undefined]),
 }));
 mock.module('@kortix/sdk', () => ({
@@ -90,7 +97,10 @@ mock.module('@kortix/sdk', () => ({
 // The Save bar animates with motion: no animation runs in happy-dom (a cancelled one rejects on unmount).
 const { MotionGlobalConfig } = await import('motion/react');
 MotionGlobalConfig.skipAnimations = true;
-const { UiProvider } = await import('../../providers/ui-provider');
+const { UiProvider, defaultUiNavigation } = await import('../../providers/ui-provider');
+/** The default navigation, with a router that records where it was sent. */
+const router = { push: (href: string) => void pushed.push(href), replace: () => {}, prefetch: () => {}, back: () => {} };
+const navigation = { ...defaultUiNavigation, useRouter: () => router };
 const { AgentKortixView } = await import('./agent-kortix-view');
 
 const unmounts: (() => void)[] = [];
@@ -98,6 +108,8 @@ afterEach(() => {
   Object.assign(state, { ...defaults, cell: { ...defaults.cell } });
   writes.length = 0;
   toasts.length = 0;
+  toastActions.length = 0;
+  pushed.length = 0;
   for (const unmount of unmounts.splice(0)) unmount();
 });
 
@@ -113,7 +125,7 @@ async function mountAgentsView(): Promise<HTMLElement> {
   await act(async () => {
     root.render(
       <QueryClientProvider client={client}>
-        <UiProvider useViewerId={() => 'synthetic-viewer'}>
+        <UiProvider useViewerId={() => 'synthetic-viewer'} navigation={navigation}>
           <AgentKortixView projectId={PROJECT} agentName="worker" agentLabel="Worker" kortixPermissions="all" canManageRole canEditRules part="agents" />
         </UiProvider>
       </QueryClientProvider>,
@@ -183,12 +195,18 @@ describe('path access on: the rule routes write the agent file', () => {
     expect(toasts.map(([kind]) => kind)).toEqual(['success']);
   });
 
-  test('a save the API holds is a suggestion: "Sent as a suggestion" with its sentence, no error, nothing more written', async () => {
+  // The held toast of every surface (internal/lib/held-write-toast.ts, A7.7): "Sent as a suggestion", the change
+  // request's number and Open to its review page; never the held answer's long message, never "Saved", never an error.
+  test('a save the API holds is a suggestion: "Sent as a suggestion", its change request and Open, no error, nothing more written', async () => {
     state.pathAccess = true;
     state.held = true;
     const root = await mountAgentsView();
     await changeAndSave(root);
     expect(writes).toEqual(['rules kortix @worker']);
-    expect(toasts).toEqual([['info', 'Sent as a suggestion', HELD.message]]);
+    expect(toasts).toEqual([['success', 'Sent as a suggestion', 'Change request #3 waits for review.']]);
+    expect(JSON.stringify(toasts)).not.toContain(HELD.message);
+    expect(toastActions.map((action) => action.label)).toEqual(['Open']);
+    act(() => toastActions[0]!.onClick());
+    expect(pushed).toEqual(['/review?id=cr:cr-3']);
   });
 });

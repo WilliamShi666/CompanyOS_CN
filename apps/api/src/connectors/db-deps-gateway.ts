@@ -472,10 +472,19 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
     // An App connector's action, run by the App with the account's credential for this call.
     callAppAction: async (input) => {
       // Lazy: the App runtime loads only when an App connector's action runs.
-      const { callAppTarget } = await import('../apps/app-call');
+      const [{ callAppTarget }, { appActionCallerHeaders }] = await Promise.all([
+        import('../apps/app-call'),
+        import('../apps/action-caller'),
+      ]);
+      // The App learns who called: the person, the agent beside them, and the
+      // approval when this is the run of a held call (apps/action-caller.ts).
+      const headers = await appActionCallerHeaders({
+        projectId: input.projectId, app: input.app, userId: principal.userId, tokenId: principal.tokenId ?? null,
+        approval: input.approval ?? null,
+      });
       const answer = await callAppTarget({
         projectId: input.projectId, app: input.app, method: 'POST', path: appConnectorActionPath(input.action),
-        payload: { input: input.args, account: input.account }, headers: {}, readJson: true,
+        payload: { input: input.args, account: input.account }, headers, readJson: true,
       });
       return { status: answer.status ?? 502, ok: answer.ok, data: answer.json ?? (answer.ok ? {} : { error: answer.error }) };
     },
@@ -615,6 +624,7 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
             connectionId: connectorConnections.connectionId,
             label: connectorConnections.label,
             metadata: connectorConnections.metadata,
+            ownerType: connectorConnections.ownerType,
           })
           .from(connectorConnections)
           .where(
@@ -657,7 +667,10 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
             });
             const reachableIds = new Set(reachable.map((connection) => connection.connectionId));
             if (!signedIn.some((connection) => reachableIds.has(connection.connectionId))) {
-              return 'connector_not_shared';
+              // One shared account names the ask; several leave the caller to name one. A member's own account is
+              // never named: no request reaches it (`grantRequestTargetError`), and its id is that member's alone.
+              const only = signedIn.length === 1 ? signedIn[0]! : null;
+              return only?.ownerType === 'project' ? { reason: 'connector_not_shared' as const, connectionId: only.connectionId } : 'connector_not_shared';
             }
           }
         }

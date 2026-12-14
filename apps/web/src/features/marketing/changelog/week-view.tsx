@@ -13,6 +13,20 @@ import { WeeklyCover } from './weekly-cover';
 import type { ChangelogWeekDetail } from './types';
 import { WeekSummary, weekRange } from './weekly-view';
 
+const RELEASE_DATE_FORMATS = new Map<string, Intl.DateTimeFormat>();
+function getReleaseDateFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = RELEASE_DATE_FORMATS.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+    RELEASE_DATE_FORMATS.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /**
  * `/changelog/<slug>`: one week with every New, Improved and Fixed item,
  * merged across its releases. Same frame as `/changelog` and Release
@@ -20,13 +34,11 @@ import { WeekSummary, weekRange } from './weekly-view';
  * hairlines, a sticky label on the left and the list on the right.
  */
 export async function WeekView({ data }: { data: ChangelogWeekDetail }) {
-  const tI18nComplete = await getTranslations('hardcodedUi.i18nComplete');
-  const locale = await getLocale();
-  const releaseDate = new Intl.DateTimeFormat(locale, {
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
+  const [tI18nComplete, locale] = await Promise.all([
+    getTranslations('hardcodedUi.i18nComplete'),
+    getLocale(),
+  ]);
+  const releaseDate = getReleaseDateFormat(locale);
   const { week, sections } = data;
   const parts = [
     {

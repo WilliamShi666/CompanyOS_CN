@@ -17,8 +17,12 @@ import { useTranslations } from '../../../i18n';
  * has actually gone wrong and the reader has to act on them.
  */
 
-import { UnifiedMarkdown } from '../../../markdown';
+import { lazy, Suspense } from 'react';
 import { Badge } from '../../../primitives/badge';
+
+const UnifiedMarkdown = lazy(() =>
+  import('../../../markdown').then((mod) => ({ default: mod.UnifiedMarkdown })),
+);
 import { Button } from '../../../primitives/button';
 import { ButtonGroup } from '../../../primitives/button-group';
 import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription, AlertMedia as BannerAlertMedia } from '../../../primitives/alert';
@@ -366,7 +370,9 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
                 changes", a label for the screen the reader was already on. */}
             {cr?.description && (
               <div className="text-foreground text-sm wrap-break-word [&_pre]:overflow-x-auto">
-                <UnifiedMarkdown content={cr.description} trust="agent" />
+                <Suspense fallback={<p className="whitespace-pre-wrap">{cr.description}</p>}>
+                  <UnifiedMarkdown content={cr.description} trust="agent" />
+                </Suspense>
               </div>
             )}
 

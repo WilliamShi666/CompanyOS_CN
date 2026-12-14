@@ -5,7 +5,9 @@ import Loading from '@kortix/ui/loading';
 import { errorToast } from '@kortix/ui/toast';
 import { NewGoogle } from '@/features/icon/icons/new-google';
 import { authRedirectUrl } from '@kortix/ui/internal/lib/desktop';
+import { carriedSignupSource } from '@/lib/analytics/signup-source';
 import { authorizeUrl } from '@/lib/auth/session-api';
+import { SIGNUP_SOURCE_KEY } from '@kortix/shared/signup-source';
 import { useTranslations } from '@/i18n/use-translations';
 import { useState } from 'react';
 
@@ -41,6 +43,9 @@ export default function GoogleSignIn({
       if (mobileCallbackState) {
         callbackParams.set('mobile_callback', '1');
         callbackParams.set('state', mobileCallbackState);
+      } else {
+        const source = carriedSignupSource();
+        if (source) callbackParams.set(SIGNUP_SOURCE_KEY, source);
       }
       const callbackPath = `${mobileCallbackState ? '/auth/mobile/callback' : '/auth/callback'}${callbackParams.size ? `?${callbackParams.toString()}` : ''}`;
       // The server starts the flow and writes the PKCE verifier as an

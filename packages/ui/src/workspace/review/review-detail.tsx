@@ -45,7 +45,9 @@ import {
   XIcon as X,
 } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
-import { ChangeFiles } from './change-files';
+import { ChangeFiles } from '../../files/project/components/change-files';
+import { isSuggestionItem, isSuggestionRef } from './map';
+import { SuggestionFacts } from '../../files/project/components/suggestion-facts';
 import { formatItemAgeLong } from './review-actions';
 import {
   APPROVAL_ACTION_ICON,
@@ -748,10 +750,23 @@ function ActionBar({
   const hasConflicts = item.kind === 'change' && conflicts.length > 0;
   const showPrimary = actions.allows(item, 'approve');
 
+  // A suggestion (a held config change) is rejected at once: no agent session takes a note back.
+  const suggestion = isSuggestionItem(item);
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {openSession}
-      {secondaryLabel && !composing && actions.allows(item, 'changes') && (
+      {secondaryLabel && suggestion && actions.allows(item, 'reject') ? (
+        <Button
+          variant="ghost"
+          onClick={() => {
+            actions.resolve(item.id, 'rejected', `${secondaryLabel} · done`);
+            onBack();
+          }}
+        >
+          {secondaryLabel}
+        </Button>
+      ) : null}
+      {secondaryLabel && !suggestion && !composing && actions.allows(item, 'changes') && (
         <Button variant="ghost" onClick={() => setComposing(true)}>
           {secondaryLabel}
         </Button>
@@ -809,7 +824,9 @@ function ChangeFacts({ item }: { item: Extract<ReviewItem, { kind: 'change' }> }
   if (!hasRefs && !hasCounts) return null;
   return (
     <>
-      {hasRefs && (
+      {/* A suggestion has no git refs to show (`held:person`): who wrote it and what accepting it needs. */}
+      {hasRefs && isSuggestionRef(adv.headRef) && crId ? <SuggestionFacts crId={crId} /> : null}
+      {hasRefs && !isSuggestionRef(adv.headRef) && (
         <span className="flex items-center gap-1.5">
           <Badge variant="secondary" className="align-middle font-mono">
             {adv.baseRef || '—'}

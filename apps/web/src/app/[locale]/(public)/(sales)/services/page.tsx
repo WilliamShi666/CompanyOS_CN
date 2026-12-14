@@ -10,21 +10,7 @@ import { FeatureSplit } from '@/features/marketing/kit/feature-split';
 import { MarketingButton } from '@/features/marketing/kit/marketing-button';
 import { Band, Block, CellGrid, Heading, PageFrame } from '@/features/marketing/kit/page-frame';
 import { FaqSection } from '@/features/marketing/landing-sections/faq-section';
-import {
-  caseCta as sourcecaseCta,
-  closing as sourceclosing,
-  compare as sourcecompare,
-  faq as sourcefaq,
-  functions as sourcefunctions,
-  GUARANTEE as sourceGUARANTEE,
-  hero as sourcehero,
-  intro as sourceintro,
-  platform as sourceplatform,
-  PRICE as sourcePRICE,
-  pricing as sourcepricing,
-  problem as sourceproblem,
-  stages as sourcestages,
-} from '@/features/marketing/services/content';
+import { localizeMarketingContent, PRICE as sourcePRICE } from '@/features/marketing/services/content';
 import { cn } from '@kortix/ui';
 import { SolidCheckIcon } from '@kortix/ui/internal/icons/solid-check-icon';
 import { ArrowRightIcon } from '@phosphor-icons/react';
@@ -104,12 +90,6 @@ function IntroButton({
   className?: string;
 }) {
   const tMarketing = useTranslations('hardcodedUi.i18nComplete');
-  const { intro } = localizeUiCatalog(
-    { intro: sourceintro },
-    tMarketing,
-    MARKETING_RELEASE_TRANSLATION_KEYS,
-  );
-
   const openDemo = useRequestDemo();
   return (
     <MarketingButton
@@ -155,25 +135,7 @@ export default function ServicesPage() {
     pricing,
     problem,
     stages,
-  } = localizeUiCatalog(
-    {
-      caseCta: sourcecaseCta,
-      closing: sourceclosing,
-      compare: sourcecompare,
-      faq: sourcefaq,
-      functions: sourcefunctions,
-      GUARANTEE: sourceGUARANTEE,
-      hero: sourcehero,
-      intro: sourceintro,
-      platform: sourceplatform,
-      PRICE: sourcePRICE,
-      pricing: sourcepricing,
-      problem: sourceproblem,
-      stages: sourcestages,
-    },
-    tMarketing,
-    MARKETING_RELEASE_TRANSLATION_KEYS,
-  );
+  } = localizeMarketingContent(tMarketing);
 
   return (
     <PageFrame>

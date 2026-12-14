@@ -31,7 +31,7 @@ import {
   ShuffleIcon,
 } from '@phosphor-icons/react';
 import { useTheme } from 'next-themes';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 
 import {
   CommandEmpty,
@@ -338,7 +338,7 @@ const DARK_TERMINAL_OPTIONS = INTERFACE_THEME_OPTIONS.filter(
  * to the trigger's end edge because the trigger sits at the right of the
  * settings row.
  */
-function ThemePicker({
+const ThemePicker = memo(function ThemePicker({
   theme,
   themeChoice,
   onThemeChange,
@@ -400,27 +400,31 @@ function ThemePicker({
           '[&_[cmdk-group-heading]]:!text-muted-foreground [&_[cmdk-group-heading]]:!font-sans [&_[cmdk-group-heading]]:!font-medium [&_[cmdk-group-heading]]:!tracking-normal',
         )}
       >
-        <CommandInput compact placeholder={copy.themeSearch.placeholder} />
-        <CommandList className="max-h-[360px]">
-          <CommandEmpty>{copy.themeSearch.empty}</CommandEmpty>
-          <CommandGroup>{row(optionFor('system'))}</CommandGroup>
-          <CommandSeparator />
-          <CommandGroup heading={copy.themeGroups.kortix}>
-            {KORTIX_OPTIONS.map((option) => row(option))}
-          </CommandGroup>
-          <CommandSeparator />
-          <CommandGroup heading={copy.themeGroups.lightThemes}>
-            {LIGHT_TERMINAL_OPTIONS.map((option) => row(option))}
-          </CommandGroup>
-          <CommandSeparator />
-          <CommandGroup heading={copy.themeGroups.darkThemes}>
-            {DARK_TERMINAL_OPTIONS.map((option) => row(option))}
-          </CommandGroup>
-        </CommandList>
+        {open ? (
+          <>
+            <CommandInput compact placeholder={copy.themeSearch.placeholder} />
+            <CommandList className="max-h-[360px]">
+              <CommandEmpty>{copy.themeSearch.empty}</CommandEmpty>
+              <CommandGroup>{row(optionFor('system'))}</CommandGroup>
+              <CommandSeparator />
+              <CommandGroup heading={copy.themeGroups.kortix}>
+                {KORTIX_OPTIONS.map((option) => row(option))}
+              </CommandGroup>
+              <CommandSeparator />
+              <CommandGroup heading={copy.themeGroups.lightThemes}>
+                {LIGHT_TERMINAL_OPTIONS.map((option) => row(option))}
+              </CommandGroup>
+              <CommandSeparator />
+              <CommandGroup heading={copy.themeGroups.darkThemes}>
+                {DARK_TERMINAL_OPTIONS.map((option) => row(option))}
+              </CommandGroup>
+            </CommandList>
+          </>
+        ) : null}
       </CommandPopoverContent>
     </CommandPopover>
   );
-}
+});
 
 /** Presentational only — no hooks, no store read. Every prop is optional with
  *  a safe default so the bare `<AppearanceTabView />` renders every section. */

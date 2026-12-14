@@ -466,7 +466,7 @@ export function Navbar({ solidAtTop = false }: { solidAtTop?: boolean } = {}) {
             // Below `lg` the bar is always in its scrolled state (background,
             // blur, hairline): the compact bar has no menus to separate it from
             // the page, so it needs its own surface and edge from the start.
-            'max-lg:border-border max-lg:bg-background/90 duration-slow relative w-full border-b border-transparent transition-[background-color,backdrop-filter,border-color] ease-out max-lg:backdrop-blur-md',
+            'max-lg:border-border max-lg:bg-background/90 duration-slow relative w-full border-b border-transparent transition-[background-color,border-color] ease-out max-lg:backdrop-blur-md',
             solid && 'bg-background/90 backdrop-blur-md',
             (scrolled || solidAtTop) && 'border-border',
             overBand && 'dark',

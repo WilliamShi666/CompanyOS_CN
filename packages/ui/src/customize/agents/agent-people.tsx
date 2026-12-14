@@ -21,7 +21,7 @@
  */
 
 import type { Bot } from '@kortix/sdk';
-import { useProjectAccountId, useUpdateBot } from '@kortix/sdk/react';
+import { useFeatureFlag, useProjectAccountId, useUpdateBot } from '@kortix/sdk/react';
 import { useState } from 'react';
 
 import { useTranslations } from '../../i18n';
@@ -49,6 +49,8 @@ export function AgentPeople({
   peopleCount?: number;
 }) {
   const t = useTranslations('agentSettings.people');
+  // With `kortix_bot` on every agent is a Bot: the share copy says Bot.
+  const botWords = useFeatureFlag(projectId, 'kortix_bot').enabled;
   const accountId = useProjectAccountId(projectId);
   const mayWriteAgents = useProjectCan(projectId, PROJECT_ACTIONS.PROJECT_AGENT_WRITE, { accountId }).allowed === true;
   // The share dialog edits agent grants, which needs `project.members.manage`; without it the dialog renders nothing.
@@ -76,7 +78,7 @@ export function AgentPeople({
       ) : null}
     </SettingsRow>
   ) : bot ? (
-    <SettingsRow label={t('teamTitle')} description={t(bot.personal ? 'ownedHint' : 'teamHint', { name: agentLabel })}>
+    <SettingsRow label={t(botWords ? 'botTeamTitle' : 'teamTitle')} description={t(bot.personal ? 'ownedHint' : 'teamHint', { name: agentLabel })}>
       {manage}
     </SettingsRow>
   ) : (
@@ -97,7 +99,7 @@ export function AgentPeople({
           open={confirming}
           onOpenChange={setConfirming}
           title={t('shareTitle', { name: agentLabel })}
-          description={t('shareDescription', { name: agentLabel })}
+          description={t(botWords ? 'botShareDescription' : 'shareDescription', { name: agentLabel })}
           confirmLabel={t('share')}
           isPending={update.isPending}
           onConfirm={() =>
@@ -106,9 +108,9 @@ export function AgentPeople({
               {
                 onSuccess: () => {
                   setConfirming(false);
-                  successToast(t('shared', { name: agentLabel }));
+                  successToast(t(botWords ? 'botShared' : 'shared', { name: agentLabel }));
                 },
-                onError: () => errorToast(t('shareFailed')),
+                onError: () => errorToast(t(botWords ? 'botShareFailed' : 'shareFailed')),
               },
             )
           }

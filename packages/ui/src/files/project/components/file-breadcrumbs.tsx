@@ -5,7 +5,7 @@ import { cn } from '../../../lib/utils';
 import { useTabStore } from '../../../internal/stores/tab-store';
 import { CaretRightIcon as ChevronRight, FolderIcon as FolderRoot } from '@phosphor-icons/react';
 import { useTranslations } from '../../../i18n';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import { getFileIcon } from './file-icon';
 
 // ---------------------------------------------------------------------------
@@ -111,124 +111,6 @@ function BreadcrumbSegments({
 
       {trailing}
     </nav>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// FileBreadcrumbs — directory mode (reads from files store)
-// ---------------------------------------------------------------------------
-
-/**
- * Full-featured breadcrumb for the file explorer.
- * Reads the current directory from the files store.
- * Matches the visual style of `FilePathBreadcrumbs` — a single
- * `BreadcrumbSegments` strip with no extra chrome.
- * Double-click to edit the path inline, keyboard nav (Backspace / Alt+←)
- * to jump up a level.
- */
-export function FileBreadcrumbs() {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
-  const currentPath = useFilesStore((s) => s.currentPath);
-  const navigateToPath = useFilesStore((s) => s.navigateToPath);
-  const rootPath = useFilesStore((s) => s.rootPath);
-
-  const [isEditing, setIsEditing] = useState(false);
-  const [editValue, setEditValue] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const homePath = rootPath || '/';
-
-  const isRoot = currentPath === '/' || currentPath === '.' || currentPath === '';
-  const segments = useMemo(
-    () => (isRoot ? [] : currentPath.split('/').filter(Boolean)),
-    [isRoot, currentPath],
-  );
-
-  const handleDoubleClick = useCallback(() => {
-    setEditValue(currentPath === '/' ? '' : currentPath);
-    setIsEditing(true);
-    setTimeout(() => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }, 0);
-  }, [currentPath]);
-
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.nativeEvent.isComposing) return;
-      if (e.key === 'Enter' && isEditing) {
-        navigateToPath(editValue.trim() || '/');
-        setIsEditing(false);
-      } else if (e.key === 'Escape' && isEditing) {
-        setIsEditing(false);
-      } else if (!isEditing) {
-        if (e.key === 'Backspace' && !isRoot) {
-          const lastSlash = currentPath.lastIndexOf('/');
-          navigateToPath(lastSlash <= 0 ? '/' : currentPath.slice(0, lastSlash));
-        }
-        if (e.altKey && e.key === 'ArrowLeft' && !isRoot) {
-          const lastSlash = currentPath.lastIndexOf('/');
-          navigateToPath(lastSlash <= 0 ? '/' : currentPath.slice(0, lastSlash));
-        }
-      }
-    },
-    [isEditing, editValue, navigateToPath, isRoot, currentPath],
-  );
-
-  useEffect(() => {
-    if (!isEditing) return;
-    const handler = (e: MouseEvent) => {
-      if (!(e.target instanceof HTMLInputElement)) setIsEditing(false);
-    };
-    document.addEventListener('click', handler);
-    return () => document.removeEventListener('click', handler);
-  }, [isEditing]);
-
-  const handleSegmentClick = useCallback(
-    (index: number) => {
-      navigateToPath('/' + segments.slice(0, index + 1).join('/'));
-    },
-    [segments, navigateToPath],
-  );
-
-  if (isEditing) {
-    return (
-      <div className="flex min-w-0 flex-1 items-center gap-1 text-sm" onKeyDown={handleKeyDown}>
-        <input
-          ref={inputRef}
-          type="text"
-          value={editValue}
-          onChange={(e) => setEditValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === 'Enter') {
-              navigateToPath(editValue.trim() || '/');
-              setIsEditing(false);
-            }
-            if (e.key === 'Escape') setIsEditing(false);
-          }}
-          onBlur={() => {
-            navigateToPath(editValue.trim() || '/');
-            setIsEditing(false);
-          }}
-          className="bg-card focus:ring-primary/50 h-7 min-w-0 flex-1 rounded-3xl border px-2 font-mono text-sm outline-none focus:ring-2"
-          placeholder={tI18nComplete.raw('text1bbab8923e0a')}
-          aria-label={tI18nComplete.raw('textc614ae8886f0')}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-w-0 flex-1" onKeyDown={handleKeyDown}>
-      <BreadcrumbSegments
-        segments={segments}
-        onSegmentClick={handleSegmentClick}
-        onHomeClick={() => navigateToPath(homePath)}
-        rootPath={rootPath}
-        onDoubleClick={handleDoubleClick}
-      />
-    </div>
   );
 }
 

@@ -56,6 +56,18 @@ export interface ConvergenceTriggerDeps {
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (handle: unknown) => void;
   now: () => number;
+  /**
+   * Tests: each finished convergence, with the time since the change that asked for it: the first change its
+   * fan-out covers, so the window, the queue and the box's own apply all count.
+   */
+  onFinished?: (finished: TriggeredConvergence & { msSinceChange: number }) => void;
+}
+
+/** One session waiting for a triggered convergence. `since`: the first change it covers (`deps.now`). */
+interface TriggeredConvergence {
+  sessionId: string;
+  context: string;
+  since: number;
 }
 
 export interface ConvergenceTriggers {
@@ -76,10 +88,10 @@ export function branchName(ref: string): string {
 }
 
 export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): ConvergenceTriggers {
-  const queue: Array<{ sessionId: string; context: string }> = [];
+  const queue: TriggeredConvergence[] = [];
   const queued = new Set<string>();
   const running = new Set<string>();
-  const rerun = new Map<string, string>();
+  const rerun = new Map<string, TriggeredConvergence>();
   let active = 0;
   let waiters: Array<() => void> = [];
 
@@ -99,11 +111,14 @@ export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): Converg
       void deps
         .converge(next.sessionId, next.context)
         .then((outcome) => {
+          const msSinceChange = deps.now() - next.since;
+          deps.onFinished?.({ ...next, msSinceChange });
           if (outcome !== 'current') {
             logger.info('[projects] triggered config convergence finished', {
               session_id: next.sessionId,
               context: next.context,
               outcome,
+              ms_since_change: msSinceChange,
             });
           }
         })
@@ -113,7 +128,7 @@ export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): Converg
           running.delete(next.sessionId);
           const again = rerun.get(next.sessionId);
           rerun.delete(next.sessionId);
-          if (again) enqueue(next.sessionId, again);
+          if (again) enqueue(again);
           pump();
           notifySettled();
         });
@@ -121,9 +136,10 @@ export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): Converg
     notifySettled();
   };
 
-  const enqueue = (sessionId: string, context: string) => {
+  const enqueue = (next: TriggeredConvergence) => {
+    const { sessionId, context } = next;
     if (running.has(sessionId)) {
-      rerun.set(sessionId, context);
+      rerun.set(sessionId, { ...next, since: rerun.get(sessionId)?.since ?? next.since });
       return;
     }
     if (queued.has(sessionId)) return;
@@ -132,7 +148,7 @@ export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): Converg
       return;
     }
     queued.add(sessionId);
-    queue.push({ sessionId, context });
+    queue.push(next);
     pump();
   };
 
@@ -140,7 +156,7 @@ export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): Converg
   const trailing = new Map<string, unknown>();
   // A config version fans out to the whole project: its window key names no branch.
   const ALL_BRANCHES = '\0*';
-  const fanOut = async (projectId: string, branch: string, context: string) => {
+  const fanOut = async (projectId: string, branch: string, context: string, since: number) => {
     lastFanOut.set(`${projectId}\0${branch}`, deps.now());
     let sessionIds: string[];
     try {
@@ -156,7 +172,7 @@ export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): Converg
       });
       return;
     }
-    for (const sessionId of sessionIds) enqueue(sessionId, context);
+    for (const sessionId of sessionIds) enqueue({ sessionId, context, since });
   };
 
   const baseMoved = (projectId: string, ref: string, context: string) => {
@@ -166,14 +182,14 @@ export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): Converg
     const last = lastFanOut.get(key);
     const now = deps.now();
     if (last === undefined || now - last >= BASE_MOVE_WINDOW_MS) {
-      void fanOut(projectId, branch, context);
+      void fanOut(projectId, branch, context, now);
       return;
     }
     trailing.set(
       key,
       deps.setTimer(() => {
         trailing.delete(key);
-        void fanOut(projectId, branch, context);
+        void fanOut(projectId, branch, context, now);
       }, last + BASE_MOVE_WINDOW_MS - now),
     );
   };

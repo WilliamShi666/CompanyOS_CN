@@ -60,7 +60,12 @@ export function groupByKortixTopic(actions: readonly ConnectorAction[]): TopicGr
     .filter((key) => (byTopic.get(key)?.length ?? 0) > 0)
     .map((key) => {
       const list = byTopic.get(key)!;
-      const reads = list.filter((a) => (a.likely_risk ?? a.risk) === 'read');
-      return { key, actions: [...reads, ...list.filter((a) => !reads.includes(a))] };
+      const reads: ConnectorAction[] = [];
+      const rest: ConnectorAction[] = [];
+      for (const action of list) {
+        if ((action.likely_risk ?? action.risk) === 'read') reads.push(action);
+        else rest.push(action);
+      }
+      return { key, actions: [...reads, ...rest] };
     });
 }

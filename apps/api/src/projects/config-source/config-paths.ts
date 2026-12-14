@@ -33,8 +33,8 @@
  * names it, and the import refuses the workspace.
  */
 
-import { CONFIG_PATH_CONTROL_CHARACTER } from '@kortix/api-contract';
-import { CONFIG_FOLDERS, type ConfigFolder, canonicalTreePath, configFolderOf, configRelativePath as relative } from '../../shared/config-folders';
+import { isCanonicalRepoPath, walkRepositoryPaths } from '@kortix/manifest-schema';
+import { CONFIG_FOLDERS, type ConfigFolder, URI_SCHEME as SCHEME, canonicalTreePath, configFolderOf, openedPath, configRelativePath as relative } from '../../shared/config-folders';
 
 /**
  * The fixed config folders ({@link CONFIG_FOLDERS}) and the folder a path is
@@ -173,9 +173,6 @@ function table(value: unknown): Record<string, unknown> | null {
 /** The entries of a list (`connectors`); nothing for any other shape. */
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
-/** A value that names no repository path: a URL, an `npm:` pin, any other `scheme:` value. */
-const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-
 /** A repository path as a reference, `./` removed; null for a URL, an absolute path, `..`, or a path that names nothing. */
 export function referencePath(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -185,23 +182,12 @@ export function referencePath(value: unknown): string | null {
 }
 
 /**
- * The repository path a file read opens for `value`, a manifest key's value:
- * {@link canonicalTreePath}, the one normalizer of both config stores (the
- * git store's `normalizeTreePath`, the config volume's `volumeReadPath`), so
- * `memory//job.yaml`, `./memory/job.yaml`, `memory/./job.yaml` and
- * `memory/job.yaml/` open `memory/job.yaml`. Space around it is trimmed, as
- * `safeRepoPath` (prompt files, tools) and the Dockerfile reader
- * (`sanitizeRelPath`) trim it. Null for a value no store opens: a URL or
- * other `scheme:` value, a leading `/`, a `..` segment ({@link isCanonicalPath}
- * refuses those when new: pi and the release builder resolve them).
+ * The repository path a file read opens for `value` (shared/config-folders.ts
+ * `openedPath`): the one resolver of the AD49 check and the release builder,
+ * so `memory#x` opens `memory#x` for both. {@link isCanonicalPath} refuses a
+ * value it opens otherwise than written, when new.
  */
-export function openedPath(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed || SCHEME.test(trimmed) || trimmed.startsWith('/')) return null;
-  const path = canonicalTreePath(trimmed);
-  return path && !path.split('/').includes('..') ? path : null;
-}
+export { openedPath };
 
 /**
  * True when `value` is a repository path written as every reader opens it,
@@ -212,19 +198,12 @@ export function openedPath(value: unknown): string | null {
  * import: a folder import ends in `/`, manifest-schema `IMPORT_PATH_PATTERN`)
  * one trailing `/` is allowed. The rule of a `manifest_path`
  * (`manifestPathRefusal`, shared/config-folders.ts), plus what a URL decoder
- * (`%2F`) and the release builder (`?`, `#`: `resolveRelative`,
- * config-releases/release-tree.ts) read otherwise.
+ * (`%2F`) and a link reader (`?`, `#`: the release builder's `resolveRelative`
+ * for a skill text's links, config-releases/release-tree.ts) read otherwise.
+ * The manifest validator reports the same values (manifest-schema
+ * `isCanonicalRepoPath`, Drive-style Access Plan A7.8).
  */
-export function isCanonicalPath(value: string, folderSlash = false): boolean {
-  const body = folderSlash && value.endsWith('/') ? value.slice(0, -1) : value;
-  return (
-    body !== '' &&
-    body === body.trim() &&
-    body.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..') &&
-    !/[\\?#]|%[0-9a-f]{2}/i.test(body) &&
-    !CONFIG_PATH_CONTROL_CHARACTER.test(body)
-  );
-}
+export const isCanonicalPath: (value: string, folderSlash?: boolean) => boolean = isCanonicalRepoPath;
 
 /** A connector `spec` that is a repository path (not a URL), with its provider. */
 export function repositorySpecs(raw: Record<string, unknown>): Array<{ provider: string | null; spec: string }> {
@@ -264,54 +243,30 @@ export interface ConfigReference {
   value: string;
 }
 
-/**
- * The sections whose references {@link configReferences} classifies as config
- * paths (Config Volume Plan P3.2). The git import adds the eval suites, the
- * template Dockerfiles and the legacy folder with their readers' own
- * resolvers (config-source/git-import.ts `referencesAt`).
- */
-const CLASSIFIED_SECTIONS = new Set(['imports', 'agents', 'commands', 'skills', 'tools', 'environments', 'connectors']);
+/** What a walked key names: a `file`, a `folder`, or `either` (a pi package source is a module file or a package folder). */
+type WalkKind = 'file' | 'folder' | 'either';
 
-/** One value a walked key holds: the key, the value as written, and whether it names a folder or may name one. */
-type WalkVisit = (key: string, value: unknown, folder: boolean) => void;
+/** One value a walked key holds: the key, the value as written, and what it names. */
+type WalkVisit = (key: string, value: unknown, kind: WalkKind) => void;
 
 /**
  * The one walk of every manifest key that names a repository file or
  * folder, in a merged manifest document (`raw`, imports resolved): the
- * imported files (`importFiles`, key `imports`), the `prompt_file` of agents
- * and commands, skill folders, tool modules, environment and template
- * `dockerfile`s, connector `spec`s, pi package sources of extensions (a
- * path, or `{ source }`), eval suite `config` files and `tasks` / `datasets`
- * folders, and a legacy manifest's OpenCode folder (`legacyOpencodeDir`).
- * A remote eval source (`git_url`) is a path in another repository: not
- * visited. The schema-driven test (config-paths.test.ts) fails when a
- * repository path field of the manifest schema is missing here.
+ * imported files (`importFiles`, key `imports`), every key of the manifest
+ * validator's walk (manifest-schema `walkRepositoryPaths`: the `prompt_file`
+ * of agents and commands, skill folders, tool modules, environment and
+ * template `dockerfile`s, connector `spec`s, pi package sources of
+ * extensions, eval suite `config` files and `tasks` / `datasets` folders),
+ * and a legacy manifest's OpenCode folder (`legacyOpencodeDir`). A remote
+ * eval source (`git_url`) is a path in another repository: not visited. The
+ * schema-driven test (config-paths.test.ts) fails when a repository path
+ * field of the manifest schema is missing here.
  */
 function walkManifest(raw: Record<string, unknown>, importFiles: readonly string[], legacyOpencodeDir: string | null, visit: WalkVisit): void {
-  const entries = (value: unknown) => Object.entries(table(value) ?? {});
-  /** A list's entries by name: the `slug`, else the index (a reorder keeps a slug's key). */
-  const named = (value: unknown) => list(value).map((entry, index) => [typeof table(entry)?.slug === 'string' ? (table(entry)!.slug as string) : String(index), table(entry)] as const);
-  for (const path of importFiles) visit('imports', path, false);
-  for (const key of ['agents', 'commands']) for (const [name, entry] of entries(raw[key])) visit(`${key}.${name}.prompt_file`, table(entry)?.prompt_file, false);
-  for (const [name, value] of entries(raw.skills)) visit(`skills.${name}`, value, true);
-  for (const [name, value] of entries(raw.tools)) visit(`tools.${name}`, value, false);
-  for (const [name, entry] of entries(raw.environments)) visit(`environments.${name}.dockerfile`, table(entry)?.dockerfile, false);
-  for (const [name, entry] of named(raw.connectors)) visit(`connectors.${name}.spec`, entry?.spec, false);
-  for (const [name, entry] of entries(raw.extensions)) {
-    const pi = table(entry)?.pi;
-    visit(`extensions.${name}.pi`, table(pi) ? table(pi)!.source : pi, true);
-  }
-  for (const [name, entry] of entries(raw.evals)) {
-    const suite = table(entry);
-    visit(`evals.${name}.config`, suite?.config, false);
-    for (const kind of ['tasks', 'datasets']) {
-      const sources = typeof suite?.[kind] === 'string' ? [suite[kind]] : list(suite?.[kind]);
-      for (const source of sources) if (!table(source)?.git_url) visit(`evals.${name}.${kind}`, table(source) ? table(source)!.path : source, true);
-    }
-  }
-  for (const [slug, entry] of named(raw.sandboxes)) visit(`sandboxes.${slug}.dockerfile`, entry?.dockerfile, false);
-  for (const [slug, entry] of named(table(raw.sandbox)?.templates)) visit(`sandbox.templates.${slug}.dockerfile`, entry?.dockerfile, false);
-  if (legacyOpencodeDir) visit('opencode.config_dir', legacyOpencodeDir, true);
+  for (const path of importFiles) visit('imports', path, 'file');
+  // A pi package source is a module file or a package folder (A4.9 gap 7): `either`.
+  walkRepositoryPaths(raw, (key, value, folder) => visit(key, value, key.startsWith('extensions.') && key.endsWith('.pi') ? 'either' : folder ? 'folder' : 'file'));
+  if (legacyOpencodeDir) visit('opencode.config_dir', legacyOpencodeDir, 'folder');
 }
 
 /**
@@ -324,12 +279,16 @@ function walkManifest(raw: Record<string, unknown>, importFiles: readonly string
  */
 export function manifestReferences(raw: Record<string, unknown>, importFiles: readonly string[] = [], legacyOpencodeDir: string | null = null): ConfigReference[] {
   const out: ConfigReference[] = [];
-  walkManifest(raw, importFiles, legacyOpencodeDir, (key, value, folder) => {
+  walkManifest(raw, importFiles, legacyOpencodeDir, (key, value, kind) => {
     const path = openedPath(value);
-    if (path) out.push({ key, path, folder, value: value as string });
+    if (path) out.push({ key, path, folder: kind !== 'file', value: value as string });
   });
   return out;
 }
+
+/** How {@link isCanonicalPath} asks a path to be written: the one text a refused save and a refused switch give. */
+export const CANONICAL_SPELLING_RULE =
+  'from the repository root, with no empty, "." or ".." segment, no leading or trailing "/" (a folder import may end in one), no "\\", no percent-encoded byte, no "?" or "#", and no space around it';
 
 /**
  * The values of the walked keys ({@link walkManifest}) and of the document's
@@ -337,7 +296,8 @@ export function manifestReferences(raw: Record<string, unknown>, importFiles: re
  * opens them ({@link isCanonicalPath}): (key, value) pairs, the value as
  * written. A URL or other `scheme:` value, and a blank one, is no repository
  * path. With `path_access` on, a change may not add such a pair
- * (config-source/apply-change.ts `contentDeclarationRefusal`).
+ * (config-source/apply-change.ts `contentDeclarationRefusal`), and the switch
+ * refuses a head that holds one (agent-split.ts `refuseContentDeclarations`).
  */
 export function misspelledReferences(raw: Record<string, unknown>): Array<{ key: string; value: string }> {
   const out: Array<{ key: string; value: string }> = [];
@@ -350,6 +310,20 @@ export function misspelledReferences(raw: Record<string, unknown>): Array<{ key:
   return out;
 }
 
+/** The folder a session's box mounts the Drive at (drives/folders.ts `DRIVES_ROOT`): every path under it is Drive content. */
+export const BOX_DRIVES_ROOT = '/drives';
+
+/**
+ * True for workspace content as a config file may name it: a repository
+ * path that is content ({@link isContentPath}) or a folder whose files are
+ * (`memory`, `apps/site`), or a path under the box's Drive mount
+ * (`/drives/...`, {@link BOX_DRIVES_ROOT}).
+ */
+export function namesContent(path: string, folder: boolean): boolean {
+  if (path === BOX_DRIVES_ROOT || path.startsWith(`${BOX_DRIVES_ROOT}/`)) return true;
+  return isContentPath(path) || (folder && isContentPath(`${path}/child/file`));
+}
+
 /**
  * The declarations of workspace content (`memory/`, `apps/<slug>/`,
  * {@link isContentPath}) a merged manifest document (`raw`, its imported files
@@ -359,28 +333,49 @@ export function misspelledReferences(raw: Record<string, unknown>): Array<{ key:
  * then path. The rule of Drive-style Access Plan AD49: a key that newly reads
  * content is refused, also when another key reads the same path already
  * (config-source/apply-change.ts `contentDeclarationRefusal`).
+ *
+ * Decision AD54: the text of a command the config runs is no boundary, and
+ * this walk does not read it. AD49 covers (a) the paths a config field
+ * declares (this walk) and (b) every file the release builder ships (the
+ * imports of tool and pi package modules, a tool's folders, the files an
+ * eval config or a Postman spec names: nested-references.ts). There,
+ * content would become config. A shell command (a program agent's `run`, a
+ * `setup` step and its `cwd`, an environment's `entrypoint`,
+ * `config_validator`) is open-ended: a parser of its words cannot prove what
+ * it opens (quotes, escapes, `bash -c`, variables, other spellings of a
+ * path). Each runs in a box under that box's own view, never in the API
+ * process, the worker or the compile (config-paths.test.ts
+ * `COMMAND_EXECUTORS`). There it reads only what the box mounts, as the
+ * agent's own tools do, and a writer who may edit the command may edit the
+ * agent's prompt, which can direct the same read. The boundaries are the
+ * box's view (AD24: the folders a session mounts) and the writer's ceiling
+ * (the permission each key needs).
  */
 export function contentDeclarations(raw: Record<string, unknown>, importFiles: readonly string[] = [], legacyOpencodeDir: string | null = null): ConfigReference[] {
-  const content = ({ path, folder }: ConfigReference) => isContentPath(path) || (folder && isContentPath(`${path}/skill/SKILL.md`));
   return manifestReferences(raw, importFiles, legacyOpencodeDir)
-    .filter(content)
+    .filter(({ path, folder }) => namesContent(path, folder))
     .sort((a, b) => (a.key === b.key ? a.path.localeCompare(b.path) : a.key < b.key ? -1 : 1));
 }
 
 /**
- * The files and folders of {@link walkManifest} in the sections it
- * classifies (`CLASSIFIED_SECTIONS`): what a merged manifest document names
- * (`raw`, imports resolved), plus the imported files themselves
- * (`importFiles`). Each value as {@link referencePath} reads it, the rule
- * config paths had before the AD49 walk (`memory//x` names nothing here).
+ * The files and folders of {@link walkManifest}: what a merged manifest
+ * document names (`raw`, imports resolved), plus the imported files
+ * themselves (`importFiles`). Every key the walk reads is classified (A4.9):
+ * the extension pi sources, the eval suites' `config` files and `tasks` /
+ * `datasets` folders and the template `dockerfile`s too, as the git import
+ * (`referencesAt`, config-source/git-import.ts) and the release builder read
+ * them. A pi source may be a module file or a package folder: both.
+ * Each value as {@link referencePath} reads it, the rule config paths had
+ * before the AD49 walk (`memory//x` names nothing here).
  */
 export function configReferences(raw: Record<string, unknown>, importFiles: readonly string[] = []): { files: Set<string>; folders: Set<string> } {
   const files = new Set<string>();
   const folders = new Set<string>();
-  walkManifest(raw, importFiles, null, (key, value, folder) => {
-    if (!CLASSIFIED_SECTIONS.has(key.split('.')[0]!)) return;
+  walkManifest(raw, importFiles, null, (_key, value, kind) => {
     const path = referencePath(value);
-    if (path) (folder ? folders : files).add(path);
+    if (!path) return;
+    if (kind !== 'folder') files.add(path);
+    if (kind !== 'file') folders.add(path);
   });
   return { files, folders };
 }

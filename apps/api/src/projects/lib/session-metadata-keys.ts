@@ -133,6 +133,9 @@ export const SERVER_MANAGED_SESSION_METADATA_KEYS = [
   // The agent's open request for its person (`request_human`, connectors/kortix-agent/browser/handoff.ts):
   // Done clears it and tells the agent with its reason, so a client value would put words in the agent's prompt.
   'browser_request',
+  // Which of its person's own files the session sees (`file_scope` on create,
+  // drives/own-files.ts): the Files access and the mount plan read it.
+  'file_scope',
 ] as const;
 
 /**

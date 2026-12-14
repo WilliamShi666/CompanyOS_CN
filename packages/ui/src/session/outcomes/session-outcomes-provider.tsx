@@ -41,7 +41,17 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from '../../i18n';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 
 import { useProjectContext } from '../../files/project/context';
 // NOT `@kortix/sdk/react`'s change-request hook. See the note above — this is
@@ -59,13 +69,23 @@ import { anchorOutcomes, type TurnSpan } from './anchor-outcomes';
 import { changeRequestOutcomes } from './change-request-outcomes';
 import type { Outcome } from '../../internal/outcomes/outcome-types';
 
-interface OutcomesValue {
-  byTurn: Map<string, Outcome[]>;
+interface OutcomesStore {
+  get: (turnKey: string) => Outcome[];
+  subscribe: (listener: () => void) => () => void;
   onOpen: (outcome: Outcome) => void;
 }
 
 const EMPTY: Outcome[] = [];
-const OutcomesContext = createContext<OutcomesValue | null>(null);
+const OutcomesContext = createContext<OutcomesStore | null>(null);
+
+function sameOutcomeSlice(a: Outcome[], b: Outcome[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 /** A change request the agent opens as its turn closes can land after the
  *  turn-end read: read once more after this delay. */
@@ -115,7 +135,36 @@ export function SessionOutcomesProvider({
   const byTurn = useMemo(() => anchorOutcomes(all, turnSpans), [all, turnSpans]);
 
   const anchorsRef = useRef(byTurn);
-  useEffect(() => { anchorsRef.current = byTurn; }, [byTurn]);
+  const stableSlicesRef = useRef<Map<string, Outcome[]>>(new Map());
+  const listenersRef = useRef<Set<() => void>>(new Set());
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+
+  // Synchronize external store slices so every turn subscribes strictly to its
+  // own `turnKey` via `useSyncExternalStore` — turns with no change (including
+  // all turns with `EMPTY`) experience 0 re-renders when `turnSpans` or change
+  // requests update.
+  useLayoutEffect(() => {
+    anchorsRef.current = byTurn;
+    const prevSlices = stableSlicesRef.current;
+    const nextSlices = new Map<string, Outcome[]>();
+    let anyChanged = false;
+    for (const [key, list] of byTurn) {
+      const prev = prevSlices.get(key);
+      if (prev && sameOutcomeSlice(prev, list)) {
+        nextSlices.set(key, prev);
+      } else {
+        nextSlices.set(key, list);
+        anyChanged = true;
+      }
+    }
+    if (!anyChanged && prevSlices.size !== nextSlices.size) anyChanged = true;
+    stableSlicesRef.current = nextSlices;
+    if (anyChanged) {
+      for (const listener of listenersRef.current) listener();
+    }
+  }, [byTurn]);
+
   const publish = usePublishSessionChangeRequests();
   const panelValue = useMemo(() => ({
     requests,
@@ -137,9 +186,21 @@ export function SessionOutcomesProvider({
     return () => publish?.(null);
   }, [publish, panelValue]);
 
-  const value = useMemo<OutcomesValue>(() => ({ byTurn, onOpen }), [byTurn, onOpen]);
+  const store = useMemo<OutcomesStore>(
+    () => ({
+      get: (turnKey: string) => stableSlicesRef.current.get(turnKey) ?? anchorsRef.current.get(turnKey) ?? EMPTY,
+      subscribe: (listener: () => void) => {
+        listenersRef.current.add(listener);
+        return () => {
+          listenersRef.current.delete(listener);
+        };
+      },
+      onOpen: (outcome: Outcome) => onOpenRef.current(outcome),
+    }),
+    [],
+  );
 
-  return <OutcomesContext.Provider value={value}>{children}</OutcomesContext.Provider>;
+  return <OutcomesContext.Provider value={store}>{children}</OutcomesContext.Provider>;
 }
 
 /**
@@ -173,16 +234,20 @@ function useRefreshChangeRequestsOnTurnEnd(busy: boolean, sessionId: string | un
   }, [busy, refreshCards, refreshAll]);
 }
 
-/** A turn's outcomes, oldest first. `EMPTY` is a module constant so a turn with
- *  no outcomes gets the SAME array every render and never re-renders for it. */
+const noopSubscribe = () => () => {};
+
+/** A turn's outcomes, oldest first. Subscribes only to this turn's slice so
+ *  other turns never re-render when turnSpans or change requests update. */
 export function useTurnOutcomes(turnKey: string): Outcome[] {
-  const ctx = useContext(OutcomesContext);
-  return ctx?.byTurn.get(turnKey) ?? EMPTY;
+  const store = useContext(OutcomesContext);
+  const read = () => (store ? store.get(turnKey) : EMPTY);
+  // The server render reads the same slice: a server render must draw the outcome card as before.
+  return useSyncExternalStore(store ? store.subscribe : noopSubscribe, read, read);
 }
 
 export function useOutcomeOpen(): (outcome: Outcome) => void {
-  const ctx = useContext(OutcomesContext);
-  return ctx?.onOpen ?? noop;
+  const store = useContext(OutcomesContext);
+  return store?.onOpen ?? noop;
 }
 
 const noop = () => {};

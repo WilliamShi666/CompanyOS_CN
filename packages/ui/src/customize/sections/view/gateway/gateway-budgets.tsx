@@ -692,7 +692,7 @@ function BudgetDialog({
 
   return (
     <Modal open onOpenChange={(next) => (next ? undefined : onClose())}>
-      <ModalContent className="sm:max-w-md">
+      <ModalContent className="lg:max-w-md">
         <ModalHeader>
           <ModalTitle>
             {target.scope === 'project'

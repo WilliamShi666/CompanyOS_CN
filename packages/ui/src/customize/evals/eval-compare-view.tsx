@@ -132,7 +132,7 @@ export function EvalCompareView({ projectId, jobIds }: { projectId: string; jobI
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Tabs value={view} onValueChange={(value) => setView(value as View)}>
-              <TabsList variant="segmented" aria-label={t('compareView')}>
+              <TabsList size="sm" aria-label={t('compareView')}>
                 {VIEWS.map((value) => (
                   <TabsTrigger key={value} value={value} data-testid={`evals-compare-view-${value}`}>
                     {t(`compareViews.${value}`)}
@@ -149,7 +149,7 @@ export function EvalCompareView({ projectId, jobIds }: { projectId: string; jobI
             </Tabs>
             {manyAgents ? (
               <Tabs value={by} onValueChange={(value) => setBy(value as typeof by)}>
-                <TabsList variant="segmented" aria-label={t('compareBy')}>
+                <TabsList size="sm" aria-label={t('compareBy')}>
                   <TabsTrigger value="task">{t('byTask')}</TabsTrigger>
                   <TabsTrigger value="task_agent_model">{t('byTaskAgent')}</TabsTrigger>
                 </TabsList>

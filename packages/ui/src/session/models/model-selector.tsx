@@ -73,7 +73,8 @@ export function ConnectProviderDialog({
   onOpenChange: (open: boolean) => void;
   providers: ProviderListResponse | undefined;
 }) {
-  const { openProviderModal, closeProviderModal } = useProviderModalStore();
+  const openProviderModal = useProviderModalStore((s) => s.openProviderModal);
+  const closeProviderModal = useProviderModalStore((s) => s.closeProviderModal);
 
   useEffect(() => {
     if (open) openProviderModal('providers');

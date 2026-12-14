@@ -98,7 +98,7 @@ import {
   TrashIcon,
 } from '@phosphor-icons/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 
 const modKey =
   typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -129,7 +129,7 @@ interface SessionSiteHeaderProps {
   live?: boolean;
 }
 
-export function SessionSiteHeader({
+export const SessionSiteHeader = memo(function SessionSiteHeader({
   sessionId,
   sessionTitle,
   isMobileView,
@@ -903,4 +903,4 @@ export function SessionSiteHeader({
       )}
     </>
   );
-}
+});

@@ -1,8 +1,10 @@
+import { ApiError } from '../../http/api/errors';
 import { backendApi } from '../../http/api-client';
 import type { AgentCapabilityGrant } from './agent-capabilities';
 import { canonicalizeRequiredConnectors } from './agent-connectors';
+import type { ConfigChangeHeld } from './config-versions';
 import type { ConnectorPolicyRule } from './connectors';
-import { unwrap } from './shared';
+import { errorBody, heldAnswerOf, unwrap } from './shared';
 
 // ── Full agent-config editor (the "agent builder", agent-first spec §2.2,
 // redirected 2026-07-05 — "one home per concern") ──
@@ -216,6 +218,37 @@ export interface AgentConfigResponse {
   /** Set for a built-in agent (`my_kortix` for `mykortix`): platform-owned, never
    *  editable, `block` is null. Absent for a declared agent and from an older API. */
   builtin?: 'my_kortix';
+  /**
+   * With `path_access` on, for a person: their level on the agent's file
+   * `/Agents/<name>.yaml` and what it saves. `manage` saves every change;
+   * `write` saves the keys in `saves` (the agent's content: prompt, model,
+   * skills, ...) and sends a change of any other key (a permission line:
+   * connectors, secrets, apps, Kortix permissions, ...) as a suggestion a
+   * person with manage accepts; `read` saves nothing. Absent with the flag off,
+   * for an agent session, and from an older API: `project.agent.write` decides.
+   */
+  access?: AgentConfigAccess;
+  /**
+   * With `path_access` on: the caller's own open suggestion that holds this
+   * agent's file. `block` is then the suggestion's copy, so an edit builds on
+   * it and its save joins it as a new revision. Absent when they have none.
+   */
+  suggestion?: AgentConfigSuggestion;
+}
+
+/** The caller's level on an agent's file and the keys that level saves ({@link AgentConfigResponse.access}). */
+export interface AgentConfigAccess {
+  level: 'read' | 'write' | 'manage';
+  /** The agent's keys a save at `write` applies; any other key's change waits as a suggestion. Every key at `manage`. */
+  saves: string[];
+}
+
+/** The caller's open suggestion that holds an agent's file ({@link AgentConfigResponse.suggestion}). */
+export interface AgentConfigSuggestion {
+  cr_id: string;
+  number: number;
+  /** The suggestion's revision: one more at each save that joins it. Absent from an API that keeps none. */
+  revision?: number;
 }
 
 /**
@@ -235,6 +268,14 @@ export async function getAgentConfig(projectId: string, agentName: string) {
   };
 }
 
+/** `ApiError.code` of an agent config save the API held as a suggestion ({@link agentConfigHeld}). */
+const AGENT_CONFIG_HELD_CODE = 'agent_config_held';
+
+/**
+ * Save an agent's whole block. A save the API holds for a person (202) is
+ * thrown as an `ApiError` (`status` 202, `code` `agent_config_held`), never
+ * resolved as saved: read it with {@link agentConfigHeld}.
+ */
 export async function updateAgentConfig(
   projectId: string,
   agentName: string,
@@ -249,10 +290,32 @@ export async function updateAgentConfig(
       block: AgentConfigBlock | null;
     }>(`/workspaces/${projectId}/agents/${encodeURIComponent(agentName)}/config`, canonicalBlock),
   );
+  const held = heldAnswerOf(response);
+  if (held) throw new ApiError(held.message, { status: 202, code: AGENT_CONFIG_HELD_CODE, details: held, data: held });
   return {
     ...response,
     block: response.block ? canonicalizeAgentBlock(response.block) : null,
   };
+}
+
+/**
+ * The suggestion an agent config save became, or `null` when the error is
+ * not one.
+ *
+ * With the config volume on, a save of an agent's block that needs a level
+ * the writer lacks (with `path_access` on: a permission line such as
+ * `connectors` or `secrets` at write on `/Agents/<name>.yaml`, any change at
+ * read), or an agent session's save its agent may not apply alone, is held
+ * for a person: the API answers 202 and saves nothing. `updateAgentConfig`
+ * throws that answer as an `ApiError` (`status` 202, `code`
+ * `agent_config_held`, `message` the API's sentence). The answer names the
+ * change request a person accepts (`change_request`, see
+ * `listConfigSuggestions`) and why it waits (`reason`,
+ * `ConfigHoldReasonCode`).
+ */
+export function agentConfigHeld(error: unknown): ConfigChangeHeld | null {
+  if (!error || typeof error !== 'object' || (error as { code?: unknown }).code !== AGENT_CONFIG_HELD_CODE) return null;
+  return heldAnswerOf(errorBody(error));
 }
 
 function canonicalizeAgentBlock(block: AgentConfigBlock, _writing = false): AgentConfigBlock {

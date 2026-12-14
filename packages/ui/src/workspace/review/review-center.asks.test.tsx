@@ -31,6 +31,10 @@ globalThis.ResizeObserver = class {
   disconnect() {}
   unobserve() {}
 } as typeof ResizeObserver;
+const { qk } = await import('@kortix/sdk/react');
+const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+const { renderToStaticMarkup } = await import('react-dom/server');
+const { GrantRequestsSection } = await import('../../access/grant-requests/grant-requests-section');
 const { ReviewCenter } = await import('./review-center');
 const ask: SessionAsk = {
   id: 'question:synthetic',
@@ -152,4 +156,60 @@ test('the session filter counts questions without review items', async () => {
     act(() => root.unmount());
     host.remove();
   }
+});
+
+test("a person's access request, which no session carries, shows at the top of Needs you", async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlTestProvider>
+          <TestUiHost>
+            <ReviewCenter initialItems={[]} sessionAsks={[]} needsYouRequests={<div data-testid="access-requests">1 access request</div>} />
+          </TestUiHost>
+        </IntlTestProvider>,
+      ),
+    );
+    expect(host.querySelector('[data-testid="access-requests"]')?.textContent).toBe('1 access request');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+function renderRequests(viewerId: string) {
+  const client = new QueryClient();
+  client.setQueryData(qk.project.grantRequests('workspace'), {
+    requests: [{
+      request_id: 'request',
+      requester_type: 'user',
+      requester_user_id: 'alice',
+      resource_type: 'app',
+      resource_id: 'sales',
+      status: 'open',
+      asked_at: new Date().toISOString(),
+      session_id: null,
+    }],
+  });
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <IntlTestProvider>
+        <TestUiHost viewerId={viewerId}>
+          <GrantRequestsSection workspaceId="workspace" sessionlessOnly />
+        </TestUiHost>
+      </IntlTestProvider>
+    </QueryClientProvider>,
+  );
+}
+
+test('Review shows the requester a waiting status and a different reviewer the decision controls', () => {
+  const own = renderRequests('alice');
+  expect(own).toContain('You · App sales');
+  expect(own).toContain('Waiting for a decision');
+  expect(own).not.toContain('<button');
+  const other = renderRequests('bob');
+  expect(other).toContain('Approve');
+  expect(other).toContain('Deny');
 });

@@ -1,12 +1,19 @@
 'use client';
 
-import { forwardRef, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 /** A frame's inline style, as the pool applies it. */
 type FrameStyle = Partial<CSSStyleDeclaration>;
 
 import Loading from '../primitives/loading';
-import { claimFrame, ensureFrame, restyleFrame, useFrameStatus } from '../apps/app-preview-pool';
+import {
+  claimFrame,
+  ensureFrame,
+  frameStatus,
+  getFrameElement,
+  restyleFrame,
+  useFrameStatus,
+} from '../apps/app-preview-pool';
 import { ARTIFACT_FRAME_ALLOW, ARTIFACT_IFRAME_SANDBOX } from './frame-policy';
 
 /**
@@ -66,11 +73,32 @@ export const ArtifactFrame = forwardRef<
 >(function ArtifactFrame({ frameKey, src, title, className, preview, stage, referrerPolicy }, ref) {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const interactive = !preview;
+  const [inView, setInView] = useState(
+    () => !preview || typeof IntersectionObserver === 'undefined' || frameStatus(frameKey) !== null,
+  );
+  const active = !preview || inView;
+  useEffect(() => {
+    if (active || !slot || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '250px' },
+    );
+    observer.observe(slot);
+    return () => observer.disconnect();
+  }, [active, slot]);
   const status = useFrameStatus(frameKey);
   const [shownKey, setShownKey] = useState(frameKey);
   const shownStatus = useFrameStatus(shownKey);
   // Prepare saved revisions in the existing parking lot; keep the loaded page until ready.
-  useLayoutEffect(() => { ensureArtifactFrame(frameKey, src, title, referrerPolicy); }, [frameKey, src, title, referrerPolicy]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    ensureArtifactFrame(frameKey, src, title, referrerPolicy);
+  }, [active, frameKey, src, title, referrerPolicy]);
   useLayoutEffect(() => {
     if (frameKey !== shownKey && (artifactOf(frameKey) !== artifactOf(shownKey) || shownStatus !== 'loaded' || status === 'loaded')) setShownKey(frameKey);
   }, [frameKey, shownKey, shownStatus, status]);
@@ -99,21 +127,18 @@ export const ArtifactFrame = forwardRef<
   const placementStyleRef = () => latestStyle.current;
   // A resize restyles the claimed frame in place: claiming again would move focus.
   useLayoutEffect(() => {
-    if (slot && stageWidth) restyleFrame(shownKey, slot, { className: frameClass, style: placementStyle, interactive });
-  }, [slot, shownKey, frameClass, placementStyle, interactive, stageWidth]);
+    if (active && slot && stageWidth) restyleFrame(shownKey, slot, { className: frameClass, style: placementStyle, interactive });
+  }, [active, slot, shownKey, frameClass, placementStyle, interactive, stageWidth]);
 
   useLayoutEffect(() => {
-    if (!slot) return;
+    if (!active || !slot) return;
     const release = claimFrame(shownKey, slot, {
       className: frameClass,
       style: placementStyleRef(),
       interactive,
     });
     // The viewer hands the keyboard to the page, so a deck's arrow keys work at once.
-    const currentFrame = () => Array.from(document.querySelectorAll('iframe')).find(
-      (candidate) => candidate.dataset.frameKey === shownKey && candidate.isConnected,
-    ) ?? null;
-    const claimed = currentFrame();
+    const claimed = getFrameElement(shownKey);
     // A page that reloads under the person (a new version saved by someone else) keeps the
     // keyboard where it was: it takes it only if the page it replaces had it, and never from a
     // field the person types in.
@@ -124,14 +149,15 @@ export const ArtifactFrame = forwardRef<
     if (interactive && (!reload || previous.focused) && !typingElsewhere())
       claimed?.focus({ preventScroll: true });
     return () => {
+      const current = getFrameElement(shownKey);
       releasedFocus.set(page, {
         at: Date.now(),
-        focused: currentFrame()?.ownerDocument.activeElement === currentFrame(),
+        focused: current !== null && current.ownerDocument.activeElement === current,
       });
       release();
     };
     // The URL is read once per key: a refetch must not reload the page.
-  }, [shownKey, slot, interactive, frameClass]);
+  }, [active, shownKey, slot, interactive, frameClass]);
 
   return (
     <div

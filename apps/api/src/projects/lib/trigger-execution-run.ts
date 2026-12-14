@@ -55,7 +55,13 @@ export interface RunOptions {
   /** False: a failed fire is final, no retry. The producer answers its sender, who retries. */
   retry?: boolean;
   /** Context only a producer running the run itself has. */
-  fire?: { request?: RequestAuditContext; deliberate?: boolean; callerSessionId?: string | null };
+  fire?: {
+    request?: RequestAuditContext;
+    deliberate?: boolean;
+    callerSessionId?: string | null;
+    /** The session whose part of its person's files the run's new session may not exceed, without becoming its parent (a replay's caller). */
+    fileScopeFromSessionId?: string | null;
+  };
 }
 
 export interface RunResult {

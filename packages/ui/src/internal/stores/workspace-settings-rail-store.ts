@@ -1,4 +1,5 @@
 import type { Icon } from '@phosphor-icons/react';
+import { replaceEqualDeep } from '@tanstack/react-query';
 import { create } from 'zustand';
 
 /** One row of the Workspace settings rail, as the project sidebar draws it. */
@@ -54,7 +55,10 @@ interface WorkspaceSettingsRailState {
 
 export const useWorkspaceSettingsRailStore = create<WorkspaceSettingsRailState>((set) => ({
   rail: null,
-  setRail: (rail) => set({ rail }),
+  // The publishers build a new rail on every run of their effect, which runs
+  // again after each tab switch. An equal rail keeps the stored one, so the
+  // settings sidebar does not re-render for nothing (KRTX-5749).
+  setRail: (rail) => set((state) => (replaceEqualDeep(state.rail, rail) === state.rail ? state : { rail })),
   returnTo: {},
   setReturnTo: (projectId, href) =>
     set((state) => (state.returnTo[projectId] === href ? state : { returnTo: { ...state.returnTo, [projectId]: href } })),

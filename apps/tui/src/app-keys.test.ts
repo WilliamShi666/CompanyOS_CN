@@ -262,17 +262,19 @@ describe('Esc', () => {
   });
 });
 
-describe('sidebar toggle and the Links panel', () => {
-  test('Alt+B toggles the sidebar from a list region and from the composer', () => {
+describe('the layout and the Links panel', () => {
+  test('no key opens the sidebar or the info panel: the layout changes only through /ui', () => {
     for (const focus of ['sidebar', 'transcript', 'composer', 'screen'] as Focus[]) {
-      expect(globalKeyAction(key('b', { meta: true }), state({ focus }))).toEqual({
-        kind: 'toggle-sidebar',
-      });
+      expect(globalKeyAction(key('b', { meta: true }), state({ focus }))).toBeNull();
+      expect(globalKeyAction(key('i', { meta: true }), state({ focus }))).toBeNull();
     }
   });
 
-  test('Alt+B inside the terminal is readline backward-word, not ours', () => {
-    expect(globalKeyAction(key('b', { meta: true }), state({ focus: 'terminal' }))).toBeNull();
+  test('Option+←/→ (ESC b / ESC f) in the composer move by word, never a screen', () => {
+    const composer = state({ focus: 'composer' });
+    expect(globalKeyAction(key('b', { meta: true, sequence: '\x1bb' }), composer)).toBeNull();
+    expect(globalKeyAction(key('f', { meta: true, sequence: '\x1bf' }), composer)).toBeNull();
+    expect(globalKeyAction(key('b', { option: true, meta: true }), composer)).toBeNull();
   });
 
   test('Alt+L opens the Links panel everywhere, the terminal included', () => {
@@ -284,16 +286,21 @@ describe('sidebar toggle and the Links panel', () => {
     }
   });
 
-  test('an open overlay keeps both keys', () => {
-    expect(globalKeyAction(key('b', { meta: true }), state({ overlay: 'links' }))).toBeNull();
+  test('an open overlay keeps the key', () => {
     expect(globalKeyAction(key('l', { meta: true }), state({ overlay: 'help' }))).toBeNull();
   });
 });
 
 describe('macOS Option keys (no "Option as Meta" setting)', () => {
-  test('Option+B, Option+T, Option+P, Option+[ and Option+] reach their Alt bindings', () => {
-    const base = state({ focus: 'composer' });
-    expect(globalKeyAction(key('∫'), base)).toEqual({ kind: 'toggle-sidebar' });
+  test('in the composer an Option character is typed, never a chord', () => {
+    const composer = state({ focus: 'composer' });
+    for (const typed of ['∫', '†', 'π', '“', '‘', 'ƒ', 'µ']) {
+      expect(globalKeyAction(key(typed), composer)).toBeNull();
+    }
+  });
+
+  test('outside the input Option+T, Option+P, Option+[ and Option+] reach their Alt bindings', () => {
+    const base = state({ focus: 'transcript' });
     expect(globalKeyAction(key('†'), base)).toEqual({ kind: 'toggle-terminal' });
     expect(globalKeyAction(key('π'), base)).toEqual({ kind: 'overlay', overlay: 'ports' });
     expect(globalKeyAction(key('“'), base)).toEqual({ kind: 'tab', step: -1 });

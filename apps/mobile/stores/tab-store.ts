@@ -7,9 +7,122 @@
  */
 
 import { create, type StoreApi } from 'zustand';
-import { persist, createJSONStorage } from 'zustand/middleware';
+import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sanitizeLastViewed, type LastViewed } from '@/lib/session/last-viewed-thread';
+
+/** Hard caps so persisted tab metadata stays bounded regardless of usage age. */
+export const MAX_SESSION_HISTORY = 50;
+export const MAX_TAB_STATE_ENTRIES = 30;
+export const MAX_TAB_SCOPES = 20;
+export const TAB_PERSIST_DEBOUNCE_MS = 500;
+
+function capHistory(
+  history: string[],
+  historyIndex: number,
+): { sessionHistory: string[]; historyIndex: number } {
+  if (history.length <= MAX_SESSION_HISTORY) return { sessionHistory: history, historyIndex };
+  const drop = history.length - MAX_SESSION_HISTORY;
+  const nextHistory = history.slice(drop);
+  const nextIndex = Math.max(0, Math.min(nextHistory.length - 1, historyIndex - drop));
+  return { sessionHistory: nextHistory, historyIndex: nextIndex };
+}
+
+function appendHistory(
+  history: string[],
+  historyIndex: number,
+  entry: string,
+): { sessionHistory: string[]; historyIndex: number } {
+  const currentEntry = historyIndex >= 0 ? history[historyIndex] : undefined;
+  if (currentEntry === entry) return { sessionHistory: history, historyIndex };
+  const next = [...history.slice(0, historyIndex + 1), entry];
+  const capped = next.length > MAX_SESSION_HISTORY ? next.slice(next.length - MAX_SESSION_HISTORY) : next;
+  return { sessionHistory: capped, historyIndex: capped.length - 1 };
+}
+
+function setLruEntry<V>(record: Record<string, V>, key: string, value: V, max: number): Record<string, V> {
+  const next: Record<string, V> = {};
+  const keys = Object.keys(record);
+  const overflow = keys.length + (key in record ? 0 : 1) - max;
+  let skipped = 0;
+  for (const k of keys) {
+    if (k === key) continue;
+    if (skipped < overflow) {
+      skipped += 1;
+      continue;
+    }
+    next[k] = record[k];
+  }
+  next[key] = value;
+  return next;
+}
+
+function capLruRecord<V>(record: Record<string, V>, max: number): Record<string, V> {
+  const keys = Object.keys(record);
+  if (keys.length <= max) return record;
+  const next: Record<string, V> = {};
+  for (const k of keys.slice(keys.length - max)) {
+    next[k] = record[k];
+  }
+  return next;
+}
+
+// Debounced JSON persistence adapter: holds only the latest `StorageValue`
+// reference in memory and defers `JSON.stringify` + `AsyncStorage.setItem`
+// until writes settle (500ms) or the app backgrounds (`app/_layout.tsx` calls
+// `flushTabStorePersistence`).
+let pendingWrite: { name: string; value: StorageValue<Partial<TabState>> } | null = null;
+let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Immediately serialize and write any pending debounced tab-store update. */
+export function flushTabStorePersistence(): void {
+  if (pendingTimer !== null) {
+    clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
+  const write = pendingWrite;
+  pendingWrite = null;
+  if (!write) return;
+  try {
+    void AsyncStorage.setItem(write.name, JSON.stringify(write.value)).catch(() => {});
+  } catch {
+    // Ignore serialization/storage errors so backgrounding never throws.
+  }
+}
+
+function cancelPendingPersistence(): void {
+  if (pendingTimer !== null) {
+    clearTimeout(pendingTimer);
+    pendingTimer = null;
+  }
+  pendingWrite = null;
+}
+
+const debouncedTabStorage: PersistStorage<Partial<TabState>> = {
+  getItem: async (name) => {
+    if (pendingWrite?.name === name) {
+      return pendingWrite.value;
+    }
+    const raw = await AsyncStorage.getItem(name);
+    if (raw == null) return null;
+    try {
+      return JSON.parse(raw) as StorageValue<Partial<TabState>>;
+    } catch {
+      return null;
+    }
+  },
+  setItem: (name, value) => {
+    pendingWrite = { name, value };
+    if (pendingTimer !== null) clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(() => {
+      flushTabStorePersistence();
+    }, TAB_PERSIST_DEBOUNCE_MS);
+  },
+  removeItem: (name) => {
+    cancelPendingPersistence();
+    return AsyncStorage.removeItem(name);
+  },
+};
 
 // ---------------------------------------------------------------------------
 // Page tab definitions
@@ -201,10 +314,12 @@ export const useTabStore = create<TabState>()(
           return;
         }
 
-        // Snapshot the outgoing scope, hydrate the incoming one.
-        const scopes: Record<string, TabScopeSnapshot> = {
-          ...s.scopes,
-          [s.scopeKey]: {
+        // Snapshot the outgoing scope (LRU-capped), hydrate the incoming one.
+        const next = s.scopes[key] ?? emptyScope();
+        const scopes = setLruEntry(
+          s.scopes,
+          s.scopeKey,
+          {
             activeSessionId: null,
             activePageId: null,
             openTabIds: s.openTabIds,
@@ -214,8 +329,8 @@ export const useTabStore = create<TabState>()(
             historyIndex: s.historyIndex,
             tabStateById: s.tabStateById,
           },
-        };
-        const next = scopes[key] ?? emptyScope();
+          MAX_TAB_SCOPES,
+        );
         set({
           scopeKey: key,
           scopes,
@@ -232,15 +347,11 @@ export const useTabStore = create<TabState>()(
       navigateToSession: (sessionId) => {
         set((state) => {
           const entry = sessionId ?? '__dashboard__';
-          const currentEntry =
-            state.historyIndex >= 0 ? state.sessionHistory[state.historyIndex] : undefined;
-
-          const nextHistory = currentEntry === entry
-            ? state.sessionHistory
-            : [...state.sessionHistory.slice(0, state.historyIndex + 1), entry];
-          const nextIndex = currentEntry === entry
-            ? state.historyIndex
-            : nextHistory.length - 1;
+          const { sessionHistory: nextHistory, historyIndex: nextIndex } = appendHistory(
+            state.sessionHistory,
+            state.historyIndex,
+            entry,
+          );
 
           if (!sessionId) {
             return {
@@ -278,14 +389,11 @@ export const useTabStore = create<TabState>()(
             ? state.openTabOrder
             : [...state.openTabOrder, pageId];
 
-          const currentEntry =
-            state.historyIndex >= 0 ? state.sessionHistory[state.historyIndex] : undefined;
-          const nextHistory = currentEntry === pageId
-            ? state.sessionHistory
-            : [...state.sessionHistory.slice(0, state.historyIndex + 1), pageId];
-          const nextIndex = currentEntry === pageId
-            ? state.historyIndex
-            : nextHistory.length - 1;
+          const { sessionHistory: nextHistory, historyIndex: nextIndex } = appendHistory(
+            state.sessionHistory,
+            state.historyIndex,
+            pageId,
+          );
 
           return {
             activeSessionId: null,
@@ -347,13 +455,15 @@ export const useTabStore = create<TabState>()(
 
       setTabState: (tabId, patch) => {
         set((state) => ({
-          tabStateById: {
-            ...state.tabStateById,
-            [tabId]: {
+          tabStateById: setLruEntry(
+            state.tabStateById,
+            tabId,
+            {
               ...(state.tabStateById[tabId] || {}),
               ...patch,
             },
-          },
+            MAX_TAB_STATE_ENTRIES,
+          ),
         }));
       },
 
@@ -369,12 +479,14 @@ export const useTabStore = create<TabState>()(
       },
 
       reset: () => {
+        cancelPendingPersistence();
         set(api.getInitialState());
+        flushTabStorePersistence();
       },
     }),
     {
       name: 'kortix-tab-state',
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: debouncedTabStorage,
       // The active page or thread is not persisted: a restart opens project
       // home, or the thread `lastViewed` names when it was on screen within
       // 30 minutes (components/session/use-last-viewed-thread.ts).
@@ -398,10 +510,13 @@ export const useTabStore = create<TabState>()(
         state.openTabIds = Array.isArray(state.openTabIds) ? state.openTabIds : [];
         state.openPageIds = Array.isArray(state.openPageIds) ? state.openPageIds : [];
         state.openTabOrder = Array.isArray(state.openTabOrder) ? state.openTabOrder : [];
-        state.sessionHistory = Array.isArray(state.sessionHistory) ? state.sessionHistory : [];
-        state.historyIndex = typeof state.historyIndex === 'number' ? state.historyIndex : -1;
+        const rawHistory = Array.isArray(state.sessionHistory) ? state.sessionHistory : [];
+        const rawIndex = typeof state.historyIndex === 'number' ? state.historyIndex : -1;
+        const cappedHistory = capHistory(rawHistory, rawIndex);
+        state.sessionHistory = cappedHistory.sessionHistory;
+        state.historyIndex = cappedHistory.historyIndex;
         state.tabStateById = state.tabStateById && typeof state.tabStateById === 'object'
-          ? state.tabStateById
+          ? capLruRecord(state.tabStateById, MAX_TAB_STATE_ENTRIES)
           : {};
         // Storage written by older builds still holds the last active page or
         // thread. Drop it so a restart opens project home.
@@ -411,7 +526,7 @@ export const useTabStore = create<TabState>()(
           state.scopeKey = null;
         }
         state.scopes = state.scopes && typeof state.scopes === 'object' && !Array.isArray(state.scopes)
-          ? state.scopes
+          ? capLruRecord(state.scopes, MAX_TAB_SCOPES)
           : {};
         state.lastViewed = sanitizeLastViewed(state.lastViewed);
       },

@@ -29,6 +29,7 @@ export function useReviewSummary(
     enabled,
     staleTime: 5_000,
     refetchInterval: enabled ? (options?.refetchInterval ?? 60_000) : false,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
   });
 }

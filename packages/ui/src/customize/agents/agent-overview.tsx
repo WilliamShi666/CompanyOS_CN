@@ -44,6 +44,7 @@ import {
   type AgentDraft,
   useLocalizedAgentConfigCatalog,
 } from '../sections/view/agent-editor';
+import { AgentFileScopeSection } from './agent-file-scope-section';
 import { AgentInstructions } from './agent-instructions';
 import { radioStep } from './radio-step';
 
@@ -51,42 +52,10 @@ type Agent = ProjectConfigSummary['agents'][number];
 
 export { SECTION_ICON } from '../sections/view/agent-config-sections';
 
-/** The grant a block holds for one Access view. Drives has none in the block; `tools` omitted is every tool. */
-export function grantOf(block: AgentConfigBlock, view: AgentConfigSectionKey): AgentCapabilityGrant | undefined {
-  switch (view) {
-    case 'actions':
-      return block.kortix_permissions ?? block.kortix_cli;
-    case 'skills':
-    case 'connectors':
-    case 'secrets':
-    case 'apps':
-    case 'commands':
-    case 'extensions':
-      return block[view];
-    case 'tools': {
-      // `codemode: off` removes codemode as an exclude does, so the counts agree.
-      const tools = block.tools ?? 'all';
-      if (block.codemode !== 'off') return tools;
-      if (tools === 'all') return { exclude: ['codemode'] };
-      if (typeof tools === 'object' && !Array.isArray(tools) && 'exclude' in tools) {
-        return tools.exclude.includes('codemode') ? tools : { exclude: [...tools.exclude, 'codemode'] };
-      }
-      return Array.isArray(tools) ? tools.filter((id) => id !== 'codemode') : tools;
-    }
-    default:
-      return undefined;
-  }
-}
-
 /** How many ids a grant names: `all` (also `{ exclude }`: all but some), a number, or 0 for None. */
 export function grantCount(value: AgentCapabilityGrant | undefined): number | 'all' {
   if (value === 'all' || (value !== undefined && !Array.isArray(value) && typeof value === 'object')) return 'all';
   return Array.isArray(value) ? value.length : 0;
-}
-
-/** The names `{ exclude }` leaves out, else none. */
-export function grantExcluded(value: AgentCapabilityGrant | undefined): string[] {
-  return value !== undefined && !Array.isArray(value) && typeof value === 'object' ? value.exclude : [];
 }
 
 export interface OverviewFacts {
@@ -571,6 +540,13 @@ export function AgentOverview({
             sourcePath={sourcePath}
             projectId={projectId}
           />
+          {projectId ? (
+            <AgentFileScopeSection
+              projectId={projectId}
+              agentName={agent.name}
+              agentLabel={agentDisplayName(agent.name, agent.title)}
+            />
+          ) : null}
         </div>
       </EditorSectionStyleProvider>
     );

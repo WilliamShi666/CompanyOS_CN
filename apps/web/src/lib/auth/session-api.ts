@@ -137,18 +137,3 @@ export function dropServerSessionCookie(): void {
   }
   clearBrowserSession();
 }
-
-/** Expire the cookie and wait for the answer: the next page load must not find the session. */
-export async function dropServerSessionCookieAndWait(): Promise<void> {
-  try {
-    await fetch('/api/auth/session?scope=none', {
-      method: 'DELETE',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      keepalive: true,
-    });
-  } catch {
-    // Best effort; the in-memory copy goes regardless.
-  }
-  clearBrowserSession();
-}

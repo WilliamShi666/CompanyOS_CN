@@ -289,6 +289,27 @@ describe('permission-denial identity footer', () => {
     expect(out).toContain('agents.osp-vision-route-agent.kortix_permissions');
   });
 
+  test('a refusal that carries an ask prints that exact ask line, for any type and code', async () => {
+    const ask = 'kortix access ask connector stripe --reason "<why>"';
+    const detail = denialDetailFromBody({
+      ok: false, status: 'denied', reason: 'connector_not_assigned', code: 'connector_not_assigned',
+      request_access: { resource_type: 'connector', resource_id: 'stripe', level: 'use' }, ask,
+    });
+    expect(detail.ask).toBe(ask);
+    const out = await footerFor(detail);
+    expect(out).toContain(ask);
+    expect(out).not.toContain('kortix.yaml');
+  });
+
+  test('a body with request_access and no ask line still yields the ask; a forged ask is ignored', () => {
+    expect(denialDetailFromBody({ code: 'agent_app_not_granted', request_access: { resource_type: 'app', resource_id: 'dashboards', level: 'use' } }).ask)
+      .toBe('kortix access ask app dashboards --reason "<why>"');
+    expect(denialDetailFromBody({ code: 'x', request_access: { resource_type: 'folder', resource_id: 'd1:/finance', level: 'write' } }).ask)
+      .toBe('kortix access ask folder d1:/finance --level write --reason "<why>"');
+    expect(denialDetailFromBody({ code: 'x', ask: 'rm -rf / \u001b[2J' }).ask).toBeUndefined();
+    expect(denialDetailFromBody({ code: 'x' }).ask).toBeUndefined();
+  });
+
   test('agent_ceiling_insufficient asks an admin to raise the agent role, never the manifest', async () => {
     const out = await footerFor({ code: 'agent_ceiling_insufficient', action: 'project.file.read' });
     expect(out).toMatch(/ask an admin/i);

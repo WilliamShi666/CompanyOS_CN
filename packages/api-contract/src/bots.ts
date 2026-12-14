@@ -525,8 +525,9 @@ export type BotTaskReminder = z.infer<typeof BotTaskReminderSchema>;
 
 export const BotTaskSchema = z.object({
   /**
-   * `task`: a row of the task table. `reminder` (`view=scheduled` only): an active reminder the
-   * Bot chat session holds itself; `task_id` is the reminder id and it takes no PATCH.
+   * `task`: a row of the task table. `reminder`: a reminder the Bot chat session holds itself, an
+   * active one in `view=scheduled` and a one-shot that fired (`status: done`, `done_at` its fire)
+   * in `view=done`; `task_id` is the reminder id and it takes no PATCH.
    */
   kind: z.enum(['task', 'reminder']),
   task_id: z.string(),

@@ -13,6 +13,10 @@
  * them is a suggestion until everyone manages `/Agents` (decided: AD44), and
  * then it saves and pulls back. General access reaches only the agents the
  * member may use (decided: AD45). Every fixture is synthetic.
+ *
+ * DRIVE-12 (A8.1, AD12): what an agent's session reaches in Files is what is
+ * shared with the agent, whoever started the session, and it saves config in
+ * Files under the rule that `kortix config push` follows.
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -295,6 +299,93 @@ flow(
     } finally {
       ownerCli.dispose();
       memberCli.dispose();
+      await setFeatureAsOperator(ctx, project.id, 'path_access', null).catch(() => undefined);
+      await world.close();
+    }
+  },
+);
+
+const FILE = '/v1/drives/:driveId/files/content';
+const CHANGES = '/v1/workspaces/:projectId/config/changes';
+const POLICIES = '/v1/connectors/projects/:projectId/connectors/:slug/policies';
+
+flow(
+  'DRIVE-12',
+  {
+    domain: 'drives',
+    requires: ['database', 'configVolume'],
+    timeoutMs: 240_000,
+    routes: [`POST ${IMPORT}`, `PUT ${FEATURES}`, 'GET /v1/drives', `GET ${ACCESS}`, `PUT ${ACCESS}`, `DELETE ${GRANT}`, `GET ${FILE}`, `PUT ${FILE}`, `GET ${VERSIONS}`, `POST ${CHANGES}`, `PUT ${POLICIES}`],
+  },
+  async (ctx) => {
+    const { project, world } = await openWorld(ctx);
+    const owner = ctx.client.as(ctx.P.OWNER);
+    const operator = asPlatformAdmin(ctx);
+    const config = '/Config/workflows/daily.md';
+    const folder = '/Company/Field notes';
+    const start = '# Daily\n';
+    let driveId = '';
+    const head = async () => (await owner.get(VERSIONS, { params: { projectId: project.id }, query: { limit: 1 } })).status(200).json<{ head: string }>().head;
+    const read = async (as: typeof owner, path: string) => as.get(FILE, { params: { driveId }, query: { path } });
+    const save = async (as: typeof owner, path: string, text: string) => as.put(FILE, text, { params: { driveId }, query: { path }, raw: true });
+    const access = async (as: typeof owner, path: string) => as.get(ACCESS, { params: { driveId }, query: { path } });
+    const share = async (path: string, level: 'read' | 'write') =>
+      (await owner.put(ACCESS, { path, principalType: 'agent', principalId: 'worker', level }, { params: { driveId } })).status(200).json<{ grantId: string }>().grantId;
+    try {
+      await ctx.step('the split config with workflows/daily.md is committed; OWNER starts a session of the agent worker', async () => {
+        await world.commitToMain({ ...SHARE_START, 'workflows/daily.md': start }, 'ke2e: a split config with a workflow');
+      });
+      // As session create stores a session while `path_access` is on: no repository access, by view mode.
+      const session = await world.mintAgentSession({ agent: 'worker', launcher: ctx.P.OWNER, metadata: { repository_access: false, repository_access_view: true } });
+      const agent = session.client;
+
+      await ctx.step('the operator imports it, turns config_volume on, then path_access on → 200 each', async () => {
+        (await operator.post(IMPORT, undefined, { params: { id: project.id } })).status(200).body().has('$.status', 'imported');
+        await setFeatureAsOperator(ctx, project.id, 'config_volume', true);
+        (await operator.put(FEATURES, { feature: 'path_access', enabled: true }, { params: { id: project.id } })).status(200).body().has('$.enabled', true);
+        driveId = (await owner.get('/v1/drives', { query: { projectId: project.id } })).status(200).json<{ drives: Array<{ driveId: string }> }>().drives[0]!.driveId;
+      });
+
+      await ctx.step(`nobody shared ${folder} with worker: OWNER manages it; the session OWNER started → 404 on its access, a read and a save`, async () => {
+        (await access(owner, folder)).status(200).body().has('$.access', 'manage');
+        (await access(agent, folder)).status(404);
+        (await read(agent, `${folder}/a.md`)).status(404);
+        (await save(agent, `${folder}/a.md`, 'synthetic')).status(404);
+      });
+
+      await ctx.step(`OWNER shares ${folder} with worker at read → the session reads its access at read; a save → 403`, async () => {
+        const grantId = await share(folder, 'read');
+        (await access(agent, folder)).status(200).body().has('$.access', 'read');
+        (await save(agent, `${folder}/a.md`, 'synthetic')).status(403);
+        (await owner.del(GRANT, { params: { driveId, grantId } })).status([200, 202, 204]);
+        (await access(agent, folder)).status(404);
+      });
+
+      await ctx.step(`OWNER shares ${config} with worker at write; with no rule that lets worker configure other agents, the save in Files and the config change → 403 agent_boundary each, the same body; the head stays`, async () => {
+        await share(config, 'write');
+        const base = await head();
+        const inFiles = (await save(agent, config, '# Daily, by worker\n')).status(403).json<Record<string, unknown>>();
+        const pushed = (await agent.post(CHANGES, { base, message: 'ke2e: by worker', files: [{ path: 'workflows/daily.md', content: '# Daily, by worker\n' }], removes: [] }, { params: { projectId: project.id } }))
+          .status(403)
+          .json<Record<string, unknown>>();
+        if (inFiles.code !== 'agent_boundary' || JSON.stringify(inFiles) !== JSON.stringify(pushed)) fail('one refusal for both', { inFiles, pushed });
+        if ((await head()) !== base) fail('the head stays', base);
+      });
+
+      await ctx.step(`OWNER allows "Configure other agents" (@agents: always_run) → the session's save of ${config} in Files → 200; OWNER reads the new text`, async () => {
+        (await owner.put(POLICIES, { policies: [{ match: '@agents', action: 'always_run' }] }, { params: { projectId: project.id, slug: 'kortix' }, timeoutMs: 60_000 })).status(200);
+        (await save(agent, config, '# Daily, by worker\n')).status(200);
+        const now = (await read(owner, config)).status(200).text();
+        if (now !== '# Daily, by worker\n') fail('the saved text', now);
+      });
+
+      await ctx.step(`OWNER lowers worker to read on ${config} → its save is held for a person (202 held), the text stays`, async () => {
+        await share(config, 'read');
+        (await save(agent, config, '# Daily, a suggestion\n')).status(202).body().has('$.status', 'held');
+        const now = (await read(owner, config)).status(200).text();
+        if (now !== '# Daily, by worker\n') fail('the text is unchanged', now);
+      });
+    } finally {
       await setFeatureAsOperator(ctx, project.id, 'path_access', null).catch(() => undefined);
       await world.close();
     }

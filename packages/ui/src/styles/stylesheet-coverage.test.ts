@@ -27,6 +27,7 @@ const HOST_HOOKS = new Set([
   'kx-titlebar-band-height',
   'kx-titlebar-row',
   'kx-titlebar-safe-mt',
+  'kx-titlebar-spacer',
   'kx-titlebar-tabs',
 ]);
 

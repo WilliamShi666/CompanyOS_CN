@@ -1,5 +1,4 @@
 import { ActivityIndicator, View, type ViewStyle } from 'react-native';
-import LottieView from 'lottie-react-native';
 import { useColorScheme } from 'nativewind';
 import { cn } from '@/lib/utils';
 import { THEME } from '@/lib/utils/theme';
@@ -82,8 +81,8 @@ const BRAND_SIZE = 80;
 // lottie-react-native's colorFilters keypath matching is unreliable across
 // platforms/versions (the loader rendered white-on-white in light mode), so
 // recolor the animation data itself — deterministic on every renderer.
-const WHITE_SOURCE = require('@/components/animations/loading.json');
-
+// Both LottieView and the recolored JSON are deferred lazily so importing
+// `KortixLoader` at cold boot does zero Lottie/JSON work.
 function recolorLottie(source: unknown, rgb: [number, number, number]) {
   const clone = JSON.parse(JSON.stringify(source));
   const walk = (node: any) => {
@@ -103,7 +102,28 @@ function recolorLottie(source: unknown, rgb: [number, number, number]) {
   return clone;
 }
 
-const BLACK_SOURCE = recolorLottie(WHITE_SOURCE, [0, 0, 0]);
+let cachedLottieView: typeof import('lottie-react-native').default | null = null;
+let cachedWhiteSource: unknown = null;
+let cachedBlackSource: unknown = null;
+
+function getLottieView() {
+  if (!cachedLottieView) {
+    const mod = require('lottie-react-native') as { default?: typeof import('lottie-react-native').default };
+    cachedLottieView = (mod.default ?? mod) as typeof import('lottie-react-native').default;
+  }
+  return cachedLottieView;
+}
+
+function getBrandSource(theme: 'light' | 'dark'): any {
+  if (!cachedWhiteSource) {
+    cachedWhiteSource = require('@/components/animations/loading.json');
+  }
+  if (theme === 'dark') return cachedWhiteSource;
+  if (!cachedBlackSource) {
+    cachedBlackSource = recolorLottie(cachedWhiteSource, [0, 0, 0]);
+  }
+  return cachedBlackSource;
+}
 
 /**
  * KortixBrandLoader - the animated Kortix mark (Lottie): white on dark, black
@@ -115,6 +135,7 @@ const BLACK_SOURCE = recolorLottie(WHITE_SOURCE, [0, 0, 0]);
 export function KortixBrandLoader() {
   const { colorScheme } = useColorScheme();
   const theme = colorScheme === 'dark' ? 'dark' : 'light';
+  const LottieView = getLottieView();
 
   return (
     <View className="items-center justify-center">
@@ -122,7 +143,7 @@ export function KortixBrandLoader() {
         // Remount when the theme flips — LottieView doesn't reliably reload
         // a changed `source` in place.
         key={theme}
-        source={theme === 'dark' ? WHITE_SOURCE : BLACK_SOURCE}
+        source={getBrandSource(theme)}
         style={{ width: BRAND_SIZE, height: BRAND_SIZE }}
         autoPlay
         loop

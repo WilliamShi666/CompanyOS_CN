@@ -168,6 +168,17 @@ describe('secret audience — who may use one value', () => {
     expect((await listProjectSecrets(PROJECT)).MAPS_KEY).toBeUndefined();
   });
 
+  test('a workspace admin holds `*`: as a person they get a value shared only with someone else; an agent does not', async () => {
+    const admin = crypto.randomUUID();
+    await insertIntoView(db, accountMembers, { userId: admin, accountId: ACCOUNT, accountRole: 'admin' });
+    clearAuthorizeCaches();
+    await onlyFor('MAPS_KEY', [{ principal_type: 'user', principal_id: OWNER }]);
+    expect((await envFor(admin)).MAPS_KEY).toBe('maps-team');
+    // The agent's reach is its own grant, never its admin's role.
+    expect((await envFor(null, AGENT_SA)).MAPS_KEY).toBeUndefined();
+    expect((await envFor(TEAMMATE)).MAPS_KEY).toBeUndefined();
+  });
+
   test('a group: its member gets it, nobody else', async () => {
     await onlyFor('MAPS_KEY', [{ principal_type: 'group', principal_id: FINANCE }]);
     expect((await envFor(IN_FINANCE)).MAPS_KEY).toBe('maps-team');

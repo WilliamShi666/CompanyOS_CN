@@ -445,6 +445,43 @@ describe("the use set ships what the agent's config names; what its files reach 
   });
 });
 
+describe('the builder opens a package source and a skill folder as the AD49 check opens them (A4.9 round 6)', () => {
+  /** Workspace content, and a config folder whose name holds `#`. */
+  const TREE: Record<string, string> = {
+    'AGENTS.md': '# Rules\n',
+    'memory/index.ts': 'export {}\n',
+    'memory/notes.md': 'MEMORY\n',
+    'pkg#x/index.ts': 'export {}\n',
+  };
+  const treeView = (): ReleaseTreeView => {
+    const files = new Map<string, ConfigReleaseFile>(Object.keys(TREE).sort().map((path) => [path, [path, '100644', `blob:${path}`]]));
+    return {
+      files: async () => files,
+      read: async (blobs) => new Map(blobs.map((blob) => [blob, Buffer.from(TREE[blob.slice('blob:'.length)] ?? '')])),
+      memo: { imports: new Map(), references: new Map() },
+    };
+  };
+  const input = (over: Partial<AgentFileListInput>): AgentFileListInput => ({ toolModules: [], skillFolders: [], packageSources: [], rootFiles: ['AGENTS.md'], scope: 'exact', ...over });
+  const selected = async (i: AgentFileListInput) => (await agentReleaseFilesFrom(treeView(), i)).map(([path]) => path);
+
+  test.each([
+    ['a package source cut at `#` before (`memory#x` took `memory/`)', { packageSources: ['memory#x', './memory#x/'] }],
+    ['a package source cut at `?` before (`memory?raw=1` took `memory/`)', { packageSources: ['memory?raw=1'] }],
+    ['a package source with `..` (`pkg/../memory` took `memory/`)', { packageSources: ['pkg/../memory'] }],
+    ['a skill folder with `..` (`skills/../memory` took `memory/`)', { skillFolders: ['skills/../memory'] }],
+  ] as Array<[string, Partial<AgentFileListInput>]>)('%s: nothing from memory/ is selected or named', async (_case, over) => {
+    expect(await selected(input(over))).toEqual(['AGENTS.md']);
+    expect(Object.keys(TREE).sort().filter(namedByInput(input(over)))).toEqual(['AGENTS.md']);
+  });
+
+  test('a source the check opens as written still ships: `./pkg#x/` opens the folder `pkg#x`, as `pkg#x` does', async () => {
+    for (const source of ['pkg#x', './pkg#x/']) {
+      expect(await selected(input({ packageSources: [source] }))).toEqual(['AGENTS.md', 'pkg#x/index.ts']);
+      expect(Object.keys(TREE).sort().filter(namedByInput(input({ packageSources: [source] })))).toEqual(['AGENTS.md', 'pkg#x/index.ts']);
+    }
+  });
+});
+
 describe('the ledger variant fits `config_releases.variant` (varchar 255)', () => {
   const KEY = 'f'.repeat(64);
   test('the longest legal agent name: `view:<128 characters>#<key>`, as is', () => {

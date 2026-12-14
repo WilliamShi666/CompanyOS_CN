@@ -18,6 +18,7 @@ import {
   CONFIG_TREE,
   type ConfigAccessFacts,
   configPrincipalKind,
+  fileReadRefusal,
   generalAccessOf,
   generalAccessOn,
   generalReadsEveryTop,
@@ -26,6 +27,7 @@ import {
   loadConfigPrincipal,
   NO_CONFIG_WRITES,
   pathAccessSeedOf,
+  pathAccessStartedClosed,
   pathLevel,
   pathLevelAtLeast,
   type PathFacts,
@@ -38,17 +40,22 @@ import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { agentFilePath } from '../agent-files';
 import { levelReadRules, servedConfigVolumeHead } from './config-volume-head';
 import { loadProjectConfig } from '../git';
+import { kortixSkillsBesides } from '../git/config';
+import { type ManifestHealth, manifestHealthOf, manifestHealthWithout, withoutListedNames } from './manifest-health';
 import { configReaderAt } from '../config-source';
 import { isContentPath, levelOpensPath, type ConfigPathRules } from '../config-source/config-paths';
 import type { ProjectFileEntry } from '../git/types';
 import { canonicalTreePath, refreshMirror } from '../git/mirror';
 import { withProjectGitAuth } from './git';
+import { loadProjectRow } from './project-access';
 import { declaredResourcesAt, headDeclaredResources, scopeDeclarations, type DeclaredResources } from './resource-config-at';
 import { savedProjectConfig } from '../config-summary/service';
+import { mapWithConcurrency } from '../../shared/map-with-concurrency';
 import { ttlMemo } from '../../shared/ttl-memo';
 import { errorMessage } from '../../shared/error-message';
 import { logger } from '../../lib/logger';
-import { AGENT_FILES_DIR, legacyAgentPromptFiles, MANIFEST_FILENAME, manifestCandidatePaths } from '@kortix/manifest-schema';
+import { isMyKortixAgentName } from '@kortix/shared';
+import { AGENT_FILES_DIR, hasManifestImports, legacyAgentPromptFiles, MANIFEST_FILENAME, MANIFEST_IMPORTS_KEY, manifestCandidatePaths, validateManifest } from '@kortix/manifest-schema';
 
 /**
  * Load a project's config WITH its repo file list: a registered skill's
@@ -201,7 +208,7 @@ export function projectHasResource(
  * `opens`: with `access.fileRead: false`, the rules of `levelOpensPath` when
  * the caller loaded them itself (the Files tree): the scope reads no other.
  */
-interface ResourceAccessContext {
+export interface ResourceAccessContext {
   actor: Actor;
   projectId: string;
   row: Parameters<typeof withProjectGitAuth>[0] & { defaultBranch: string };
@@ -229,11 +236,31 @@ export async function filterConfigResourcesForUser(
   // `path_access` on: the by-name scope, where a config grant opens a name IAM closes (Drive-style Access Plan A4.1).
   if (resolveFeatureFlag(ctx.row.metadata, 'path_access')) {
     const hidden = await hiddenResourcesForRequest(ctx);
-    return {
-      ...config,
-      agents: (config.agents ?? []).filter((a) => !hidden?.agent(a.name)),
-      skills: (config.skills ?? []).filter((s) => !hidden?.skill(skillId(s))),
+    if (!hidden) return config;
+    const root = ctx.row.manifestPath ?? MANIFEST_FILENAME;
+    const usableKortix = new Set(await filterAccessibleObjects(ctx.actor, ctx.projectId, 'skill', unregisteredKortixSkills(config)));
+    const rootClosed = hidden.file(root);
+    // Every key by name, no spread: a key added to the summary does not compile until it has its rule here.
+    const seen: { [K in keyof Required<ProjectConfigSummary>]: ProjectConfigSummary[K] } = {
+      is_kortix_repo: config.is_kortix_repo,
+      signals: config.signals,
+      agent_discovery: config.agent_discovery,
+      builtin_agents: config.builtin_agents,
+      // Server-side only: `GET detail` leaves it out.
+      legacy_opencode_dir: config.legacy_opencode_dir,
+      agents: (config.agents ?? []).filter((a) => !hidden.agent(a.name)).map((a) => (hidden.agentConfig(a.name) ? runnableOnly(a) : a)),
+      skills: (config.skills ?? []).filter((s) => usableKortix.has(s.name) || !hidden.skill(skillId(s), s.path)),
+      commands: (config.commands ?? []).filter((command) => !commandFiles(config, command, root).some(hidden.entry)),
+      default_agent: defaultAgentSeen(config.default_agent, hidden),
+      // The merged document holds every imported file's text: none of it goes to a caller some file is closed to.
+      manifest: {},
+      // The root manifest is a config file like any other. Only it declares `env` and `spaces`.
+      manifest_raw: rootClosed ? null : config.manifest_raw,
+      env: rootClosed ? { required: [], optional: [] } : config.env,
+      spaces: rootClosed ? config.spaces?.map(spaceNameOnly) : config.spaces,
+      manifest_health: rootClosed ? manifestHealthWithout('restricted') : healthSeen(config, root, hidden),
     };
+    return seen;
   }
   const [agents, skills] = await Promise.all([
     filterAccessibleObjects(ctx.actor, ctx.projectId, 'agent', (config.agents ?? []).map((a) => a.name)),
@@ -246,6 +273,87 @@ export async function filterConfigResourcesForUser(
     agents: (config.agents ?? []).filter((a) => okAgents.has(a.name)),
     skills: (config.skills ?? []).filter((s) => okSkills.has(skillId(s))),
   };
+}
+
+/** The Kortix skills the workspace does not register: no file of it, so no level hides one. */
+export function unregisteredKortixSkills(config: ProjectConfigSummary): string[] {
+  const registered = Object.keys((config.manifest?.skills as Record<string, unknown> | undefined) ?? {});
+  return kortixSkillsBesides(registered.map((name) => ({ name }))).map((s) => s.name);
+}
+
+/**
+ * An agent the caller may run and whose file they do not read: what the
+ * composer and a list need to start it. Never its grants, its program, or
+ * where its prompt is.
+ */
+function runnableOnly(agent: ProjectConfigSummary['agents'][number]): ProjectConfigSummary['agents'][number] {
+  const { scope: _scope, run: _run, ...rest } = agent;
+  return { ...rest, path: '' };
+}
+
+/**
+ * A space for a caller who does not read `kortix.yaml`: what the sidebar and
+ * the space's page need to name it. Never its tabs (paths, links, text) or
+ * its header: the page shows the default ones.
+ */
+function spaceNameOnly({ name, label, description, order }: NonNullable<ProjectConfigSummary['spaces']>[number]): NonNullable<ProjectConfigSummary['spaces']>[number] {
+  return { name, label, description, order };
+}
+
+/** The workspace's default agent, or null when its name is hidden from the caller (`ReadScope.agent`). */
+export function defaultAgentSeen(name: string | null, hidden: Pick<HiddenResources, 'agent'> | null): string | null {
+  return name && hidden?.agent(name) ? null : name;
+}
+
+/** What is left of an import error for a caller some file is closed to: its text names files and quotes them. */
+const IMPORT_ERROR_WITHHELD = 'An import of the manifest does not resolve. A workspace admin sees which file and why.';
+
+/**
+ * The manifest's health as far as the caller reads its files. The validator
+ * reads the merged document, so an issue can quote any imported file. Kept: an
+ * issue of a file they read, of an agent whose configuration they read (less
+ * the names its text lists from other files), and
+ * one that the root manifest's own text gives (they read the root). The counts
+ * are those of the kept issues.
+ */
+function healthSeen(config: ProjectConfigSummary, root: string, hidden: ReadScope): ManifestHealth {
+  const health = config.manifest_health;
+  if (!health.path || health.issues.length === 0) return health;
+  const closedFile = closedConfigFile(root, hidden);
+  const own = validateManifest(config.manifest_raw ?? '').issues;
+  const kept = health.issues.flatMap((issue) => {
+    if (issue.file) return closedFile(issue.file) ? [] : [issue];
+    const [section, name] = issue.path.split('.');
+    if (section === 'agents' && name && !hidden.agentConfig(name)) return [{ ...issue, message: withoutListedNames(issue.message) }];
+    // A syntax error's message ends with what the workspace runs until it is fixed.
+    if (own.some(({ path, message }) => path === issue.path && issue.message.startsWith(message.trimEnd()))) return [issue];
+    return issue.path === MANIFEST_IMPORTS_KEY ? [{ ...issue, message: IMPORT_ERROR_WITHHELD }] : [];
+  });
+  return manifestHealthOf(health.path, kept);
+}
+
+/** Whether `hidden` closes config file `path` to the caller: an agent's file by its agent, any other by its level. */
+function closedConfigFile(root: string, hidden: Pick<ReadScope, 'agentConfig' | 'file'>): (path: string) => boolean {
+  const closedAgent = closedAgentFile(root, hidden.agentConfig);
+  return (path) => closedAgent(path) || hidden.file(path);
+}
+
+/**
+ * A config file whose path is not known: it takes the level of `/Config`
+ * itself, the lowest a file in it can have (a grant only adds access).
+ */
+const UNNAMED_CONFIG_FILE = '<unnamed>';
+
+/**
+ * The files a command's name, description and prompt are in: the one that
+ * declares it (the root manifest `root`, or the imported file), and its
+ * prompt file (`<declaring file>#commands.<name>` when it has none,
+ * git/config.ts). A summary saved before it held the declaring file does not
+ * say which file of a manifest with `imports:` that is.
+ */
+function commandFiles(config: ProjectConfigSummary, command: ProjectConfigSummary['commands'][number], root: string): string[] {
+  const declaredIn = command.declared_in ?? (hasManifestImports(config.manifest) ? UNNAMED_CONFIG_FILE : root);
+  return [declaredIn, command.path.replace(/#commands\..*$/, '')];
 }
 
 // ─── Visibility isolation: deny reading the FILES of scoped-out resources ────
@@ -423,6 +531,11 @@ function generalDecides(access: ConfigAccessFacts | null | undefined): access is
   return !!access && generalAccessOf(access) !== undefined && !generalReadsEveryTop(access);
 }
 
+/** Whether the levels alone decide a read of the config, whatever IAM lets the caller use: one of the three cases of {@link levelScope}. */
+function levelsDecideReads(access: ConfigAccessFacts | null | undefined, need: ScopeNeed | undefined): boolean {
+  return need !== 'write' && (access?.fileRead === false || seededGrantsDecide(access) || generalDecides(access));
+}
+
 /**
  * The caller's Drive-style config facts for a read (Drive-style Access Plan
  * A4.1), asked only when the scope applies and `path_access` is on (the
@@ -491,7 +604,8 @@ export async function denierFromConfig(
  * manifest's path, `path_access` on), also the agent of each written agent
  * file `/Agents/<name>.yaml`, declared or not, as the read scope hides it
  * ({@link closedAgentFile}). A held suggestion stores them (held-changes.ts):
- * a reader whose scope closes one of them does not read it.
+ * a reader whose scope closes one of them does not read it. A path that is a
+ * folder counts with what is in it (a folder a change gives an agent, AD39).
  */
 export function resourcesWritten(declared: readonly DeclaredResources[], paths: readonly string[], root?: string): { agents: string[]; skills: string[] } {
   const written = paths.map(trimPath);
@@ -506,12 +620,12 @@ export function resourcesWritten(declared: readonly DeclaredResources[], paths: 
   for (const config of declared) {
     for (const a of config.agents ?? []) {
       const files = [a.path, ...legacyAgentPromptFiles(a.name, config.opencodeDir)].map((path) => agentFile(a.name, path)).filter((file): file is string => !!file);
-      if (written.some((path) => files.includes(path))) agents.add(a.name);
+      if (written.some((path) => files.some((file) => file === path || file.startsWith(`${path}/`)))) agents.add(a.name);
     }
     for (const s of config.skills ?? []) {
       const trimmed = trimPath(s.path);
       const dir = trimmed.slice(0, trimmed.lastIndexOf('/') + 1);
-      if (dir && written.some((path) => path === dir.slice(0, -1) || path.startsWith(dir))) skills.add(skillId(s));
+      if (dir && written.some((path) => path === dir.slice(0, -1) || path.startsWith(dir) || dir.startsWith(`${path}/`))) skills.add(skillId(s));
     }
   }
   return { agents: [...agents].sort(), skills: [...skills].sort() };
@@ -549,7 +663,7 @@ export function buildResourceDenier(
   // The levels deny what they leave at none, whatever IAM closes: a seeded agent's read (Q5, {@link levelScope}), and a
   // read the level opened (A2.11, `fileRead: false`: `/Skills` and `/Config` only through a grant).
   const levelOpened = need !== 'write' && access?.fileRead === false;
-  const levelsDecide = levelOpened || (need !== 'write' && (seededGrantsDecide(access) || generalDecides(access)));
+  const levelsDecide = levelsDecideReads(access, need);
   if (!levelsDecide && deniedExact.size === 0 && deniedPrefixes.length === 0 && !agentFileClosed) return null;
   const scoped = scopeTest(hides, { access, need, levelPath });
   // A read the level opened: only a path a level opens (`levelOpensPath`). Every other path of the config volume
@@ -850,7 +964,36 @@ async function headScope(ctx: ResourceAccessContext, opts: { forceRefresh?: bool
 /** The agents and skills a caller is scoped out of, by id: an agent by name, a skill by its slug. */
 export interface HiddenResources {
   agent: (name: string) => boolean;
-  skill: (slug: string) => boolean;
+  /**
+   * `file`: the skill's `SKILL.md`, for an answer that says what it holds. A
+   * skill may be registered at a folder outside `skills/`
+   * (`pdf: vendor/pdf`), whose files take that folder's level.
+   */
+  skill: (slug: string, file?: string) => boolean;
+}
+
+/**
+ * What a read by name leaves out. `agent` and `skill` hide a name: the read
+ * answers as for an undeclared one. The other tests hide what a name holds,
+ * where the levels decide the read ({@link levelsDecideReads}); without
+ * `path_access` they hide nothing more.
+ */
+export interface ReadScope extends HiddenResources {
+  /**
+   * The caller may not read what agent `name`'s file says: its name is
+   * hidden, or it is an agent they may run whose file is at level none. That
+   * one stays listed, so they can start it (AD55).
+   */
+  agentConfig: (name: string) => boolean;
+  /** A config file (the root manifest) at level none. */
+  file: (path: string) => boolean;
+  /**
+   * An entry of the config's lists (a command, a tool) whose file is at level
+   * none. In a workspace switched on later, a caller whose role never read
+   * config files keeps the names it lists today (AD11, AD38); one whose role
+   * did is at none because a person took the access away, and loses them.
+   */
+  entry: (path: string) => boolean;
 }
 
 /**
@@ -863,20 +1006,70 @@ export interface HiddenResources {
  * writes by name uses {@link hiddenResourcesForWrite}. Null when the scope
  * does not apply to the caller. With `path_access` on, a config grant that
  * reaches the caller opens a name IAM closes: one on its agent file, its
- * skill folder, or a folder above either.
+ * skill folder, or a folder above either. A route that answers what an
+ * agent's file or a skill says asks `unread` ({@link ReadScope}).
  */
-export async function hiddenResourcesForRequest(ctx: ResourceAccessContext): Promise<HiddenResources | null> {
+export async function hiddenResourcesForRequest(ctx: ResourceAccessContext): Promise<ReadScope | null> {
   const rules = await scopeRules(ctx);
   if (!rules) return null;
   const { access } = rules;
-  if (!access) return { agent: (name) => !rules.agent.usable(name), skill: (slug) => !rules.skill.usable(slug) };
+  if (!access) {
+    const agent = (name: string) => !rules.agent.usable(name);
+    return { agent, skill: (slug) => !rules.skill.usable(slug), agentConfig: agent, file: () => false, entry: () => false };
+  }
   // `path_access` on: a name IAM closes stays hidden while its level is none, its agent file's
   // (`/Agents/<name>.yaml`) or its skill folder's (`/Skills/<slug>`): a config grant opens it.
   const closed = scopeTest(() => true, { access, need: rules.need });
+  const agent = (name: string) => !rules.agent.usable(name) && closed(agentFilePath(access.root, name));
+  // Where the levels alone decide a read, what IAM lets the caller use is read by its level too, as in the Files tree.
+  const file = levelsDecideReads(access, rules.need) ? scopeTest(() => false, { access, need: rules.need }) : () => false;
+  const entry = pathAccessStartedClosed(ctx.row.metadata) || (await roleReadsFiles(ctx, access, rules.need)) ? file : () => false;
   return {
-    agent: (name) => !rules.agent.usable(name) && closed(agentFilePath(access.root, name)),
-    skill: (slug) => !rules.skill.usable(slug) && closed(`skills/${slug}`),
+    agent,
+    // The files of a skill IAM closes take the level of `/Skills/<slug>`, wherever they are (`levelPath`, scopeFactsOf).
+    skill: (slug, file) => (rules.skill.usable(slug) ? entry(`skills/${slug}`) || (file !== undefined && entry(file)) : closed(`skills/${slug}`)),
+    agentConfig: (name) => (rules.agent.usable(name) ? file(agentFilePath(access.root, name)) : agent(name)),
+    file,
+    entry,
   };
+}
+
+/** Whether the caller's role or grant reads config files (`project.file.read`), whatever their level: asked only where the levels decide the read. */
+async function roleReadsFiles(ctx: ResourceAccessContext, access: ConfigAccessFacts, need: ScopeNeed | undefined): Promise<boolean> {
+  if (!levelsDecideReads(access, need) || access.fileRead === false) return false;
+  return (await fileReadRefusal(ctx.actor, ctx.projectId)) === null;
+}
+
+/** What `actor` may not read of the config, for an answer that says something of it without reading a file ({@link unreadConfigOf}). */
+export interface UnreadConfig {
+  /** An agent whose file they do not read: what it is given stays out of the answer. */
+  agent: (name: string) => boolean;
+  /** A skill whose folder is hidden from them, by its slug, and its `SKILL.md` ({@link HiddenResources.skill}). */
+  skill: (slug: string, file?: string) => boolean;
+  /** A config file they do not read (the root manifest, an agent's file, an imported one). */
+  file: (path: string) => boolean;
+}
+
+/**
+ * What `actor` may not read of the config of `projectId`. `loaded`: the
+ * project row the request holds. Null: nothing is hidden, with no query past
+ * the row while `path_access` is off.
+ */
+export async function unreadConfigOf(actor: Actor, projectId: string, loaded?: ResourceAccessContext['row']): Promise<UnreadConfig | null> {
+  const row = loaded ?? (await loadProjectRow(projectId));
+  if (!row || !resolveFeatureFlag(row.metadata, 'path_access')) return null;
+  const scope = await hiddenResourcesForRequest({ actor, projectId, row });
+  if (!scope) return null;
+  return {
+    agent: (name) => !isMyKortixAgentName(name) && scope.agentConfig(name),
+    skill: scope.skill,
+    file: closedConfigFile(row.manifestPath ?? MANIFEST_FILENAME, scope),
+  };
+}
+
+/** The agents of {@link unreadConfigOf} alone, for a view of what agents are given (the connector views, the secrets list). */
+export async function unreadAgentConfigs(actor: Actor, projectId: string, loaded?: ResourceAccessContext['row']): Promise<UnreadConfig['agent'] | null> {
+  return (await unreadConfigOf(actor, projectId, loaded))?.agent ?? null;
 }
 
 /**
@@ -893,9 +1086,15 @@ export async function hiddenResourcesForRequest(ctx: ResourceAccessContext): Pro
  * ({@link hiddenResourcesForRequest}). Null when the scope does not apply to
  * the caller.
  */
-export async function hiddenResourcesForWrite(ctx: ResourceAccessContext, written: { raw: Record<string, unknown> } | null): Promise<HiddenResources | null> {
-  // A write by name: a config grant opens a name IAM closes only at write or above.
-  const closed = await hiddenResourcesForRequest({ ...ctx, need: 'write' });
+export async function hiddenResourcesForWrite(
+  ctx: ResourceAccessContext,
+  written: { raw: Record<string, unknown> } | null,
+  options: { suggestsAtRead?: boolean } = {},
+): Promise<HiddenResources | null> {
+  // A write by name: a config grant opens a name IAM closes only at write or above. `suggestsAtRead`:
+  // the route knows the save holds this caller's change for a person (AD2: read makes a change
+  // request), so a read grant opens the name too.
+  const closed = await hiddenResourcesForRequest({ ...ctx, need: options.suggestsAtRead ? 'read' : 'write' });
   if (!closed) return null;
   const head = (await headScope(ctx, { forceRefresh: written === null }))?.declared;
   const own: DeclaredResources | null = written ? writtenScope(written.raw) : {};
@@ -906,7 +1105,7 @@ export async function hiddenResourcesForWrite(ctx: ResourceAccessContext, writte
 }
 
 /** The agents and skills the manifest a write applies to declares, or null when it cannot decide the scope (`scopeDeclarations` throws). */
-function writtenScope(raw: Record<string, unknown>): DeclaredResources | null {
+export function writtenScope(raw: Record<string, unknown>): DeclaredResources | null {
   try {
     return scopeDeclarations(raw);
   } catch {
@@ -962,12 +1161,52 @@ export async function resourceDenierAtRef(
     logFailClosed(ctx, 'the config at a version', failed.reason);
     return failClosed;
   }
-  const deniers = [deniedBy(head.declared, rules), ...atRefs.map((result) => (result.status === 'fulfilled' ? result.value : null))].filter((d): d is ResourceDenier => d !== null);
+  return anyDenier([deniedBy(head.declared, rules), ...atRefs.map((result) => (result.status === 'fulfilled' ? result.value : null))]);
+}
+
+/** A path is denied when one of `all` denies it. Null when none of them denies any. */
+function anyDenier(all: ReadonlyArray<ResourceDenier | null>): ResourceDenier | null {
+  const deniers = all.filter((d): d is ResourceDenier => d !== null);
   if (deniers.length <= 1) return deniers[0] ?? null;
   return {
     isDenied: (path) => deniers.some((d) => d.isDenied(path)),
     containsDenied: (subtree) => deniers.some((d) => d.containsDenied(subtree)),
     denied: deniers.flatMap((d) => d.denied),
+  };
+}
+
+/**
+ * {@link resourceDenierAtRef} for rows that each hold text of another version
+ * (a page of eval jobs): the denier of each of `refs`. The caller's rules and
+ * the head config are read once, and each other version once,
+ * {@link VERSION_CONFIG_READS_AT_ONCE} at a time, none of them when the scope
+ * does not apply to the caller. A version past the first `max`, and one whose
+ * config cannot decide the scope, denies every path: the row keeps its text.
+ */
+export async function resourceDeniersAtRefs(ctx: ResourceAccessContext, refs: readonly string[], max: number): Promise<(ref: string) => ResourceDenier | null> {
+  const rules = await scopeRules(ctx);
+  if (!rules) return () => null;
+  const head = await headScope(ctx);
+  if (!head) return () => DENY_EVERY_PATH;
+  const headDenier = deniedBy(head.declared, rules);
+  const isHead = (ref: string) => ref === ctx.row.defaultBranch || ref === head.at;
+  const versions = [...new Set(refs.filter((ref) => !isHead(ref)))].slice(0, max);
+  let gitProject: ReturnType<typeof withProjectGitAuth> | undefined;
+  const git = () => (gitProject ??= withProjectGitAuth(ctx.row));
+  const read = new Map(
+    await mapWithConcurrency(versions, VERSION_CONFIG_READS_AT_ONCE, async (ref): Promise<[string, ResourceDenier | null]> => {
+      try {
+        return [ref, anyDenier([headDenier, deniedBy(await declaredResourcesAt(ctx.row, ref, git), rules)])];
+      } catch (err) {
+        logger.warn('[resource-denier] config load at a version failed; its paths stay hidden', { projectId: ctx.projectId, error: errorMessage(err) });
+        return [ref, DENY_EVERY_PATH];
+      }
+    }),
+  );
+  return (ref) => {
+    if (isHead(ref)) return headDenier;
+    const at = read.get(ref);
+    return at === undefined ? DENY_EVERY_PATH : at;
   };
 }
 
@@ -1024,7 +1263,7 @@ export async function configTreeLevels(
   };
 }
 
-/** The configs {@link resourceDeniersAtVersions} reads at once. */
+/** The configs {@link resourceDeniersAtVersions} and {@link resourceDeniersAtRefs} read at once. */
 const VERSION_CONFIG_READS_AT_ONCE = 4;
 
 /**
@@ -1073,13 +1312,7 @@ export async function resourceDeniersAtVersions(
       if (ref === ctx.row.defaultBranch) return headDenier;
       const atRef = loaded.get(ref);
       if (atRef === undefined) return undefined;
-      const deniers = [headDenier, atRef].filter((d): d is ResourceDenier => d !== null);
-      if (deniers.length <= 1) return deniers[0] ?? null;
-      return {
-        isDenied: (path) => deniers.some((d) => d.isDenied(path)),
-        containsDenied: (subtree) => deniers.some((d) => d.containsDenied(subtree)),
-        denied: deniers.flatMap((d) => d.denied),
-      };
+      return anyDenier([headDenier, atRef]);
     },
   };
 }

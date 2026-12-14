@@ -241,6 +241,7 @@ export function ArtifactMenu({
 }) {
   const t = useTranslations('artifacts');
   const mutations = useArtifactMutations(projectId);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -263,95 +264,99 @@ export function ArtifactMenu({
     );
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
           <Button size="icon" variant={variant} aria-label={t('actionsFor', { name: artifact.title })} className={cn(variant === 'ghost' && 'text-muted-foreground', 'relative z-10 shrink-0', className)}>
             <DotsThreeIcon className="size-4" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {/* A file opens in Kortix's viewer, not a browser tab: its row saves the file instead. */}
-          {artifact.type === 'file' ? (
-            <DropdownMenuItem onSelect={() => downloadArtifactFile(artifact.view_url, artifact.entry)}>
-              <DownloadSimpleIcon /> {t('download')}
+        {menuOpen ? (
+          <DropdownMenuContent align="end">
+            {/* A file opens in Kortix's viewer, not a browser tab: its row saves the file instead. */}
+            {artifact.type === 'file' ? (
+              <DropdownMenuItem onSelect={() => downloadArtifactFile(artifact.view_url, artifact.entry)}>
+                <DownloadSimpleIcon /> {t('download')}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onSelect={() => window.open(artifact.view_url, '_blank', 'noopener')}>
+                <ArrowSquareOutIcon /> {t('openNewTab')}
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => mutations.pin.mutate({ artifactId: artifact.artifact_id, pinned: !artifact.pinned })}>
+              {artifact.pinned ? <PushPinSlashIcon /> : <PushPinIcon />} {artifact.pinned ? t('unpin') : t('pin')}
             </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem onSelect={() => window.open(artifact.view_url, '_blank', 'noopener')}>
-              <ArrowSquareOutIcon /> {t('openNewTab')}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem onSelect={() => mutations.pin.mutate({ artifactId: artifact.artifact_id, pinned: !artifact.pinned })}>
-            {artifact.pinned ? <PushPinSlashIcon /> : <PushPinIcon />} {artifact.pinned ? t('unpin') : t('pin')}
-          </DropdownMenuItem>
-          {artifact.can_manage ? (
-            <>
-              {/* A doc's name is its title line: it is renamed there, or its next save undoes it. */}
-              {artifact.type !== 'doc' ? (
-                <DropdownMenuItem onSelect={() => setRenaming(true)}>
-                  <PencilSimpleIcon /> {t('rename')}
+            {artifact.can_manage ? (
+              <>
+                {/* A doc's name is its title line: it is renamed there, or its next save undoes it. */}
+                {artifact.type !== 'doc' ? (
+                  <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                    <PencilSimpleIcon /> {t('rename')}
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem onSelect={() => setSharing(true)}>
+                  <ShareNetworkIcon /> {t('share')}
                 </DropdownMenuItem>
-              ) : null}
-              <DropdownMenuItem onSelect={() => setSharing(true)}>
-                <ShareNetworkIcon /> {t('share')}
-              </DropdownMenuItem>
-              {folders.length ? (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    <FolderIcon /> {t('moveToFolder')}
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-64 overflow-y-auto">
-                    <FolderTreeRadioItems folders={folders} value={artifact.folder_id ?? ROOT_FOLDER} onValueChange={moveToFolder} />
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              ) : null}
-              {spaces.length ? (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    <StackSimpleIcon /> {t('moveTo')}
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup
-                      value={current}
-                      onValueChange={(next) => {
-                        if (next !== current) moveTo(next === PROJECT_WIDE_SPACE ? null : next);
-                      }}
-                    >
-                      {spaces.map((target) => (
-                        <DropdownMenuRadioItem key={target.name} value={target.name}>
-                          {target.label || target.name}
-                        </DropdownMenuRadioItem>
-                      ))}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuRadioItem value={PROJECT_WIDE_SPACE}>{t('projectWide')}</DropdownMenuRadioItem>
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              ) : null}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
-                <XCircleIcon /> {t('delete')}
-              </DropdownMenuItem>
-            </>
-          ) : null}
-        </DropdownMenuContent>
+                {folders.length ? (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <FolderIcon /> {t('moveToFolder')}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent className="max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-64 overflow-y-auto">
+                      <FolderTreeRadioItems folders={folders} value={artifact.folder_id ?? ROOT_FOLDER} onValueChange={moveToFolder} />
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                ) : null}
+                {spaces.length ? (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <StackSimpleIcon /> {t('moveTo')}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <DropdownMenuRadioGroup
+                        value={current}
+                        onValueChange={(next) => {
+                          if (next !== current) moveTo(next === PROJECT_WIDE_SPACE ? null : next);
+                        }}
+                      >
+                        {spaces.map((target) => (
+                          <DropdownMenuRadioItem key={target.name} value={target.name}>
+                            {target.label || target.name}
+                          </DropdownMenuRadioItem>
+                        ))}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuRadioItem value={PROJECT_WIDE_SPACE}>{t('projectWide')}</DropdownMenuRadioItem>
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                ) : null}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
+                  <XCircleIcon /> {t('delete')}
+                </DropdownMenuItem>
+              </>
+            ) : null}
+          </DropdownMenuContent>
+        ) : null}
       </DropdownMenu>
       {sharing ? <ShareArtifactDialog projectId={projectId} artifact={artifact} open onOpenChange={setSharing} /> : null}
       {renaming ? <RenameArtifactDialog projectId={projectId} artifact={artifact} onClose={() => setRenaming(false)} /> : null}
-      <ConfirmDialog
-        open={removing}
-        onOpenChange={setRemoving}
-        title={t('deleteTitle', { name: artifact.title })}
-        description={t('deleteHint')}
-        confirmLabel={t('delete')}
-        confirmVariant="destructive"
-        isPending={mutations.remove.isPending}
-        onConfirm={async () => {
-          await mutations.remove.mutateAsync(artifact.artifact_id);
-          pruneFrames(new Set(), (key) => key.startsWith(`artifact:${artifact.artifact_id}:`), true);
-          setRemoving(false);
-          successToast(t('deleted'));
-        }}
-      />
+      {removing ? (
+        <ConfirmDialog
+          open
+          onOpenChange={setRemoving}
+          title={t('deleteTitle', { name: artifact.title })}
+          description={t('deleteHint')}
+          confirmLabel={t('delete')}
+          confirmVariant="destructive"
+          isPending={mutations.remove.isPending}
+          onConfirm={async () => {
+            await mutations.remove.mutateAsync(artifact.artifact_id);
+            pruneFrames(new Set(), (key) => key.startsWith(`artifact:${artifact.artifact_id}:`), true);
+            setRemoving(false);
+            successToast(t('deleted'));
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -434,36 +439,39 @@ export function AppMenu({
   variant?: 'ghost' | typeof CARD_ACTIONS_VARIANT;
 }) {
   const t = useTranslations('artifacts');
+  const [menuOpen, setMenuOpen] = useState(false);
   const openable = app.viewer_can_access !== false && appCan(app, 'preview');
   const movable = !!onMoveToFolder && folders.length > 0;
   if (!openable && !movable) return <span aria-hidden className="size-7 shrink-0" />;
   return (
-    <DropdownMenu>
+    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
       <DropdownMenuTrigger asChild>
         <Button size="icon" variant={variant} aria-label={t('actionsFor', { name: app.name })} className={cn(variant === 'ghost' && 'text-muted-foreground', 'relative z-10 shrink-0', className)}>
           <DotsThreeIcon className="size-4" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {openable ? (
-          // `?open_app=` mints the App's access session and replaces the new tab with the App.
-          <DropdownMenuItem
-            onSelect={() => window.open(`${uiRoutes().project(projectId)}/apps?open_app=${encodeURIComponent(app.app_id)}`, '_blank', 'noopener')}
-          >
-            <ArrowSquareOutIcon /> {t('openNewTab')}
-          </DropdownMenuItem>
-        ) : null}
-        {movable ? (
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <FolderIcon /> {t('moveToFolder')}
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-64 overflow-y-auto">
-              <FolderTreeRadioItems folders={folders} value={app.folder_id ?? ROOT_FOLDER} onValueChange={onMoveToFolder!} />
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        ) : null}
-      </DropdownMenuContent>
+      {menuOpen ? (
+        <DropdownMenuContent align="end">
+          {openable ? (
+            // `?open_app=` mints the App's access session and replaces the new tab with the App.
+            <DropdownMenuItem
+              onSelect={() => window.open(`${uiRoutes().project(projectId)}/apps?open_app=${encodeURIComponent(app.app_id)}`, '_blank', 'noopener')}
+            >
+              <ArrowSquareOutIcon /> {t('openNewTab')}
+            </DropdownMenuItem>
+          ) : null}
+          {movable ? (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <FolderIcon /> {t('moveToFolder')}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-64 overflow-y-auto">
+                <FolderTreeRadioItems folders={folders} value={app.folder_id ?? ROOT_FOLDER} onValueChange={onMoveToFolder!} />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ) : null}
+        </DropdownMenuContent>
+      ) : null}
     </DropdownMenu>
   );
 }

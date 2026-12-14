@@ -653,8 +653,8 @@ function ArtifactTab({ artifact }: { artifact: ArtifactDetail }) {
       data-composer-tab
       className="relative z-20 flex [[data-smooth-height]:has([data-composer-stack]>:not(:empty))~*>&]:hidden"
     >
-      <span className="bg-background text-foreground after:border-t-background relative flex max-w-[calc(100%-1rem)] min-w-0 items-center gap-1.5 rounded-t-xl border border-b-0 px-2.5 py-1 text-xs after:absolute after:inset-x-0 after:top-full after:box-content after:h-0 after:border-t">
-        <Glyph className="size-3.5" />
+      <span className="bg-background text-foreground after:border-t-background relative flex max-w-[55%] min-w-0 items-center gap-1.5 rounded-t-xl border border-b-0 px-2.5 py-1 text-xs after:absolute after:inset-x-0 after:top-full after:box-content after:h-0 after:border-t">
+        <Glyph className="size-3.5 shrink-0" />
         <span className="truncate">{artifact.title}</span>
         <TabFoot />
       </span>

@@ -1,10 +1,6 @@
 'use client';
 
-import { useTranslations } from '../../i18n';
-
 import { useFileContent } from '../../files/runtime/hooks/use-file-content';
-import { ImagePreview } from './image-preview';
-import { cn } from '../../lib/utils';
 import {
   fetchAttachmentPart,
   fetchSessionAttachment,
@@ -125,71 +121,4 @@ export function useSandboxImageSrc(src: string): {
     isLoading:
       isLocalPath && (isLoading || (hasBase64 && !blobUrl) || isSandboxNotReadyError(error)),
   };
-}
-
-interface SandboxImageProps {
-  /** Raw src — may be a sandbox filesystem path or a valid URL */
-  src: string;
-  alt?: string;
-  className?: string;
-  /** When true, wraps the image in an ImagePreview dialog for full-size viewing */
-  preview?: boolean;
-}
-
-/**
- * SandboxImage — renders an image that may reference a sandbox filesystem path.
- *
- * If `src` is a local sandbox path (e.g. /workspace/uploads/...), fetches the
- * file content via the OpenCode SDK (useFileContent), converts base64 to a blob
- * URL, and renders that. If `src` is already a valid HTTP/data/blob URL, renders
- * it directly.
- *
- * Follows the same pattern as tool-renderers.tsx ImageGenTool (lines 3660-3685).
- */
-export function SandboxImage({ src, alt = 'Image', className, preview }: SandboxImageProps) {
-  const tHardcodedUi = useTranslations('hardcodedUi');
-  const isLocalPath = isLocalSandboxFilePath(src);
-  const { resolvedSrc, isLoading } = useSandboxImageSrc(src);
-
-  // Loading state — show skeleton while fetching from sandbox
-  if (isLoading) {
-    return (
-      <div
-        className={cn('bg-muted/40 animate-pulse rounded', className)}
-        style={{ minHeight: 80, minWidth: 80 }}
-      />
-    );
-  }
-
-  // Error state — fetch completed but no blob URL (file not found, etc.)
-  if (isLocalPath && !isLoading && !resolvedSrc) {
-    return (
-      <div
-        className={cn(
-          'bg-muted/20 text-muted-foreground flex items-center justify-center rounded text-xs',
-          className,
-        )}
-        style={{ minHeight: 80, minWidth: 80 }}
-      >
-        {tHardcodedUi.raw('componentsSessionSandboxImage.line96JsxTextImageUnavailable')}
-      </div>
-    );
-  }
-
-  if (!resolvedSrc) return null;
-
-  const img = (
-    /* eslint-disable-next-line @next/next/no-img-element */
-    <img src={resolvedSrc} alt={alt} className={className} />
-  );
-
-  if (preview) {
-    return (
-      <ImagePreview src={resolvedSrc} alt={alt}>
-        {img}
-      </ImagePreview>
-    );
-  }
-
-  return img;
 }

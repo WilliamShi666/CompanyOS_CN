@@ -14,6 +14,7 @@ import { ArrowSquareOutIcon } from '@phosphor-icons/react';
 
 import { useEffect, useLayoutEffect, useState } from 'react';
 
+import { RequestAccess } from '../access/grant-requests/request-access';
 import { appCan } from './app-shared';
 import { claimFrame, ensureFrame, frameKey, restyleFrame, useFrameStatus, type FramePlacement } from './app-preview-pool';
 
@@ -234,12 +235,21 @@ export function AppPreview({
    * the App.
    */
   interactive,
+  workspaceId,
+  accessCause,
   className,
 }: {
   app: App;
   url: string | null;
   accessError: boolean;
   interactive: boolean;
+  /**
+   * With `interactive`, a refusal offers "Request access": the access-session
+   * error (`accessCause`) names the ask, and an App the list marks as not
+   * yours (`viewer_can_access: false`) asks for itself.
+   */
+  workspaceId?: string;
+  accessCause?: unknown;
   className?: string;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
@@ -293,12 +303,21 @@ export function AppPreview({
       <div
         className={cn(
           frame,
-          'text-muted-foreground flex items-center justify-center px-6 text-center text-xs text-pretty',
+          'text-muted-foreground flex flex-col items-center justify-center gap-3 px-6 text-center text-xs text-pretty',
         )}
         data-testid={accessError ? 'app-preview-access-denied' : 'app-preview-loading'}
       >
         {accessError ? (
-          tI18nComplete.raw('texteccce15347a4')
+          <>
+            <span>{tI18nComplete.raw('texteccce15347a4')}</span>
+            {interactive && workspaceId ? (
+              <RequestAccess
+                workspaceId={workspaceId}
+                error={accessCause}
+                request={app.viewer_can_access === false ? { resourceType: 'app', resourceId: app.slug, level: 'use' } : null}
+              />
+            ) : null}
+          </>
         ) : (
           <span className="flex items-center gap-2">
             <Loading className="size-4 shrink-0" />

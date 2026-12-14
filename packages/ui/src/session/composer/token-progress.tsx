@@ -13,7 +13,7 @@ import { cn } from '../../lib/utils';
 import type { SessionLogMessage } from '@kortix/sdk';
 import type { FlatModel } from '@kortix/sdk/react';
 import { ContextRing } from './context-ring';
-import { formatContextCount, getContextUsage } from './context-usage';
+import { formatContextCount, getContextUsage, type ContextUsage } from './context-usage';
 import type { ContextBreakdown } from './context-usage';
 
 export {
@@ -23,7 +23,9 @@ export {
 export type { ContextBreakdown } from './context-usage';
 
 interface TokenProgressProps {
-  messages: SessionLogMessage[] | undefined;
+  messages?: SessionLogMessage[] | undefined;
+  /** Precomputed context usage — lets hosts avoid passing raw streaming `messages`. */
+  contextUsage?: ContextUsage;
   models?: FlatModel[];
   selectedModel?: { providerID: string; modelID: string } | null;
   onContextClick?: () => void;
@@ -214,14 +216,15 @@ export function ContextUsageCard({
 
 export function TokenProgress({
   messages,
+  contextUsage: contextUsageProp,
   models,
   selectedModel,
   onContextClick,
 }: TokenProgressProps) {
   const t = useTranslations('hardcodedUi.featuresSessionComposerTokenProgress');
   const { breakdown, limit: contextLimit, ratio, tone, percent, modelName } = useMemo(
-    () => getContextUsage(messages, models, selectedModel),
-    [messages, models, selectedModel],
+    () => contextUsageProp ?? getContextUsage(messages, models, selectedModel),
+    [contextUsageProp, messages, models, selectedModel],
   );
   if (breakdown.total === 0 && !onContextClick) return null;
 
@@ -258,7 +261,7 @@ export function TokenProgress({
           </Button>
         </span>
       </HoverCardTrigger>
-      <HoverCardContent side="top" align="center" sideOffset={8} className="w-72 p-3.5 shadow-md">
+      <HoverCardContent side="top" align="center" sideOffset={8} className="w-72 p-3.5">
         <ContextUsageCard
           breakdown={breakdown}
           limit={contextLimit}

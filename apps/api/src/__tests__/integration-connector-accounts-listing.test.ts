@@ -14,7 +14,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { accounts, connectorConnections, connectors, projectSecrets, projects } from '@kortix/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 const { dbConnectorRouterDeps, makeDbGatewayDeps } = await import('../connectors/db-deps');
 const { db } = await import('../shared/db');
@@ -256,7 +256,15 @@ describe('why a call found no account', () => {
     }).explainMissingConnector!(PROJECT, slug);
 
   test('a signed-in account the caller cannot reach is connector_not_shared, not a sign-in prompt', async () => {
+    // Another member's own account: no request reaches it, so its id is not named.
     expect(await explain('linear')).toBe('connector_not_shared');
+  });
+
+  test('a shared account limited to other people names itself, so the caller can ask for it', async () => {
+    await db.execute(sql`
+      insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id, object_type, object_id)
+      select ${ACCOUNT}, 'user', ${OTHER_MEMBER}, role_id, 'project', ${PROJECT}, 'connection', ${GITHUB_SIGNED_IN} from kortix.iam_roles where key = 'agent-user' and account_id is null`);
+    expect(await explain('github')).toEqual({ reason: 'connector_not_shared', connectionId: GITHUB_SIGNED_IN });
   });
 
   test('no signed-in account anywhere stays connector_not_connected', async () => {

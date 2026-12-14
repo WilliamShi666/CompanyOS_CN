@@ -4,14 +4,14 @@ import { ProjectNavRow } from '../../../internal/layout/project-nav-row';
 
 import { useTranslations } from '../../../i18n';
 import { useQueryClient } from '@tanstack/react-query';
-import { useUiPathname } from '../../../providers/ui-provider';
+import { useUiPathname, useUiViewerId } from '../../../providers/ui-provider';
 import { useCallback } from 'react';
 
 import { CountBadge } from '../../../primitives/count-badge';
 import { useProjectNavRows } from '../../../internal/layout/project-settings-nav';
 import { useProjectDrive } from '../../../files/drives/use-drives';
 import { getProject } from '@kortix/sdk';
-import { contract, qk } from '@kortix/sdk/react';
+import { contract, qk, workspaceDriveQueryOptions } from '@kortix/sdk/react';
 import { FoldersIcon, HardDrivesIcon } from '@phosphor-icons/react';
 
 import { filesRow } from '../../../internal/layout/files-nav-label';
@@ -52,6 +52,7 @@ export function ProjectFilesNavItem({
 }) {
   const t = useTranslations('sidebar');
   const pathname = useUiPathname();
+  const viewerId = useUiViewerId();
   const target = useProjectNavRows(projectId).files;
   const queryClient = useQueryClient();
   const tDrives = useTranslations('drives');
@@ -76,14 +77,20 @@ export function ProjectFilesNavItem({
   // `ref` is usually already resolvable by the time `ProjectFilesView`
   // mounts. Same key + same `contract('config')` options as that view's own
   // query, so this warms one cache slot rather than issuing a second fetch.
-  const prefetchSummary = useCallback(() => {
+  const prefetchTarget = useCallback(() => {
     if (!projectId) return;
+    if (target === 'drive') {
+      if (!viewerId) return;
+      const { queryKey, queryFn, staleTime } = workspaceDriveQueryOptions(projectId, viewerId);
+      void queryClient.prefetchQuery({ queryKey, queryFn, staleTime });
+      return;
+    }
     void queryClient.prefetchQuery({
       queryKey: qk.project.summary(projectId),
       queryFn: () => getProject(projectId),
       ...contract('config'),
     });
-  }, [projectId, queryClient]);
+  }, [projectId, queryClient, target, viewerId]);
 
   // No project id means no valid href. The old onClick already no-op'd in this
   // case, so rendering a dead button was never useful.
@@ -97,10 +104,7 @@ export function ProjectFilesNavItem({
       label={t(label)}
       href={href}
       prefetch
-
-      onMouseEnter={prefetchSummary}
-      onFocus={prefetchSummary}
-      onTouchStart={prefetchSummary}
+      onIntent={prefetchTarget}
     >
       {label === 'drive' ? <HardDrivesIcon /> : <FoldersIcon />}
       {t(label)}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useLocale, useTranslations } from '@/i18n/use-translations';
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 
 import type { CostSeriesPoint, CostSummary, ProjectCostPage, ProjectCostSort } from '@kortix/sdk';
 import { ReceiptIcon as ReceiptText } from '@phosphor-icons/react';
@@ -573,7 +573,7 @@ interface StripContext {
   describe: (name: string, peak: { day: string; usd: number } | null) => string;
 }
 
-function ProjectRow({
+const ProjectRow = memo(function ProjectRow({
   row,
   onSelectProject,
   strip,
@@ -637,6 +637,7 @@ function ProjectRow({
             series={series}
             max={strip.max}
             locale={strip.locale}
+            workspaceName={row.project_name}
             describe={(peak) => strip.describe(row.project_name, peak)}
           />
         ) : null}
@@ -669,7 +670,7 @@ function ProjectRow({
       {cells}
     </TableRow>
   );
-}
+});
 
 export interface ProjectsLevelProps {
   range: CostRange;

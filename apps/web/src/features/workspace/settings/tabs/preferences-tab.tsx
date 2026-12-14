@@ -45,7 +45,7 @@ import {
   setDesktopQuickEntryShortcut,
   type DesktopQuickEntryShortcut,
 } from '@kortix/ui/internal/lib/desktop';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useUserPreferencesStore, type TabSwitchModifier } from '@kortix/ui/internal/stores/user-preferences-store';
 import { useReduceMotionSetting } from '@kortix/ui/internal/hooks/use-reduced-motion';
 import { useTranslations } from '@/i18n/use-translations';
@@ -297,35 +297,58 @@ export function PreferencesTab() {
     };
   }, []);
 
-  const copy: PreferencesCopy = {
-    title: t('title'),
-    description: t('description'),
-    languageTitle: t('languageTitle'),
-    languageDescription: t('languageDescription'),
-    motionTitle: t('motionTitle'),
-    motionDescription: t('motionDescription'),
-    keyboardTitle: t('keyboardTitle'),
-    keyboardDescription: t('keyboardDescription'),
-    modifierKey: t('modifierKey'),
-    shortcuts: {
-      newTab: t('shortcuts.newTab'),
-      closeActiveTab: t('shortcuts.closeActiveTab'),
-      reopenClosedTab: t('shortcuts.reopenClosedTab'),
-      nextTab: t('shortcuts.nextTab'),
-      previousTab: t('shortcuts.previousTab'),
-      nextTabAlt: t('shortcuts.nextTabAlt'),
-      previousTabAlt: t('shortcuts.previousTabAlt'),
-      switchToTabRange: t('shortcuts.switchToTabRange'),
-      switchToLastTab: t('shortcuts.switchToLastTab'),
-      newSession: t('shortcuts.newSession'),
-      commandPalette: t('shortcuts.commandPalette'),
-      switchWorkspace: t('shortcuts.switchWorkspace'),
-      settings: t('shortcuts.settings'),
-      toggleLeftSidebar: t('shortcuts.toggleLeftSidebar'),
-      toggleRightSidebar: t('shortcuts.toggleRightSidebar'),
-      toggleSessionActionPanel: t('shortcuts.toggleSessionActionPanel'),
-    },
-  };
+  const copy = useMemo<PreferencesCopy>(
+    () => ({
+      title: t('title'),
+      description: t('description'),
+      languageTitle: t('languageTitle'),
+      languageDescription: t('languageDescription'),
+      motionTitle: t('motionTitle'),
+      motionDescription: t('motionDescription'),
+      keyboardTitle: t('keyboardTitle'),
+      keyboardDescription: t('keyboardDescription'),
+      modifierKey: t('modifierKey'),
+      shortcuts: {
+        newTab: t('shortcuts.newTab'),
+        closeActiveTab: t('shortcuts.closeActiveTab'),
+        reopenClosedTab: t('shortcuts.reopenClosedTab'),
+        nextTab: t('shortcuts.nextTab'),
+        previousTab: t('shortcuts.previousTab'),
+        nextTabAlt: t('shortcuts.nextTabAlt'),
+        previousTabAlt: t('shortcuts.previousTabAlt'),
+        switchToTabRange: t('shortcuts.switchToTabRange'),
+        switchToLastTab: t('shortcuts.switchToLastTab'),
+        newSession: t('shortcuts.newSession'),
+        commandPalette: t('shortcuts.commandPalette'),
+        switchWorkspace: t('shortcuts.switchWorkspace'),
+        settings: t('shortcuts.settings'),
+        toggleLeftSidebar: t('shortcuts.toggleLeftSidebar'),
+        toggleRightSidebar: t('shortcuts.toggleRightSidebar'),
+        toggleSessionActionPanel: t('shortcuts.toggleSessionActionPanel'),
+      },
+    }),
+    [t],
+  );
+
+  const quickEntry = useMemo<QuickEntryShortcutSetting | null>(
+    () =>
+      quickEntryState
+        ? {
+            copy: {
+              title: t('quickEntryTitle'),
+              description: t('quickEntryDescription'),
+              off: t('quickEntryOff'),
+              inUse: t('quickEntryInUse'),
+            },
+            state: quickEntryState,
+            onChange: (shortcut) =>
+              void setDesktopQuickEntryShortcut(shortcut).then((state) => {
+                if (state) setQuickEntryState(state);
+              }),
+          }
+        : null,
+    [quickEntryState, t],
+  );
 
   return (
     <PreferencesTabView
@@ -340,23 +363,7 @@ export function PreferencesTab() {
         setKeyboardPreferences({ tabSwitchModifier: modifier, closeTabModifier: modifier })
       }
       modifierLabel={modifierLabel}
-      quickEntry={
-        quickEntryState
-          ? {
-              copy: {
-                title: t('quickEntryTitle'),
-                description: t('quickEntryDescription'),
-                off: t('quickEntryOff'),
-                inUse: t('quickEntryInUse'),
-              },
-              state: quickEntryState,
-              onChange: (shortcut) =>
-                void setDesktopQuickEntryShortcut(shortcut).then((state) => {
-                  if (state) setQuickEntryState(state);
-                }),
-            }
-          : null
-      }
+      quickEntry={quickEntry}
     />
   );
 }

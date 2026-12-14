@@ -33,7 +33,7 @@
  * A tree already in the layout saves nothing. Turning the flag off moves
  * nothing back: both layouts are valid manifests.
  */
-import { ManifestImportError, ManifestSyntaxError, isTable, parseManifestText, safeAgentFile } from '@kortix/manifest-schema';
+import { ManifestImportError, ManifestSyntaxError, isManifestSyntaxError, isTable, parseManifestText, safeAgentFile } from '@kortix/manifest-schema';
 import { agentFileDeclarationIssue, treePath } from '../iam/path-access';
 import { logger } from '../lib/logger';
 import { mapWithConcurrency } from '../shared/map-with-concurrency';
@@ -42,6 +42,10 @@ import { agentAccessHash, loadSplitAccess, retireMovedOwnSets } from './agent-sp
 import type { AccessRefusalReason } from './agent-split-access';
 import { agentFilesFolder } from './agent-files';
 import { configReaderAt, type ConfigRefReader } from './config-source';
+import { CANONICAL_SPELLING_RULE, contentDeclarations, misspelledReferences } from './config-source/config-paths';
+import { NESTED_CHECK_TOO_LARGE_CODE, NestedCheckTooLargeError, nestedContentDeclarations, nestedFilesOf, nestedReadRefusal } from './config-source/nested-references';
+import { CONFIG_COMPILE_MAX_READ_BYTES, boundedFileReader, readBudget } from './config-volume/record';
+import { findConfigVolumeRow } from './config-volume/rows';
 import { isRepoFileNotFoundError } from './git/files';
 import { saveConfigChange, systemConfigWriter } from './lib/config-save';
 import { servedConfigVolumeHead } from './lib/config-volume-head';
@@ -83,10 +87,10 @@ export interface AgentSplitAccessResult {
   hash: string;
 }
 
-/** What a split did: the version it saved, or `unchanged` when the tree already had the layout. */
+/** What a split did: the version it saved, or `unchanged` when the tree already had the layout. `versionId`: the version the switch checked, which the flag write must still find at the head. */
 export type AgentSplitResult =
   | { status: 'split'; versionId: string; agents: number; etagUnchanged: boolean; access: AgentSplitAccessResult }
-  | { status: 'unchanged'; agents: number; access: AgentSplitAccessResult };
+  | { status: 'unchanged'; versionId: string; agents: number; access: AgentSplitAccessResult };
 
 /** 409 `agent_split_access_moved`: an access row was written while the switch moved them. */
 function accessMovedError(): AgentSplitRefusedError {
@@ -95,6 +99,19 @@ function accessMovedError(): AgentSplitRefusedError {
     409,
     "An agent's connector access changed while the switch moved it into the agents' files. path_access is still off. Turn it on again.",
   );
+}
+
+/**
+ * The second race guard of the flag write: throws 409 `agent_split_head_moved`
+ * when the config volume's head is no longer `expected`, the version the
+ * switch checked (A4.9, {@link refuseContentDeclarations}) and split. A save
+ * that lands before the flag write runs with `path_access` off, so it may
+ * declare workspace content, and no later save checks what its base already
+ * holds. `executor` is the flag write's transaction.
+ */
+export async function refuseMovedConfigHead(projectId: string, expected: string, executor?: Parameters<typeof findConfigVolumeRow>[1]): Promise<void> {
+  if ((await findConfigVolumeRow(projectId, executor))?.headVersionId === expected) return;
+  throw new AgentSplitRefusedError('agent_split_head_moved', 409, 'The config changed while path_access was turned on. path_access is still off. Turn it on again.');
 }
 
 /**
@@ -129,11 +146,12 @@ export async function splitAgentsForPathAccess(project: ProjectRow): Promise<Age
       );
     }
     const reader = await configReaderAt(project, head, { gitAuth: 'none' });
+    await refuseContentDeclarations(reader);
     const input = { ...(await readSplitInput(reader)), access: await loadSplitAccess(project.projectId) };
     refuseMisfiledAgents(input);
     const plan = planAgentSplit(input);
     if (plan.status === 'refused') throw new AgentSplitRefusedError(plan.code, plan.httpStatus, plan.error, plan.detail);
-    if (plan.status === 'unchanged') return { status: 'unchanged', agents: plan.agents, access: accessResult(plan.access, input.access.hash) };
+    if (plan.status === 'unchanged') return { status: 'unchanged', versionId: head, agents: plan.agents, access: accessResult(plan.access, input.access.hash) };
     const saved = await save(project, head, input.rootPath, plan.files, plan.removes);
     if (saved.ok) {
       let hash = input.access.hash;
@@ -180,7 +198,9 @@ export async function planAccessMoveDryRun(project: ProjectRow): Promise<AccessM
   const access = await loadSplitAccess(project.projectId);
   const out: AccessMoveDryRun = { rows: access.rows.length, moved: 0, skipped: 0, inlined: 0, refused: null, reasons: {} };
   try {
-    const input = { ...(await readSplitInput(await configReaderAt(project, head, { gitAuth: 'none' }))), access };
+    const reader = await configReaderAt(project, head, { gitAuth: 'none' });
+    await refuseContentDeclarations(reader);
+    const input = { ...(await readSplitInput(reader)), access };
     refuseMisfiledAgents(input);
     const plan = planAgentSplit(input);
     if (plan.status === 'refused') {
@@ -192,6 +212,97 @@ export async function planAccessMoveDryRun(project: ProjectRow): Promise<AccessM
     if (err instanceof AgentSplitRefusedError) return { ...out, refused: err.code };
     throw err;
   }
+}
+
+/**
+ * The switch's AD49 check (Drive-style Access Plan A4.9): throws 400
+ * `config_path_invalid` when the head (`reader`) declares workspace content
+ * as config, or holds a repository path not written as every reader opens
+ * it, with `paths` (each content path, each misspelled value as written) and
+ * `declarations` (each `{ path, key }`: the manifest key or the file inside a
+ * config file that names it), sorted by path, then key. The pairs are the
+ * ones the config change path refuses when new (config-source/apply-change.ts
+ * `contentDeclarationRefusal`): every key of the manifest walk
+ * (`contentDeclarations`; no command text, decision AD54), the files the
+ * manifest's files name (`nestedContentDeclarations`), and every value
+ * `misspelledReferences` names (A4.9 round 6: a value written otherwise than
+ * every reader opens it may open another path for one of them; the release
+ * builder opened `memory#x` as `memory/` before that round). A head that
+ * holds none switches. A manifest that does not parse, or whose imports do not
+ * resolve, declares nothing here: the split then refuses it with its own code.
+ * Any other failed read of it (a read deadline, storage that does not answer)
+ * throws, and the flag stays off (A4.9 round 10). A head whose tools and pi
+ * packages need more than the nested check reads (its module bound, or the
+ * compile's read bounds) throws 400 `config_path_check_too_large` with
+ * `paths` (the first file not checked). A listing or a read of the head
+ * that fails throws as it fails: the switch never passes on a folder it
+ * could not read (A4.9 round 5).
+ */
+async function refuseContentDeclarations(reader: ConfigRefReader): Promise<void> {
+  let raw: Record<string, unknown> | null = null;
+  let manifest: Awaited<ReturnType<ConfigRefReader['readManifestFile']>> = null;
+  try {
+    manifest = await reader.readManifestFile();
+    const parsed = manifest ? parseManifestText(manifest.content) : null;
+    raw = isTable(parsed) ? parsed : null;
+  } catch (err) {
+    if (err instanceof ManifestImportError || isManifestSyntaxError(err)) return;
+    throw err;
+  }
+  if (!manifest || !raw) return;
+  // The head's files within the compile's read bounds: past one, the check fails closed (A4.9 round 3).
+  const files = nestedFilesOf(
+    boundedFileReader(
+      {
+        list: async (folder, recursive) =>
+          recursive
+            ? (await reader.listFiles(folder || null)).map((entry): [string, number] => [entry.path, entry.size ?? 0])
+            : (await reader.listFolder(folder || null)).filter((entry) => entry.type === 'file').map((entry): [string, number] => [entry.path, entry.size ?? 0]),
+        read: async (path) => [await reader.readFile(path), ''],
+      },
+      readBudget(CONFIG_COMPILE_MAX_READ_BYTES),
+      nestedReadRefusal,
+    ),
+  );
+  const declared = [
+    ...contentDeclarations(raw, manifest.imports?.files.map((f) => f.path) ?? [], manifest.legacy?.opencodeDir ?? null),
+    ...(await nestedContentDeclarations(raw, files).catch((err: unknown) => {
+      // A head whose files the check cannot all read fails closed (A4.9 rounds 2 and 3).
+      if (err instanceof NestedCheckTooLargeError) {
+        throw new AgentSplitRefusedError(
+          NESTED_CHECK_TOO_LARGE_CODE,
+          400,
+          `${err.message} Load fewer or smaller files from the tools, pi packages, eval configs and Postman specs, then turn path_access on again. Nothing was saved.`,
+          { paths: [err.module] },
+        );
+      }
+      throw err;
+    })),
+  ];
+  const misspelled = misspelledReferences(raw).map(({ key, value }) => ({ key, path: value }));
+  if (!declared.length && !misspelled.length) return;
+  const sorted = (pairs: Array<{ key: string; path: string }>) =>
+    [...new Map(pairs.map(({ key, path }) => [`${path}\u0000${key}`, { path, key }])).entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, declaration]) => declaration);
+  const named = (pairs: Array<{ key: string; path: string }>) =>
+    `${pairs
+      .slice(0, 20)
+      .map(({ path, key }) => `${path} (${key})`)
+      .join(', ')}${pairs.length > 20 ? `, and ${pairs.length - 20} more` : ''}`;
+  const content = sorted(declared);
+  const spelling = sorted(misspelled);
+  const declarations = sorted([...declared, ...misspelled]);
+  throw new AgentSplitRefusedError(
+    'config_path_invalid',
+    400,
+    [
+      ...(content.length ? [`The config names workspace content (memory/, apps/<name>/, the Drive) as config, which path_access never serves as config: ${named(content)}.`] : []),
+      ...(spelling.length ? [`The config writes repository paths not as every reader opens them: ${named(spelling)}. Write each ${CANONICAL_SPELLING_RULE}.`] : []),
+      'Point each at a config path, or fix it, then turn path_access on again. Nothing was saved.',
+    ].join(' '),
+    { paths: [...new Set(declarations.map(({ path }) => path))].sort(), declarations },
+  );
 }
 
 /** Throws 409 `agent_file_invalid` when a YAML file of the agent folder does not declare exactly the agent of its name. */

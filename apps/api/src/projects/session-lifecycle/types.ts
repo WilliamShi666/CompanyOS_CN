@@ -165,6 +165,28 @@ export interface CreateSessionCommand {
   apiKeyType?: string | null;
   inSession?: boolean | null;
   callerSessionId?: string | null;
+  /**
+   * The session that asked for this one when the new session is not its child
+   * (a goal's owner or verifier, a chat post, a build fix, an eval trial): the
+   * new session sees at most that session's part of its person's files
+   * (`file-scope.ts`). It makes no parent link; a child passes
+   * `callerSessionId`, which cuts the same way.
+   */
+  fileScopeFromSessionId?: string | null;
+  /**
+   * Set only by the goal service, for a session of one goal: that goal's own
+   * folder (`Goals/<slug>`), which the session keeps in reach whatever its
+   * file scope (drives/own-files.ts `withGoalFolder`, AD25 clarification).
+   * Never read from a request body.
+   */
+  fileScopeGoalFolder?: string | null;
+  /**
+   * The workspace event that caused this create (a trigger run's,
+   * `projects/lib/trigger-fire.ts`): when a session emitted it, the new
+   * session sees at most that session's part of its person's files
+   * (`file-scope.ts`), also when the run fires later with no request.
+   */
+  fileScopeCauseEventId?: string | null;
   parentActor?: Actor;
   /**
    * The Bot whose chat this create makes (flag `kortix_bot`). Set only by

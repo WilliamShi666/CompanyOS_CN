@@ -63,7 +63,6 @@ mock.module('@/features/providers/auth-provider', () => ({
   useAuth: () => ({ user: { id: 'user-1', email: 'pr-demo@example.test', user_metadata: {} }, isLoading: false }),
 }));
 mock.module('@/lib/auth/use-signed-out-redirect', () => ({ useSignedOutRedirect: () => {} }));
-mock.module('@/lib/analytics/survey-gate', () => ({ showWorkspaceSurveys: () => {} }));
 // A first workspace: no workspace, no invite, nothing to source GitHub from.
 mock.module('@kortix/ui/workspace/sidebar/use-workspace-directory', () => ({
   useWorkspaceDirectory: () => ({

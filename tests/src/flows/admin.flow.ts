@@ -15,6 +15,7 @@
  * exception to the auth model: the access-sweep cron is internal-cron-authed,
  * not requireAdmin. Maps to ADM-*.
  */
+import { deepStrictEqual } from "node:assert";
 import { mintAccountToken } from "../core/client";
 import { flow } from "../core/flow";
 import type { Principal } from "../core/types";
@@ -296,11 +297,9 @@ flow("ADM-10", { domain: "admin", routes: ["GET /v1/admin/api/sandboxes"] }, asy
   }
 });
 
-// ADM-11 — DESTRUCTIVE route (migrates a real session's sandbox to another
-// provider). We NEVER run a real migration here. Boundaries only, plus — once
-// authed as admin — an unknown sessionId with a genuinely-allowed target
-// provider, which the handler 404s on ("sandbox not found") BEFORE any
-// migration side-effect (it looks the sandbox row up first).
+// ADM-11 never allocates a cloud sandbox. Deployed targets exercise only
+// boundaries; the loopback local profile also proves refusal preserves a
+// synthetic legacy placeholder and an established runtime.
 flow(
   "ADM-11",
   { domain: "admin", routes: ["POST /v1/admin/api/sandboxes/:sessionId/migrate"] },
@@ -346,6 +345,62 @@ flow(
         );
         r.status(404);
       });
+    }
+    if (ctx.env.target === "local") {
+      const operator = await ctx.fixtures.user({ label: "MIGRATION-ADMIN", secondFactor: true });
+      const project = await ctx.fixtures.project({ name: ctx.fixtures.name("migration-preflight") });
+      const { accountId, userId } = ctx.P.OWNER;
+      const operatorEmail = operator.email;
+      if (!accountId || !userId || !operatorEmail) throw new Error("Migration fixtures need an owner and an operator email");
+      const sessionId = await createDatabaseSession(ctx.env, { projectId: project.id, accountId, userId });
+      const params = { sessionId };
+      const path = "/v1/admin/api/sandboxes/:sessionId/migrate";
+      const target = { targetProvider: "platinum" };
+      const admin = ctx.client.as(operator);
+      const snapshot = () => withDb(ctx, async (db) => ({
+        sandboxes: (await db.query("SELECT * FROM kortix.session_sandboxes WHERE session_id = $1", [sessionId])).rows,
+        sessions: (await db.query("SELECT * FROM kortix.project_sessions WHERE session_id = $1", [sessionId])).rows,
+        events: (await db.query("SELECT * FROM kortix.provider_events WHERE session_id = $1", [sessionId])).rows,
+      }));
+      try {
+        await withDb(ctx, async (db) => {
+          await db.query("INSERT INTO kortix.platform_user_roles (account_id, role) VALUES ($1, 'admin')", [operator.userId]);
+          await db.query("UPDATE kortix.project_sessions SET status = 'stopped', sandbox_provider = 'daytona' WHERE session_id = $1", [sessionId]);
+          await db.query(`INSERT INTO kortix.session_sandboxes
+            (sandbox_id, session_id, account_id, project_id, provider, status, config, metadata)
+            VALUES ($1::uuid, $1, $2::uuid, $3::uuid, 'daytona', 'stopped', '{}', '{"fixture":"migration-preflight"}')`,
+            [sessionId, accountId, project.id]);
+        });
+        await ctx.step("a platform admin without MFA cannot migrate the local placeholder", async () => {
+          const before = await snapshot();
+          const aal1 = ctx.client.withBearer(await passwordGrant(ctx.env, operatorEmail, PASSWORD), "MIGRATION-AAL1");
+          (await aal1.post(path, target, { params })).status(403).body().has("$.code", "admin_mfa_required");
+          deepStrictEqual(await snapshot(), before);
+        });
+        await ctx.step("an AAL2 admin gets 503 on repeated migrations with a loopback callback; placeholder, session and events remain identical", async () => {
+          const before = await snapshot();
+          deepStrictEqual(before.sandboxes.length, 1);
+          (await admin.post(path, { targetProvider: "e2b" }, { params })).status(400);
+          deepStrictEqual(await snapshot(), before);
+          for (let attempt = 0; attempt < 2; attempt++) {
+            (await admin.post(path, target, { params })).status(503).body().has("$.code", "KORTIX_URL_UNREACHABLE");
+            deepStrictEqual(await snapshot(), before);
+          }
+        });
+        await ctx.step("an AAL2 admin cannot replace a materialized runtime, even with an unusable callback", async () => {
+          await withDb(ctx, (db) => db.query("UPDATE kortix.session_sandboxes SET external_id = 'synthetic-established-runtime' WHERE session_id = $1", [sessionId]));
+          const before = await snapshot();
+          (await admin.post(path, target, { params })).status(409).body().has("$.code", "SESSION_RUNTIME_IDENTITY_IMMUTABLE");
+          deepStrictEqual(await snapshot(), before);
+        });
+      } finally {
+        await withDb(ctx, async (db) => {
+          await db.query(`UPDATE kortix.project_sessions SET metadata = metadata || '{"deletedAt":"2026-01-01T00:00:00Z"}'::jsonb WHERE session_id = $1`, [sessionId]);
+          await db.query("DELETE FROM kortix.session_sandboxes WHERE session_id = $1", [sessionId]);
+          await db.query("DELETE FROM kortix.project_sessions WHERE session_id = $1", [sessionId]);
+          await db.query("DELETE FROM kortix.platform_user_roles WHERE account_id = $1", [operator.userId]);
+        });
+      }
     }
   },
 );

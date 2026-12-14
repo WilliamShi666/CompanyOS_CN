@@ -1,4 +1,5 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
+import { encodeSignupSource } from '@kortix/shared/signup-source';
 import { NextRequest } from 'next/server';
 
 // Only the Supabase transport is replaced; redirect and identity policy run for real.
@@ -162,3 +163,26 @@ for (const [name, createdAgoMs, metadata, event] of [
     expect(landing.searchParams.get('auth_method')).toBe('email');
   });
 }
+
+// Where a new person came from crosses Google in the callback URL and is written once.
+const cameFrom = { referrer: 'www.google.com', landing_path: '/stories/go-home', utm_source: 'google' };
+const newGoogleUser = (metadata: object) => {
+  const created = { ...user, created_at: new Date().toISOString(), app_metadata: { provider: 'google' }, user_metadata: metadata };
+  exchangeCodeForSession.mockImplementation(async () => ({ data: { user: created }, error: null }));
+};
+test('a Google sign-up stores where the person came from', async () => {
+  newGoogleUser({ name: 'Synthetic' });
+  const response = await GET(request(`code=synthetic&signup_source=${encodeSignupSource(cameFrom)}`));
+  expect(updateUser).toHaveBeenCalledTimes(1);
+  expect(updateUser).toHaveBeenCalledWith({ data: { name: 'Synthetic', signup_source: cameFrom } });
+  expect(location(response).searchParams.get('auth_event')).toBe('signup');
+  expect(location(response).searchParams.has('signup_source')).toBe(false);
+});
+test('a login, a known source and a malformed one write nothing', async () => {
+  await GET(request(`code=synthetic&signup_source=${encodeSignupSource(cameFrom)}`));
+  newGoogleUser({ signup_source: { referrer: 'direct' } });
+  await GET(request(`code=synthetic&signup_source=${encodeSignupSource(cameFrom)}`));
+  newGoogleUser({});
+  await GET(request('code=synthetic&signup_source=%7Bbroken'));
+  expect(updateUser).not.toHaveBeenCalled();
+});

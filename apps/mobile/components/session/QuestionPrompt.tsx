@@ -136,6 +136,8 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus, onStepCh
 
   if (!question) return null;
 
+  const pickedSet = new Set(picked);
+
   return (
     <View className={fill ? 'flex-1 px-3 pb-2' : 'px-3 pb-2 pt-1'}>
       <View
@@ -201,7 +203,7 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus, onStepCh
           showsVerticalScrollIndicator={false}
         >
           {options.map((opt, index) => {
-            const isPicked = picked.includes(opt.label);
+            const isPicked = pickedSet.has(opt.label);
             return (
               <View key={opt.label}>
               {index > 0 ? <View className="mx-5 h-px bg-border" /> : null}

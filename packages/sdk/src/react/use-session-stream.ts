@@ -37,6 +37,8 @@ import {
   setSandboxStatus,
   subscribeSandboxConnectionOwner,
 } from '../browser/stores/sandbox-connection-store';
+import { useSessionWorkingStore } from '../browser/stores/session-working-store';
+import { sameValue } from '../browser/stores/sync-store/keep-unchanged';
 import { noteSessionStopped } from '../core/http/session-stopped';
 import { sessionStartKey } from '../core/rest/projects-client';
 import {
@@ -89,8 +91,20 @@ export type { SessionStreamEnd, SessionStreamEndReason } from '../core/session/c
  * below are the whole dispatch. A type added to `SESSION_CONTROL_FRAME_TYPES`
  * fails the typecheck here until it is handled.
  */
-type FrameMemory = { secretsRev?: string; runtimeKey?: string; modelRev?: string };
+type FrameMemory = { secretsRev?: string; runtimeKey?: string; modelRev?: string; title?: string };
 type ControlFrameApplier = (queryClient: QueryClient, projectId: string, sessionId: string, frame: SessionControlFrame, memory: FrameMemory, nowMs: number) => void;
+
+const TURN_AT_REFRESH_MARGIN_MS = 15_000;
+
+function sameTurnObservationPayload(a: SessionTurnObservation, b: SessionTurnObservation): boolean {
+  return (
+    a.can_stop === b.can_stop &&
+    sameValue(a.working, b.working) &&
+    sameValue(a.turns, b.turns) &&
+    sameValue(a.last_ended, b.last_ended) &&
+    sameValue(a.recent_failures, b.recent_failures)
+  );
+}
 
 const CONTROL_FRAME_APPLIERS: Record<SessionControlFrameType, ControlFrameApplier> = {
   'kortix.control.turn': (queryClient, projectId, sessionId, frame, memory, nowMs) => {
@@ -107,6 +121,7 @@ const CONTROL_FRAME_APPLIERS: Record<SessionControlFrameType, ControlFrameApplie
         : previous && openTurnsKey(previous.turns) === openTurnsKey(payload.turns)
           ? previous.can_stop
           : undefined;
+    const nextAtMs = frame.receivedAtMs ?? nowMs;
     const observation: SessionTurnObservation = {
       turns: payload.turns,
       ...(payload.last_ended ? { last_ended: payload.last_ended } : {}),
@@ -116,9 +131,19 @@ const CONTROL_FRAME_APPLIERS: Record<SessionControlFrameType, ControlFrameApplie
       // This tab's clock at arrival. The server re-publishes an unchanged frame
       // every 20 s, so a live stream keeps the entry fresh. A frame replayed to
       // a late joiner keeps the instant it first arrived.
-      atMs: frame.receivedAtMs ?? nowMs,
+      atMs: nextAtMs,
     };
-    queryClient.setQueryData(key, observation);
+    const workingState = useSessionWorkingStore.getState();
+    const hasLocalReceipt = Boolean(workingState.receipts[sessionId] || workingState.aborts[sessionId]);
+    const unchangedAndFresh =
+      !hasLocalReceipt &&
+      previous !== undefined &&
+      sameTurnObservationPayload(previous, observation) &&
+      nextAtMs >= previous.atMs &&
+      nextAtMs - previous.atMs < TURN_AT_REFRESH_MARGIN_MS;
+    if (!unchangedAndFresh) {
+      queryClient.setQueryData(key, observation);
+    }
     // The same verdict is `ProjectSession.working`, which the session list
     // reads for its status (`sessionListStatus`). Those caches refresh on a
     // 60 s poll, so without this the row said "Working" well after the turn
@@ -128,7 +153,8 @@ const CONTROL_FRAME_APPLIERS: Record<SessionControlFrameType, ControlFrameApplie
   'kortix.control.session': (queryClient, projectId, sessionId, frame, memory) => {
     const payload = frame.payload as SessionPayload;
     if (!payload?.known) return;
-    if (typeof payload.title === 'string' && payload.title) {
+    if (typeof payload.title === 'string' && payload.title && memory.title !== payload.title) {
+      memory.title = payload.title;
       patchCachedSessionTitle(queryClient, projectId, sessionId, payload.title);
     }
     if (typeof payload.secrets_rev === 'string') {

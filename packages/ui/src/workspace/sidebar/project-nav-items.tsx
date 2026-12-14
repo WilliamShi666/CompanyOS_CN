@@ -24,7 +24,7 @@ import { useIsMobile } from '../../internal/hooks';
 import { useTranslations } from '../../i18n';
 import { DotsThreeOutlineIcon, PlusIcon, StackSimpleIcon } from '@phosphor-icons/react';
 import { useFeatureFlag } from '@kortix/sdk/react';
-import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
+import { memo, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,6 +43,7 @@ import {
 import { UiLink as Link, useUiPathname } from '../../providers/ui-provider';
 import { adminPath, uiRoutes } from '../../lib/routes';
 import { ProjectNavRow } from '../../internal/layout/project-nav-row';
+import { useMountAfterOpen } from '../../hooks/use-lazy-dialog';
 
 /**
  * The nav rows under New session, in one fixed order. Each row applies its
@@ -88,7 +89,7 @@ function useNavRows(): { shown: NavRowId[]; layout: readonly SidebarNavEntry[] }
 }
 
 /** `review={false}`: the host shows the Review row elsewhere (`chat` on: first in `ProjectSpacesNav`). */
-export function ProjectNavItems({
+export const ProjectNavItems = memo(function ProjectNavItems({
   projectId,
   review = true,
   bots = true,
@@ -125,7 +126,7 @@ export function ProjectNavItems({
       {pin ? null : <MoreNavItem projectId={projectId} layout={layout} />}
     </>
   );
-}
+});
 
 /**
  * The last nav row. Its menu holds every row moved under More, so hiding a row
@@ -142,6 +143,7 @@ function MoreNavItem({ projectId, layout }: { projectId: string; layout: readonl
   const sheet = useDrawerViewport();
   const { setOpenMobile } = useSidebar();
   const [open, setOpen] = useState(false);
+  const menuMounted = useMountAfterOpen(open);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const hidden = layout.filter((e) => e.visibility === 'never' && meta[e.id]);
   // The Agent template library (`kortix_bot`): in More, where the host serves the page.
@@ -201,49 +203,51 @@ function MoreNavItem({ projectId, layout }: { projectId: string; layout: readonl
             <span className="truncate">{t('more')}</span>
           </SidebarMenuButton>
         </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          side="right"
-          sideOffset={8}
-          className="w-[15rem]"
-          // A mouse opened it: closing must not move focus back to More, or More keeps a focus ring.
-          onCloseAutoFocus={(e) => {
-            if (byPointer.current) e.preventDefault();
-          }}
-          onPointerEnter={hoverOpen}
-          onPointerLeave={hoverClose}
-        >
-          {hidden.map((entry) => {
-            const row = meta[entry.id]!;
-            return (
-              <DropdownMenuItem key={entry.id} asChild>
-                <Link href={row.href} prefetch={false} onClick={closeSheet}>
-                  {row.icon}
-                  {row.label}
+        {menuMounted && (
+          <DropdownMenuContent
+            align="start"
+            side="right"
+            sideOffset={8}
+            className="w-[15rem]"
+            // A mouse opened it: closing must not move focus back to More, or More keeps a focus ring.
+            onCloseAutoFocus={(e) => {
+              if (byPointer.current) e.preventDefault();
+            }}
+            onPointerEnter={hoverOpen}
+            onPointerLeave={hoverClose}
+          >
+            {hidden.map((entry) => {
+              const row = meta[entry.id]!;
+              return (
+                <DropdownMenuItem key={entry.id} asChild>
+                  <Link href={row.href} prefetch={false} onClick={closeSheet}>
+                    {row.icon}
+                    {row.label}
+                  </Link>
+                </DropdownMenuItem>
+              );
+            })}
+            {templatesHref ? (
+              <DropdownMenuItem asChild>
+                <Link href={templatesHref} prefetch={false} onClick={closeSheet}>
+                  <StackSimpleIcon />
+                  {t('botTemplates')}
                 </Link>
               </DropdownMenuItem>
-            );
-          })}
-          {templatesHref ? (
-            <DropdownMenuItem asChild>
-              <Link href={templatesHref} prefetch={false} onClick={closeSheet}>
-                <StackSimpleIcon />
-                {t('botTemplates')}
-              </Link>
+            ) : null}
+            {hidden.length > 0 || templatesHref ? <DropdownMenuSeparator /> : null}
+            {/* Opens a modal from a menu: let the menu close and return focus first. */}
+            <DropdownMenuItem
+              onClick={() => {
+                setOpen(false);
+                requestAnimationFrame(openCustomizeSidebar);
+              }}
+            >
+              <SidebarGlyph />
+              {t('customizeSidebar')}
             </DropdownMenuItem>
-          ) : null}
-          {hidden.length > 0 || templatesHref ? <DropdownMenuSeparator /> : null}
-          {/* Opens a modal from a menu: let the menu close and return focus first. */}
-          <DropdownMenuItem
-            onClick={() => {
-              setOpen(false);
-              requestAnimationFrame(openCustomizeSidebar);
-            }}
-          >
-            <SidebarGlyph />
-            {t('customizeSidebar')}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
+          </DropdownMenuContent>
+        )}
       </DropdownMenu>
     </SidebarMenuItem>
   );
@@ -271,6 +275,9 @@ function ReviewNavEntry({ projectId, counts }: { projectId: string; counts: bool
 function CustomizeNavEntry({ projectId }: { projectId: string }) {
   const t = useTranslations('sidebar');
   const tTabs = useTranslations('agentEditor.tabs');
+  const tBot = useTranslations('botPage');
+  // With `kortix_bot` on every agent is a Bot: the + says New Bot.
+  const botWords = useFeatureFlag(projectId, 'kortix_bot').enabled;
   const pathname = useUiPathname();
   const access = useCapabilityAccess(projectId);
   const canCreate = useProjectCan(projectId, PROJECT_ACTIONS.PROJECT_AGENT_WRITE).allowed === true;
@@ -278,6 +285,7 @@ function CustomizeNavEntry({ projectId }: { projectId: string }) {
   const isMobile = useIsMobile();
   const { setOpenMobile } = useSidebar();
 
+  const newLabel = botWords ? tBot('newBot') : tTabs('newAgent');
   if (!access.settled || access.tabs.length === 0) return null;
   const hasAgents = access.tabs.includes('agent');
   const close = () => {
@@ -304,12 +312,12 @@ function CustomizeNavEntry({ projectId }: { projectId: string }) {
         </Link>
       </SidebarMenuButton>
       {hasAgents && canCreate && openNewAgent ? (
-        <Hint side="top" label={tTabs('newAgent')}>
+        <Hint side="top" label={newLabel}>
           <Button
             variant="secondary"
             size="icon-xs"
             type="button"
-            aria-label={tTabs('newAgent')}
+            aria-label={newLabel}
             className={NAV_ROW_ACTION_CLASS}
             onClick={() => {
               close();
@@ -362,14 +370,14 @@ function NavItem({ id, projectId, counts }: { id: NavRowId; projectId: string; c
  * "Customize sidebar"). The Bots block is not here: the host draws it after
  * these rows, before Pinned and Sessions.
  */
-export function ProjectBotNavItems({ projectId }: { projectId: string }) {
+export const ProjectBotNavItems = memo(function ProjectBotNavItems({ projectId }: { projectId: string }) {
   return (
     <>
       <NavItem id="tasks" projectId={projectId} counts />
       <ProjectNavItems projectId={projectId} bots={false} />
     </>
   );
-}
+});
 
 /** Agent templates (`kortix_bot`), a row of the rail's More. Nothing while the flag is off or the host serves no template page. */
 function ProjectBotTemplatesNavItem({ projectId }: { projectId: string }) {

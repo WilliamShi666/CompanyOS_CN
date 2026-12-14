@@ -1379,7 +1379,15 @@
       "signInAgain": "Erneut anmelden"
     },
     "restoreFailed": "Arbeitsbereich konnte nicht wiederhergestellt werden",
-    "setUpFailed": "Arbeitsbereich konnte nicht eingerichtet werden"
+    "setUpFailed": "Arbeitsbereich konnte nicht eingerichtet werden",
+    "heardFrom": {
+      "title": "Wie haben Sie von Kortix erfahren?",
+      "google_search": "Google-Suche",
+      "ai_assistant": "KI-Assistent",
+      "friend_or_colleague": "Freunde oder Kollegen",
+      "other": "Woanders",
+      "skip": "Überspringen"
+    }
   },
   "artifacts": {
     "title": "Artefakte",

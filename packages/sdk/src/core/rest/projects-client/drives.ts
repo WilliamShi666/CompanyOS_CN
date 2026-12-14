@@ -330,8 +330,8 @@ function throwIfHeld<T>(data: T): T {
  * absent from an API before 2026-12-07): `reason.code` is
  * `config_level_insufficient` for a level below the change's need,
  * `removal_needs_manage` for a removal of what another principal holds a
- * grant on (AD37), `skill_not_readable` for a skill added to an agent's
- * list that the writer does not read (AD39), `automerge` for an agent that
+ * grant on (AD37), `skill_not_readable` for a skill or a file given to an
+ * agent that the writer does not read (AD39), `automerge` for an agent that
  * may not save alone (`CONFIG_HOLD_REASON_CODES`).
  */
 export function driveWriteHeld(error: unknown): ConfigChangeHeld | null {

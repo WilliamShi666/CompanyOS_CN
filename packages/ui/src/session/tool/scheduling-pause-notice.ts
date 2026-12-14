@@ -51,10 +51,15 @@ export function useLiveSchedulingPaused(blocks: readonly SessionLogBlock[]): boo
  */
 export function keepPauseCardsOpen(split: SessionLogTurnWorkSplit | null): SessionLogTurnWorkSplit | null {
   if (!split) return null;
-  const open = split.work.filter(
-    (segment) => segment.kind === 'standalone' && pausedScheduledTriggers(toolCallScheduledTriggers(segment.block)).length > 0,
-  );
+  const open: typeof split.work = [];
+  const work: typeof split.work = [];
+  for (const segment of split.work) {
+    if (segment.kind === 'standalone' && pausedScheduledTriggers(toolCallScheduledTriggers(segment.block)).length > 0) {
+      open.push(segment);
+    } else {
+      work.push(segment);
+    }
+  }
   if (open.length === 0) return split;
-  const work = split.work.filter((segment) => !open.includes(segment));
   return work.length > 0 ? { work, hoisted: [...split.hoisted, ...open], final: split.final } : null;
 }

@@ -117,7 +117,7 @@ function DragLayer({ drag }: { drag: SlideDrag | null }) {
           }
         />
       ) : null}
-      {drag.ids.length > 1
+      {drag.ids.length > 1 && typeof document !== 'undefined'
         ? createPortal(
             <div
               aria-hidden
@@ -154,6 +154,9 @@ export function DeckRail() {
       item?.querySelector<HTMLElement>('[data-thumb]')?.focus({ preventScroll: true });
   }, [current]);
 
+  const selectedSet = new Set(selected);
+  const dragIdSet = new Set(drag?.ids);
+
   return (
     <nav
       aria-label={t('slides')}
@@ -175,9 +178,9 @@ export function DeckRail() {
                 key={slide.id}
                 slide={slide}
                 current={slide.id === current}
-                selected={selected.includes(slide.id)}
+                selected={selectedSet.has(slide.id)}
                 cover={slide.id === cover}
-                dragging={!!drag?.ids.includes(slide.id)}
+                dragging={dragIdSet.has(slide.id)}
                 onPick={(e) => pick(e, slide.id)}
                 onPointerDown={(e) => onPointerDown(e, slide.id)}
               />
@@ -306,6 +309,9 @@ export function DeckGrid() {
       item?.querySelector<HTMLElement>('[data-grid-item]')?.focus({ preventScroll: true });
   }, [current]);
 
+  const selectedSet = new Set(selected);
+  const dragIdSet = new Set(drag?.ids);
+
   return (
     <ReorderFlipContext.Provider value={capture}>
       <div
@@ -321,11 +327,11 @@ export function DeckGrid() {
         >
           {slides.map((slide) => {
             const isCurrent = slide.id === current;
-            const isSelected = selected.includes(slide.id);
+            const isSelected = selectedSet.has(slide.id);
             return (
               <li
                 key={slide.id}
-                className={cn('group/grid relative min-w-0', drag?.ids.includes(slide.id) && 'opacity-40')}
+                className={cn('group/grid relative min-w-0', dragIdSet.has(slide.id) && 'opacity-40')}
                 {...{ [DRAG_ITEM_ATTR]: slide.id }}
               >
                 <SlideContextMenu slide={slide}>

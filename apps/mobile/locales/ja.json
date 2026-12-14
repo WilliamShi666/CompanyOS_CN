@@ -1374,7 +1374,15 @@
       "signInAgain": "もう一度サインイン"
     },
     "restoreFailed": "このワークスペースを復元できませんでした",
-    "setUpFailed": "このワークスペースを設定できませんでした"
+    "setUpFailed": "このワークスペースを設定できませんでした",
+    "heardFrom": {
+      "title": "Kortix をどこで知りましたか？",
+      "google_search": "Google 検索",
+      "ai_assistant": "AIアシスタント",
+      "friend_or_colleague": "友人・同僚",
+      "other": "その他",
+      "skip": "スキップ"
+    }
   },
   "artifacts": {
     "title": "アーティファクト",

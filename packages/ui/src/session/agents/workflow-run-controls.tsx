@@ -60,9 +60,10 @@ export function workflowFileName(run: Pick<WorkflowRun, 'name' | 'title'>): stri
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    // The line above leaves no two hyphens in a row.
+    .replace(/^-|-$/g, '')
     .slice(0, 48)
-    .replace(/-+$/g, '');
+    .replace(/-$/, '');
   return base || 'workflow';
 }
 

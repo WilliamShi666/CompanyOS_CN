@@ -26,6 +26,8 @@ let listed: Array<{ projectId: string; branch: string; limit: number }> = [];
 /** Sessions per `(project, branch)`, as the DB query would return them: running, active sandbox. */
 let running: Record<string, string[]> = {};
 let gate: Promise<void> | null = null;
+/** Each finished convergence, with the time since the change that asked for it. */
+let finished: Array<{ sessionId: string; context: string; msSinceChange: number }> = [];
 
 function deps(): ConvergenceTriggerDeps {
   return {
@@ -54,6 +56,7 @@ function deps(): ConvergenceTriggerDeps {
       timers = timers.filter((timer) => timer.id !== handle);
     },
     now: () => now,
+    onFinished: ({ sessionId, context, msSinceChange }) => void finished.push({ sessionId, context, msSinceChange }),
   };
 }
 
@@ -72,6 +75,7 @@ beforeEach(() => {
   now = 1_000_000;
   timers = [];
   converged = [];
+  finished = [];
   listed = [];
   running = {};
   gate = null;
@@ -316,5 +320,41 @@ describe('a view change (notifyConfigViewChanged, Drive-style Access Plan A5.2)'
     const failing = createConfigViewNotifier(notifierDeps({ loadProject: async () => { throw new Error('synthetic read failure'); } }));
     await expect(failing(PROJECT, 'iam:assignment')).rejects.toThrow('synthetic read failure');
     expect(steps).toEqual(['possible']);
+  });
+});
+
+describe('the time from a config change to the box that applied it (A5.4)', () => {
+  test('a change inside the window counts from the change, not from the trailing fan-out', async () => {
+    running = { 'p1:main': ['s1'] };
+    const triggers = createConvergenceTriggers(deps());
+    triggers.versionSaved('p1', 'iam:assignment');
+    await flush();
+    await advance(10_000);
+    triggers.versionSaved('p1', 'iam:assignment');
+    await advance(5_000);
+    triggers.versionSaved('p1', 'iam:assignment');
+    await advance(BASE_MOVE_WINDOW_MS);
+    await triggers.settled();
+    // The second fan-out runs at the first advance past the window's end, 35 s after the second change.
+    expect(finished.map((f) => f.msSinceChange)).toEqual([0, 35_000]);
+  });
+
+  test('a change that lands while the box converges counts from that change', async () => {
+    running = { 'p1:main': ['s1'] };
+    let open = () => {};
+    gate = new Promise<void>((resolve) => (open = resolve));
+    const triggers = createConvergenceTriggers(deps());
+    triggers.versionSaved('p1', 'first');
+    await flush();
+    await advance(BASE_MOVE_WINDOW_MS);
+    triggers.versionSaved('p1', 'second');
+    await flush();
+    await advance(2_000);
+    open();
+    await triggers.settled();
+    expect(finished).toEqual([
+      { sessionId: 's1', context: 'first', msSinceChange: BASE_MOVE_WINDOW_MS + 2_000 },
+      { sessionId: 's1', context: 'second', msSinceChange: 2_000 },
+    ]);
   });
 });

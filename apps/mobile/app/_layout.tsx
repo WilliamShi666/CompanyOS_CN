@@ -66,6 +66,7 @@ import { isNetworkFailure } from '@/lib/network/probe-policy';
 import { recheckOnlineStatus, subscribeOnlineStatus } from '@/lib/network/use-online-status';
 import { applyPersistedQueryDefaults } from '@/lib/query/persisted-queries';
 import { queryCachePersistence } from '@/lib/query/query-cache';
+import { flushTabStorePersistence } from '@/stores/tab-store';
 import { bindSavedCopies } from '@/lib/session/saved-copy-registry';
 import { installHapticsGate } from '@/lib/haptics';
 import { installLoopbackRewrite } from '@/lib/utils/loopback-xhr';
@@ -204,7 +205,7 @@ export default function RootLayout() {
     return () => clearTimeout(timer);
   }, []);
   useEffect(() => {
-    // Also covers fonts that never load: `SplashGate` mounts only after them.
+    // Also covers fonts that never load: `SplashGate` gates on `fontsReady` until timeout.
     if (splashTimedOut) hideSplash();
   }, [splashTimedOut]);
 
@@ -519,10 +520,11 @@ export default function RootLayout() {
     };
   }, [router]);
 
-  if (!fontsLoaded && !fontError) {
-    return null;
-  }
-
+  const fontsReady = fontsLoaded || Boolean(fontError);
+  // Keep providers, auth restore, and cache hydration running while fonts load,
+  // but wait for fonts (or the safety timeout) before mounting the Stack so
+  // initial screens never lay out in fallback system fonts.
+  const navigatorReady = fontsReady || splashTimedOut;
   const activeColorScheme = colorScheme ?? 'light';
 
   return (
@@ -544,78 +546,80 @@ export default function RootLayout() {
                             <View className="flex-1">
                               <QueryCachePersistence />
                               <AnalyticsScreens />
-                              <SplashGate />
-                              <AuthProtection>
-                                {/* Every stack is the native Stack with the platform default
-                                    push/pop on iOS and Android. `index` only redirects, so it
-                                    does not animate.
-                                    `freezeOnBlur`: a covered screen does not re-render. On the
-                                    New Architecture the stack freezes only screens two or more
-                                    below the top (project → Billing → Plans freezes the
-                                    project); the screen under the top stays live for the back
-                                    gesture. A frozen screen keeps its state and its effects, its
-                                    stores keep updating, and it renders the latest state when it
-                                    shows again. The stream, its cues and push run above the
-                                    stack (`SandboxProvider`, this layout), so they never freeze. */}
-                                <Stack
-                                  screenOptions={{
-                                    headerShown: false,
-                                    gestureEnabled: true,
-                                    freezeOnBlur: true,
-                                  }}>
-                                  <Stack.Screen name="index" options={{ animation: 'none' }} />
-                                  {/* First run (COR-161): the upgrade screen, then
-                                      the first project. Both open with replace from
-                                      `index`; nothing sits under them to swipe to. */}
-                                  <Stack.Screen
-                                    name="welcome"
-                                    options={{ gestureEnabled: false, animation: bootAnimation }}
-                                  />
-                                  <Stack.Screen
-                                    name="new"
-                                    options={{ gestureEnabled: false, animation: bootAnimation }}
-                                  />
-                                  {/* The Projects list: a plain page, no tab bar. */}
-                                  <Stack.Screen
-                                    name="projects/index"
-                                    options={{ gestureEnabled: false }}
-                                  />
-                                  <Stack.Screen
-                                    name="auth"
-                                    options={{ gestureEnabled: false, animation: bootAnimation }}
-                                  />
-                                  <Stack.Screen
-                                    name="projects/[id]"
-                                    // Back never leaves a project: no swipe-back.
-                                    // Only the project menu's All projects opens the
-                                    // list (ProjectLeftDrawer). The project stack has
-                                    // no swipe-back either: its left edge opens the
-                                    // project drawer on every project page.
-                                    options={{ gestureEnabled: false, animation: bootAnimation }}
-                                  />
-                                  <Stack.Screen
-                                    name="(settings)"
-                                    options={{
-                                      presentation: 'card',
-                                      fullScreenGestureEnabled: true,
-                                    }}
-                                  />
-                                  <Stack.Screen name="plans" />
-                                  <Stack.Screen name="billing" />
-                                  <Stack.Screen
-                                    name="accounts/[id]"
-                                    options={{ fullScreenGestureEnabled: true }}
-                                  />
-                                  {/* An invite (KRTX-1731): replaced in from `index`
-                                      (the first screen at boot) or pushed from the
-                                      switcher sheet. Accept resets the stack to the
-                                      project it lands in. */}
-                                  <Stack.Screen
-                                    name="invites/[id]"
-                                    options={{ animation: bootAnimation }}
-                                  />
-                                </Stack>
-                              </AuthProtection>
+                              <SplashGate fontsReady={fontsReady} />
+                              {navigatorReady ? (
+                                <AuthProtection>
+                                  {/* Every stack is the native Stack with the platform default
+                                      push/pop on iOS and Android. `index` only redirects, so it
+                                      does not animate.
+                                      `freezeOnBlur`: a covered screen does not re-render. On the
+                                      New Architecture the stack freezes only screens two or more
+                                      below the top (project → Billing → Plans freezes the
+                                      project); the screen under the top stays live for the back
+                                      gesture. A frozen screen keeps its state and its effects, its
+                                      stores keep updating, and it renders the latest state when it
+                                      shows again. The stream, its cues and push run above the
+                                      stack (`SandboxProvider`, this layout), so they never freeze. */}
+                                  <Stack
+                                    screenOptions={{
+                                      headerShown: false,
+                                      gestureEnabled: true,
+                                      freezeOnBlur: true,
+                                    }}>
+                                    <Stack.Screen name="index" options={{ animation: 'none' }} />
+                                    {/* First run (COR-161): the upgrade screen, then
+                                        the first project. Both open with replace from
+                                        `index`; nothing sits under them to swipe to. */}
+                                    <Stack.Screen
+                                      name="welcome"
+                                      options={{ gestureEnabled: false, animation: bootAnimation }}
+                                    />
+                                    <Stack.Screen
+                                      name="new"
+                                      options={{ gestureEnabled: false, animation: bootAnimation }}
+                                    />
+                                    {/* The Projects list: a plain page, no tab bar. */}
+                                    <Stack.Screen
+                                      name="projects/index"
+                                      options={{ gestureEnabled: false }}
+                                    />
+                                    <Stack.Screen
+                                      name="auth"
+                                      options={{ gestureEnabled: false, animation: bootAnimation }}
+                                    />
+                                    <Stack.Screen
+                                      name="projects/[id]"
+                                      // Back never leaves a project: no swipe-back.
+                                      // Only the project menu's All projects opens the
+                                      // list (ProjectLeftDrawer). The project stack has
+                                      // no swipe-back either: its left edge opens the
+                                      // project drawer on every project page.
+                                      options={{ gestureEnabled: false, animation: bootAnimation }}
+                                    />
+                                    <Stack.Screen
+                                      name="(settings)"
+                                      options={{
+                                        presentation: 'card',
+                                        fullScreenGestureEnabled: true,
+                                      }}
+                                    />
+                                    <Stack.Screen name="plans" />
+                                    <Stack.Screen name="billing" />
+                                    <Stack.Screen
+                                      name="accounts/[id]"
+                                      options={{ fullScreenGestureEnabled: true }}
+                                    />
+                                    {/* An invite (KRTX-1731): replaced in from `index`
+                                        (the first screen at boot) or pushed from the
+                                        switcher sheet. Accept resets the stack to the
+                                        project it lands in. */}
+                                    <Stack.Screen
+                                      name="invites/[id]"
+                                      options={{ animation: bootAnimation }}
+                                    />
+                                  </Stack>
+                                </AuthProtection>
+                              ) : null}
                             </View>
                             <OtaUpdateManager />
                             <LazyGlobalUpgradeSheet />
@@ -685,7 +689,10 @@ function QueryCachePersistence() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'background') void queryCachePersistence.flush();
+      if (state === 'background') {
+        void queryCachePersistence.flush();
+        flushTabStorePersistence();
+      }
     });
     return () => subscription.remove();
   }, []);
@@ -694,11 +701,11 @@ function QueryCachePersistence() {
 }
 
 /**
- * Hides the native splash when the start route has resolved: fonts (this
- * mounts only after them), auth, and the landing decision (KRTX-244). One
+ * Hides the native splash when the start route has resolved: fonts, auth, and
+ * the landing decision run concurrently under the splash (KRTX-244). One
  * loader at boot — the splash — and the first screen is the destination.
  */
-function SplashGate() {
+function SplashGate({ fontsReady }: { fontsReady: boolean }) {
   const { isLoading: authLoading, isAuthenticated, mfaRequired } = useAuthContext();
   const segment = (useSegments() as string[])[0];
   const landingSettled = useBootStore((s) => s.landingSettled);
@@ -710,7 +717,7 @@ function SplashGate() {
       shouldHideSplash({
         splashHidden,
         timedOut,
-        fontsReady: true,
+        fontsReady,
         authLoading,
         // A session that owes a TOTP code lands on /auth/mfa, like a signed-out one on /auth.
         authenticated: isAuthenticated && !mfaRequired,
@@ -720,7 +727,7 @@ function SplashGate() {
     ) {
       hideSplash();
     }
-  }, [splashHidden, timedOut, authLoading, isAuthenticated, mfaRequired, segment, landingSettled]);
+  }, [splashHidden, timedOut, fontsReady, authLoading, isAuthenticated, mfaRequired, segment, landingSettled]);
 
   return null;
 }

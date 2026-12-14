@@ -1010,7 +1010,21 @@ export function firstChatMatchesPaletteQuery(pending: boolean, title: string, qu
   return pending && query.length > 0 && title.toLowerCase().includes(query);
 }
 
-export function CommandPalette() {
+export interface CommandPaletteProps {
+  initialOpen?: boolean;
+  initialPage?: 'root' | 'workspaces' | 'files';
+  initialQuery?: string;
+  initialOpenTerminal?: boolean;
+  onMounted?: () => void;
+}
+
+export function CommandPalette({
+  initialOpen = false,
+  initialPage = 'root',
+  initialQuery = '',
+  initialOpenTerminal = false,
+  onMounted,
+}: CommandPaletteProps = {}) {
   const tHardcodedUi = useTranslations('hardcodedUi');
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tPalette = useTranslations('commandPalette');
@@ -1018,9 +1032,9 @@ export function CommandPalette() {
   const { user } = useAuth();
   const tSettingsRail = useTranslations('settings.rail');
   const densityPageOptions = useLocalizedUiCatalog(DENSITY_PAGE_OPTIONS);
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState<PalettePage>('root');
+  const [open, setOpen] = useState(initialOpen);
+  const [query, setQuery] = useState(initialQuery);
+  const [page, setPage] = useState<PalettePage>(initialPage);
   /** Where Back goes: the page that opened this sub-command palette. */
   const [parentPage, setParentPage] = useState<PalettePage>('root');
   const [isCreating, setIsCreating] = useState(false);
@@ -1361,6 +1375,17 @@ export function CommandPalette() {
   // Same door as ⌘K, for surfaces that have a button instead of a keystroke
   // (the sidebar's search control). Opens rather than toggles: a click on a
   // control you can only see while the palette is closed always means "open".
+  const initialTerminalHandledRef = useRef(false);
+  useEffect(() => {
+    onMounted?.();
+  }, [onMounted]);
+
+  useEffect(() => {
+    if (!initialOpenTerminal || initialTerminalHandledRef.current) return;
+    initialTerminalHandledRef.current = true;
+    void handleOpenTerminal();
+  }, [initialOpenTerminal, handleOpenTerminal]);
+
   useEffect(() => {
     const openPalette = () => {
       consumePendingCommandPalette();
@@ -1372,9 +1397,9 @@ export function CommandPalette() {
     // This component is lazily mounted, so a click can land before the
     // listener above exists. Anything requested in that window is replayed
     // here instead of being silently dropped.
-    if (consumePendingCommandPalette()) openPalette();
+    if (consumePendingCommandPalette() && !initialOpen) openPalette();
     return () => window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, openPalette);
-  }, []);
+  }, [initialOpen]);
 
   useEffect(() => {
     if (page === 'root') return;
@@ -2882,6 +2907,11 @@ export function CommandPalette() {
     </>
   );
 
+  const projectFilesContextValue = useMemo(
+    () => (projectId ? { projectId, ref: '' } : null),
+    [projectId],
+  );
+
   return (
     <>
       <CommandDialog
@@ -3806,8 +3836,8 @@ export function CommandPalette() {
       {/* The one consumer of `ProjectFilesContext` in this file — see
           `ChangeRequestsPage`'s header for why the list does not need it and
           this does. */}
-      {projectId && (
-        <ProjectFilesProvider value={{ projectId, ref: '' }}>
+      {projectFilesContextValue && (
+        <ProjectFilesProvider value={projectFilesContextValue}>
           <ChangeRequestDetailDialog crId={selectedCrId} onClose={handleCloseChangeRequest} />
         </ProjectFilesProvider>
       )}

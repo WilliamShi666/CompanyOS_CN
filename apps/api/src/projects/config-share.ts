@@ -66,6 +66,7 @@ import {
   type PathLevel,
   removeConfigGrant,
   setConfigGrant,
+  skillIdsOfTree,
   withConfigGrantLock,
 } from '../iam/path-access';
 import { pathWithinFolder, type FolderLevel, type FolderPrincipalType } from '../drives/folders';
@@ -208,15 +209,26 @@ export async function shareableTrees(actor: Actor, projectId: string, trees: rea
 }
 
 /**
+ * Whether `actor` shares as a workspace owner or admin (AD18): a person or a
+ * service account with that role, never an agent or a session. A renamed
+ * agent's Files shares move only then (config-grant-upkeep.ts).
+ */
+export async function sharesAsOwner(actor: Actor, projectId: string): Promise<boolean> {
+  const { kind } = await loadConfigPrincipal(actor, projectId);
+  if (kind !== 'person' && kind !== 'service_account') return false;
+  const role = await workspaceRoleFor(actor, projectId);
+  return role === 'owner' || role === 'admin';
+}
+
+/**
  * Whether level tree path `at` belongs to an agent or a skill the read scope
  * closes: `/Agents/<name>.yaml` (or `.yml`) of a closed agent name, and
- * `/Skills/<slug>` or a path below it of a closed skill slug. A top folder
+ * `/Skills/<slug>` or a path below it of a closed skill slug (`skillIdsOfTree`). A top folder
  * belongs to none.
  */
 function closedName(at: string, closedAgent: (name: string) => boolean, closedSkill: (slug: string) => boolean): boolean {
   if (at.startsWith(`${CONFIG_TREE.agents}/`)) return closedAgent(at.slice(CONFIG_TREE.agents.length + 1).replace(/\.ya?ml$/i, ''));
-  if (at.startsWith(`${CONFIG_TREE.skills}/`)) return closedSkill(at.slice(CONFIG_TREE.skills.length + 1).split('/')[0]!);
-  return false;
+  return skillIdsOfTree(at).some(closedSkill);
 }
 
 /** A top folder of the tree, or a file or folder the served config version holds. */

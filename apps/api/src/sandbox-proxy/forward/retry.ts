@@ -1,5 +1,7 @@
 import { HTTPException } from 'hono/http-exception';
 import { logger } from '../../lib/logger';
+import { setContextField } from '../../lib/request-context';
+import { PlatinumHttpError } from '../../shared/platinum';
 import { ingressTargetUrl } from '../../platform/providers/ingress-url';
 import { DEAD_CREDENTIAL_BURST_SUPPRESSED } from '../../shared/dead-credential-log';
 import { logWindowDecision, logWindowWarnDecision } from '../../shared/log-window';
@@ -119,6 +121,7 @@ export async function forwardWithRetry(
   // Wall-clock budget so a cold/dead sandbox returns our friendly page BEFORE
   // the 60s ALB idle timeout severs the connection (→ Cloudflare's bare 502).
   const proxyStartedAt = Date.now();
+  setContextField('proxy_attempts', '0');
 
   // `isSseEventStreamRequest` is computed earlier now (see the R2 comment
   // above `prefetchedIngress`) — its streams still get a byte-counting
@@ -242,9 +245,11 @@ async function forwardAttempt(
   // (shouldFailFast renews the slot), so a revived box is served again.
   if (!plan.nonReplayableWrite && shouldFailFast(dialKey)) {
     state.lastAttemptHop = portFailureHop(upstreamPort);
+    setContextField('proxy_last_failure', 'dial_dead');
     reportDialDeadFastFail(sandboxId, port);
     return giveUpForward(req, state);
   }
+  setContextField('proxy_attempts', String(attempt + 1));
   state.lastAttemptHop = 'provider_ingress';
   if (req.isSseEventStreamRequest && attempt === 0 && shouldBypassIngressCache(plan.sseStallKey)) {
     console.warn(
@@ -456,6 +461,7 @@ async function handleUpstreamFailureStatus(
   }
 
   if (upstream.status === 502 || upstream.status === 503) {
+    setContextField('proxy_last_failure', `upstream_${upstream.status}`);
     // A prompt-delivery or upload POST is NEVER retried on a 5xx: an upstream
     // 502 can mean the sandbox already accepted the body (the gateway just
     // dropped the response), so re-POSTing would enqueue the message twice or
@@ -558,6 +564,14 @@ async function recoverFromAttemptError(
   err: unknown,
 ): Promise<'stop' | 'next'> {
   const { sandboxId, port, method, remainingPath } = req;
+  // The completion line must distinguish a provider refusal, a dial timeout,
+  // and a skipped dial without retaining arbitrary provider/error content.
+  const failure = err instanceof PlatinumHttpError ? `provider_http_${err.status}`
+    : err instanceof DOMException && err.message === PROXY_CONNECT_TIMEOUT_MESSAGE ? 'connect_timeout'
+    : isConnectionRefusedError(err) ? 'connection_refused'
+    : err instanceof Error && err.name === 'TimeoutError' ? 'timeout'
+    : 'other';
+  setContextField('proxy_last_failure', failure);
   console.warn(
     `[PREVIEW] Attempt ${attempt + 1}/${MAX_RETRIES + 1} failed for ${sandboxId}:${port}: ${(err as Error).message || err}`,
   );

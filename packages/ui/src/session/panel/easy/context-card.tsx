@@ -1,49 +1,41 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { useTranslations } from '../../../i18n';
 /**
- * `ContextCard` — "what the agent LOOKED AT," as rows.
+ * `ContextCard` — "what the agent LOOKED AT," as up to three calm rows:
+ * Web sources, Files read, and one aggregated Tools row.
  *
- * It used to be three labelled lists ("Web sources", "Files read", "Tools
- * used") stacked inside the card, which turned a summary into a wall of rows;
- * then one flat wrap of pills, which gave every group a different width and
- * left the counts scattered across the card with nothing to line them up.
- * Now each group is one full-width row — icon, name, count, chevron — the same
- * row language the Outputs card uses, so the two cards sharing one panel read
- * as one system. Tapping a row slides open the `DetailLayer` — the same
- * surface a Progress step opens, so there is exactly one rule to learn.
- *
- * In the detail, web sources get the treatment they deserve — the site's own
- * favicon, the page title, and the real URL — instead of being flattened into
- * a bare line of text.
- *
- * **Empty-state actions (Task 5).** An empty card used to be a dead promise —
- * a sentence with nothing to act on. "Add context" hands the user straight
- * to the composer's attach flow (`onAddContext`, a plain callback — see
- * `easy-panel.tsx` for what it's wired to).
- *
- * **Connect apps removed.** This card used to also carry a "Connect apps"
- * affordance — an empty-state button, a non-empty footer row, both revealing
- * `ConnectAppsStrip` in place, gated on a `projectId` prop. Product decision:
- * gone. Removed with it: `ConnectAppsStrip`/`connect-apps-strip.tsx`, the
- * `connectAppsOpen`/`onToggleConnectApps` state that used to be hoisted to
- * `EasyPanel`, and the `projectId` prop this card no longer needs. This was
- * the whole surface — nothing else in the panel referenced it.
+ * Listing every individual tool name directly in the docked rail turned long
+ * multi-tool runs into a 60+ row wall of internal RPC names (`Glob`, `Grep`,
+ * `Todowrite`, `Agent Spawn`, `Session List Background`, …) that pushed
+ * Preview and Plan off screen. Collapsing all tool invocations into a single
+ * `Tools` row keeps the Context card scannable (max 3 rows) while preserving
+ * full inspectability on demand in the `DetailLayer`, where tools sort by
+ * failure then frequency and mount `<ToolParts>` lazily on expand.
  */
 
 import { Button } from '../../../primitives/button';
 import { FaviconAvatar } from '../../../primitives/favicon-avatar';
 import { getFileIcon } from '../../../files/project/components/file-icon';
+import {
+  InputGroupSearch,
+  InputGroupSearchClear,
+  InputGroupSearchIcon,
+  InputGroupSearchInput,
+} from '../../../primitives/input-group';
 import { ContextMeter, ContextMeterToggle } from './context-meter';
 import type { ContextUsage } from '../../composer/context-usage';
 import { cn } from '../../../lib/utils';
 import {
+  CaretRightIcon,
   ChatsTeardropIcon,
   FileTextIcon as FileText,
   GlobeIcon as Globe,
+  MagnifyingGlassIcon,
   PlusIcon as Plus,
+  WrenchIcon,
 } from '@phosphor-icons/react';
 import type { ContextItem } from '../shared/derive-panels';
 import type { StepFamily } from '@kortix/sdk';
@@ -121,40 +113,25 @@ export function ContextCard({
     });
   }
 
-  // Every other tool the agent reached for keeps its own row, with the same
-  // family glyph it wears in the Progress stepper — one tool, one icon, both
-  // places. A tool row's detail shows what it actually did.
-  for (const tool of tools) {
-    const family: StepFamily =
-      (familyForTool(tool.calls?.[0]?.name ?? '') as StepFamily) ?? 'other';
-    // `deriveContext` skips *fully* errored calls, but this row aggregates ALL
-    // calls to that tool — one failed call among several is exactly what a
-    // status="done" glyph would hide (failed-call aggregation).
-    const failed = (tool.calls ?? []).some((c) => c.status === 'error');
-    // The row's detail opens straight onto raw tool views (W3) — a plain
-    // sentence above them, in the same voice the Progress stepper narrates
-    // with, is what tells a non-technical reader what they're looking at
-    // before they have to parse a diff or a JSON blob. Reuses `narrateStep`/
-    // `narrateFailedStep` — the same pair `group-steps.ts`'s `finalize` calls
-    // for the Progress card's own step label — rather than a second sentence
-    // table (the rule `narration.ts:12-14` and `derive-panels.ts:1-14` both
-    // enforce).
-    const summary = failed
-      ? narrateFailedStep(family, tool.calls ?? [])
-      : narrateStep(family, tool.calls ?? []);
+  if (tools.length) {
+    let totalCalls = 0;
+    let anyFailed = false;
+    for (const tool of tools) {
+      const calls = tool.calls ?? [];
+      totalCalls += calls.length || 1;
+      if (!anyFailed && calls.some((c) => c.status === 'error')) anyFailed = true;
+    }
     groups.push({
-      id: tool.callID,
-      label: tool.label,
-      count: tool.calls?.length ?? 1,
-      failed,
-      // A message to another agent is a conversation, not a settings change: its own glyph.
-      icon:
-        multiAgentTool(tool.calls?.[0]?.name ?? '') === 'send_message' ? (
-          <ChatsTeardropIcon className={cn('size-4 shrink-0', failed ? 'text-kortix-red' : 'text-foreground')} />
-        ) : (
-          <StepIcon family={family} status={failed ? 'error' : 'done'} tone="foreground" />
-        ),
-      body: <ToolParts calls={tool.calls ?? []} sessionId={sessionId} summary={summary} />,
+      id: 'tools',
+      label: tI18nComplete.raw('textea93d6a262ec'),
+      count: totalCalls,
+      failed: anyFailed,
+      icon: (
+        <WrenchIcon
+          className={cn('size-4 shrink-0', anyFailed ? 'text-kortix-red' : 'text-foreground')}
+        />
+      ),
+      body: <ToolsDetailList items={tools} sessionId={sessionId} />,
     });
   }
 
@@ -290,6 +267,118 @@ function FileList({
         ),
       )}
     </ul>
+  );
+}
+
+const TOOL_SEARCH_THRESHOLD = 8;
+
+function ToolsDetailList({
+  items,
+  sessionId,
+}: {
+  items: ContextItem[];
+  sessionId: string;
+}) {
+  const tCommon = useTranslations('common');
+  const [query, setQuery] = useState('');
+  // Single tool group opens directly so inspecting it takes one click total.
+  const [expandedId, setExpandedId] = useState<string | null>(() =>
+    items.length === 1 ? items[0]!.callID : null,
+  );
+
+  const sorted = useMemo(() => {
+    const entries = items.map((tool) => {
+      const calls = tool.calls ?? [];
+      const failed = calls.some((c) => c.status === 'error');
+      const family: StepFamily = (familyForTool(calls[0]?.name ?? '') as StepFamily) ?? 'other';
+      return {
+        tool,
+        calls,
+        count: calls.length || 1,
+        failed,
+        family,
+      };
+    });
+    // Failed groups surface first; otherwise highest call count first so
+    // high-signal tools (Workflow, Memory, Terminal) lead over one-off calls.
+    entries.sort((a, b) => Number(b.failed) - Number(a.failed) || b.count - a.count);
+    return entries;
+  }, [items]);
+
+  const needle = query.trim().toLowerCase();
+  const visible = useMemo(
+    () => (needle ? sorted.filter((e) => e.tool.label.toLowerCase().includes(needle)) : sorted),
+    [sorted, needle],
+  );
+
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {items.length > TOOL_SEARCH_THRESHOLD ? (
+        <InputGroupSearch>
+          <InputGroupSearchIcon>
+            <MagnifyingGlassIcon />
+          </InputGroupSearchIcon>
+          <InputGroupSearchInput
+            size="sm"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={tCommon('search')}
+            aria-label={tCommon('search')}
+          />
+          {query ? <InputGroupSearchClear onClick={() => setQuery('')} /> : null}
+        </InputGroupSearch>
+      ) : null}
+      <ul className="flex min-w-0 flex-col gap-1.5">
+        {visible.map(({ tool, calls, count, failed, family }) => {
+          const open = expandedId === tool.callID;
+          const icon =
+            multiAgentTool(calls[0]?.name ?? '') === 'send_message' ? (
+              <ChatsTeardropIcon
+                className={cn('size-4 shrink-0', failed ? 'text-kortix-red' : 'text-foreground')}
+              />
+            ) : (
+              <StepIcon family={family} status={failed ? 'error' : 'done'} tone="foreground" />
+            );
+          return (
+            <li key={tool.callID} className="flex min-w-0 flex-col">
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setExpandedId(open ? null : tool.callID)}
+                className={cn(ROW, 'hover:bg-muted cursor-pointer justify-between gap-3')}
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <CaretRightIcon
+                    className={cn(
+                      'text-muted-foreground size-3.5 shrink-0 transition-transform duration-fast ease-out motion-reduce:transition-none',
+                      open && 'rotate-90',
+                    )}
+                    aria-hidden
+                  />
+                  {icon}
+                  <span className="text-foreground truncate text-sm">{tool.label}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  {failed && (
+                    <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT.destructive)} aria-hidden />
+                  )}
+                  <span className="text-muted-foreground text-xs tabular-nums">{count}</span>
+                </span>
+              </button>
+              {open ? (
+                <div className="pt-2 pb-1 pl-2">
+                  <ToolParts
+                    calls={calls}
+                    sessionId={sessionId}
+                    summary={failed ? narrateFailedStep(family, calls) : narrateStep(family, calls)}
+                  />
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

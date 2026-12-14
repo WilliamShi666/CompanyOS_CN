@@ -69,11 +69,15 @@ type SearchSheet = Pick<
   | 'maxUsedCol'
   | 'visibleRows'
   | 'visibleCols'
->;
+> &
+  Partial<Pick<XlsxSheetData, 'rowHeights' | 'colWidths' | 'defaultRowHeightPx' | 'defaultColWidthPx'>>;
 type SearchController = Pick<
   XlsxViewerController,
   'activeSheetIndex' | 'clearSelection' | 'selectCell' | 'setActiveSheetIndex' | 'getRowsBatchAsync'
-> & { sheets: SearchSheet[] };
+> &
+  Partial<Pick<XlsxViewerController, 'readOnly' | 'highlightRanges' | 'clearHighlightedRanges' | 'zoomScale'>> & {
+    sheets: SearchSheet[];
+  };
 let controller: SearchController;
 mock.module('@extend-ai/react-xlsx', () => ({
   setWasmSource() {},
@@ -90,6 +94,7 @@ mock.module('@glideapps/glide-data-grid', () => ({
   emptyGridSelection: { columns: {}, rows: {} },
   GridCellKind: { Text: 'text' },
 }));
+const glide = await import('@glideapps/glide-data-grid');
 const { CsvViewer } = await import('../csv/csv-viewer');
 const { XlsxWorkbookSurface } = await import('../xlsx/xlsx-viewer');
 let view: ReactTestRenderer;
@@ -179,6 +184,8 @@ type CsvSearchProps = {
   gridRef: React.RefObject<null>;
   dataIdentity: string;
   controlsDisabled: boolean;
+  /** The grid module; null until its lazy import lands. */
+  glide: typeof glide | null;
   onGridSelectionChange: (selection: GridSelection) => void;
 };
 function csvPopover(node: ReactTestInstance) {
@@ -206,6 +213,7 @@ function csvPopover(node: ReactTestInstance) {
     gridRef,
     dataIdentity,
     controlsDisabled,
+    glide,
     onGridSelectionChange,
   };
   return { props, render: (next: CsvSearchProps) => React.createElement(Component, next) };
@@ -411,3 +419,131 @@ test('CSV changing scan callback restarts debounce; yielded scans reject and can
   await tick();
   expect(text()).toContain(NO_MATCHES);
 });
+
+test('XLSX search scrolls the grid to a hit even when the selection re-renders the controller first', async () => {
+  environment();
+  // Frames run when the test says so; a cancelled frame never runs.
+  const frames = new Map<number, () => void>();
+  Object.assign(window, {
+    requestAnimationFrame(callback: () => void) {
+      frames.set(++id, callback);
+      return id;
+    },
+    cancelAnimationFrame(key: number) {
+      frames.delete(key);
+    },
+  });
+  const scrolls: Array<{ top: number }> = [];
+  const viewport = {
+    scrollTop: 0,
+    scrollLeft: 0,
+    clientHeight: 200,
+    clientWidth: 400,
+    scrollTo: (to: { top: number }) => scrolls.push(to),
+  };
+  const rows = Array.from({ length: 100 }, (_, i) => i);
+  controller = {
+    sheets: [
+      {
+        name: 'Sheet0',
+        workbookSheetIndex: 0,
+        minUsedRow: 0,
+        maxUsedRow: 99,
+        minUsedCol: 0,
+        maxUsedCol: 0,
+        visibleRows: rows,
+        visibleCols: [0],
+        rowHeights: rows.map(() => 20),
+        colWidths: [80],
+        defaultRowHeightPx: 20,
+        defaultColWidthPx: 80,
+      },
+    ],
+    activeSheetIndex: 0,
+    readOnly: true,
+    zoomScale: 100,
+    clearSelection() {},
+    selectCell() {},
+    setActiveSheetIndex() {},
+    getRowsBatchAsync: async () => [{ index: 80, cells: [{ col: 0, value: 'far' }] }],
+  };
+  const render = () => (
+    <XlsxWorkbookSurface
+      workbookIdentity="one"
+      isDark={false}
+      onIsDarkChange={() => {}}
+      onUploadClick={() => {}}
+      renderTableHeaderMenu={() => null}
+      showNightRenderToggle={false}
+    />
+  );
+  await act(() => {
+    view = create(render());
+  });
+  // The grid is a host stub: render its scroller once to reach the viewport ref the surface scrolls.
+  const grid = required(byHost('grid')[0]);
+  const scroller = grid.props.renderScroller({ children: null, viewportProps: {} });
+  scroller.props.viewportRef.current = viewport;
+  await draft('far');
+  await tick();
+  await act(async () => {});
+  // The selection gives the surface a new controller before the frame runs.
+  controller = { ...controller };
+  await act(() => view.update(render()));
+  for (const frame of [...frames.values()]) frame();
+  expect(scrolls).toHaveLength(1);
+  expect(required(scrolls[0]).top).toBeGreaterThan(0);
+});
+
+test('XLSX search in an editable grid lets Extend reveal the hit, and clearing removes the highlight', async () => {
+  environment();
+  const highlights: string[] = [];
+  let unhighlights = 0;
+  controller = {
+    sheets: [
+      {
+        name: 'Sheet0',
+        workbookSheetIndex: 0,
+        minUsedRow: 0,
+        maxUsedRow: 80,
+        minUsedCol: 0,
+        maxUsedCol: 0,
+        visibleRows: Array.from({ length: 81 }, (_, i) => i),
+        visibleCols: [0],
+      },
+    ],
+    activeSheetIndex: 0,
+    readOnly: false,
+    clearSelection() {},
+    selectCell() {},
+    setActiveSheetIndex() {},
+    highlightRanges(reference) {
+      highlights.push(String(reference));
+      return true;
+    },
+    clearHighlightedRanges() {
+      unhighlights++;
+    },
+    getRowsBatchAsync: async () => [{ index: 79, cells: [{ col: 0, value: 'far' }] }],
+  };
+  await act(() => {
+    view = create(
+      <XlsxWorkbookSurface
+        workbookIdentity="one"
+        editable
+        isDark={false}
+        onIsDarkChange={() => {}}
+        onUploadClick={() => {}}
+        renderTableHeaderMenu={() => null}
+        showNightRenderToggle={false}
+      />,
+    );
+  });
+  await draft('far');
+  await tick();
+  await act(async () => {});
+  expect(highlights).toEqual(['A80']);
+  await clear();
+  expect(unhighlights).toBe(1);
+});
+

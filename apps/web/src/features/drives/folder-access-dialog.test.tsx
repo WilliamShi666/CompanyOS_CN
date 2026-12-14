@@ -52,6 +52,40 @@ function view(path: string, agents: string[]): FolderAccessView {
   };
 }
 
+/** What each Save sent, in order; a test sets `shareFails` to make the next share throw it. */
+const shares: Array<Record<string, unknown>> = [];
+let shareFails: unknown = null;
+/** The project's flags as `useFeatureFlag` reads them; every test starts with both off. */
+const flags: Record<string, boolean> = {};
+/** The props the share picker got last; a test calls its `onChange` to pick. */
+let picker: { kinds: string[]; searchPlaceholder?: string; onChange: (next: unknown) => void } | null = null;
+/** Toasts shown, as [kind, title, description]. */
+const toasts: Array<[string, string, string | undefined]> = [];
+
+const sdkReact = await import('@kortix/sdk/react');
+mock.module('@kortix/sdk/react', () => ({
+  ...sdkReact,
+  useFeatureFlag: (_projectId: string, key: string) => ({ enabled: !!flags[key], isLoading: false }),
+}));
+const toast = await import('@kortix/ui/toast');
+mock.module('@kortix/ui/toast', () => ({
+  ...toast,
+  errorToast: (title: string, options?: { description?: string }) => toasts.push(['error', title, options?.description]),
+  successToast: (title: string) => toasts.push(['success', title, undefined]),
+}));
+const accessIndex = await import('@kortix/ui/access/access/index');
+mock.module('@kortix/ui/access/access/index', () => ({
+  ...accessIndex,
+  useAccountRoles: () => ({
+    data: [
+      { role_id: 'builtin:manager', key: 'manager', name: 'Manager', description: null, resource_type: 'project', is_system: true, account_id: null },
+      { role_id: 'builtin:user', key: 'member', name: 'Member', description: null, resource_type: 'project', is_system: true, account_id: null },
+      { role_id: 'builtin:admin', key: 'admin', name: 'Admin', description: null, resource_type: 'account', is_system: true, account_id: null },
+      { role_id: 'role-editors', key: 'skill_editors', name: 'Skill editors', description: null, resource_type: 'project', is_system: false, account_id: 'acct-1' },
+    ],
+  }),
+}));
+
 const files = await import('@kortix/ui/files');
 mock.module('@kortix/ui/files', () => ({
   ...files,
@@ -70,13 +104,27 @@ mock.module('@kortix/ui/files', () => ({
           else answer();
         }),
     }),
-  useShareFolder: () => ({ mutateAsync: async () => {} }),
-  useUnshareFolder: () => ({ mutateAsync: async () => {} }),
+  useShareFolder: () => ({
+    mutateAsync: async (input: Record<string, unknown>) => {
+      if (shareFails) throw shareFails;
+      shares.push(input);
+    },
+  }),
+  useUnshareFolder: () => ({ mutateAsync: async (input: Record<string, unknown>) => void shares.push({ unshare: input.grantId }) }),
+  useFolderPrincipals: () => ({
+    data: { people: [{ id: 'user-2', label: 'mate@example.test' }], teams: [{ id: 'team-1', label: 'Research' }], agents: [] },
+  }),
 }));
 const access = await import('@kortix/ui/access');
-mock.module('@kortix/ui/access', () => ({ ...access, PrincipalPicker: () => null }));
+mock.module('@kortix/ui/access', () => ({
+  ...access,
+  PrincipalPicker: (props: NonNullable<typeof picker>) => {
+    picker = props;
+    return null;
+  },
+}));
 mock.module('@kortix/ui/access/access/agent-principals', () => ({
-  useProjectAgentIdentities: () => ({ data: [] }),
+  useProjectAgentIdentities: () => ({ data: [{ service_account_id: 'sa-scout', agent_name: 'scout' }] }),
 }));
 mock.module('@/features/providers/auth-provider', () => ({
   useAuth: () => ({ user: { id: 'user-1' } }),
@@ -101,15 +149,20 @@ afterEach(async () => {
   server.clear();
   pending.length = 0;
   holdFetches = false;
+  shares.length = 0;
+  shareFails = null;
+  picker = null;
+  toasts.length = 0;
+  for (const key of Object.keys(flags)) delete flags[key];
   document.body.innerHTML = '';
 });
 
-async function render(path: string, open: boolean) {
+async function render(path: string, open: boolean, props: { sharedDrives?: boolean } = {}) {
   const mounted = (root ??= createRoot(document.body.appendChild(document.createElement('div'))));
   await act(async () =>
     mounted.render(
       <QueryClientProvider client={client}>
-        <FolderAccessDialog driveId="drive-1" projectId="project-1" path={path} open={open} onOpenChange={() => {}} />
+        <FolderAccessDialog driveId="drive-1" projectId="project-1" accountId="acct-1" path={path} open={open} onOpenChange={() => {}} {...props} />
       </QueryClientProvider>,
     ),
   );
@@ -141,7 +194,7 @@ function button(label: string) {
 
 /** The agents the form lists on the folder, as the draft holds them. */
 function listedAgents(): string[] {
-  return Array.from(document.querySelectorAll('[role="dialog"] li > span > span.font-medium')).map((label) =>
+  return Array.from(document.querySelectorAll('[role="dialog"] li > span.flex-1 > span.font-medium')).map((label) =>
     (label.textContent ?? '').replace('Agent: ', ''),
   );
 }
@@ -294,4 +347,312 @@ test('any other folder keeps its words: a folder nobody shares is "Admins only",
   await render('/Users', true);
   expect(document.body.textContent).toContain(TREE_TEXT);
   expect(document.body.textContent).not.toContain(PROJECT_TEXT);
+});
+
+// ─── `path_access` on (Drive-style Access Plan A6.2) ────────────────────────
+
+/** The answer for `/Agents/foo.yaml`: the agent's own grant, one from /Agents, and the general access set on /Agents. */
+function agentFileView(access: FolderAccessView['access'] = 'manage'): FolderAccessView {
+  return {
+    path: '/Agents/foo.yaml',
+    access,
+    grantable: true,
+    grants: [
+      { grantId: 'g-foo', path: '/Agents/foo.yaml', inherited: false, system: false, principalType: 'agent', principalId: 'sa-foo', label: 'foo', level: 'read' },
+      { grantId: 'g-worker', path: '/Agents', inherited: true, system: false, principalType: 'agent', principalId: 'sa-worker', label: 'worker', level: 'read' },
+    ],
+    generalAccess: { action: 'project.agent.write', level: 'manage', others: 'read' },
+    general: [
+      { grantId: 'w-agents', path: '/Agents', inherited: true, principalType: 'workspace', principalId: null, label: 'Everyone in the workspace', level: 'read', source: 'seed' },
+      { grantId: 'r-manager-agents', path: '/Agents', inherited: true, principalType: 'role', principalId: 'role-manager', label: 'Manager', level: 'manage', source: 'seed' },
+    ],
+  };
+}
+
+/** The answer for `/Skills`: a top folder where only the Manager role gets more than everyone (nothing). */
+function skillsView(): FolderAccessView {
+  return {
+    path: '/Skills',
+    access: 'manage',
+    grantable: true,
+    grants: [{ grantId: 'g-skills-worker', path: '/Skills', inherited: false, system: false, principalType: 'agent', principalId: 'sa-worker', label: 'worker', level: 'read' }],
+    generalAccess: { action: 'project.skill.write', level: 'write', others: 'none' },
+    general: [{ grantId: 'r-manager', path: '/Skills', inherited: false, principalType: 'role', principalId: 'role-manager', label: 'Manager', level: 'write', source: 'seed' }],
+  };
+}
+
+const PICK_NONE: { memberIds: string[]; groupIds: string[]; inviteEmails: string[]; agentIds: string[] } = { memberIds: [], groupIds: [], inviteEmails: [], agentIds: [] };
+
+async function pick(next: Partial<typeof PICK_NONE>) {
+  if (!picker) throw new Error('the dialog shows no share picker');
+  const onChange = picker.onChange;
+  await act(async () => onChange({ ...PICK_NONE, ...next }));
+  await settle();
+}
+
+async function save() {
+  const action = button('Save');
+  if (!action || action.disabled) throw new Error('Save is not available');
+  await act(async () => action.click());
+  await settle();
+}
+
+/** Opens the select named `label` and picks `option`, as a click does. */
+async function choose(label: string, option: string) {
+  const trigger = document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  if (!trigger) throw new Error(`no select named ${label}`);
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    trigger.click();
+  });
+  await settle();
+  // The list this select opened: the last one mounted (a closed one may still be on its way out).
+  const lists = document.querySelectorAll('[role="listbox"]');
+  const list = lists[lists.length - 1];
+  const item = Array.from(list?.querySelectorAll<HTMLElement>('[role="option"]') ?? []).find((o) => o.textContent?.trim() === option);
+  if (!item) throw new Error(`${label} offers no ${option}: ${options().join(', ')}`);
+  await act(async () => {
+    item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    item.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    item.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    item.click();
+  });
+  await settle();
+}
+
+const options = () => Array.from(document.querySelectorAll('[role="option"]')).map((o) => o.textContent?.trim() ?? '');
+const dialogText = () => document.querySelector('[role="dialog"]')?.textContent ?? '';
+
+test('path_access off: the picker offers agents only, a pick joins at Can edit, and a refusal shows the server text, as before', async () => {
+  server.set('/Sales', view('/Sales', ['writer']));
+  await render('/Sales', true);
+  expect(picker?.kinds).toEqual(['agent']);
+  expect(picker?.searchPlaceholder).toBe('Add an agent');
+  expect(dialogText()).toContain('Specific agents');
+
+  await pick({ agentIds: ['sa-scout'] });
+  await save();
+  expect(shares).toEqual([{ driveId: 'drive-1', path: '/Sales', principalType: 'agent', principalId: 'scout', level: 'write' }]);
+
+  shareFails = Object.assign(new Error('Raw server sentence.'), { status: 403, code: 'share_needs_manage', details: { code: 'share_needs_manage' } });
+  await pick({ agentIds: ['sa-scout'] });
+  await save();
+  expect(toasts.at(-1)).toEqual(['error', 'Raw server sentence.', undefined]);
+});
+
+test('path_access on, a Files folder: people, teams and agents; each pick joins at Can view; shared_drives off drops agents', async () => {
+  flags.path_access = true;
+  server.set('/Sales', view('/Sales', ['writer']));
+  await render('/Sales', true);
+  expect(picker?.kinds).toEqual(['member', 'group', 'agent']);
+  expect(picker?.searchPlaceholder).toBe('Add people, teams or agents');
+  expect(dialogText()).toContain('Specific people');
+  expect(dialogText()).toContain('People with access');
+
+  await pick({ memberIds: ['user-2'], groupIds: ['team-1'], agentIds: ['sa-scout'] });
+  expect(listedAgents()).toEqual(['writer', 'mate@example.test', 'Research', 'scout']);
+  await save();
+  expect(shares).toEqual([
+    { driveId: 'drive-1', path: '/Sales', principalType: 'user', principalId: 'user-2', level: 'read' },
+    { driveId: 'drive-1', path: '/Sales', principalType: 'group', principalId: 'team-1', level: 'read' },
+    { driveId: 'drive-1', path: '/Sales', principalType: 'agent', principalId: 'scout', level: 'read' },
+  ]);
+
+  await act(async () => root?.unmount());
+  root = null;
+  await render('/Sales', true, { sharedDrives: false });
+  expect(picker?.kinds).toEqual(['member', 'group']);
+  expect(picker?.searchPlaceholder).toBe('Add people or teams');
+});
+
+test('path_access on, /Project: follows repository access, and offers no person or team', async () => {
+  flags.path_access = true;
+  const shared = view('/Project', ['scout']);
+  server.set('/Project', { ...shared, grants: [...projectView('/Project', true).grants, ...shared.grants] });
+  await render('/Project', true);
+  expect(picker?.kinds).toEqual(['agent']);
+  expect(picker?.searchPlaceholder).toBe('Add an agent');
+  expect(rowTexts()).toContain('AYouFollows repository accessCan edit');
+
+  await act(async () => root?.unmount());
+  root = null;
+  picker = null;
+  await render('/Project', true, { sharedDrives: false });
+  expect(picker).toBeNull();
+  expect(rowTexts()).toContain('AYouFollows repository accessCan edit');
+});
+
+test('a config path: people, teams and agents, its general access rows, no role picker below a top folder, one save', async () => {
+  flags.path_access = true;
+  server.set('/Agents/foo.yaml', agentFileView());
+  await render('/Agents/foo.yaml', true);
+  expect(picker?.kinds).toEqual(['member', 'group', 'agent']);
+  expect(dialogText()).toContain('Choose who can view, edit or share this part of the workspace setup.');
+  const general = Array.from(document.querySelectorAll('[data-testid="general-access"] li')).map((li) => li.textContent ?? '');
+  // Everyone who may use foo gets Can view from /Agents (AD45; the select shows the level); the Manager role's row is set on /Agents.
+  expect(general[0]).toContain('Everyone who may use foo');
+  expect(general[0]).toContain('From /Agents');
+  expect(general[1]).toBe('ManagerFrom /AgentsCan share');
+  expect(document.querySelector('[aria-label="Add a role"]')).toBeNull();
+  expect(dialogText()).toContain('Has access from a folder above');
+  // The config dialog keeps one alert at most: no result banner.
+  expect(document.querySelector('[data-testid="folder-access-result"]')).toBeNull();
+
+  await pick({ memberIds: ['user-2'] });
+  expect(document.querySelector('[data-testid="agent-edit-warning"]')).toBeNull();
+  await save();
+  expect(shares).toEqual([{ driveId: 'drive-1', path: '/Agents/foo.yaml', principalType: 'user', principalId: 'user-2', level: 'read' }]);
+  expect(toasts).toEqual([['success', 'Access updated', undefined]]);
+});
+
+test('the AD20 warning: Save would give a person edit on an agent definition', async () => {
+  flags.path_access = true;
+  server.set('/Agents/foo.yaml', agentFileView());
+  await render('/Agents/foo.yaml', true);
+  await pick({ memberIds: ['user-2'] });
+  await choose('Access for mate@example.test', 'Can edit');
+  expect(document.querySelector('[data-testid="agent-edit-warning"]')?.textContent).toBe(
+    "Whoever can edit an agent's definition can change what the agent does with its own access. Give edit only to people who may use all of that access.",
+  );
+  await save();
+  expect(shares).toEqual([{ driveId: 'drive-1', path: '/Agents/foo.yaml', principalType: 'user', principalId: 'user-2', level: 'write' }]);
+});
+
+test('general access on a top folder: everyone gets a level, a custom role is added at Can edit, and Save writes both rows', async () => {
+  flags.path_access = true;
+  server.set('/Skills', skillsView());
+  await render('/Skills', true);
+  await choose('Add a role', 'Skill editors');
+  // The Manager role has its row already; Member and the account roles never name general access.
+  expect(document.querySelector('[aria-label="Access for Skill editors"]')).not.toBeNull();
+  await choose('Access for Skill editors', 'Can edit');
+  await choose('Access for Everyone in the workspace', 'Can view');
+  await save();
+  expect(shares).toEqual([
+    { driveId: 'drive-1', path: '/Skills', principalType: 'workspace', level: 'read' },
+    { driveId: 'drive-1', path: '/Skills', principalType: 'role', principalId: 'role-editors', level: 'write' },
+  ]);
+});
+
+test('the roles a top folder offers: custom roles of the account and the Manager role, never one already listed', async () => {
+  flags.path_access = true;
+  server.set('/Skills', { ...skillsView(), general: [] });
+  await render('/Skills', true);
+  const trigger = document.querySelector<HTMLElement>('[aria-label="Add a role"]');
+  await act(async () => {
+    trigger?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    trigger?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    trigger?.click();
+  });
+  await settle();
+  expect(options()).toEqual(['Manager', 'Skill editors']);
+  // The role list names a system role `builtin:<key>`; the share names it by its key.
+  await act(async () => root?.unmount());
+  root = null;
+  await render('/Skills', true);
+  await choose('Add a role', 'Manager');
+  await save();
+  expect(shares).toEqual([{ driveId: 'drive-1', path: '/Skills', principalType: 'role', principalId: 'manager', level: 'read' }]);
+});
+
+test('a refusal renders by its code, never by the server text', async () => {
+  flags.path_access = true;
+  server.set('/Skills', skillsView());
+  await render('/Skills', true);
+  shareFails = Object.assign(new Error('Raw server sentence.'), {
+    status: 400,
+    code: 'general_role_top_folder_only',
+    details: { code: 'general_role_top_folder_only' },
+  });
+  await pick({ memberIds: ['user-2'] });
+  await save();
+  expect(toasts.at(-1)).toEqual(['error', "Couldn't change access", "A role's access is set on /Agents, /Skills or /Config only."]);
+
+  shareFails = Object.assign(new Error('Raw server sentence.'), { status: 403, code: 'share_needs_manage', details: { code: 'share_needs_manage' } });
+  await save();
+  expect(toasts.at(-1)).toEqual(['error', "Couldn't change access", 'Only someone who can share this can change who has access.']);
+
+  // Not a sharing refusal: the generic sentence, still no server text.
+  shareFails = Object.assign(new Error('Raw server sentence.'), { status: 500 });
+  await save();
+  expect(toasts.at(-1)).toEqual(['error', "Couldn't change access", undefined]);
+  expect(toasts.some(([, title, description]) => `${title} ${description}`.includes('Raw server sentence.'))).toBe(false);
+  // The dialog stays open with the draft.
+  expect(dialogText()).toContain('mate@example.test');
+});
+
+test('a config path for someone who can only view: the rows and levels, no control', async () => {
+  flags.path_access = true;
+  server.set('/Agents/foo.yaml', agentFileView('read'));
+  await render('/Agents/foo.yaml', true);
+  expect(picker).toBeNull();
+  expect(button('Save')).toBeUndefined();
+  expect(document.querySelector('[aria-label^="Access for"]')).toBeNull();
+  expect(dialogText()).toContain('Only someone who can share this can change who has access.');
+  expect(rowTexts()).toContain('Agent: fooCan view');
+});
+
+test('general access not stored yet: the role rule shows as the level, and nothing in it changes', async () => {
+  flags.path_access = true;
+  const { general: _omit, ...unstored } = skillsView();
+  server.set('/Skills', unstored);
+  await render('/Skills', true);
+  const general = Array.from(document.querySelectorAll('[data-testid="general-access"] li')).map((li) => li.textContent ?? '');
+  expect(general).toEqual(['Everyone in the workspaceNo access']);
+  expect(document.querySelector('[aria-label="Add a role"]')).toBeNull();
+  expect(dialogText()).toContain("This workspace doesn't store general access yet");
+});
+
+/** `/Agents` itself: everyone in the workspace at view, as a stored row. */
+function agentsTopView(): FolderAccessView {
+  return {
+    path: '/Agents',
+    access: 'manage',
+    grantable: true,
+    grants: [],
+    generalAccess: { action: 'project.agent.write', level: 'manage', others: 'read' },
+    general: [{ grantId: 'w-agents', path: '/Agents', inherited: false, principalType: 'workspace', principalId: null, label: 'Everyone in the workspace', level: 'read', source: 'seed' }],
+  };
+}
+
+/** The panel's general access rows, as "label · meta". */
+function panelRows(): string[] {
+  return Array.from(document.querySelectorAll('li')).map((row) =>
+    Array.from(row.querySelectorAll('span'))
+      .filter((span) => span.children.length === 0 && span.textContent)
+      .map((span) => span.textContent)
+      .join(' · '),
+  );
+}
+
+test('AD45: general access on /Agents reaches only the agents each person uses, and the panel and title say so', async () => {
+  flags.path_access = true;
+  server.set('/Agents', agentsTopView());
+  await renderPanel('/Agents');
+  expect(panelRows()).toContain('Everyone in the workspace · Can view the agents they use');
+  let title = '';
+  const { generalAccessTitle } = await import('./folder-access-panel');
+  const { useTranslations } = await import('@/i18n/use-translations');
+  function Title({ path, level }: { path: string; level: 'read' | 'write' | 'manage' }) {
+    title = generalAccessTitle(useTranslations('drives'), path, level);
+    return null;
+  }
+  const at = async (path: string, level: 'read' | 'write' | 'manage') => {
+    await act(async () => root!.render(<Title path={path} level={level} />));
+    return title;
+  };
+  expect(await at('/Agents', 'read')).toBe('Everyone: Can view the agents they use');
+  expect(await at('/Agents', 'write')).toBe('Everyone: Can edit the agents they use');
+  expect(await at('/Agents/foo.yaml', 'read')).toBe('Everyone who may use foo: Can view');
+  expect(await at('/Skills', 'write')).toBe('Everyone: Can edit');
+});
+
+test("AD45: an agent's file names the people who may use that agent, never everyone", async () => {
+  flags.path_access = true;
+  server.set('/Agents/foo.yaml', agentFileView('read'));
+  await renderPanel('/Agents/foo.yaml');
+  expect(panelRows()).toContain('Everyone who may use foo · Can view');
+  expect(panelRows().some((row) => row.startsWith('Everyone in the workspace'))).toBe(false);
 });

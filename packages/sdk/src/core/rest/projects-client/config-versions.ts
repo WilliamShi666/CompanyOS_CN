@@ -160,9 +160,10 @@ export interface ConfigChangeHeld {
  * - `removal_needs_manage`: it removes what another person, team or agent
  *   holds a grant on, which needs manage there (AD37, `path_access` on). An
  *   API before 2026-12-11 sends `config_level_insufficient` for it.
- * - `skill_not_readable`: it adds a skill to an agent's list, and the writer
- *   does not read that skill (AD39, `path_access` on). `text` names the
- *   skill and the agent. An API before 2026-12-11 sends
+ * - `skill_not_readable`: it gives an agent a skill, a prompt file, a tool,
+ *   an extension or a command, and the writer does not read its file (AD39,
+ *   `path_access` on). `text` names it and the agent. An API before
+ *   2026-12-14 sends it for a skill only; one before 2026-12-11 sends
  *   `config_level_insufficient` (a skills change needed manage then).
  *
  * Another check a person decides sends its own code: a reason is any string.

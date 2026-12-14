@@ -31,6 +31,9 @@ beforeAll(() => {
 });
 afterAll(() => fx.remove());
 
+/** A caller who may run every agent and read every path. */
+const OPEN = { mayRun: async () => undefined, hides: async () => () => false, unlists: async () => () => false, readAt: async () => () => ({ hides: () => false, unlists: () => false, whole: true }) };
+
 /** `run()` with the git credential lookup failing. */
 async function withoutGitCredential<T>(run: () => Promise<T>): Promise<T> {
   const lookup = spyOn(gitAuth, 'withProjectGitAuth').mockRejectedValue(new Error('synthetic: the git credential lookup failed'));
@@ -51,7 +54,7 @@ describe('eval paths of a workspace served from its config volume need no git cr
       idempotencyKey: null,
       startedBy: { principal_type: 'human' as const, auth_type: null, api_key_type: null, in_session: false, caller_session_id: null, may_create_templates: false },
     };
-    const started = await withoutGitCredential(async () => createJob(await fx.rowOf(w), requester, { suite: 'volside-suite' }).catch((error: unknown) => error));
+    const started = await withoutGitCredential(async () => createJob(await fx.rowOf(w), OPEN, requester, { suite: 'volside-suite' }).catch((error: unknown) => error));
     expect(started).toBeInstanceOf(EvalForbiddenError);
     expect((started as Error).message).toContain('example.test/eval:1');
   });
@@ -66,7 +69,7 @@ describe('eval paths of a workspace served from its config volume need no git cr
       .insert(evalTrials)
       .values({ jobId: job!.jobId, projectId: w.projectId, trialName: 'volside-task__volside-agent__1', taskName: 'volside-task', taskRef: { kind: 'repo', path: 'evals/volside-tasks/volside-task' }, agent: 'volside-agent', attempt: 1 })
       .returning({ trialId: evalTrials.trialId });
-    const detail = await withoutGitCredential(async () => trialDetail(await fx.rowOf(w), job!.jobId, trial!.trialId, true).catch((error: unknown) => error));
+    const detail = await withoutGitCredential(async () => trialDetail(await fx.rowOf(w), OPEN, job!.jobId, trial!.trialId, true).catch((error: unknown) => error));
     // The volume's instruction.md, trimmed as every task instruction is (the git side holds "Synthetic gitside task.").
     expect((detail as { instruction?: unknown }).instruction).toBe('Synthetic volside task.');
   });

@@ -16,10 +16,13 @@ export function useSharedDraft(projectId: string, onShared: (draft: SharedDraft)
 
   React.useEffect(() => {
     if (!pending || (pending.projectId !== null && pending.projectId !== projectId)) return;
+    let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // A tick later: the restored draft has rendered by then.
     const deliver = () => {
+      clearTimeout(timer);
       timer = setTimeout(() => {
+        if (cancelled) return;
         const shared = useSharedDraftStore.getState().take(projectId);
         if (shared) onSharedRef.current(shared);
       }, 0);
@@ -28,8 +31,9 @@ export function useSharedDraft(projectId: string, onShared: (draft: SharedDraft)
     if (useComposerDraftStore.persist.hasHydrated()) deliver();
     else unsubscribe = useComposerDraftStore.persist.onFinishHydration(deliver);
     return () => {
+      cancelled = true;
       unsubscribe?.();
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
     };
   }, [pending, projectId]);
 }

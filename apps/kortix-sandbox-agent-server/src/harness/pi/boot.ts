@@ -285,7 +285,7 @@ export async function runPi(context: HarnessBootContext & { cfg: PiConfig; bootS
   // Before the first turn, so its turn end flushes it, at the generation and
   // with the cursors the boot reconcile returned. pi's export is safe mid-turn
   // (an open reply is `streaming`), so a box that dies mid-turn loses at most 5 s.
-  if (logBoot && startSessionLogJournal(createPiSessionLogPort(() => harness.runtime()?.sessionLogSnapshot() ?? null), { ...logBoot, midTurnMs: JOURNAL_MID_TURN_MS })) {
+  if (logBoot && startSessionLogJournal(createPiSessionLogPort(() => harness.runtime()?.sessionLogSnapshot() ?? null, undefined, (thread, message) => harness.runtime()?.sessionLogLive(thread, message) ?? null), { ...logBoot, midTurnMs: JOURNAL_MID_TURN_MS })) {
     logger.info('[session-log] journal started', { harness: 'pi', generation: logBoot.generation, restored: logBoot.cursors.length > 0, dumpDir: process.env.KORTIX_SESSION_LOG_DUMP_DIR?.trim() || null })
   }
 

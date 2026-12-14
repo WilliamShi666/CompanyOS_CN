@@ -12,7 +12,7 @@ import { useSidebar } from '@kortix/ui/sidebar';
 import { CardsThreeIcon, PlusIcon, PushPinIcon, PushPinSlashIcon, XIcon } from '@phosphor-icons/react';
 import { Reorder } from 'motion/react';
 import { usePathname } from 'next/navigation';
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from '@/i18n/use-translations';
 import { EMPTY_PROJECT_TABS, reorder, useDesktopTabsStore, type DesktopTab } from './desktop-tabs-store';
 import { stripVisible, tabRoute } from './tab-route';
@@ -52,15 +52,11 @@ const isMac = () => typeof navigator !== 'undefined' && /Mac/.test(navigator.pla
  * uses (`stripVisible`), from the store and the current path, so the shell's
  * title-band layout and the strip switch in the same render and never flicker.
  */
-export function useDesktopTabsVisible(projectId: string): boolean {
-  const path = usePathname() ?? '';
-  const tabs = useDesktopTabsStore((s) => s.byProject[projectId]?.tabs ?? EMPTY_PROJECT_TABS.tabs);
-  return stripVisible(tabs, path, projectId);
-}
+export { useDesktopTabsVisible } from './desktop-tabs-gate';
 
 export function DesktopTabStrip({ projectId }: { projectId: string }) {
   const t = useTranslations('desktopTabs');
-  const { pathname, activate, close, openNew, reopen, newToRight, duplicate, keep, pin, closeOthersOf, closeRightOf } = useDesktopTabNavigation(projectId);
+  const { pathname, activate, close, openNew, reopen, newToRight, duplicate, keep, pin, closeOthersOf, closeRightOf, prefetchTab } = useDesktopTabNavigation(projectId);
   const { state: sidebarState, isMobile } = useSidebar();
   const collapsed = isMobile || sidebarState === 'collapsed';
   const project = useDesktopTabsStore((s) => s.byProject[projectId] ?? EMPTY_PROJECT_TABS);
@@ -69,9 +65,18 @@ export function DesktopTabStrip({ projectId }: { projectId: string }) {
   // Only while a tab is being dragged do the others move with a slide.
   const [dragging, setDragging] = useState(false);
 
-  const sessionIds = project.tabs
-    .map((tab) => tabRoute(tab.path, projectId))
-    .flatMap((route) => (route?.kind === 'session' ? [route.sessionId] : []));
+  const sessionIds = useMemo(
+    () =>
+      project.tabs
+        .map((tab) => tabRoute(tab.path, projectId))
+        .flatMap((route) => (route?.kind === 'session' ? [route.sessionId] : [])),
+    [project.tabs, projectId],
+  );
+  const tabIds = useMemo(() => project.tabs.map((tab) => tab.id), [project.tabs]);
+  const onReorder = useCallback(
+    (ids: string[]) => update(projectId, (s) => reorder(s, ids)),
+    [projectId, update],
+  );
   // The sidebar's own rows (SDK cache read): same title and status, no request.
   const rows = useCachedWorkspaceSessions(projectId, sessionIds);
   const needsYou = useSessionNeedsYouCounts(projectId);
@@ -136,8 +141,8 @@ export function DesktopTabStrip({ projectId }: { projectId: string }) {
         <Reorder.Group
           as="div"
           axis="x"
-          values={project.tabs.map((tab) => tab.id)}
-          onReorder={(ids: string[]) => update(projectId, (s) => reorder(s, ids))}
+          values={tabIds}
+          onReorder={onReorder}
           // Never scrolls: every tab shrinks to share the width, down to its
           // icon and then less, the way a browser's tabs do. The active tab
           // keeps room for its title and close button.
@@ -155,6 +160,7 @@ export function DesktopTabStrip({ projectId }: { projectId: string }) {
                 dragging={dragging}
                 onDragging={setDragging}
                 onActivate={activate}
+                onPrefetch={prefetchTab}
                 onKeep={keep}
                 onClose={close}
                 onNewToRight={newToRight}
@@ -210,6 +216,7 @@ interface TabItemProps {
   dragging: boolean;
   onDragging: (dragging: boolean) => void;
   onActivate: (id: string) => void;
+  onPrefetch: (path: string) => void;
   /** The preview tab becomes a normal tab. */
   onKeep: (id: string) => void;
   onClose: (id: string) => void;
@@ -231,6 +238,7 @@ const TabItem = memo(function TabItem({
   dragging,
   onDragging,
   onActivate,
+  onPrefetch,
   onKeep,
   onClose,
   onNewToRight,
@@ -245,6 +253,8 @@ const TabItem = memo(function TabItem({
 }: TabItemProps) {
   const route = tabRoute(tab.path, projectId);
   const pinned = !!tab.pinned;
+  // Mount the context menu items only while this tab's menu is open.
+  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
     <Reorder.Item
@@ -266,13 +276,16 @@ const TabItem = memo(function TabItem({
         !pinned && (active ? 'min-w-24' : 'min-w-0'),
       )}
     >
-      <ContextMenu>
+      <ContextMenu onOpenChange={setMenuOpen}>
         <ContextMenuTrigger asChild>
           <div
             role="tab"
             tabIndex={active ? 0 : -1}
             aria-selected={active}
             data-active={active ? '' : undefined}
+            onMouseEnter={() => {
+              if (!active) onPrefetch(tab.path);
+            }}
             onPointerDown={(e) => {
               // Activate on press, like a browser tab: the page starts loading
               // before the button comes back up.
@@ -340,41 +353,43 @@ const TabItem = memo(function TabItem({
             )}
           </div>
         </ContextMenuTrigger>
-        <ContextMenuContent className="w-64">
-          <ContextMenuItem onClick={() => onNewToRight(tab.id)}>
-            <PlusIcon />
-            {t('newTabToRight')}
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => onDuplicate(tab.id, tab.path)}>
-            <CardsThreeIcon />
-            {t('duplicate')}
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => onPin(tab.id, !pinned)}>
-            {pinned ? <PushPinSlashIcon /> : <PushPinIcon />}
-            {pinned ? t('unpin') : t('pin')}
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem onClick={() => onClose(tab.id)}>
-            <XIcon />
-            {t('closeTab')}
-            <ContextMenuShortcut>
-              <Keys keys={[mod, 'W']} />
-            </ContextMenuShortcut>
-          </ContextMenuItem>
-          <ContextMenuItem inset onClick={() => onCloseOthers(tab.id)}>
-            {t('closeOthers')}
-          </ContextMenuItem>
-          <ContextMenuItem inset onClick={() => onCloseToRight(tab.id)}>
-            {t('closeToRight')}
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem inset disabled={!canReopen} onClick={onReopen}>
-            {t('reopenClosed')}
-            <ContextMenuShortcut>
-              <Keys keys={['⇧', mod, 'T']} />
-            </ContextMenuShortcut>
-          </ContextMenuItem>
-        </ContextMenuContent>
+        {menuOpen && (
+          <ContextMenuContent className="w-64">
+            <ContextMenuItem onClick={() => onNewToRight(tab.id)}>
+              <PlusIcon />
+              {t('newTabToRight')}
+            </ContextMenuItem>
+            <ContextMenuItem onClick={() => onDuplicate(tab.id, tab.path)}>
+              <CardsThreeIcon />
+              {t('duplicate')}
+            </ContextMenuItem>
+            <ContextMenuItem onClick={() => onPin(tab.id, !pinned)}>
+              {pinned ? <PushPinSlashIcon /> : <PushPinIcon />}
+              {pinned ? t('unpin') : t('pin')}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem onClick={() => onClose(tab.id)}>
+              <XIcon />
+              {t('closeTab')}
+              <ContextMenuShortcut>
+                <Keys keys={[mod, 'W']} />
+              </ContextMenuShortcut>
+            </ContextMenuItem>
+            <ContextMenuItem inset onClick={() => onCloseOthers(tab.id)}>
+              {t('closeOthers')}
+            </ContextMenuItem>
+            <ContextMenuItem inset onClick={() => onCloseToRight(tab.id)}>
+              {t('closeToRight')}
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem inset disabled={!canReopen} onClick={onReopen}>
+              {t('reopenClosed')}
+              <ContextMenuShortcut>
+                <Keys keys={['⇧', mod, 'T']} />
+              </ContextMenuShortcut>
+            </ContextMenuItem>
+          </ContextMenuContent>
+        )}
       </ContextMenu>
     </Reorder.Item>
   );

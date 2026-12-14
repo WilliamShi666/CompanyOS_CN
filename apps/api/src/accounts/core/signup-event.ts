@@ -1,4 +1,5 @@
 import { accountInvitations } from '@kortix/db';
+import { cleanSignupSource, SIGNUP_SOURCE_KEY, signupSourceProperties } from '@kortix/shared/signup-source';
 import { and, gt, sql } from 'drizzle-orm';
 
 import type { AnalyticsSource } from '../../middleware/analytics-source';
@@ -34,6 +35,11 @@ const SIGNUP_EVENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * and never creates one, so the activation funnels count them apart. The same
  * answer goes on the person once, as `signup_kind`.
  *
+ * WHERE THEY CAME FROM. `signup_source`, `signup_referrer`, `signup_landing_path`
+ * and `signup_utm_*`, from the user's metadata, on the event and once on the
+ * person. The web writes them during the sign-in, because the browser's own
+ * first visit does not survive the trip through Google. Absent: not known.
+ *
  * Fire-and-forget: never awaited, never throws, never delays the request.
  */
 export function reportSignupWithoutWorkspace(
@@ -51,12 +57,14 @@ export function reportSignupWithoutWorkspace(
       const provider = user.app_metadata?.provider;
       const method = typeof provider === 'string' && /^[a-z0-9_-]{1,32}$/.test(provider) ? provider : 'unknown';
       const invited = await invitedAtSignup(user.email, new Date(createdAt));
+      const cameFrom = cleanSignupSource(user.user_metadata?.[SIGNUP_SOURCE_KEY]);
+      const origin = cameFrom ? signupSourceProperties(cameFrom) : {};
       captureProductEvent({
         userId,
         event: 'user_signed_up',
         dedupeKey: userId,
-        properties: { method, invited, source },
-        personPropertiesOnce: { signup_kind: invited ? 'invited' : 'self_serve' },
+        properties: { method, invited, source, ...origin },
+        personPropertiesOnce: { signup_kind: invited ? 'invited' : 'self_serve', ...origin },
       });
     } catch {
       // Analytics only. A miss never affects the sign-in.

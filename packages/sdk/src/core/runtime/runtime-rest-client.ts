@@ -524,26 +524,51 @@ export function fetchEventTransport(fetchFn: typeof fetch = globalThis.fetch): R
     signal.addEventListener('abort', cancel);
     try {
       let buffer = '';
+      let pendingCR = false;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer = (buffer + value).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-        const chunks = buffer.split('\n\n');
-        buffer = chunks.pop() ?? '';
-        for (const chunk of chunks) {
+        if (!value) continue;
+        let chunk = value;
+        if (pendingCR) {
+          pendingCR = false;
+          if (chunk.charCodeAt(0) === 10) chunk = chunk.slice(1);
+        }
+        if (chunk.length === 0) continue;
+        if (chunk.charCodeAt(chunk.length - 1) === 13) pendingCR = true;
+        if (chunk.includes('\r')) {
+          chunk = chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        }
+        const prevLen = buffer.length;
+        buffer += chunk;
+        let cursor = 0;
+        let searchFrom = Math.max(0, prevLen - 1);
+        while (true) {
+          const sep = buffer.indexOf('\n\n', searchFrom);
+          if (sep === -1) break;
+          const block = buffer.slice(cursor, sep);
+          cursor = sep + 2;
+          searchFrom = cursor;
           const message: RuntimeEventMessage = {};
           const data: string[] = [];
-          for (const line of chunk.split('\n')) {
+          let lineStart = 0;
+          while (lineStart <= block.length) {
+            const nl = block.indexOf('\n', lineStart);
+            const lineEnd = nl === -1 ? block.length : nl;
+            const line = block.slice(lineStart, lineEnd);
             if (line.startsWith('data:')) data.push(line.replace(/^data:\s*/, ''));
             else if (line.startsWith('id:')) message.id = line.replace(/^id:\s*/, '');
             else if (line.startsWith('retry:')) {
               const parsed = Number.parseInt(line.replace(/^retry:\s*/, ''), 10);
               if (!Number.isNaN(parsed)) message.retry = parsed;
             }
+            if (nl === -1) break;
+            lineStart = nl + 1;
           }
           if (data.length) message.data = data.join('\n');
           yield message;
         }
+        if (cursor > 0) buffer = buffer.slice(cursor);
       }
     } finally {
       signal.removeEventListener('abort', cancel);

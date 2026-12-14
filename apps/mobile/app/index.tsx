@@ -302,6 +302,7 @@ export default function StartScreen() {
         if (cancelled) return;
         const delay = RETRY_DELAY_MS[tries];
         if (delay !== undefined) {
+          clearTimeout(retryTimer);
           retryTimer = setTimeout(() => void run(tries + 1), delay);
           return;
         }
@@ -318,7 +319,7 @@ export default function StartScreen() {
 
     return () => {
       cancelled = true;
-      if (retryTimer) clearTimeout(retryTimer);
+      clearTimeout(retryTimer);
     };
   }, [authLoading, isAuthenticated, mfaRequired, userId, attempt, queryClient, router]);
 

@@ -39,7 +39,9 @@ registerAuthorizationMatrix('product-eval-trial-content', Object.fromEntries(ope
         : { params: { jobId: job.jobId, trialId: trial.trialId }, ...(operation.endsWith('.files.get') ? { query: { path: 'result.json' } } : {}) };
       const state = async () => ({ jobs: await db.select().from(evalJobs).where(eq(evalJobs.projectId, cell.projectId)), trials: await db.select().from(evalTrials).where(eq(evalTrials.projectId, cell.projectId)), files: new Map(files), writes: fake.writes.length });
       const before = await state();
-      const allowed = (cell.role !== 'none' || cell.caller === 'service-account') && !(rerun && cell.caller === 'cron');
+      // A rerun starts sessions: a member with no agent to run starts none, `oracle` included (its script runs in an agent's sandbox).
+      const mayRunAgent = cell.caller === 'service-account' || cell.role !== 'member';
+      const allowed = (cell.role !== 'none' || cell.caller === 'service-account') && !(rerun && (cell.caller === 'cron' || !mayRunAgent));
       const changed = async () => {
         if (rerun) {
           const after = await state();

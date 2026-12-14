@@ -316,6 +316,7 @@ const AUDIO_ERROR_CODES = [
   '- `402`: a budget limit, or the wallet refused the request.',
   '- `403`: the credential has no project context.',
   '- `413`: `request_too_large`.',
+  '- `415`: the transcription `file` is not a WebM, Ogg, MP4/M4A, MP3, WAV or FLAC recording by its bytes (`upload_type_not_allowed`), or is a program (`upload_type_blocked`).',
   '- `429`: `model_busy`, with `retry-after`.',
   '- `499`: `client_aborted`.',
   '- `502`, sent as `503`: `audio_upstream_error`, `audio_model_unpriced`, `routing_unavailable`.',
@@ -372,7 +373,7 @@ const VoicesResponseSchema = z
   })
   .openapi('GatewayVoices');
 
-const AUDIO_ERRORS = { ...errors(400, 401, 402, 403, 413, 429, 503), 499: { description: 'The client cancelled the request (`client_aborted`).' } };
+const AUDIO_ERRORS = { ...errors(400, 401, 402, 403, 413, 415, 429, 503), 499: { description: 'The client cancelled the request (`client_aborted`).' } };
 
 function transcriptionsRoute(path: string) {
   return createRoute({

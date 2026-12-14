@@ -74,7 +74,7 @@ describe('a held change record for a reader in view mode', () => {
   });
 
   test('a detail that names only readable paths and quotes a hidden agent by name is null; a session\'s record stores no requires', () => {
-    const detail = 'Saving this change needs write on /Agents/b.yaml; the writer has read there. Agent "worker" does not hold every grant of agent "secret-agent".';
+    const detail = 'Saving this change needs write on /Agents/b.yaml. Its author has read there. Agent "worker" does not hold every grant of agent "secret-agent".';
     const record = served({ detail }, HIDDEN);
     expect([record.requires, record.detail]).toEqual([undefined, null]);
   });
@@ -88,12 +88,12 @@ describe('a held change record for a reader in view mode', () => {
   });
 
   test('nothing hidden: requires is served as stored, and the detail is null', () => {
-    const record = served({ requires: REQUIRES, detail: 'Saving this change needs write on /Config/docs/open.md; the writer has read there.' }, []);
+    const record = served({ requires: REQUIRES, detail: 'Saving this change needs write on /Config/docs/open.md. Its author has read there.' }, []);
     expect([record.requires, record.detail]).toEqual([REQUIRES, null]);
   });
 
   test('no reader filter (outside view mode, or a reader of every file): the record is served whole', () => {
-    const record = { requires: REQUIRES, detail: 'Saving this change needs write on /Config/docs/open.md; the writer has read there.' };
+    const record = { requires: REQUIRES, detail: 'Saving this change needs write on /Config/docs/open.md. Its author has read there.' };
     expect(served(record, null)).toMatchObject(record);
   });
 });

@@ -168,6 +168,16 @@ export function CanvasEditor({
     });
   }, []);
 
+  /**
+   * An artboard file's text, read through the API. The signed view URL is for
+   * frames only: the edge in front of it may add a script to the HTML it serves.
+   */
+  const readFile = useCallback(async (file: string) => {
+    const { artifact: current } = latest.current;
+    const dir = current.entry.includes('/') ? current.entry.slice(0, current.entry.lastIndexOf('/') + 1) : '';
+    return (await readArtifactFile(projectId, current.artifact_id, { path: `${dir}${file}` })).text();
+  }, [projectId]);
+
   // The file moved (an agent wrote it): an editor with nothing unsaved shows the new version.
   const fileVersion = artifact.entry_version;
   useEffect(() => {
@@ -253,6 +263,7 @@ export function CanvasEditor({
       editable={editable}
       onChange={change}
       writeFiles={writeFiles}
+      readFile={readFile}
       fileUrl={fileUrl}
       onAsk={chatOpen ? undefined : onAsk}
       askInChat={chatOpen ? onAsk : undefined}

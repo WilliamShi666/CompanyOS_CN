@@ -1,9 +1,9 @@
 'use client';
 
-import type { Bot } from '@kortix/sdk';
+import type { Bot, BotRun } from '@kortix/sdk';
 import { useAllBotRuns, useBots, useFeatureFlag } from '@kortix/sdk/react';
 import { PlusIcon } from '@phosphor-icons/react';
-import { useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState, type ReactNode } from 'react';
 
 import { CatalogNoMatch } from '../../customize/shared/catalog/catalog-empty-state';
 import { GRID_CLASSNAME } from '../../customize/shared/catalog/catalog-grid-tokens';
@@ -29,8 +29,8 @@ import { useTasksHref, useTasksNavCount } from '../sidebar/footer/project-tasks-
 import {
   botMatches,
   botsInTab,
+  groupRunsByBot,
   ownBotCount,
-  runsOfBot,
   sidebarListsBots,
   type BotsTab,
 } from './bot-nav-model';
@@ -39,7 +39,15 @@ import { BotRailActions, BotSidebarList } from './bot-sidebar-list';
 import { BotLoadingShell, BotView } from './bot-view';
 import { PixelMarkTile } from '../../internal/components/bot-mark';
 import { BOT_TEMPLATES, BOT_TEMPLATE_SHORTCUTS, botTemplateMarkSlug, findBotTemplate, type BotTemplate } from './bot-templates';
-import { CreateBotDialog } from './create-bot-dialog';
+
+const CreateBotDialog = lazy(() =>
+  import('./create-bot-dialog').then((m) => ({ default: m.CreateBotDialog })),
+);
+
+const EMPTY_RUNS: BotRun[] = [];
+const SHORTCUT_TEMPLATES: BotTemplate[] = BOT_TEMPLATE_SHORTCUTS.map(findBotTemplate).filter(
+  (tpl): tpl is BotTemplate => tpl !== undefined,
+);
 
 /** The template library, from the same entry point (`@kortix/ui/workspace/bots/bots-page`). */
 export { BotTemplatesPage } from './bot-templates-page';
@@ -72,10 +80,14 @@ export function BotsPage({ projectId, botId = null }: { projectId: string; botId
   const [creating, setCreating] = useState(false);
   // A template shortcut opens the dialog at its form, filled from that template.
   const [startTemplateId, setStartTemplateId] = useState<string | null>(null);
-  const startCreating = (templateId: string | null = null) => {
+  const startCreating = useCallback((templateId: string | null = null) => {
     setStartTemplateId(templateId);
     setCreating(true);
-  };
+  }, []);
+  const activeBots = useMemo(
+    () => (bots.data ?? []).filter((bot) => !bot.archived_at),
+    [bots.data],
+  );
 
   // While the flag loads, the page's own shell: the header and the one spinner, never a blank page.
   if (flag.isLoading) {
@@ -101,18 +113,20 @@ export function BotsPage({ projectId, botId = null }: { projectId: string; botId
     return <FeatureGateScreen featureKey="kortix_bot" featureName={t('title')} description={t('description')} />;
   }
 
-  const dialog = (
-    <CreateBotDialog
-      projectId={projectId}
-      open={creating}
-      onOpenChange={setCreating}
-      startTemplateId={startTemplateId}
-      onCreated={(bot) => {
-        const href = uiRoutes().bots?.(projectId, bot.bot_id);
-        if (href) router.push(href);
-      }}
-    />
-  );
+  const dialog = creating ? (
+    <Suspense fallback={null}>
+      <CreateBotDialog
+        projectId={projectId}
+        open={creating}
+        onOpenChange={setCreating}
+        startTemplateId={startTemplateId}
+        onCreated={(bot) => {
+          const href = uiRoutes().bots?.(projectId, bot.bot_id);
+          if (href) router.push(href);
+        }}
+      />
+    </Suspense>
+  ) : null;
 
   if (!botId) {
     return (
@@ -120,7 +134,7 @@ export function BotsPage({ projectId, botId = null }: { projectId: string; botId
         <BotsHome
           projectId={projectId}
           live
-          bots={(bots.data ?? []).filter((bot) => !bot.archived_at)}
+          bots={activeBots}
           loading={bots.isLoading}
           error={bots.isError}
           onRetry={() => void bots.refetch()}
@@ -227,17 +241,37 @@ function BotsHome({
   const tasksHref = useTasksHref(projectId);
   const tasksWaiting = useTasksNavCount(projectId, ready && !!tasksHref);
   const runs = useAllBotRuns(ready ? projectId : null);
-  const now = useMinuteClock((runs.data ?? []).some((run) => run.status === 'running'));
+  const hasRunningRuns = useMemo(
+    () => (runs.data ?? []).some((run) => run.status === 'running'),
+    [runs.data],
+  );
+  const now = useMinuteClock(hasRunningRuns);
   const templatesHref = uiRoutes().botTemplates?.(projectId) ?? null;
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<BotsTab>('personal');
   const viewerId = useUiViewerId();
 
-  const personal = botsInTab(bots, 'personal');
-  const team = botsInTab(bots, 'team');
+  const personal = useMemo(() => botsInTab(bots, 'personal'), [bots]);
+  const team = useMemo(() => botsInTab(bots, 'team'), [bots]);
   // The caller's own Bots in both tabs decide the first-Bot shortcuts: a shared one still counts, My Kortix does not.
-  const ownCount = ownBotCount(bots, viewerId);
+  const ownCount = useMemo(() => ownBotCount(bots, viewerId), [bots, viewerId]);
   const needle = query.trim().toLowerCase();
+  const shownPersonal = useMemo(
+    () => (needle ? personal.filter((bot) => botMatches(bot, needle)) : personal),
+    [personal, needle],
+  );
+  const shownTeam = useMemo(
+    () => (needle ? team.filter((bot) => botMatches(bot, needle)) : team),
+    [team, needle],
+  );
+  const runsByBot = useMemo(() => {
+    const map = new Map<string, BotRun[]>();
+    if (!runs.data) return map;
+    for (const group of groupRunsByBot(runs.data)) {
+      map.set(group.botId, group.runs);
+    }
+    return map;
+  }, [runs.data]);
   // Cards never read an unanswered Tasks read as "nothing here".
   const activityPending = !runs.data && runs.isLoading;
   const activityFailed = !runs.data && runs.isError;
@@ -250,7 +284,7 @@ function BotsHome({
           key={bot.bot_id}
           projectId={projectId}
           bot={bot}
-          runs={runsOfBot(runs.data, bot.bot_id)}
+          runs={runsByBot.get(bot.bot_id) ?? EMPTY_RUNS}
           now={now}
           activityPending={activityPending}
           activityFailed={activityFailed}
@@ -283,7 +317,7 @@ function BotsHome({
       );
     }
     const all = which === 'personal' ? personal : team;
-    const shown = all.filter((bot) => botMatches(bot, needle));
+    const shown = which === 'personal' ? shownPersonal : shownTeam;
     if (all.length === 0) {
       return (
         <div className="flex flex-col items-center gap-6 px-3 pt-4 pb-16">
@@ -387,14 +421,13 @@ function BotsHome({
 /** Under the first-Bot empty state, or under My Kortix when the caller has no Bot yet: a few templates that open "New bot" at its form, already filled in. */
 function TemplateShortcuts({ onPick }: { onPick: (templateId: string) => void }) {
   const t = useTranslations('botPage');
-  const templates = BOT_TEMPLATE_SHORTCUTS.map(findBotTemplate).filter((tpl): tpl is BotTemplate => tpl !== undefined);
   return (
     <section aria-labelledby="bot-template-shortcuts" className="w-full max-w-md space-y-2">
       <h2 id="bot-template-shortcuts" className="text-muted-foreground px-3 text-xs font-medium">
         {t('home.templates')}
       </h2>
       <ul className="divide-border border-border bg-background divide-y overflow-hidden rounded-lg border">
-        {templates.map((template) => {
+        {SHORTCUT_TEMPLATES.map((template) => {
           const TemplateIcon = template.icon;
           return (
             <li key={template.id}>

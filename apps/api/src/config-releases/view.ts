@@ -139,13 +139,13 @@ export const AGENT_SWITCH_NEEDS_NEW_SESSION_CODE = 'agent_switch_needs_new_sessi
 // repository, and git needs manage at the root (projects/lib/workspace-git-access.ts).
 
 /**
- * Decision AD11 (kept 2026-12-11, with AD27 and Q3): an agent's box holds
- * every agent's file (`/Agents`: the agent files and the prompts beside
- * them) even when IAM refuses the agent `project.file.read`. AD11: turning
- * `path_access` on changes nothing here, because today every box gets every
- * agent's file. The seed gives every agent read on `/Agents` whatever its
- * rule (`agentSeedLevels`), and a key that may not read files keeps
- * `/Agents` the same way (`grantWithinScope`).
+ * Decision Q3 (kept 2026-12-11): an agent's box holds the agent files its
+ * config grants open (`/Agents`: an agent file and the prompts beside it)
+ * even when IAM refuses the agent `project.file.read`. The seed opens its own
+ * file, and the whole folder only to an agent that may edit agents
+ * (`agentSeedLevels`, decision AD56: it replaced AD11's read of every agent's
+ * file). A key that may not read files keeps `/Agents` the same way
+ * (`grantWithinScope`).
  *
  * This is the one allowed exception to raw-route parity of the read set R:
  * the raw read routes refuse such a session these files (their gate asks

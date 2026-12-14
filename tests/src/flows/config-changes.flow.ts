@@ -935,10 +935,12 @@ const SPLIT_START: Record<string, string> = {
 };
 
 /** An agent config read without `block.file`, the prompt file it names: the split moves the prompt inline and nothing else. */
+// `access` (the reader's level on the agent's file) is served only with path_access on: it is read apart.
 const withoutPromptFile = (read: Record<string, unknown>): string => {
   const block = { ...(read.block as Record<string, unknown>) };
   delete block.file;
-  return JSON.stringify({ ...read, block });
+  const { access: _access, ...rest } = read;
+  return JSON.stringify({ ...rest, block });
 };
 
 flow(
@@ -1019,7 +1021,7 @@ flow(
         check((await w.content("agents/alpha.md")) === null && (await w.content("prompts/beta.md")) === null, "the old prompt files are gone", null);
       });
 
-      await ctx.step("OWNER reads alpha's and beta's config again → the same answer as before the split, but `block.file` (the prompt file) is gone", async () => {
+      await ctx.step("OWNER reads alpha's and beta's config again → the same answer as before the split, but `block.file` (the prompt file) is gone and `access` names the owner's level, manage", async () => {
         for (const [name, file] of [["alpha", "agents/alpha.md"], ["beta", "prompts/beta.md"]] as const) {
           const after = await agentConfig(name);
           check((before[name] as { block: { file?: string } }).block.file === file, `${name}'s config named ${file} before`, before[name]);
@@ -1027,6 +1029,8 @@ flow(
           const a = withoutPromptFile(before[name] as Record<string, unknown>);
           const b = withoutPromptFile(after);
           check(a === b, `${name}'s config reads the same`, { before: a, after: b });
+          check(before[name] !== null && !("access" in (before[name] as Record<string, unknown>)), `${name}'s config served no access before`, before[name]);
+          check((after as { access?: { level?: string } }).access?.level === "manage", `${name}'s config serves the owner's access, manage, after`, after);
         }
       });
 

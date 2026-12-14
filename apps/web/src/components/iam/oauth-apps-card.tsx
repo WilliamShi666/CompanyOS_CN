@@ -134,6 +134,7 @@ export type ParsedRedirectUris = { ok: true; value: string[] } | { ok: false; er
  */
 export function parseRedirectUris(text: string): ParsedRedirectUris {
   const out: string[] = [];
+  const seen = new Set<string>();
   for (const rawLine of text.split(/\r?\n/)) {
     const value = rawLine.trim();
     if (!value) continue;
@@ -152,7 +153,10 @@ export function parseRedirectUris(text: string): ParsedRedirectUris {
     if (url.hash || value.endsWith('#')) {
       return { ok: false, error: `Redirect URIs can't carry a #fragment: ${value}` };
     }
-    if (!out.includes(value)) out.push(value);
+    if (!seen.has(value)) {
+      seen.add(value);
+      out.push(value);
+    }
   }
   if (out.length === 0) return { ok: false, error: 'Add at least one redirect URI.' };
   if (out.length > MAX_REDIRECT_URIS) {
@@ -652,10 +656,12 @@ function OAuthAppSheetForm({ accountId, scopesSupported, client }: OAuthAppSheet
     }
   }
 
+  const selectedScopes = new Set(form.scopes);
+
   const toggleScope = (scope: string, checked: boolean) =>
     patch({
       scopes: checked
-        ? scopesSupported.filter((s) => s === scope || form.scopes.includes(s))
+        ? scopesSupported.filter((s) => s === scope || selectedScopes.has(s))
         : form.scopes.filter((s) => s !== scope),
     });
 
@@ -774,7 +780,7 @@ function OAuthAppSheetForm({ accountId, scopesSupported, client }: OAuthAppSheet
               // Its hover/checked tints are overridden so the row stays flat.
               <Checkbox
                 key={scope}
-                checked={form.scopes.includes(scope)}
+                checked={selectedScopes.has(scope)}
                 onCheckedChange={(checked) => toggleScope(scope, checked === true)}
                 disabled={mutation.isPending}
                 className="bg-hover hover:bg-hover has-data-[state=checked]:bg-hover has-data-[state=checked]:hover:bg-hover items-start rounded-md px-2.5 py-2 first:rounded-t-lg last:rounded-b-lg [&>button]:mt-px"

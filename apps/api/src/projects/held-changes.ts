@@ -839,7 +839,8 @@ export async function heldManifestFor(
     return null;
   }
   const manifest = parsedManifestFromFile(compiled.manifest);
-  manifest.held = { crId: open.crId, files: read };
+  const revision = heldChangeOf(open)?.revision;
+  manifest.held = { crId: open.crId, files: read, number: open.number, ...(revision !== undefined ? { revision } : {}) };
   return manifest;
 }
 
@@ -1512,7 +1513,7 @@ function sessionRevisionRefusal(cr: Pick<ChangeRequestRow, 'number'>, revision: 
  * later write joined it since), and what accepting it asks (AD17,
  * `requires`): a path below its need or a section action IAM refuses answers
  * 403, as the save's own check (`config_level_insufficient`, or the action's
- * refusal; `skill_not_readable` for a skill it adds to an agent's list that
+ * refusal; `skill_not_readable` for a skill or a file it gives an agent that
  * the merging person does not read, AD39). A suggestion with no
  * requirements stored is never accepted. With `path_access` on, an accept
  * that names no revision answers 400 `expected_revision_required` after
@@ -1538,12 +1539,13 @@ async function acceptedSuggestion(
     return { ok: true, record };
   }
   if ('tree' in short) {
-    // AD39: a skill the suggestion adds to an agent's list, which the merging person does not read.
+    // AD39: a skill or a file the suggestion gives an agent, which the merging person does not read.
     const read = short.need === 'read';
+    const skill = pathWithinFolder(short.tree, '/Skills');
     // In view mode the sentence names no path the record leaves out for the merging person (M1, `recordHides`).
     const error = input.recordHides?.(short.tree)
-      ? `Accepting this suggestion needs ${short.need} on a file you cannot read here.${read ? ' It adds a skill to an agent.' : ''}`
-      : `Accepting this suggestion needs ${short.need} on ${short.tree}; the merging person has ${short.level} there.${read ? ' It adds that skill to an agent.' : ''}`;
+      ? `Accepting this suggestion needs ${short.need} on a file you cannot read here.${read ? (skill ? ' It adds a skill to an agent.' : ' It gives an agent that file.') : ''}`
+      : `Accepting this suggestion needs ${short.need} on ${short.tree}. You have ${short.level === 'none' ? 'no access' : short.level} there.${read ? (skill ? ' It adds that skill to an agent.' : ' It gives an agent that file.') : ''}`;
     const action = read ? PROJECT_ACTIONS.PROJECT_FILE_READ : treeWriteAction(short.tree, root);
     const code = read ? SKILL_NOT_READABLE : 'config_level_insufficient';
     return { ok: false, refusal: { ok: false, status: 403, code, body: { error, code, action }, rethrow: buildDenialError(action, code, error) } };

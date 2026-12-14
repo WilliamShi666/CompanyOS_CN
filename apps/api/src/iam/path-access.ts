@@ -71,9 +71,9 @@
  * - a change to an agent's permission lines (any key but
  *   {@link AGENT_CONTENT_KEYS} and {@link AGENT_WRITE_KEYS}) needs manage on
  *   that agent file (AD13, {@link agentPermissionLinesChanged}); write
- *   changes the skills list (M4), and a change that adds a skill to an
- *   agent's list also needs read on that skill, at any level (AD39,
- *   {@link skillsAdded}, {@link unreadSkill});
+ *   changes the skills list (M4), and a change that gives an agent a skill, a
+ *   prompt file, a tool, an extension or a command also needs read on its
+ *   file, at any level (AD39, {@link readsAdded}, {@link unreadTree});
  * - agent X writes agent file B only when X holds at least B: B's grant at
  *   the base adds nothing X lacks (`findGrantEscalation`), and X holds B's
  *   level on every config path B has a grant on (AD20, AD28,
@@ -109,7 +109,7 @@
  */
 import { and, asc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import { iamRoles, roleAssignments, type AgentGrant } from '@kortix/db';
-import { AGENT_FILES_DIR, excludedNamesV3, grantedNamesV3, isEveryGrant, KORTIX_SKILL_PREFIX, parseManifestText } from '@kortix/manifest-schema';
+import { AGENT_FILES_DIR, excludedNamesV3, grantedNamesV3, isEveryGrant, KORTIX_SKILL_PREFIX, KORTIX_TOOL_NAMES, kortixToolRef, parseManifestText } from '@kortix/manifest-schema';
 import { parse as parseYaml } from 'yaml';
 import {
   adminReaches,
@@ -1190,6 +1190,17 @@ export interface PathAccessSeedMarker {
    * Absent: a seed before general access; the next seed or switch writes them.
    */
   general?: true;
+  /** The workspace was created with `path_access` on, so it started with no general access (AD55, {@link pathAccessStartedClosed}). */
+  closed?: true;
+}
+
+/**
+ * Whether the workspace of `metadata` started closed (AD55): names its config
+ * declares (skills, commands, tools) are then listed only to whom their file
+ * is shared with. A workspace switched on later keeps listing them by role.
+ */
+export function pathAccessStartedClosed(metadata: unknown): boolean {
+  return pathAccessSeedOf(metadata) !== null && ((metadata as Record<string, Record<string, unknown>>)[PATH_ACCESS_SEED_KEY]!.closed === true);
 }
 
 /** The seed marker of a project's metadata, or null: the workspace was never seeded. */
@@ -1201,18 +1212,21 @@ export function pathAccessSeedOf(metadata: unknown): PathAccessSeedMarker | null
   return typeof version === 'string' && typeof at === 'string' ? { version, at } : null;
 }
 
-/** An agent's level at each top folder of the tree, as its live rule answers it (A2.3). */
+/** An agent's level at each top folder of the tree at the seed (A2.3). */
 export interface AgentSeedLevels {
-  agents: 'manage' | 'read';
+  agents: 'manage' | 'read' | 'none';
   skills: PathLevel;
   config: PathLevel;
 }
 
 /**
- * The live agent rule at the top of each tree folder, the automerge term
- * included (design §1 `agentRule`, trap T3: an agent whose change is held
- * today is held after the seed): `/Agents` manage with `project.agent.write`
- * and automerge, else read; `/Skills` write with `project.skill.write` and
+ * The level an agent starts with at the top of each tree folder: the live
+ * agent rule, the automerge term included (design §1 `agentRule`, trap T3: an
+ * agent whose change is held today is held after the seed), but for
+ * `/Agents`. There only an agent that may edit agents starts with a level
+ * (decision AD56): manage with `project.agent.write` and automerge, read with
+ * `project.agent.write` alone, else none. Every agent reads its own file
+ * ({@link agentSeedGrants}). `/Skills` write with `project.skill.write` and
  * automerge, read with `project.file.read`, else none; `/Config` the same
  * with `project.file.write`. `may` is IAM's answer for the agent (its list
  * ∩ its ceiling); `automerge` is `agentMayAutomerge`.
@@ -1220,7 +1234,7 @@ export interface AgentSeedLevels {
 export function agentSeedLevels(may: (action: string) => boolean, automerge: boolean): AgentSeedLevels {
   const reads: PathLevel = may(PROJECT_ACTIONS.PROJECT_FILE_READ) ? 'read' : 'none';
   return {
-    agents: automerge && may(PROJECT_ACTIONS.PROJECT_AGENT_WRITE) ? 'manage' : 'read',
+    agents: may(PROJECT_ACTIONS.PROJECT_AGENT_WRITE) ? (automerge ? 'manage' : 'read') : 'none',
     skills: automerge && may(PROJECT_ACTIONS.PROJECT_SKILL_WRITE) ? 'write' : reads,
     config: automerge && may(PROJECT_ACTIONS.PROJECT_FILE_WRITE) ? 'write' : reads,
   };
@@ -1264,7 +1278,8 @@ export interface GeneralSeedRow {
  */
 export function generalSeedLevels(actions: ReadonlySet<string>): Record<string, PathLevel> {
   const levels = agentSeedLevels((action) => actions.has(action), true);
-  return { [CONFIG_TREE.agents]: levels.agents, [CONFIG_TREE.skills]: levels.skills, [CONFIG_TREE.config]: levels.config };
+  // A person's live rule reads `/Agents` with no write action; only an agent starts without it (AD56).
+  return { [CONFIG_TREE.agents]: levels.agents === 'none' ? 'read' : levels.agents, [CONFIG_TREE.skills]: levels.skills, [CONFIG_TREE.config]: levels.config };
 }
 
 /**
@@ -1627,7 +1642,7 @@ export function sectionFileLevel(kind: ConfigPrincipalKind, automerge: boolean):
  *   record);
  * - the skills list (`skills`, {@link AGENT_WRITE_KEYS}): no permission
  *   line, write changes it (M4, AD39), and adding a skill also needs read on
- *   that skill ({@link skillsAdded});
+ *   that skill, as giving an agent any other config file does ({@link readsAdded});
  * - permission lines (not listed): `run` and `timeout` (a program agent runs
  *   a shell command with the project's secrets), `permission` (the tool
  *   policy), `enabled`, `codemode`, `options` (free-form provider options),
@@ -1659,9 +1674,10 @@ export const AGENT_CONTENT_KEYS: ReadonlySet<string> = new Set([
  * changes (Drive-style Access Plan A7.5; owner decision M4, PR #14147: "write
  * may change the prompt and the skills list"): the skills list. Every other
  * key that is not {@link AGENT_CONTENT_KEYS} is a permission line and needs
- * manage (AD13). User decision AD39 (2026-12-11): a change that adds a skill
- * to an agent's list also needs read on that skill, at any level the writer
- * has ({@link skillsAdded}, {@link skillReadLevel}): a session gets its
+ * manage (AD13). User decision AD39 (2026-12-11): a change that gives an
+ * agent a skill (or a prompt file, a tool, an extension, a command: A8.3)
+ * also needs read on its file, at any level the writer has
+ * ({@link readsAdded}, {@link treeReadLevel}): a session gets its
  * agent's own skills even where the agent's read on them is none (AD31), so
  * without it a writer would hand an agent files the writer cannot read.
  * Removing a skill needs write only.
@@ -1727,13 +1743,20 @@ function linesChanged(before: string | null, after: string | null, read: (text: 
   return false;
 }
 
-/** One skill a change adds to an agent's list (AD39), and the tree path the writer must read. */
-export interface SkillAdded {
+/** A skill or a file a change gives an agent (AD39), and the tree path the writer must read. */
+export interface ReadAdded {
+  /** The agent; `*`: not known, the manifest after the change does not read. */
   agent: string;
-  /** The skill's name in the registry; `*`: every skill, those registered later too. */
-  skill: string;
-  /** `/Skills/<slug>` (the read scope's name of the skill); `/Skills` for `*`. */
+  /** What names it: the agent's skills, its `prompt_file`, or a tool, an extension or a command of its lists. */
+  what: 'skill' | 'prompt' | 'tool' | 'extension' | 'command';
+  /** Its name in the registry; `*`: every skill, those registered later too. A prompt: its path. */
+  name: string;
+  /** Whose read it asks: `/Skills/<slug>` (the read scope's name of the skill), `/Skills` for `*`, else the tree path that gives the file its level ({@link levelTreePath}). */
   tree: string;
+  /** The skill's folder or the file, as the registry names it. Absent: `*`, or a skill the registry does not hold. */
+  path?: string;
+  /** Set when `tree` is the skill or the agent that declares `path`: the tree path the change itself names, for an answer to name. */
+  given?: string;
 }
 
 const isTable = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -1750,68 +1773,124 @@ function manifestDocOf(text: string | null): Record<string, unknown> | null {
 }
 
 /**
- * The tree path of skill `name` registered at repository folder `folder`:
- * `/Skills/<slug>`, the slug the read scope and IAM's skill rule key it by
- * (`skillId`, projects/lib/project-resources.ts: the path below a `skills/`
- * folder, else the name).
+ * The tree paths whose read opens skill `name` registered at repository
+ * folder `folder`: `/Skills/<slug>`, the slug the read scope and IAM's skill
+ * rule key it by (`skillId`, projects/lib/project-resources.ts: the path
+ * below a `skills/` folder, else the name), and the path that gives its files
+ * their level where that is another one: a folder outside the skills folders,
+ * and one in a `skills` folder of another folder (`support/skills/<s>`).
  */
-function skillTreeOf(name: string, folder: unknown): string {
+function skillTreesOf(name: string, folder: unknown, root: string): string[] {
   const path = typeof folder === 'string' ? folder.trim().replace(/\/+$/, '') : '';
   const slug = /(?:^|\/)skills\/(.+)$/.exec(path)?.[1];
-  return `${CONFIG_TREE.skills}/${slug ?? name}`;
+  const tree = `${CONFIG_TREE.skills}/${slug ?? name}`;
+  const own = path ? levelTreePath(path, root) : tree;
+  return own === tree ? [tree] : [tree, own];
 }
 
 /** Whether a skills list selects every skill, those registered later too: `"*"`, `all`, a list that holds `"*"`, `{ exclude: [...] }`. */
 const selectsEvery = (value: unknown): boolean => isEveryGrant(value) || excludedNamesV3(value) !== null;
 
-/**
- * Decision AD39: the skills a change adds to its agents' lists, from the
- * merged manifest text of each side (`CompiledVersion.manifest.content`; null:
- * no manifest). For each agent at `after`: each workspace skill its list
- * selects that its list at `before` did not, both read against the registry
- * at `after` (`skills:`, so a change of the registry alone adds nothing
- * here: registering a skill is the skills section's change). A Kortix skill
- * (`kortix-*`) is no workspace file and asks nothing. A list that newly
- * selects every skill, those registered later included (`"*"`, `all`, a list
- * that holds `"*"`, `{ exclude: [...] }`), also adds `*`: read on `/Skills`
- * itself. A name the registry does not hold takes `/Skills/<name>`. An agent
- * new at `after` adds every skill of its list. A `before` that does not
- * parse holds no agent (every skill is added); an `after` that does not
- * parse adds `*` (its validation refuses the change anyway). Pure.
- */
-export function skillsAdded(before: string | null, after: string | null): SkillAdded[] {
-  if (before === after) return [];
-  const now = manifestDocOf(after);
-  if (now === null) return [{ agent: '*', skill: '*', tree: CONFIG_TREE.skills }];
-  const was = manifestDocOf(before) ?? {};
-  const registry = isTable(now.skills) ? now.skills : {};
-  const universe = Object.keys(registry);
-  const agentsNow = isTable(now.agents) ? now.agents : {};
-  const agentsWas = isTable(was.agents) ? was.agents : {};
-  const out: SkillAdded[] = [];
-  for (const [agent, block] of Object.entries(agentsNow)) {
-    const value = isTable(block) ? block.skills : undefined;
-    const old = Object.hasOwn(agentsWas, agent) && isTable(agentsWas[agent]) ? (agentsWas[agent] as Record<string, unknown>).skills : undefined;
-    const had = new Set(grantedNamesV3(old, universe));
-    for (const skill of new Set(grantedNamesV3(value, universe))) {
-      if (had.has(skill) || skill.startsWith(KORTIX_SKILL_PREFIX)) continue;
-      out.push({ agent, skill, tree: skillTreeOf(skill, registry[skill]) });
+/** The file a tool, an extension or a command of the registry runs or reads; null: none of this workspace (a Kortix tool, an npm package, an inline prompt). */
+export const REGISTERED_FILE = {
+  tool: (entry: unknown) => (typeof entry === 'string' && kortixToolRef(entry) === null ? entry : null),
+  extension: (entry: unknown) => {
+    const pi = isTable(entry) ? entry.pi : undefined;
+    const source = isTable(pi) ? pi.source : pi;
+    return typeof source === 'string' && !source.startsWith('npm:') ? source : null;
+  },
+  command: (entry: unknown) => (isTable(entry) && typeof entry.prompt_file === 'string' ? entry.prompt_file : null),
+} as const;
+
+/** The key of each registry, the same on the project and on an agent, and what an agent's omitted list selects. */
+const REGISTRY_LISTS = [
+  ['tool', 'tools', '*'],
+  ['extension', 'extensions', 'none'],
+  ['command', 'commands', 'none'],
+] as const;
+
+/** What agent `name` of manifest `doc` is given from the config: its own skills, its prompt file, and the files of its tools, extensions and commands. */
+function readsOfAgent(doc: Record<string, unknown>, name: string, root: string): Array<Omit<ReadAdded, 'agent'>> {
+  const agents = isTable(doc.agents) ? doc.agents : {};
+  const block = Object.hasOwn(agents, name) ? agents[name] : undefined;
+  if (!isTable(block)) return [];
+  const skills = isTable(doc.skills) ? doc.skills : {};
+  const out: Array<Omit<ReadAdded, 'agent'>> = [];
+  for (const skill of new Set(grantedNamesV3(block.skills, Object.keys(skills)))) {
+    if (skill.startsWith(KORTIX_SKILL_PREFIX)) continue;
+    const folder = skills[skill];
+    for (const tree of skillTreesOf(skill, folder, root)) out.push({ what: 'skill', name: skill, tree, ...(typeof folder === 'string' && folder.trim() ? { path: folder.trim() } : {}) });
+  }
+  const give = (what: 'prompt' | keyof typeof REGISTERED_FILE, entry: string, file: unknown) => {
+    if (typeof file !== 'string' || !file.trim()) return;
+    out.push({ what, name: entry, tree: levelTreePath(file.trim(), root), path: file.trim() });
+  };
+  if (typeof block.prompt_file === 'string') give('prompt', block.prompt_file, block.prompt_file);
+  for (const [what, key, omitted] of REGISTRY_LISTS) {
+    const registry = isTable(doc[key]) ? (doc[key] as Record<string, unknown>) : {};
+    // A session loads every Kortix tool, whatever the list: one the registry points at a file of the workspace is each agent's.
+    const replaced = what === 'tool' ? KORTIX_TOOL_NAMES : [];
+    for (const entry of new Set([...grantedNamesV3(block[key] ?? omitted, Object.keys(registry)), ...replaced])) {
+      if (Object.hasOwn(registry, entry)) give(what, entry, REGISTERED_FILE[what](registry[entry]));
     }
-    if (selectsEvery(value) && !selectsEvery(old)) out.push({ agent, skill: '*', tree: CONFIG_TREE.skills });
   }
   return out;
 }
 
 /**
- * Decision AD39: the level of a principal at skill folder `tree`
- * (`/Skills/<slug>`, or `/Skills` itself) for the read a skill added to an
- * agent's list asks: {@link configAccessLevel} at that folder, with its write
- * action (`writes`: write), `project.file.read` (`fileRead`: read), IAM's
- * skill rule (`closed`: the rule gives none, as the read scope hides the
- * skill), a seeded agent's grants only, and its config grants capped by the
- * key scope. The level a read of the skill's files answers.
+ * Decision AD39: what a change gives its agents to read, from the merged
+ * manifest text of each side (`CompiledVersion.manifest.content`; null: no
+ * manifest). A session gets what its agent's file names, whatever the
+ * agent's own level there, so whoever gives it must read it.
+ *
+ * For each agent at `after`: each workspace skill its list selects, its
+ * prompt file, and each file a tool, an extension or a command of its lists
+ * names, that the same agent did not have at `before`. Each side is read
+ * against its own registry, so pointing a registered name at another folder
+ * or file counts, and so does registering one that a list of every name then
+ * selects. A Kortix skill or tool and an npm package are no workspace files
+ * and ask nothing; nor does a file the change itself writes (`written`), as
+ * its author knows what it says.
+ *
+ * A skills list that newly selects every skill, those registered later
+ * included (`"*"`, `all`, a list that holds `"*"`, `{ exclude: [...] }`),
+ * also adds `*`: read on `/Skills` itself. A skill the registry does not hold
+ * takes `/Skills/<name>`. An agent new at `after` adds all it names. A
+ * `before` that does not parse holds no agent; an `after` that does not parse
+ * adds `*` (its validation refuses the change anyway). Pure.
  */
-export function skillReadLevel(
+export function readsAdded(before: string | null, after: string | null, root: string, written: ReadonlySet<string> = new Set()): ReadAdded[] {
+  if (before === after) return [];
+  const now = manifestDocOf(after);
+  if (now === null) return [{ agent: '*', what: 'skill', name: '*', tree: CONFIG_TREE.skills }];
+  const was = manifestDocOf(before) ?? {};
+  const skillsOf = (doc: Record<string, unknown>, agent: string) => {
+    const block = isTable(doc.agents) && Object.hasOwn(doc.agents, agent) ? doc.agents[agent] : undefined;
+    return isTable(block) ? block.skills : undefined;
+  };
+  const out: ReadAdded[] = [];
+  for (const agent of Object.keys(isTable(now.agents) ? now.agents : {})) {
+    const key = (read: Pick<ReadAdded, 'what' | 'tree' | 'path'>) => (read.what === 'skill' ? `skill ${read.tree}` : `file ${read.path}`);
+    const had = new Set(readsOfAgent(was, agent, root).map(key));
+    for (const read of readsOfAgent(now, agent, root)) {
+      if (had.has(key(read)) || (read.what !== 'skill' && read.path !== undefined && written.has(read.path))) continue;
+      out.push({ agent, ...read });
+    }
+    if (selectsEvery(skillsOf(now, agent)) && !selectsEvery(skillsOf(was, agent))) out.push({ agent, what: 'skill', name: '*', tree: CONFIG_TREE.skills });
+  }
+  return out;
+}
+
+/**
+ * Decision AD39: the level of a principal at `tree`, a path of
+ * {@link readsAdded} (`/Skills/<slug>`, `/Skills` itself, a file's tree
+ * path): {@link configAccessLevel} there, with its write action (`writes`:
+ * write), `project.file.read` (`fileRead`: read), IAM's skill or agent rule
+ * (`closed`: the rule gives none, as the read scope hides the path), a seeded
+ * agent's grants only, and its config grants capped by the key scope. The
+ * level a read of those files answers.
+ */
+export function treeReadLevel(
   tree: string,
   f: Pick<LevelAccessFacts, 'kind' | 'root' | 'grants' | 'seeded' | 'keyScopes' | 'general'> & { writes: ReadonlySet<string>; fileRead: boolean; closed: boolean },
 ): PathLevel {
@@ -1829,7 +1908,7 @@ export function skillReadLevel(
   return configAccessLevel(path, { writes: f.writes, hidden: () => f.closed }, access);
 }
 
-/** The code of a change held, or an accept refused, because it adds a skill to an agent that the writer, or the accepter, cannot read (AD39). */
+/** The code of a change held, or an accept refused, because it gives an agent a skill, a prompt file, a tool, an extension or a command that the writer, or the accepter, cannot read (AD39). */
 export const SKILL_NOT_READABLE = 'skill_not_readable';
 
 /**
@@ -1956,9 +2035,23 @@ export function treeLevel(tree: string, f: Pick<WriteLevelFacts, 'kind' | 'grant
  * through and that also needs a path the person does not see (AD37's cleared
  * folder, the agent folder of a removed skill) is a suggestion, as today,
  * never a 403. Read never saves: a person with the level accepts it. The
- * read gate, the tree and the access view take the stored level as is.
+ * read gate, the tree and the access view take the stored level as is, and
+ * so does a path the change names itself ({@link opensNothing}: 403).
  */
 export const WRITE_DECISION_PERSON_FLOOR: PathLevel = 'read';
+
+/**
+ * Whether the stored access of `f`'s principal opens nothing at config path
+ * `path`: no general access and no grant reaches it, whatever
+ * {@link WRITE_DECISION_PERSON_FLOOR} reads there. False where the live rule
+ * decides (no stored general access; an agent of a workspace never seeded).
+ */
+export function opensNothing(path: string, f: Pick<WriteLevelFacts, 'kind' | 'grants' | 'root' | 'seeded' | 'general'>): boolean {
+  const general = generalOf(f);
+  if (!general && !(f.kind === 'agent' && f.seeded === true)) return false;
+  const tree = levelTreePath(path, f.root);
+  return maxLevel(general ? personRule(tree, general) : 'none', grantLevel(f.grants, tree)) === 'none';
+}
 
 /**
  * The level of `f`'s principal at config path `path` with `path_access` on
@@ -1987,6 +2080,8 @@ export interface WriteNeed {
   need: 'write' | 'manage';
   /** AD37: manage because the removal clears another principal's config grant ({@link REMOVAL_OF_SHARED_NEEDS_MANAGE}). */
   shared?: boolean;
+  /** AD73: the change starts or stops declaring the agent or the skill of this file, and leaves the file. */
+  declares?: boolean;
 }
 
 /** The first path below what its change needs, with that level; null: every path may be saved. */
@@ -2065,9 +2160,9 @@ export interface SuggestionRequirements {
   agents: string[];
   skills: string[];
   /**
-   * AD39: the skill folders the accepter must read (`/Skills/<slug>`, or
-   * `/Skills` itself): the change adds those skills to an agent's list
-   * ({@link skillsAdded}). Absent: none (a suggestion held before 2026-12-11).
+   * AD39: the paths the accepter must read (`/Skills/<slug>`, `/Skills`
+   * itself, or a file's tree path): the change gives them to an agent
+   * ({@link readsAdded}). Absent: none (a suggestion held before 2026-12-11).
    */
   reads?: string[];
 }
@@ -2076,7 +2171,7 @@ export interface SuggestionRequirements {
  * The requirements of a suggestion after write `next` joins it: each path
  * `next` changes takes `next`'s need (the held copy of that path is
  * `next`'s now); every other path keeps its need; actions, agents, skills
- * and the skill reads (AD39) add up. No `prior` (a new suggestion, or one held before requirements were
+ * and the reads (AD39) add up. No `prior` (a new suggestion, or one held before requirements were
  * stored): `next`.
  */
 export function joinRequirements(prior: SuggestionRequirements | null, next: SuggestionRequirements): SuggestionRequirements {
@@ -2125,7 +2220,7 @@ export interface SuggestionAccepter {
   may: (action: string) => Promise<boolean>;
   /** The acting key's scope: it caps what a grant gives ({@link grantWithinScope}). */
   keyScopes?: KeyScopes | null;
-  /** AD39: whether IAM's skill rule closes skill folder `tree` (`/Skills/<slug>`) to the person, as the read scope hides it. Absent: it closes none. */
+  /** AD39: whether IAM's skill or agent rule closes `tree` (`/Skills/<slug>`, `/Agents/<name>.yaml`) to the person, as the read scope hides it. Absent: it closes none. */
   closed?: (tree: string) => Promise<boolean>;
   /** Stored general access ({@link ConfigAccessFacts.general}): the person's rule. Absent: the live rule. */
   general?: GeneralAccess;
@@ -2153,33 +2248,35 @@ export async function loadSuggestionAccepter(actor: Actor, projectId: string, op
       }
       return verdict;
     },
-    closed: skillClosedFor(actor, projectId),
+    closed: treeClosedFor(actor, projectId),
   };
 }
 
 /**
- * AD39: whether IAM's skill rule (`objectRuleFor`) closes skill folder `tree`
- * (`/Skills/<slug>`) to `actor`, as the read scope hides the skill; `/Skills`
- * itself is never closed. The rule is read once, on first use.
+ * AD39: whether IAM's rule (`objectRuleFor`) closes skill folder
+ * `/Skills/<slug>` and what is in it, or agent file `/Agents/<name>.yaml` (an agent's prompt
+ * takes its level), to `actor`, as the read scope hides it; any other tree
+ * path is never closed. Each rule is read once, on first use.
  */
-export function skillClosedFor(actor: Actor, projectId: string): (tree: string) => Promise<boolean> {
-  let rule: Promise<ObjectRule> | undefined;
+export function treeClosedFor(actor: Actor, projectId: string): (tree: string) => Promise<boolean> {
+  const rules: { skill?: Promise<ObjectRule>; agent?: Promise<ObjectRule> } = {};
   return async (tree) => {
-    const slug = skillSlugOfTree(tree);
-    if (slug === null) return false;
-    rule ??= objectRuleFor(actor, projectId, 'skill');
-    return !(await rule).usable(slug);
+    const skills = skillIdsOfTree(tree);
+    const agent = skills.length === 0 ? agentOfTree(tree) : null;
+    if (skills.length === 0 && agent === null) return false;
+    const type = agent === null ? 'skill' : 'agent';
+    const rule = await (rules[type] ??= objectRuleFor(actor, projectId, type));
+    return agent === null ? skills.some((id) => !rule.usable(id)) : !rule.usable(agent);
   };
 }
 
 /**
- * AD39: the first skill folder of `trees` (`/Skills/<slug>`, or `/Skills`)
- * that the principal of `f` does not read ({@link skillReadLevel}), with its
- * level; null when it reads each. `may` answers each skill write action and
- * `project.file.read` (IAM, asked once each by the caller), `closed` IAM's
- * skill rule.
+ * AD39: the first path of `trees` ({@link readsAdded}) that the principal of
+ * `f` does not read ({@link treeReadLevel}), with its level; null when it
+ * reads each. `may` answers each path's write action and `project.file.read`
+ * (IAM, asked once each by the caller), `closed` IAM's skill and agent rules.
  */
-export async function unreadSkill(
+export async function unreadTree(
   trees: readonly string[],
   f: Pick<LevelAccessFacts, 'kind' | 'root' | 'grants' | 'seeded' | 'keyScopes' | 'general'> & {
     may: (action: string) => Promise<boolean>;
@@ -2188,7 +2285,7 @@ export async function unreadSkill(
 ): Promise<{ tree: string; level: PathLevel } | null> {
   for (const tree of new Set(trees)) {
     const action = treeWriteAction(tree, f.root);
-    const level = skillReadLevel(tree, {
+    const level = treeReadLevel(tree, {
       kind: f.kind,
       root: f.root,
       grants: f.grants,
@@ -2211,8 +2308,22 @@ export function skillSlugOfTree(tree: string): string | null {
 }
 
 /**
+ * The skill ids tree path `tree` can belong to: each folder of it below
+ * `/Skills`, outermost first (`/Skills/team/review/notes.md`: `team`,
+ * `team/review`, `team/review/notes.md`). A skill's id is the whole path of
+ * its folder there, and the path alone does not say where it ends. A path is
+ * closed when IAM closes one of them: an id no skill has is open, and a closed
+ * skill closes what is in its folder, as the file reads do
+ * (`buildResourceDenier`). Empty: `/Skills` itself, or no skill folder.
+ */
+export function skillIdsOfTree(tree: string): string[] {
+  const names = skillSlugOfTree(tree)?.split('/') ?? [];
+  return names.map((_, i) => names.slice(0, i + 1).join('/'));
+}
+
+/**
  * What a person lacks to accept a suggestion: a path below the level it
- * needs (`read`: a skill folder it adds to an agent's list, AD39), or an
+ * needs (`read`: a path it gives an agent, AD39), or an
  * action IAM refuses.
  */
 export type RequirementShortfall = { tree: string; need: 'read' | 'write' | 'manage'; level: PathLevel } | { action: string };
@@ -2221,8 +2332,8 @@ export type RequirementShortfall = { tree: string; need: 'read' | 'write' | 'man
  * Decision AD17: the first requirement of `req` that the person at `f` does
  * not hold, or null when they may accept it: at least
  * {@link SUGGESTION_ACCEPT_LEVEL} and the stored need on each path (their
- * rule and grants, {@link treeLevel}), read on each skill it adds to an
- * agent's list (AD39, {@link skillReadLevel}), and each section action. The agent
+ * rule and grants, {@link treeLevel}), read on each skill and file it gives
+ * an agent (AD39, {@link treeReadLevel}), and each section action. The agent
  * and skill scope is the caller's to test (`agents`, `skills`).
  */
 export async function requirementShortfall(req: SuggestionRequirements, f: SuggestionAccepter, root: string): Promise<RequirementShortfall | null> {
@@ -2243,8 +2354,8 @@ export async function requirementShortfall(req: SuggestionRequirements, f: Sugge
     const required = RANK[SUGGESTION_ACCEPT_LEVEL] > RANK[need] ? SUGGESTION_ACCEPT_LEVEL : need;
     if (!pathLevelAtLeast(level, required)) return { tree, need: required, level };
   }
-  // AD39: read on each skill the change adds to an agent's list, as its writer needed it.
-  const unread = await unreadSkill(req.reads ?? [], {
+  // AD39: read on each path the change gives an agent, as its writer needed it.
+  const unread = await unreadTree(req.reads ?? [], {
     kind: 'person',
     root,
     grants: f.grants,
@@ -2291,6 +2402,17 @@ export function configRouteGateActions(gate: ConfigRouteGate): readonly string[]
  * open that route: it never reads the project, so `path_access` is not known there.
  */
 export const AGENT_FILE_MANAGE_ACTION = PROJECT_ACTIONS.PROJECT_AGENT_WRITE;
+
+/**
+ * The action an operation that writes one agent's file declares as its
+ * `x-kortix-action` (`agents.scope.set`, `agents.grants.add`,
+ * `secrets.grant`): the agent rule gate checks it against the calling
+ * agent's list, and the operation catalog names it. It decides no path: the
+ * handler asks route gate `agent` ({@link configRouteGateActions}, the level
+ * with `path_access` on) and the save decides between a save and a
+ * suggestion.
+ */
+export const AGENT_FILE_WRITE_OPERATION_ACTION = PROJECT_ACTIONS.PROJECT_AGENT_WRITE;
 
 /**
  * The level a route gate reads at `tree` with `path_access` on (PR4): read

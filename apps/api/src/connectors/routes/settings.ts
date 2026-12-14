@@ -25,6 +25,9 @@ import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { agentOfOwnSet, deleteAgentOwnPolicySet, setAgentOwnPolicies, upsertAgentOwnPolicySet } from '../agent-own-rules';
 import { assertAgentFileManager } from '../http-principal';
 import { loadRow } from '../manifest-mutation';
+import { actorOf } from '../../iam/actor';
+import { readableSync } from '../readable-sync';
+import { policySetInUseBody, readableRows, unreadAgentRefusal, unreadAgentsOf, unreadOwnSet } from '../unread-agents';
 
 export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: ConnectorRouterDeps): void {
   // ── Admin: re-materialize from kortix.yaml ───────────────────────────────
@@ -49,7 +52,7 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
       const admin = await deps.resolveAdmin(c, projectId);
       if (!admin) return c.json({ error: 'forbidden' }, 403);
       const result = await deps.syncConnectors(projectId, admin.accountId);
-      return c.json(result);
+      return c.json(await readableSync(result, projectId, () => actorOf(c, admin.accountId)));
     },
   );
 
@@ -376,12 +379,14 @@ function registerRulesReadModelRoutes(app: OpenAPIHono, deps: ConnectorRouterDep
       const admin = await deps.resolveAdmin(c, projectId);
       if (!admin) return c.json({ error: 'forbidden' }, 403);
       if (!deps.getRulesMatrix) return featureNotSupportedResponse(c, 'connector_rules_matrix');
-      const matrix = await deps.getRulesMatrix(projectId);
+      const [every, unread] = await Promise.all([deps.getRulesMatrix(projectId), unreadAgentsOf(c, projectId, admin)]);
+      const matrix = every && readableRows(every, unread);
       const connector = matrix?.connectors.find((row) => row.slug === slug);
       if (!matrix || !connector) return c.json({ error: 'connector not found', code: 'connector_not_found' }, 404);
       const granted = matrix.agents.filter(({ cells }) => cells[slug]?.granted).map(({ agent }) => agent);
       const reach = deps.getConnectorAgentReach ? await deps.getConnectorAgentReach(projectId, slug, granted) : null;
-      return c.json(connectorAgentsView(slug, matrix, reach));
+      const readable = reach && { ...reach, accounts: reach.accounts.map((account) => ({ ...account, allowed_agents: account.allowed_agents.filter((agent) => !unread(agent)) })) };
+      return c.json(connectorAgentsView(slug, matrix, readable));
     },
   );
 
@@ -403,9 +408,9 @@ function registerRulesReadModelRoutes(app: OpenAPIHono, deps: ConnectorRouterDep
       const admin = await deps.resolveAdmin(c, projectId);
       if (!admin) return c.json({ error: 'forbidden' }, 403);
       if (!deps.getRulesMatrix) return featureNotSupportedResponse(c, 'connector_rules_matrix');
-      const matrix = await deps.getRulesMatrix(projectId);
+      const [matrix, unread] = await Promise.all([deps.getRulesMatrix(projectId), unreadAgentsOf(c, projectId, admin)]);
       if (!matrix) return c.json({ error: 'project not found' }, 404);
-      return c.json(matrix);
+      return c.json(readableRows(matrix, unread));
     },
   );
 }
@@ -441,6 +446,10 @@ async function ownSetOf(
   const gate = await assertAgentFileManager(c, projectId, agent);
   if (!gate) return { refused: { status: 403, body: { error: 'forbidden' } } };
   if (gate.level === 'none') return { refused: { status: 404, body: { error: `No agent "${agent}" in kortix.yaml.`, code: 'agent_not_found' } } };
+  // Its rules are lines of its file: a role that may write agents does not show one that is not shared with the
+  // caller, a disabled agent's included.
+  const refused = await unreadAgentRefusal(c, projectId, gate, agent);
+  if (refused) return { refused };
   return { agent, set: agentOwnPolicySetName(agent) };
 }
 
@@ -485,9 +494,10 @@ function registerConnectorPolicySetRoutes(app: OpenAPIHono, deps: ConnectorRoute
       const admin = await deps.resolveAdmin(c, projectId);
       if (!admin) return c.json({ error: 'forbidden' }, 403);
       if (!deps.listConnectorPolicySets) return featureNotSupportedResponse(c, 'connector_policy_sets');
-      const result = await deps.listConnectorPolicySets(projectId, slug);
+      const [result, unread] = await Promise.all([deps.listConnectorPolicySets(projectId, slug), unreadAgentsOf(c, projectId, admin)]);
       if (!result) return c.json({ error: 'connector not found', code: 'connector_not_found' }, 404);
-      return c.json(result);
+      const sets = result.sets.filter((set) => !unreadOwnSet(set.name, unread));
+      return c.json({ ...result, sets: sets.map((set) => ({ ...set, agents: set.agents.filter((agent) => !unread(agent)) })) });
     },
   );
 
@@ -632,6 +642,9 @@ function registerConnectorPolicySetRoutes(app: OpenAPIHono, deps: ConnectorRoute
       const result = own
         ? await deleteAgentOwnPolicySet(projectId, admin.accountId, slug, own.agent, requestConfigWriter(c, admin.accountId))
         : await deps.deleteConnectorPolicySet(projectId, admin.accountId, slug, c.req.param('name')!, requestConfigWriter(c, admin.accountId));
+      if (!result.ok && result.body?.code === 'policy_set_in_use') {
+        return c.json(policySetInUseBody(result.body, c.req.param('name')!, await unreadAgentsOf(c, projectId, admin)), 409);
+      }
       return crudResponse(c, result);
     },
   );

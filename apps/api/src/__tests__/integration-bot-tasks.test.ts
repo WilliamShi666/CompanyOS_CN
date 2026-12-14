@@ -402,3 +402,48 @@ describe('access', () => {
     expect((await req('POST', '/bots/ledger/tasks', A, { task_id: crypto.randomUUID(), title: 'x', attachment_ids: ['a'] })).status).toBe(400);
   });
 });
+
+describe('a chat reminder that fired', () => {
+  test('lists under Done with its fire time; one still waiting does not', async () => {
+    const now = new Date();
+    const firedAt = new Date(now.getTime() - 60_000);
+    const [fired, waiting] = [newReminderId(), newReminderId()];
+    for (const [id, firstFireAt] of [
+      [fired, firedAt],
+      [waiting, new Date(now.getTime() + 60 * 60_000)],
+    ] as const) {
+      const spec = reminderSpec({
+        id,
+        sessionId: chatSession,
+        agent: 'ledger',
+        draft: { prompt: 'Sales update: time for it now.', name: null, everySeconds: null, cron: null, timezone: 'UTC', firstFireAt },
+        now,
+      });
+      await insertSessionReminder({ projectId: PROJECT, spec, createdBy: A, firstFireAt, now });
+    }
+    const [row] = await db
+      .select()
+      .from(projectTriggerRuntime)
+      .where(and(eq(projectTriggerRuntime.projectId, PROJECT), eq(projectTriggerRuntime.sessionId, chatSession)))
+      .orderBy(projectTriggerRuntime.nextFireAt)
+      .limit(1);
+    await db
+      .update(projectTriggerRuntime)
+      .set({ lastFiredAt: firedAt, lastScheduledFor: firedAt, nextFireAt: null })
+      .where(and(eq(projectTriggerRuntime.projectId, PROJECT), eq(projectTriggerRuntime.slug, row!.slug)));
+    const done = await req('GET', '/bot-tasks?view=done', A);
+    const reminders = done.body.tasks.filter((task: { kind: string }) => task.kind === 'reminder');
+    expect(reminders).toHaveLength(1);
+    expect(reminders[0]).toMatchObject({
+      task_id: row!.slug,
+      bot_id: 'ledger',
+      title: 'Sales update: time for it now.',
+      status: 'done',
+      state: 'done',
+      done_at: firedAt.toISOString(),
+      next_at: null,
+    });
+    // The other person sees none of it.
+    expect((await req('GET', '/bot-tasks?view=done', B)).body.tasks.filter((task: { kind: string }) => task.kind === 'reminder')).toEqual([]);
+  });
+});

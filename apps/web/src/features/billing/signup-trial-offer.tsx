@@ -7,7 +7,7 @@ import { formatWholeUsd } from '@kortix/ui/internal/billing/compute-pricing';
 import Loading from '@kortix/ui/loading';
 import { Modal, ModalContent, ModalDescription, ModalHeader, ModalTitle } from '@kortix/ui/modal';
 import { errorToast } from '@kortix/ui/toast';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import { openSignupTrialCheckout } from '@/features/billing/signup-trial';
 import { useLocale, useTranslations } from '@/i18n/use-translations';
@@ -38,6 +38,8 @@ export function SignupTrialModal({
   projectId,
   accountId,
   onStart,
+  exitConfirmation,
+  overlayClassName,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -47,6 +49,8 @@ export function SignupTrialModal({
   accountId: string;
   /** Called before the Checkout opens (analytics). */
   onStart: () => void;
+  exitConfirmation?: ReactNode;
+  overlayClassName?: string;
 }) {
   const t = useTranslations('signupTrial');
   const values = useSignupTrialCopyValues(terms);
@@ -63,7 +67,7 @@ export function SignupTrialModal({
 
   return (
     <Modal open={open} onOpenChange={onOpenChange}>
-      <ModalContent className="gap-0 space-y-0 p-0 lg:max-w-md" data-testid="signup-trial-offer">
+      <ModalContent className="gap-0 space-y-0 p-0 lg:max-w-md" data-testid="signup-trial-offer" overlayClassName={overlayClassName}>
         <ModalHeader className="gap-1.5 px-6 pt-6 pb-6">
           <ModalTitle className="pr-8 text-lg font-medium tracking-tight">{t('offerTitle', values)}</ModalTitle>
           <ModalDescription className="text-sm text-pretty">{t('offerDescription', values)}</ModalDescription>
@@ -81,6 +85,7 @@ export function SignupTrialModal({
             {t('startAction')}
           </Button>
         </div>
+        {exitConfirmation}
       </ModalContent>
     </Modal>
   );

@@ -302,6 +302,9 @@ export interface ParsedManifest {
 export interface HeldRead {
   crId: string;
   files: Record<string, string | null>;
+  /** The change request's number and revision, for a read that names the suggestion (the agent page, A7.7). */
+  number?: number;
+  revision?: number;
 }
 
 /** Where a last-good manifest came from, and why (`ParsedManifest.fallback`). */

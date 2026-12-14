@@ -25,6 +25,7 @@ import {
   CONTEXT_VALUES,
   EXTENSION_HARNESSES,
   HARNESS_TOOL_NAMES,
+  isReservedAgentName,
   KORTIX_SKILL_NAMES,
   RETIRED_KORTIX_SKILL_NAMES,
   KORTIX_SKILL_PREFIX,
@@ -86,6 +87,7 @@ import {
   validateTriggerAgentRefsV2,
 } from './index.v2';
 import { safeAgentFile, safeRepoPath, safeToolFile } from './layout';
+import { nonCanonicalPathIssues } from './repo-paths';
 import { validateEvals } from './evals';
 import { BUILTIN_AGENT_KEYS, BUILTIN_AGENTS, LEGACY_MY_KORTIX_AGENT_NAME, type BuiltinAgentKey } from '@kortix/shared/my-kortix-agent';
 
@@ -534,6 +536,7 @@ export function validateManifestBody(parsed: Record<string, unknown>, issues: Ma
   validateAgentPolicySetRefs(parsed.agents, parsed.connectors, 'agents', issues);
   validateAgentAccounts(parsed.agents, parsed.connectors, 'agents', issues);
   validateEvals(parsed.evals, 'evals', issues, [...agents.keys()]);
+  issues.push(...nonCanonicalPathIssues(parsed, issues));
 }
 
 /** The sidebar holds this many primary agents well. */
@@ -808,6 +811,7 @@ function validatePiSourceV3(value: unknown, where: string, issues: ManifestIssue
 /** Declared agent name → its `enabled`, for cross-references. */
 type AgentScanV3 = Map<string, { enabled: boolean }>;
 
+
 function validateAgentsV3(node: unknown, path: string, registry: RegistryV3, issues: ManifestIssue[]): AgentScanV3 {
   const agents: AgentScanV3 = new Map();
   if (node === undefined || node === null) return agents;
@@ -819,6 +823,15 @@ function validateAgentsV3(node: unknown, path: string, registry: RegistryV3, iss
     if (!SLUG_RE.test(name)) {
       issues.push({ path: `${path}.${name}`, message: `"${name}" is not a valid agent name (lowercase letters, digits, dashes, underscores).`, severity: 'error' });
       continue;
+    }
+    if (isReservedAgentName(name)) {
+      // `newOnly`: a project that runs such an agent keeps it; a save may not add one. The block is still checked.
+      issues.push({
+        path: `${path}.${name}`,
+        message: `"${name}" is reserved: it is a built-in JavaScript object key, which Kortix cannot use as an agent name. Rename the agent.`,
+        severity: 'error',
+        newOnly: true,
+      });
     }
     const block = isTable(entry) ? entry : {};
     agents.set(name, { enabled: block.enabled !== false });

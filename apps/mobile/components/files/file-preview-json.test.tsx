@@ -52,7 +52,7 @@ mock.module('@/lib/utils/html-embed', () => ({
   decidePreviewNavigation: () => 'allow',
   escapeForInlineScript: (s: string) => s,
 }));
-mock.module('@/lib/icons', () => ({ WarningCircleIcon: none, FileTextIcon: none }));
+mock.module('@/lib/icons', () => ({ WarningCircleIcon: none, FileTextIcon: none, MusicNotesIcon: none }));
 mock.module('@/lib/files/hooks', () => ({
   useSandboxFileContent: none,
   useSandboxFileBlob: none,

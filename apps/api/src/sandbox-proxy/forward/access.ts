@@ -478,6 +478,20 @@ export async function agentCallRefusal(
   const targets = record.projectId === token.projectId ? [target] : ['*'];
   const decided = await decideAgentBoundaryFor(token.projectId, grant, targets, { unattended: token.onBehalfOfUserId === null });
   if (decided.action === 'always_run') return null;
+  // A held call needs the approval flow, which runs only on the API route: the
+  // proxy cannot hold a raw turn, so it names the route that can.
+  if (decided.action === 'require_approval') {
+    return jsonProxyError(
+      {
+        error: `Calling the agent '${target}' needs a person's approval. Send the turn through the Kortix API (POST /v1/workspaces/${record.projectId}/sessions/${record.sessionId}/prompts): it waits there for a person to approve it.`,
+        code: 'approval_required',
+        requested_agent: target,
+      },
+      403,
+      origin,
+    );
+  }
+  // A call boundary is a rule a person changes, not a grant: no ask.
   return jsonProxyError(
     {
       error: `This agent may not call the agent '${target}'. A person can allow it under "Call other agents" on the agent's page.`,

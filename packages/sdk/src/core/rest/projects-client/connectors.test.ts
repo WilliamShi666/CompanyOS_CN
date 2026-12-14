@@ -1742,7 +1742,7 @@ test('getAgentConnectorAccess GETs one agent: each connector, the accounts it ru
         {
           slug: 'gmail', name: 'Gmail', built_in: false, policy_sets: ['read_only'], granted: true, source: 'access', policy_set: null,
           accounts: [{ connection_id: 'c1', label: 'Sales team', owner_type: 'project', policy_set: null, default: true }],
-          runs_as: { connection_id: 'c1', label: 'Sales team' }, problem: null,
+          runs_as: { connection_id: 'c1', label: 'Sales team' }, problem: null, has_hidden_default: false,
         },
       ],
     },
@@ -1752,6 +1752,25 @@ test('getAgentConnectorAccess GETs one agent: each connector, the accounts it ru
   expect(last().method).toBe('GET');
   const cell: AgentConnectorAccessCell | undefined = result.connectors[0];
   expect(cell?.runs_as?.label).toBe('Sales team');
+  const hidden: boolean | undefined = cell?.has_hidden_default;
+  expect(hidden).toBe(false);
+});
+
+test('an access cell says when its default account is one the caller is not shown (has_hidden_default)', async () => {
+  nextResponse = {
+    status: 200,
+    body: {
+      agent: 'worker',
+      connectors: [
+        {
+          slug: 'gmail', name: 'Gmail', built_in: false, policy_sets: [], granted: true, source: 'access', policy_set: null,
+          accounts: [], runs_as: null, problem: 'no_account', has_hidden_default: true,
+        },
+      ],
+    },
+  };
+  const cell: AgentConnectorAccessCell | undefined = (await getAgentConnectorAccess('P1', 'worker')).connectors[0];
+  expect(cell?.has_hidden_default).toBe(true);
 });
 
 test('getConnectorAccessView GETs every connector × every agent in one request', async () => {
@@ -1830,7 +1849,7 @@ test('launchConnectionOAuth2Authorization sends the ticket with the browser cook
 const HELD_WIRE = {
   held: true as const,
   change_request: { cr_id: 'cr-9', number: 9, url: 'https://kortix.example.test/review?id=cr:cr-9' },
-  reason: { code: 'config_level_insufficient', text: 'Saving this change needs manage on /Agents/support.yaml; the writer has write there.' },
+  reason: { code: 'config_level_insufficient', text: 'Saving this change needs manage on /Agents/support.yaml. Its author has write there.' },
   message: 'Nothing was saved yet: a person must merge change request #9 to apply this change.',
 };
 const caughtError = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error);

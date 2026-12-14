@@ -511,12 +511,17 @@ export async function loadRepoConfigSummary(
   );
 
   const manifestPath = found?.path ?? project.manifestPath ?? 'kortix.yaml';
+  const commandFiles = imports?.origins.commands;
   const commands = Object.entries(map(manifest.commands))
-    .map(([name, entry]) => ({
-      name,
-      path: text(map(entry).prompt_file) ?? `${manifestPath}#commands.${name}`,
-      description: text(map(entry).description),
-    }))
+    .map(([name, entry]) => {
+      const declaredIn = commandFiles && Object.hasOwn(commandFiles, name) ? commandFiles[name]! : manifestPath;
+      return {
+        name,
+        path: text(map(entry).prompt_file) ?? `${declaredIn}#commands.${name}`,
+        description: text(map(entry).description),
+        ...(commandFiles ? { declared_in: declaredIn } : {}),
+      };
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 
   return {

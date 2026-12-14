@@ -52,7 +52,7 @@ export function StepsGroup({
         {summary.running ? (
           <Spinner label={label} />
         ) : (
-          <text fg={failed ? theme.danger : theme.dim}>{`${arrow} ${label}`}</text>
+          <text fg={theme.dim}>{`${arrow} ${label}`}</text>
         )}
       </box>
       {expanded ? (

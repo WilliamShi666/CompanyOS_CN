@@ -105,16 +105,6 @@ function without(state: SessionLogState, id: string): Record<string, SessionLogM
   return { ...state.messages, [thread]: state.messages[thread]!.filter((m) => m.message_id !== id) };
 }
 
-/** The store holds `message`'s id as a streaming record (a live put the final put has not replaced yet). */
-function heldStreaming(state: SessionLogState, message: SessionLogMessage): boolean {
-  return state.messages[message.thread_id]?.some((m) => m.message_id === message.message_id && m.status === 'streaming') ?? false;
-}
-
-/** The store holds `message`'s id at a queued prompt's provisional seq. */
-function heldQueued(state: SessionLogState, message: SessionLogMessage): boolean {
-  return state.messages[message.thread_id]?.some((m) => m.message_id === message.message_id && m.seq >= SESSION_LOG_QUEUED_SEQ_FLOOR) ?? false;
-}
-
 /** The store holds `message`'s id as a finished record (any status but `streaming`). */
 function heldFinished(state: SessionLogState, message: SessionLogMessage): boolean {
   return state.messages[message.thread_id]?.some((m) => m.message_id === message.message_id && m.status !== 'streaming') ?? false;
@@ -136,17 +126,7 @@ function sameValue(a: unknown, b: unknown): boolean {
   return true;
 }
 
-/** The held copy of `message`, when the page's copy is equal to it. */
-function heldEqual(messages: Record<string, SessionLogMessage[]>, message: SessionLogMessage): boolean {
-  const held = messages[message.thread_id]?.find((m) => m.message_id === message.message_id);
-  return !!held && sameValue(held, normalizeShellExits(message));
-}
-
-/**
- * `message` in its thread, by `seq`, replacing any copy of the same id. Every message enters
- * here, from a page or a frame: a shell command that exited non-zero is stored as one
- * (`normalizeShellExits`, KRTX-3021).
- */
+/** Insert one live frame. Pages batch their writes in mergePageMessages. */
 function put(messages: Record<string, SessionLogMessage[]>, received: SessionLogMessage): Record<string, SessionLogMessage[]> {
   const message = normalizeShellExits(received);
   const list = (messages[message.thread_id] ?? []).filter((m) => m.message_id !== message.message_id);
@@ -171,11 +151,27 @@ function applyMessage(state: SessionLogState, p: unknown): SessionLogState {
   return { ...state, messages: without(state, p.message_id), revs: { ...state.revs, [p.message_id]: p.rev } };
 }
 
-function applyDelta(state: SessionLogState, p: unknown): SessionLogState {
+// Consecutive text/reasoning edits of the last assistant message preserve
+// grouping. An opaque key lets turn readers share work even if they skipped
+// frames. No list points back to an older snapshot. A put or page creates a
+// new list without a key, as does a delta anywhere else in the thread.
+const tailStreams = new WeakMap<SessionLogMessage[], object>();
+export const tailStreamOf = (messages: SessionLogMessage[]) => tailStreams.get(messages);
+
+/** Resolve a run's text only after finding a live target. A missed target must
+ * leave the wire ids available for replay once the message arrives. */
+export function applyLogDelta(
+  state: SessionLogState,
+  p: unknown,
+  readRun?: (thread: string, message: string, block: string) => string | undefined,
+): SessionLogState {
   if (!isObj(p) || typeof p.delta !== 'string' || typeof p.thread_id !== 'string') return state;
   const list = state.messages[p.thread_id];
-  const at = list?.findIndex((m) => m.message_id === p.message_id) ?? -1;
-  if (!list || at < 0) return state;
+  if (!list) return state;
+  // Deltas usually target the tail, sometimes just before queued prompts.
+  let at = list.length - 1;
+  while (at >= 0 && list[at]?.message_id !== p.message_id) at--;
+  if (at < 0) return state;
   const message = list[at]!;
   const index = message.blocks.findIndex((b) => b.id === p.block_id);
   const block = message.blocks[index];
@@ -184,10 +180,15 @@ function applyDelta(state: SessionLogState, p: unknown): SessionLogState {
   // record (its final put, or a page) already holds its whole text: a delta sent before its end and
   // applied after it (runtime frames are coalesced, control frames are not) would add it twice (F-012).
   if (message.status !== 'streaming') return state;
+  const text = readRun ? readRun(p.thread_id, message.message_id, block.id) : p.delta;
+  if (text === undefined) return state;
   const blocks = message.blocks.slice();
-  blocks[index] = { ...block, text: block.text + p.delta };
+  blocks[index] = { ...block, text: block.text + text };
   const next = list.slice();
   next[at] = { ...message, blocks };
+  if (at === list.length - 1 && message.role === 'assistant' && message.kind === 'turn' && !message.error) {
+    tailStreams.set(next, tailStreams.get(list) ?? {});
+  }
   return { ...state, messages: { ...state.messages, [p.thread_id]: next } };
 }
 
@@ -197,7 +198,7 @@ export function applySessionLogEvent(state: SessionLogState, event: SessionLogEv
     case 'log.message':
       return applyMessage(state, p);
     case 'log.block.delta':
-      return applyDelta(state, p);
+      return applyLogDelta(state, p);
     case 'log.thread':
       return isSessionLogThreadHead(p) ? { ...state, threads: { ...state.threads, [p.thread_id]: p } } : state;
     case 'log.state':
@@ -216,6 +217,68 @@ export function applySessionLogEvent(state: SessionLogState, event: SessionLogEv
  */
 export function isStaleSessionLogPage(state: SessionLogState, page: SessionLogPage): boolean {
   return page.thread_id !== null && page.generation < (state.pageGenerations?.[page.thread_id] ?? -Infinity);
+}
+
+/**
+ * Index each touched thread once. Stream precedence uses the original snapshot,
+ * while equality uses the settled window plus earlier writes in this page.
+ * Map insertion order breaks seq ties exactly like successive live puts.
+ */
+function mergePageMessages(
+  state: SessionLogState,
+  messages: SessionLogState['messages'],
+  incoming: SessionLogMessage[],
+): SessionLogState['messages'] {
+  const groups = new Map<string, SessionLogMessage[]>();
+  for (const message of incoming) {
+    if (!isSessionLogMessage(message)) continue;
+    const group = groups.get(message.thread_id);
+    if (group) group.push(message);
+    else groups.set(message.thread_id, [message]);
+  }
+
+  let result = messages;
+  for (const [thread, page] of groups) {
+    const held = messages[thread] ?? [];
+    const original = state.messages[thread] ?? held;
+    // Bound the temporary index to the page even on a long-running thread.
+    const ids = new Set(page.map((m) => m.message_id));
+    const index = (list: SessionLogMessage[]) => {
+      const byId = new Map<string, SessionLogMessage>();
+      for (const m of list) if (ids.has(m.message_id)) byId.set(m.message_id, m);
+      return byId;
+    };
+    const priorById = index(original);
+    const settled = original === held ? priorById : index(held);
+    const writes = new Map<string, SessionLogMessage>();
+    for (const message of page) {
+      const id = message.message_id;
+      const prior = priorById.get(id);
+      // A final record or a real queue position can repair a missed frame (F-012).
+      const finishes = message.status !== 'streaming' && prior?.status === 'streaming';
+      const placed = message.seq < SESSION_LOG_QUEUED_SEQ_FLOOR && prior && prior.seq >= SESSION_LOG_QUEUED_SEQ_FLOOR;
+      if (state.revs[id] !== undefined && !finishes && !placed) continue;
+      if (message.status === 'streaming' && prior && prior.status !== 'streaming') continue;
+
+      const normalized = normalizeShellExits(message);
+      if (sameValue(writes.get(id) ?? settled.get(id), normalized)) continue;
+      // A repeated id moves behind other writes at the same seq.
+      writes.delete(id);
+      writes.set(id, normalized);
+    }
+    if (!writes.size) continue;
+    if (result === messages) result = { ...messages };
+    const batch = [...writes.values()];
+    const start = held[0]?.seq ?? Number.POSITIVE_INFINITY;
+    if (!settled.size && batch.every((m) => m.seq < start)) {
+      // The usual history load: prepend the entire page in one copy.
+      result[thread] = batch.sort((a, b) => a.seq - b.seq).concat(held);
+    } else {
+      const kept = held.filter((m) => !writes.has(m.message_id));
+      result[thread] = kept.concat(batch).sort((a, b) => a.seq - b.seq);
+    }
+  }
+  return result;
 }
 
 /**
@@ -287,25 +350,7 @@ export function applySessionLogPage(state: SessionLogState, page: SessionLogPage
     const settled = held.filter((m) => !vouched(m) || kept.has(m.message_id) || revs[m.message_id] !== undefined);
     if (settled.length !== held.length) messages = { ...messages, [thread]: settled };
   }
-  for (const message of page.messages) {
-    if (!isSessionLogMessage(message)) continue;
-    // A finished record replaces a held streaming one even though the stream put it (F-012): the
-    // final record follows every streaming put of its message, and a stream that lost that final
-    // put held the reply's partial text forever. Its rev stays, so a late streaming put cannot win.
-    const finishesStreaming = message.status !== 'streaming' && heldStreaming(state, message);
-    // A queued seq is no position: a page that holds the prompt at a real seq places it even
-    // though the stream put it, as the frame that puts it again at that seq would have (a lost
-    // frame left it below every newer reply). Its rev stays, so a late queued put cannot win.
-    const leavesQueue = message.seq < SESSION_LOG_QUEUED_SEQ_FLOOR && heldQueued(state, message);
-    if (state.revs[message.message_id] !== undefined && !finishesStreaming && !leavesQueue) continue;
-    // A page's streaming copy is older than a finished record held (a lagging page read mid-turn),
-    // as a streaming put is (`applyMessage`).
-    if (message.status === 'streaming' && heldFinished(state, message)) continue;
-    // A page read again (a poll) carries the same records: the held objects stay, so a host
-    // that memoizes on them does not re-render the whole transcript on every read (KRTX-5238).
-    if (heldEqual(messages, message)) continue;
-    messages = put(messages, message);
-  }
+  messages = mergePageMessages(state, messages, page.messages);
   let threads = state.threads;
   for (const head of page.threads) {
     if (!isSessionLogThreadHead(head) || sameValue(threads[head.thread_id], head)) continue;

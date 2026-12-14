@@ -30,7 +30,7 @@ const { __resetPlatinumSandboxOriginsForTests } = await import('../shared/platin
 const { classifySandboxProvisioningFailure } = await import('../platform/services/sandbox-provisioning-error');
 const { isRetiredSandboxRow } = await import('../platform/services/retired-sandbox-row');
 const { idleRetiredBoxRemoved, retireIdleVolumeBoxes } = await import('../projects/reaping/idle-volume-retire');
-const { applyWorkspaceVolume, resolveWorkspaceVolume, startWorkspaceVolume } = await import(
+const { applyWorkspaceVolume, deleteSessionWorkspaceVolume, forkWorkspaceVolume, resolveWorkspaceVolume, startWorkspaceVolume, workspaceVolumeHoldReason } = await import(
   '../platform/services/workspace-volume'
 );
 
@@ -159,7 +159,7 @@ describe('workspace_volume', () => {
     expect(volume).toEqual({ name: `kws-${sessionId}`, location: 'us-east' });
     await newSessionWithId(sessionId, volume);
     expect(await resolveWorkspaceVolume(sessionId)).toEqual(volume);
-    expect(calls).toEqual([{ method: 'PUT', url: `${PT_US}/v1/volumes/kws-${sessionId}`, body: '{"sync_mode":"git"}' }]);
+    expect(calls).toEqual([{ method: 'PUT', url: `${PT_US}/v1/volumes/kws-${sessionId}`, body: '{"type":"block"}' }]);
 
     // A later box: the kill switch is on. The record decides.
     calls = [];
@@ -168,36 +168,64 @@ describe('workspace_volume', () => {
     expect(callLines()).toEqual([`PUT ${PT_US}/v1/volumes/kws-${sessionId}`]);
   });
 
-  test('a fork starts as a copy of its source: commit, then a fork at that commit, in the source region; a refused fork opens empty', async () => {
+  test('a fork follows one commit and recovers its verified copy after a lost response', async () => {
     const source = { name: 'kws-source-session', location: 'us-east', cache: { namespace: `proj:${NS_PROJECT}:ws` } };
-    answer = (url) => (url.pathname.endsWith('/commit') ? Response.json({ commit_id: 'c_42' }) : Response.json({ region: 'us-east' }));
     const sessionId = crypto.randomUUID();
-    // The project's own placement (home) loses: the source volume is visible only in us-east.
-    const volume = startWorkspaceVolume({ sessionId, location: undefined, forkFrom: source });
-    expect(volume).toEqual({ name: `kws-${sessionId}`, location: 'us-east', cache: { namespace: `proj:${NS_PROJECT}:ws` } });
+    const name = `kws-${sessionId}`;
+    let polls = 0;
+    answer = (url) => {
+      if (url.pathname.endsWith(source.name)) return Response.json({ name: source.name, id: 'vol_source', type: 'block', region: 'us-east' });
+      if (url.pathname.endsWith('/commit')) return polls++ === 0
+        ? Response.json({ state: 'running', command_ids: ['cmd_1'] }, { status: 202 })
+        : Response.json({ commit_id: 'c_42', head_commit_id: 'later' });
+      if (url.pathname.endsWith('/fork')) throw new TypeError('lost reply');
+      return Response.json({ name, id: 'vol_copy', type: 'block', region: 'us-east', forked_from: { volume_id: 'vol_source', commit_id: 'c_42' } });
+    };
+    const volume = await forkWorkspaceVolume(sessionId, source);
+    expect(volume).toEqual({ name, location: 'us-east', cache: source.cache, copyId: 'vol_copy' });
+    expect(calls.map(({ url }) => new URL(url).origin)).toEqual(Array(5).fill(PT_US));
+    expect(calls.slice(1, 4)).toEqual([
+      { method: 'POST', url: `${PT_US}/v1/volumes/vol_source/commit`, body: '{}' },
+      { method: 'POST', url: `${PT_US}/v1/volumes/vol_source/commit`, body: JSON.stringify({ command_ids: ['cmd_1'] }) },
+      { method: 'POST', url: `${PT_US}/v1/volumes/vol_source/fork`, body: JSON.stringify({ name, at: 'c_42' }) },
+    ]);
     await newSessionWithId(sessionId, volume);
     expect(await resolveWorkspaceVolume(sessionId)).toEqual(volume);
-    expect(calls).toEqual([
-      { method: 'POST', url: `${PT_US}/v1/volumes/kws-source-session/commit`, body: '{}' },
-      { method: 'POST', url: `${PT_US}/v1/volumes/kws-source-session/fork`, body: JSON.stringify({ name: `kws-${sessionId}`, at: 'c_42' }) },
-    ]);
-
+    const box = {} as CreateSandboxOpts;
+    applyWorkspaceVolume(box, volume);
+    expect(box.volumes?.['/workspace']).toEqual({ volume: 'vol_copy', share: 'private' });
+    const metadata = { workspace_volume: volume };
     calls = [];
-    answer = (url) =>
-      url.pathname.endsWith('/fork')
-        ? Response.json({ code: 'volume_quota', message: 'too many volumes' }, { status: 409 })
-        : url.pathname.endsWith('/commit')
-          ? Response.json({ commit_id: 'c_43' })
-          : Response.json({ region: 'us-east' });
-    const refused = crypto.randomUUID();
-    const empty = startWorkspaceVolume({ sessionId: refused, location: undefined, forkFrom: source });
-    await newSessionWithId(refused, empty);
-    expect(await resolveWorkspaceVolume(refused)).toEqual(empty);
+    answer = (url) => url.pathname.endsWith('/health')
+      ? Response.json({ status: 'ok' })
+      : Response.json({ name, id: 'vol_copy' });
+    expect(await workspaceVolumeHoldReason(sessionId, metadata)).toBeNull();
+    await deleteSessionWorkspaceVolume(sessionId, metadata);
     expect(callLines()).toEqual([
-      `POST ${PT_US}/v1/volumes/kws-source-session/commit`,
-      `POST ${PT_US}/v1/volumes/kws-source-session/fork`,
-      `PUT ${PT_US}/v1/volumes/kws-${refused}`,
+      `GET ${PT_US}/v1/volumes/vol_copy/health?probe=false`,
+      `GET ${PT_US}/v1/volumes/vol_copy`,
+      `DELETE ${PT_US}/v1/volumes/vol_copy?missing_ok=true`,
     ]);
+    calls = [];
+    answer = () => Response.json({ name, id: 'vol_replacement' });
+    await expect(resolveWorkspaceVolume(sessionId)).rejects.toThrow();
+    await expect(deleteSessionWorkspaceVolume(sessionId, metadata)).rejects.toThrow();
+    expect(callLines()).toEqual(Array(2).fill(`GET ${PT_US}/v1/volumes/vol_copy`));
+  });
+
+  test('a refused or mismatched fork never creates an empty workspace', async () => {
+    const source = { name: 'kws-source', location: null };
+    for (const refusal of [true, false]) {
+      const id = crypto.randomUUID();
+      answer = (url) => {
+        if (url.pathname.endsWith(source.name)) return Response.json({ name: source.name, id: 'vol_source', type: 'block', region: 'eu-west' });
+        if (url.pathname.endsWith('/commit')) return Response.json({ commit_id: 'c_42' });
+        if (refusal) return Response.json({ code: 'volume_quota' }, { status: 409 });
+        return Response.json({ name: `kws-${id}`, type: 'block', region: 'eu-west', id: 'vol_copy', forked_from: { volume_id: 'vol_source', commit_id: 'wrong' } });
+      };
+      await expect(forkWorkspaceVolume(id, source)).rejects.toThrow();
+      expect(calls.some(({ method }) => method === 'PUT')).toBe(false);
+    }
   });
 
   test('on by default (unset or `on`): a new session gets a home-region volume, whatever its project stored', async () => {

@@ -221,3 +221,6 @@ ba2656b2a020a7e1f2262f0fe8528ec3eca20109:tests/src/flows/preview-proxy.flow.ts:g
 
 # #14347: synthetic account-token row UUID for a stubbed in-process executor test.
 e22365a0b44a9acc7efbbfa7757fe70893b6d35f:apps/api/src/connectors/kortix-agent/kortix.test.ts:generic-api-key:105
+
+# #14573: the LinkedIn logo icon export in the mobile icon list, no secret.
+63eb30621719b0d69e3151d76570ed515d8e28e9:apps/mobile/lib/icons/index.ts:linkedin-client-secret:334

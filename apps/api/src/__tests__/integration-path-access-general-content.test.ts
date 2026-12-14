@@ -22,7 +22,7 @@
  * follows IAM for both, and CLOSED takes the archive of `apps/plain`. Every
  * fixture is synthetic.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { Workspace } from './helpers/config-volume-write-refusal';
 
 const { CONFIG, LISTS, pathAccessSeedWorld } = await import('./helpers/path-access-seed-world');
@@ -245,7 +245,8 @@ const KEY_CONTENT: Record<string, string> = {
   'memory/crm.json': '{"openapi":"3.0.0","info":{"title":"synthetic","version":"1"},"paths":{}}\n',
   'memory/ext.ts': 'export default function synthetic() {}\n',
   'apps/site/ext/index.ts': 'export default function synthetic() {}\n',
-  'memory/job.yaml': 'tasks:\n  - path: memory/tasks\n',
+  // The job file names a config folder: a job file that names content is a nested case (the A4.9 describe below).
+  'memory/job.yaml': 'tasks:\n  - path: evals/tasks\n',
   'memory/tasks/one/task.toml': 'version = "1.0"\n',
 };
 /** The root with every case of {@link KEY_CASES} applied. */
@@ -319,5 +320,408 @@ describe('AD49 compares declarations, not paths: a new reader of declared conten
     });
     expect([r.status, r.body.status, r.body.code ?? null]).toEqual([200, 'applied', null]);
     expect(fx.fileAtHead(w, 'agents/secret.yaml')).toContain('description: Edited.');
+  });
+});
+
+/** A program agent in its own file: its `run` command. */
+const programAgent = (name: string, run: string) =>
+  `agents:\n  ${name}:\n    description: Synthetic.\n    run: ${run}\n    kortix_permissions: [project.read]\n    connectors: []\n    secrets: []\n`;
+/** A Postman index (`.postman/api`) and its entity, whose OpenAPI definition is `file`. */
+const POSTMAN_INDEX = 'apis[] = {"apiId":"a1"}\n';
+const postmanEntity = (file: string) => `[config.relations.apiDefinition]\nfiles[] = {"path":"${file}"}\n\n[config.relations.apiDefinition.metaData]\ntype = openapi:3\nrootFiles[] = ${file}\n`;
+/** The volume files the nested cases read at the base: a Postman index whose definition is content, and content. */
+const NESTED_BASE: Record<string, string> = {
+  '.postman/api': POSTMAN_INDEX,
+  '.postman/api_a1': postmanEntity('memory/api.yaml'),
+  'memory/api.yaml': 'openapi: 3.0.0\ninfo: {title: synthetic, version: "1"}\npaths: {}\n',
+  'memory/helper.ts': 'export const helper = 1;\n',
+  'memory/run.sh': 'echo synthetic\n',
+  'memory/tasks/one/task.toml': 'version = "1.0"\n',
+};
+
+/** One change per field a config file names a path with (A4.9), each naming content; the content path. */
+const NESTED_CASES: Array<[field: string, change: (root: string) => Record<string, string>, path: string]> = [
+  ["an eval suite's job file", (root) => ({ 'kortix.yaml': section(root, 'evals', '  nightly:\n    config: evals/job.yaml\n'), 'evals/job.yaml': 'tasks:\n  - memory/tasks\n' }), 'memory/tasks'],
+  ["a Postman spec's definition file", (root) => ({ 'kortix.yaml': root.replace('connectors:\n', 'connectors:\n  - slug: synthetic-pm\n    provider: postman\n    spec: .postman/api\n') }), 'memory/api.yaml'],
+  ["a tool module's import", (root) => ({ 'kortix.yaml': section(root, 'tools', '  lookup: tools/lookup.ts\n'), 'tools/lookup.ts': "import { helper } from '../memory/helper.ts';\nexport default async function lookup() {\n  return helper;\n}\n" }), 'memory/helper.ts'],
+];
+const changeOf = (w: Workspace, files: Record<string, string>, message: string) =>
+  call(w, 'POST', `/v1/projects/${w.projectId}/config/changes`, { base: fx.headOf(w), message, files: Object.entries(files).map(([path, content]) => ({ path, content })), removes: [] });
+/** A change that only removes `removes`. */
+const removeOf = (w: Workspace, removes: string[], message: string) => call(w, 'POST', `/v1/projects/${w.projectId}/config/changes`, { base: fx.headOf(w), message, files: [], removes });
+
+describe('AD49 inside the files the config names (A4.9)', () => {
+  test.each(NESTED_CASES)('after the switch, a change that points %s at workspace content: 400 config_path_invalid naming it, nothing saved', async (_field, change, path) => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE });
+    const head = fx.headOf(w);
+    const r = await changeOf(w, change(fx.fileAtHead(w, 'kortix.yaml')!), 'synthetic: name content inside');
+    expect([r.status, r.body.code, r.body.paths]).toEqual([400, 'config_path_invalid', [path]]);
+    expect(String(r.body.error)).toContain('workspace content');
+    expect(fx.headOf(w)).toBe(head);
+  });
+
+  test('the same fields naming config paths: saved (200)', async () => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE, 'tools/helper.ts': 'export const helper = 1;\n' });
+    const root = fx.fileAtHead(w, 'kortix.yaml')!;
+    const r = await changeOf(w, {
+      'kortix.yaml': section(section(root, 'tools', '  lookup: tools/lookup.ts\n'), 'evals', '  nightly:\n    config: evals/job.yaml\n'),
+      'tools/lookup.ts': "import { helper } from './helper.ts';\nexport default async function lookup() {\n  return helper;\n}\n",
+      'evals/job.yaml': 'tasks:\n  - evals/tasks\n',
+    }, 'synthetic: name config inside');
+    expect([r.status, r.body.status, r.body.code ?? null]).toEqual([200, 'applied', null]);
+  });
+
+  test('a head that names content inside its files before the rule keeps it: an edit of the tool that keeps its import saves, and an edit of another file saves', async () => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE });
+    const root = fx.fileAtHead(w, 'kortix.yaml')!;
+    const nested = NESTED_CASES.reduce<Record<string, string>>((files, [, change]) => ({ ...files, ...change(files['kortix.yaml'] ?? root) }), {});
+    const id = world.fake.land(`vol_${w.label.replace(/[^a-z0-9]/g, '')}`, nested);
+    await db.update(configVolumes).set({ headVersionId: id }).where(eq(configVolumes.projectId, w.projectId));
+    const tool = await changeOf(w, { 'tools/lookup.ts': `${nested['tools/lookup.ts']}// Edited.\n` }, 'synthetic: edit the tool');
+    expect([tool.status, tool.body.status, tool.body.code ?? null]).toEqual([200, 'applied', null]);
+    const skill = await changeOf(w, { 'skills/triage/SKILL.md': skillMd('triage').replace('synthetic', 'edited') }, 'synthetic: edit the skill');
+    expect([skill.status, skill.body.status, skill.body.code ?? null]).toEqual([200, 'applied', null]);
+  });
+
+  test('flag off: every nested case is applied (200)', async () => {
+    const files = { ...CONFIG, ...CONTENT, ...NESTED_BASE };
+    const w = await fx.workspace('on', { main: files, volume: files });
+    await db.update(projects).set({ metadata: { experimental: { config_volume: true, change_request_automerge: true } } }).where(eq(projects.projectId, w.projectId));
+    for (const [field, change] of NESTED_CASES) {
+      const r = await changeOf(w, change(fx.fileAtHead(w, 'kortix.yaml')!), `synthetic: ${field}`);
+      expect([field, r.status, r.body.code ?? null]).toEqual([field, 200, null]);
+    }
+  });
+});
+
+describe('the switch refuses only a real declaration of content, naming each path and field (A4.9)', () => {
+  /** A flag-off workspace with `files` on git and its volume, ready for the switch. */
+  async function beforeSwitch(files: Record<string, string>) {
+    const w = await fx.workspace('on', { main: files, volume: files });
+    await db.update(projects).set({ metadata: { experimental: { config_volume: true, change_request_automerge: true } } }).where(eq(projects.projectId, w.projectId));
+    return w;
+  }
+
+  // The switch refused only agent prompt_files before A4.9 (PR #14423): a skill and a tool's import passed. A command's text is no declaration (AD54).
+  test('a head that declares a skill under memory/, whose tool imports memory/ and whose program agent runs a script under /drives: 400 config_path_invalid naming the skill and the import with their fields, not the command; the flag stays off', async () => {
+    const root = section(section(CONFIG['kortix.yaml']!, 'tools', '  lookup: tools/lookup.ts\n'), 'skills', '  vault: memory/skills/vault\n');
+    const w = await beforeSwitch({
+      ...CONFIG,
+      ...CONTENT,
+      ...NESTED_BASE,
+      'kortix.yaml': root,
+      'tools/lookup.ts': "import { helper } from '../memory/helper.ts';\nexport default helper;\n",
+      'agents/prog.yaml': programAgent('prog', 'bash /drives/team/run.sh'),
+    });
+    const r = await world.operatorPut(w.projectId, 'path_access', true);
+    expect([r.status, r.body.code, r.body.paths, r.body.declarations]).toEqual([
+      400,
+      'config_path_invalid',
+      ['memory/helper.ts', 'memory/skills/vault'],
+      [
+        { path: 'memory/helper.ts', key: 'tools.lookup.imports' },
+        { path: 'memory/skills/vault', key: 'skills.vault' },
+      ],
+    ]);
+    expect(String(r.body.error)).toContain('memory/helper.ts (tools.lookup.imports)');
+    const [row] = await db.select({ metadata: projects.metadata }).from(projects).where(eq(projects.projectId, w.projectId));
+    expect((row!.metadata as { experimental?: Record<string, unknown> }).experimental?.path_access ?? null).toBeNull();
+  });
+
+  test('a save that declares content after the switch checked the head and before the flag write: 409 agent_split_head_moved, the flag stays off; on again refuses the declaration', async () => {
+    const w = await beforeSwitch({ ...CONFIG, ...CONTENT });
+    const seeding = await import('../projects/path-access-seed');
+    const original = seeding.seedPathAccess;
+    const root = () => fx.fileAtHead(w, 'kortix.yaml')!;
+    const seed = spyOn(seeding, 'seedPathAccess').mockImplementationOnce(async (...args) => {
+      const saved = await call(w, 'POST', `/v1/projects/${w.projectId}/config/changes`, {
+        base: fx.headOf(w),
+        message: 'synthetic: declared during the switch',
+        files: [{ path: 'kortix.yaml', content: section(root(), 'skills', '  vault: memory/skills/vault\n') }],
+        removes: [],
+      });
+      expect([saved.status, saved.body.status]).toEqual([200, 'applied']);
+      return original(...args);
+    });
+    const stored = async () => ((await db.select({ metadata: projects.metadata }).from(projects).where(eq(projects.projectId, w.projectId)))[0]!.metadata as { experimental?: Record<string, unknown> }).experimental?.path_access ?? null;
+    try {
+      const moved = await world.operatorPut(w.projectId, 'path_access', true);
+      expect([moved.status, moved.body.code, await stored()]).toEqual([409, 'agent_split_head_moved', null]);
+    } finally {
+      seed.mockRestore();
+    }
+    const again = await world.operatorPut(w.projectId, 'path_access', true);
+    expect([again.status, again.body.code, again.body.paths, await stored()]).toEqual([400, 'config_path_invalid', ['memory/skills/vault'], null]);
+  });
+
+  test('the check cannot read the manifest in time, and the next read of it answers: 503 config_volume_unavailable, nothing saved, the flag stays off; on again refuses the declaration', async () => {
+    const w = await beforeSwitch({ ...CONFIG, ...CONTENT, 'kortix.yaml': section(CONFIG['kortix.yaml']!, 'skills', '  vault: memory/skills/vault\n') });
+    const before = fx.headOf(w);
+    const source = await import('../projects/config-source');
+    const { ConfigReadDeadlineError } = await import('../projects/config-source/volume');
+    const readerAt = source.configReaderAt;
+    let late = 0;
+    const slow = spyOn(source, 'configReaderAt').mockImplementation(async (...args) => {
+      const reader = await readerAt(...args);
+      const read = reader.readManifestFile.bind(reader);
+      return Object.assign(Object.create(reader), {
+        readManifestFile: async (...asked: Parameters<typeof read>) => {
+          // The check's read alone, once: the split reads with `strictRef`.
+          if (!asked[0]?.strictRef && late++ === 0) throw new ConfigReadDeadlineError(w.projectId, before, 30_000);
+          return read(...asked);
+        },
+      });
+    });
+    const stored = async () => ((await db.select({ metadata: projects.metadata }).from(projects).where(eq(projects.projectId, w.projectId)))[0]!.metadata as { experimental?: Record<string, unknown> }).experimental?.path_access ?? null;
+    try {
+      const r = await world.operatorPut(w.projectId, 'path_access', true);
+      expect([r.status, r.body.code, late, fx.headOf(w), await stored()]).toEqual([503, 'config_volume_unavailable', 1, before, null]);
+    } finally {
+      slow.mockRestore();
+    }
+    const again = await world.operatorPut(w.projectId, 'path_access', true);
+    expect([again.status, again.body.code, again.body.paths]).toEqual([400, 'config_path_invalid', ['memory/skills/vault']]);
+  });
+
+  test('a head with workspace content on its volume that no field names, and fields that name config paths: the switch passes (200)', async () => {
+    const root = section(section(CONFIG['kortix.yaml']!, 'tools', '  lookup: tools/lookup.ts\n'), 'evals', '  nightly:\n    config: evals/job.yaml\n');
+    const w = await beforeSwitch({
+      ...CONFIG,
+      ...CONTENT,
+      ...NESTED_BASE,
+      'kortix.yaml': root,
+      'tools/lookup.ts': "import { helper } from './helper.ts';\nexport default helper;\n",
+      'tools/helper.ts': 'export const helper = 1;\n',
+      'evals/job.yaml': 'tasks:\n  - evals/tasks\n',
+      'agents/prog.yaml': programAgent('prog', 'bash scripts/run.sh'),
+    });
+    const r = await world.operatorPut(w.projectId, 'path_access', true);
+    expect([r.status, r.body.enabled, r.body.code ?? null]).toEqual([200, true, null]);
+  });
+});
+
+describe('the text of a command the config runs is no boundary (decision AD54)', () => {
+  /** The root with one environment whose one setup step is `command`. */
+  const setupStep = (root: string, command: string) => section(root, 'environments', `  base:\n    image: ubuntu:24.04\n    setup:\n      - ${JSON.stringify(command)}\n`);
+
+  test.each([
+    ["a program agent's run", () => ({ 'agents/prog.yaml': programAgent('prog', 'bash memory/run.sh') })],
+    ["an environment's setup step", (root: string) => ({ 'kortix.yaml': setupStep(root, 'cd /drives/team && bash -c "cat $PWD/memory/run.sh"') })],
+  ] as Array<[string, (root: string) => Record<string, string>]>)('after the switch, %s that names workspace content saves (200): the box runs it under its own view', async (_field, change) => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE });
+    const r = await changeOf(w, change(fx.fileAtHead(w, 'kortix.yaml')!), 'synthetic: a command names content');
+    expect([r.status, r.body.status, r.body.code ?? null]).toEqual([200, 'applied', null]);
+  });
+});
+
+/** A chain of `count` tool modules, `tools/m000.ts` → `tools/m001.ts` → …, the last importing nothing; the root names the first. */
+function moduleChain(root: string, count: number): Record<string, string> {
+  const name = (i: number) => `m${String(i).padStart(3, '0')}`;
+  const files: Record<string, string> = { 'kortix.yaml': section(root, 'tools', '  chain: tools/m000.ts\n') };
+  for (let i = 0; i < count; i++) files[`tools/${name(i)}.ts`] = i + 1 < count ? `import './${name(i + 1)}.ts';\n` : 'export default 1;\n';
+  return files;
+}
+const IMPORTS_CONTENT = "import { helper } from '../memory/helper.ts';\nexport default helper;\n";
+
+describe('the nested check fails closed past its module bound (A4.9 round 2)', () => {
+  /** A seeded workspace whose head holds a chain of `count` tool modules. */
+  async function withChain(count: number) {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE });
+    const id = world.fake.land(`vol_${w.label.replace(/[^a-z0-9]/g, '')}`, moduleChain(fx.fileAtHead(w, 'kortix.yaml')!, count));
+    await db.update(configVolumes).set({ headVersionId: id }).where(eq(configVolumes.projectId, w.projectId));
+    return w;
+  }
+
+  test('500 modules: all are checked; the last one importing memory/ answers 400 config_path_invalid naming it', async () => {
+    const w = await withChain(500);
+    const head = fx.headOf(w);
+    const r = await changeOf(w, { 'tools/m499.ts': IMPORTS_CONTENT }, 'synthetic: the last module imports content');
+    expect([r.status, r.body.code, r.body.paths]).toEqual([400, 'config_path_invalid', ['memory/helper.ts']]);
+    expect(fx.headOf(w)).toBe(head);
+  });
+
+  // Round 6: every change re-runs the walk, so a version past the bound saves only a change that brings it under.
+  test('501 modules: 400 config_path_check_too_large naming the bound and the first module not checked, nothing saved, for a module change and a skill change alike; a change that removes the 501st module saves', async () => {
+    const w = await withChain(501);
+    const head = fx.headOf(w);
+    const r = await changeOf(w, { 'tools/m500.ts': IMPORTS_CONTENT }, 'synthetic: the 501st module imports content');
+    expect([r.status, r.body.code, r.body.paths]).toEqual([400, 'config_path_check_too_large', ['tools/m500.ts']]);
+    expect(String(r.body.error)).toContain('at most 500 modules');
+    expect(String(r.body.error)).toContain('tools/m500.ts');
+    expect(fx.headOf(w)).toBe(head);
+    const skill = await changeOf(w, { 'skills/triage/SKILL.md': skillMd('triage').replace('synthetic', 'edited') }, 'synthetic: edit the skill');
+    expect([skill.status, skill.body.code, skill.body.paths]).toEqual([400, 'config_path_check_too_large', ['tools/m500.ts']]);
+    expect(fx.headOf(w)).toBe(head);
+    const removed = await removeOf(w, ['tools/m500.ts'], 'synthetic: back under the bound');
+    expect([removed.status, removed.body.status, removed.body.code ?? null]).toEqual([200, 'applied', null]);
+  });
+
+  test('the switch on a head with 501 modules: 400 config_path_check_too_large; the flag stays off', async () => {
+    const files = { ...CONFIG, ...CONTENT, ...NESTED_BASE, ...moduleChain(CONFIG['kortix.yaml']!, 501) };
+    const w = await fx.workspace('on', { main: files, volume: files });
+    await db.update(projects).set({ metadata: { experimental: { config_volume: true, change_request_automerge: true } } }).where(eq(projects.projectId, w.projectId));
+    const r = await world.operatorPut(w.projectId, 'path_access', true);
+    expect([r.status, r.body.code, r.body.paths]).toEqual([400, 'config_path_check_too_large', ['tools/m500.ts']]);
+    expect(String(r.body.error)).toContain('at most 500 modules');
+    const [row] = await db.select({ metadata: projects.metadata }).from(projects).where(eq(projects.projectId, w.projectId));
+    expect((row!.metadata as { experimental?: Record<string, unknown> }).experimental?.path_access ?? null).toBeNull();
+  });
+});
+
+describe('Strix rounds 3 and 4 on the AD49 module checks (A4.9)', () => {
+  test('a tool whose import chain passes an extensionless module that imports memory/: 400 config_path_invalid naming it', async () => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE });
+    const r = await changeOf(
+      w,
+      {
+        'kortix.yaml': section(fx.fileAtHead(w, 'kortix.yaml')!, 'tools', '  lookup: tools/lookup.ts\n'),
+        'tools/lookup.ts': "import './bin/helper';\nexport default 1;\n",
+        'tools/bin/helper': "import '../../memory/helper.ts';\n",
+      },
+      'synthetic: an extensionless helper',
+    );
+    expect([r.status, r.body.code, r.body.paths]).toEqual([400, 'config_path_invalid', ['memory/helper.ts']]);
+  });
+
+  test('an eval config the volume holds over 5 MiB: 400 config_path_check_too_large naming it and the bound, unread, nothing saved', async () => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE, 'evals/big.yaml': `tasks:\n  - evals/tasks\n# ${'x'.repeat(6 * 1024 * 1024)}\n` });
+    const head = fx.headOf(w);
+    const r = await changeOf(w, { 'kortix.yaml': section(fx.fileAtHead(w, 'kortix.yaml')!, 'evals', '  nightly:\n    config: evals/big.yaml\n') }, 'synthetic: a large eval config');
+    expect([r.status, r.body.code, r.body.paths]).toEqual([400, 'config_path_check_too_large', ['evals/big.yaml']]);
+    expect(String(r.body.error)).toContain('5,242,880 bytes');
+    expect(fx.headOf(w)).toBe(head);
+  });
+
+  test("round 4: an un-imported module in a tool's folder that imports memory/: 400 config_path_invalid naming it; one beside that folder saves", async () => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE });
+    const head = fx.headOf(w);
+    const root = section(fx.fileAtHead(w, 'kortix.yaml')!, 'tools', '  lookup: tools/lookup/index.ts\n');
+    const refused = await changeOf(
+      w,
+      { 'kortix.yaml': root, 'tools/lookup/index.ts': 'export default 1;\n', 'tools/lookup/helper.ts': "import '../../memory/helper.ts';\n" },
+      'synthetic: a helper in the tool folder',
+    );
+    expect([refused.status, refused.body.code, refused.body.paths]).toEqual([400, 'config_path_invalid', ['memory/helper.ts']]);
+    expect(fx.headOf(w)).toBe(head);
+    const saved = await changeOf(
+      w,
+      { 'kortix.yaml': root, 'tools/lookup/index.ts': 'export default 1;\n', 'tools/other.ts': "import '../memory/helper.ts';\n" },
+      'synthetic: a helper beside the tool folder',
+    );
+    expect([saved.status, saved.body.status, saved.body.code ?? null]).toEqual([200, 'applied', null]);
+  });
+
+  test('a tool module over 512 KiB: 400 config_path_check_too_large naming it and the bound, nothing saved', async () => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE });
+    const head = fx.headOf(w);
+    const r = await changeOf(
+      w,
+      {
+        'kortix.yaml': section(fx.fileAtHead(w, 'kortix.yaml')!, 'tools', '  lookup: tools/lookup.ts\n'),
+        'tools/lookup.ts': "import './big.ts';\nexport default 1;\n",
+        'tools/big.ts': `// ${'x'.repeat(600 * 1024)}\nexport const big = 1;\n`,
+      },
+      'synthetic: a large module',
+    );
+    expect([r.status, r.body.code, r.body.paths]).toEqual([400, 'config_path_check_too_large', ['tools/big.ts']]);
+    expect(String(r.body.error)).toContain('524,288 bytes');
+    expect(fx.headOf(w)).toBe(head);
+  });
+});
+
+describe('a listing the check cannot read fails the save and the switch closed (A4.9 round 5)', () => {
+  /** A module outside the tool's folder that imports workspace content: the walk reaches it only through the listing of `lib/real`. */
+  const REAL = { 'lib/real/helper.ts': "import '../../memory/helper.ts';\n" };
+  /** The root with tool `lookup` and its module importing each of `imports`. */
+  const toolImporting = (root: string, imports: string[]) => ({
+    'kortix.yaml': section(root, 'tools', '  lookup: tools/lookup/index.ts\n'),
+    'tools/lookup/index.ts': `${imports.map((specifier) => `import '${specifier}';`).join('\n')}\nexport default 1;\n`,
+  });
+
+  test('Platinum fails the listing on the import path: the save fails and saves nothing; with the listing back, 400 config_path_invalid names the content', async () => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE, ...REAL });
+    const head = fx.headOf(w);
+    const change = toolImporting(fx.fileAtHead(w, 'kortix.yaml')!, ['../../lib/real/helper.ts']);
+    world.fake.inject(/^list \/lib\/real$/, 503, 'unavailable', 99);
+    const failed = await changeOf(w, change, 'synthetic: the listing fails').finally(() => world.fake.clearFaults());
+    expect([failed.status, failed.body.status ?? null, failed.body.code ?? null]).toEqual([503, null, 'config_volume_unavailable']);
+    expect(fx.headOf(w)).toBe(head);
+    const refused = await changeOf(w, change, 'synthetic: the listing answers');
+    expect([refused.status, refused.body.code, refused.body.paths]).toEqual([400, 'config_path_invalid', ['memory/helper.ts']]);
+    expect(fx.headOf(w)).toBe(head);
+  });
+
+  test("imports that spend the compile's listing pages before the import of content: 400 config_change_too_large, nothing saved", async () => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE, ...REAL });
+    const head = fx.headOf(w);
+    const spend = Array.from({ length: 450 }, (_, i) => `../../lib/d${String(i).padStart(3, '0')}/x.ts`);
+    const r = await changeOf(w, toolImporting(fx.fileAtHead(w, 'kortix.yaml')!, [...spend, '../../lib/real/helper.ts']), 'synthetic: spend the pages');
+    expect([r.status, r.body.code]).toEqual([400, 'config_change_too_large']);
+    expect(String(r.body.error)).toContain('pages');
+    expect(fx.headOf(w)).toBe(head);
+  });
+
+  test('the switch on a head whose tool imports through a folder Platinum fails to list: the switch fails, the flag stays off', async () => {
+    const files = { ...CONFIG, ...CONTENT, ...NESTED_BASE, ...REAL, ...toolImporting(CONFIG['kortix.yaml']!, ['../../lib/real/helper.ts']) };
+    const w = await fx.workspace('on', { main: files, volume: files });
+    await db.update(projects).set({ metadata: { experimental: { config_volume: true, change_request_automerge: true } } }).where(eq(projects.projectId, w.projectId));
+    world.fake.inject(/^list \/lib\/real$/, 503, 'unavailable', 99);
+    const r = await world.operatorPut(w.projectId, 'path_access', true).finally(() => world.fake.clearFaults());
+    expect([r.status, r.body.enabled ?? null, r.body.code ?? null]).toEqual([503, null, 'config_volume_unavailable']);
+    const [row] = await db.select({ metadata: projects.metadata }).from(projects).where(eq(projects.projectId, w.projectId));
+    expect((row!.metadata as { experimental?: Record<string, unknown> }).experimental?.path_access ?? null).toBeNull();
+  });
+});
+
+describe('A4.9 round 6: every change re-runs the walk, and the switch reads each path as the save does', () => {
+  /** The root with tool `lookup`, whose module imports `./notes.md`: a data file the walk parses for imports. */
+  const DATA_FILE_HEAD = {
+    'kortix.yaml': section(CONFIG['kortix.yaml']!, 'tools', '  lookup: tools/lookup.ts\n'),
+    'tools/lookup.ts': "import './notes.md';\nexport default 1;\n",
+    'tools/notes.md': '# Notes\n',
+  };
+
+  test('a change that writes only a data file a tool imports (tools/notes.md) so it imports memory/: 400 config_path_invalid naming it, nothing saved', async () => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE, ...DATA_FILE_HEAD });
+    const head = fx.headOf(w);
+    const r = await changeOf(w, { 'tools/notes.md': "import '../memory/helper.ts';\n" }, 'synthetic: the data file imports content');
+    expect([r.status, r.body.code, r.body.paths]).toEqual([400, 'config_path_invalid', ['memory/helper.ts']]);
+    expect(fx.headOf(w)).toBe(head);
+    const config = await changeOf(w, { 'tools/notes.md': "import './more.md';\n" }, 'synthetic: the data file imports config');
+    expect([config.status, config.body.status, config.body.code ?? null]).toEqual([200, 'applied', null]);
+  });
+
+  // `import './data'` takes `data.json` before `data/index.ts` (Bun's order, import-resolution.ts): a removed JSON file changes what the walk parses.
+  test('a change that only removes a JSON file a pi package imports, so the import resolves to a module that imports memory/: 400 config_path_invalid naming it, nothing saved', async () => {
+    const w = await workspaceAt('seeded', {
+      ...CONFIG,
+      ...CONTENT,
+      ...NESTED_BASE,
+      'kortix.yaml': section(CONFIG['kortix.yaml']!, 'extensions', '  audit:\n    pi: tools/pkg/main.ts\n'),
+      'tools/pkg/main.ts': "import data from './data';\nexport default function () {\n  return data;\n}\n",
+      'tools/pkg/data.json': '{}\n',
+      'tools/pkg/data/index.ts': "import { helper } from '../../../memory/helper.ts';\nexport default helper;\n",
+    });
+    const head = fx.headOf(w);
+    const r = await removeOf(w, ['tools/pkg/data.json'], 'synthetic: remove the JSON file');
+    expect([r.status, r.body.code, r.body.paths]).toEqual([400, 'config_path_invalid', ['memory/helper.ts']]);
+    expect(fx.headOf(w)).toBe(head);
+  });
+
+  test('the switch on a head whose pi package source is memory#x: 400 config_path_invalid naming the value and its key, as a save names it; the flag stays off', async () => {
+    const files = { ...CONFIG, ...CONTENT, ...NESTED_BASE, 'kortix.yaml': section(CONFIG['kortix.yaml']!, 'extensions', '  pkg:\n    pi: memory#x\n') };
+    const w = await fx.workspace('on', { main: files, volume: files });
+    await db.update(projects).set({ metadata: { experimental: { config_volume: true, change_request_automerge: true } } }).where(eq(projects.projectId, w.projectId));
+    const r = await world.operatorPut(w.projectId, 'path_access', true);
+    expect([r.status, r.body.code, r.body.paths, r.body.declarations]).toEqual([400, 'config_path_invalid', ['memory#x'], [{ path: 'memory#x', key: 'extensions.pkg.pi' }]]);
+    expect(String(r.body.error)).toContain('no "?" or "#"');
+    const [row] = await db.select({ metadata: projects.metadata }).from(projects).where(eq(projects.projectId, w.projectId));
+    expect((row!.metadata as { experimental?: Record<string, unknown> }).experimental?.path_access ?? null).toBeNull();
+  });
+
+  test('a save that adds the same source after the switch: 400 config_path_invalid naming the value', async () => {
+    const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE });
+    const r = await changeOf(w, { 'kortix.yaml': section(fx.fileAtHead(w, 'kortix.yaml')!, 'extensions', '  pkg:\n    pi: memory#x\n') }, 'synthetic: a misspelled source');
+    expect([r.status, r.body.code, r.body.paths]).toEqual([400, 'config_path_invalid', ['memory#x']]);
   });
 });

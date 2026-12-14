@@ -1783,9 +1783,6 @@
     }
   },
   "src/projects/routes/agent-scope.ts": {
-    "kortix-api/path-access-decision": {
-      "count": 2
-    },
     "no-console": {
       "count": 1
     },

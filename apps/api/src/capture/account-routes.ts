@@ -67,6 +67,7 @@ import { latestCaptureVersion } from './update-manifest';
 import { enqueueLink, pollDevice } from './workers';
 import { isAccountMember, readWorkspace, setCaptureEnabled } from './workspace';
 import { accountIdParam } from '../shared/route-params';
+import { uploadTypeErrorResponse } from '../shared/upload-type-policy';
 
 export type Ctx = Context<AppEnv>;
 
@@ -315,7 +316,8 @@ async function frameResponse(c: Ctx, access: Access, frameId: string) {
     const offset = await frameVideoOffsetMs(found.frame);
     // A still of the moment: the action screenshot nearest the frame on its device (within 30 s).
     const shot = await nearestScreenshot(access.accountId, access.subject!, String(found.frame.device_id), new Date(String(found.frame.ts)));
-    const screenshot = shot ? { ...shot, ...(await assetUrl(access.accountId, String(found.frame.device_id), shot.name)) } : null;
+    const still = shot && (await assetUrl(access.accountId, String(found.frame.device_id), shot.name));
+    const screenshot = shot && still && 'url' in still ? { ...shot, ...still } : null;
     const display = found.chunk ? parseDisplay(found.chunk.display) : null;
     return c.json({ frame: found.frame, display, video: video && { ...video, offset_ms: offset }, screenshot }, 200);
 }
@@ -521,7 +523,7 @@ accountsRouter.openapi(
     summary: 'A signed, short-lived URL of one content-addressed asset (action screenshot, icon)',
     ...auth,
     request: { params: params.extend({ deviceId: z.string().uuid(), name: z.string() }) },
-    responses: { ...ok('The URL'), ...errors(503) },
+    responses: { ...ok('The URL'), ...errors(415, 503) },
   }),
   async (c) => {
     const { deviceId, name } = c.req.valid('param');
@@ -533,7 +535,8 @@ accountsRouter.openapi(
     if (device.userId === null) await auditRead(c, access, 'capture.device_view', device.deviceId, 'capture_device');
     else if (device.userId !== access.viewer) await auditRead(c, access, 'capture.member_view', device.userId);
     if (!(await captureStoreForAccount(access.accountId)).configured) return refuse(c, 503, 'capture_store_unavailable', 'No capture store is configured');
-    return c.json(await assetUrl(access.accountId, device.deviceId, name), 200);
+    const asset = await assetUrl(access.accountId, device.deviceId, name);
+    return 'url' in asset ? c.json(asset, 200) : (uploadTypeErrorResponse(asset) as never);
   },
 );
 }

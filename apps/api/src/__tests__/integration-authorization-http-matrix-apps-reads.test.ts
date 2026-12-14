@@ -36,6 +36,10 @@ const contracts = Object.fromEntries(Object.entries(reads).map(([operation, outp
     ]);
     // Managers may manage private Apps; ordinary members cannot discover them.
     const manager = cell.caller !== 'service-account' && (cell.role === 'owner' || cell.role === 'manager');
+    // An agent acting as itself lists only the Apps it may open itself: a
+    // manager's private App is not in its list (it still sees it, to ask).
+    const agentCaller = cell.caller === 'named-agent' || cell.caller === 'child' || cell.caller === 'cron';
+    const listsPrivate = manager && !agentCaller;
     const member = cell.caller === 'service-account' || cell.role !== 'none';
     const deployRead = ['apps.deployments.list', 'apps.events.list', 'apps.machines.list', 'apps.volumes.list'].includes(operation);
     const elevated = deployRead || operation === 'apps.access.get';
@@ -63,7 +67,7 @@ const contracts = Object.fromEntries(Object.entries(reads).map(([operation, outp
       if (allowed) {
         const body = await response.json();
         if (operation === 'apps.list') {
-          expect(body.apps.map((app: { app_id: string }) => app.app_id).sort()).toEqual((manager ? [appId, privateId] : [appId]).sort());
+          expect(body.apps.map((app: { app_id: string }) => app.app_id).sort()).toEqual((listsPrivate ? [appId, privateId] : [appId]).sort());
         } else expect(body).toMatchObject(output(appId));
         if (!manager && operation !== 'apps.list') {
           const hidden = await cell.request(operation, { params: { appId: privateId } });

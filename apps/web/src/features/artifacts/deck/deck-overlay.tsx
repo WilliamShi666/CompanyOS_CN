@@ -672,7 +672,8 @@ export function DeckOverlay({
             .filter((el) => intersects(aabb(measureBox(el, slide)), rect))
             .map((el) => el.getAttribute('data-el')!)
         : [];
-      const next = [...d.base, ...hit.filter((id) => !d.base.includes(id))];
+      const baseSet = new Set(d.base);
+      const next = [...d.base, ...hit.filter((id) => !baseSet.has(id))];
       store.getState().selectElements(next);
       live.current = { guides: [], spacing: [], measures: [], chip: null, marquee: rect };
       return;
@@ -1137,9 +1138,10 @@ export function DeckOverlay({
       // In-flow members are placed at their boxes first, so the group is placed. Every other
       // in-flow element on the level is pinned too: centered, flex-end and space-* layouts move
       // the elements before the freed space as well as after it.
+      const elSet = new Set(els);
       const pinned = flow.length
         ? ([...parent!.children] as HTMLElement[]).filter(
-            (c) => c.hasAttribute('data-el') && !els.includes(c) && needsDetach(c),
+            (c) => c.hasAttribute('data-el') && !elSet.has(c) && needsDetach(c),
           )
         : [];
       // Measure everything before any of it changes.

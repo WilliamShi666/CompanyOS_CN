@@ -1,15 +1,15 @@
 'use client';
 
-import { ApiError, type Bot, type BotTask } from '@kortix/sdk';
-import { useBotMessages, useBots, useBotTasks, useFeatureFlag, usePrefetchBotTask, useBotSuggestionsRequestedAt, useRequestBotSuggestions, useUpdateBotTask } from '@kortix/sdk/react';
+import { ApiError, deleteSessionReminder, type Bot, type BotTask } from '@kortix/sdk';
+import { qk, useBotMessages, useBots, useBotTasks, useFeatureFlag, usePrefetchBotTask, useBotSuggestionsRequestedAt, useRequestBotSuggestions, useUpdateBotTask } from '@kortix/sdk/react';
 import { CaretDownIcon } from '@phosphor-icons/react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslations } from '../../../i18n';
 import { cn } from '../../../lib/utils';
 import { hasOpenFloatingLayer } from '../../../lib/z-stack';
 import { Button } from '../../../primitives/button';
-import { CountBadge } from '../../../primitives/count-badge';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '../../../primitives/dropdown-menu';
 import { EmptyState } from '../../../primitives/empty-state';
 import { ErrorState } from '../../../primitives/error-state';
@@ -19,6 +19,8 @@ import { errorToast, infoToast } from '../../../primitives/toast';
 import { useUiParams, useUiPathname, useUiSearchParams, useUiShallowNavigate } from '../../../providers/ui-provider';
 import { isMyKortixBot } from '../../../lib/bot-identity';
 import { BotMarkTile } from '../../../internal/components/bot-mark';
+import { ProjectPageHeader } from '../../../internal/layout/project-page-header';
+import { SidebarToggle } from '../../../internal/layout/sidebar-toggle';
 import {
   groupTasks,
   newestBotPost,
@@ -37,14 +39,19 @@ import {
 } from './task-model';
 import { TaskDetail, TaskDetailSkeleton } from './task-detail';
 import { retryAtOf, TaskQuickAdd } from './task-quick-add';
-import { LEAD, TaskRow, TaskRowSkeleton } from './task-row';
+import { TaskRow, TaskRowSkeleton } from './task-row';
 import { useTaskWhen } from './task-status';
-import { SuggestButton, SuggestionList, useSuggestionWait } from './task-suggestions';
+import { SuggestButton, SuggestionList, SuggestionRow, useSuggestionWait } from './task-suggestions';
 
 /** The split layout from this container width (the `lg` breakpoint, measured on the view, not the window). */
 const SPLIT_FROM_PX = 1024;
 /** Rows a loading list draws. */
 const SKELETON_ROWS = 4;
+/** An agent post this recent is an answer; an older one is history that loaded. */
+const RECENT_POST_MS = 120_000;
+/** How long a cancelled row may still stand before its list reads again. */
+const CANCEL_SETTLE_MS = 5_000;
+const NONE_FOLDED: ReadonlySet<TaskGroupId> = new Set();
 
 type BotFace = Pick<Bot, 'bot_id' | 'name' | 'color' | 'builtin'>;
 
@@ -68,6 +75,11 @@ export interface TasksViewProps {
   detailHeaderClassName?: string;
   /** Opens where the person connects an app to the Bot (its editor's Connections). Absent: they may not. */
   onConnectApps?: () => void;
+  /**
+   * The page's title (the Tasks page). Split: it heads the list pane, level with the detail's control row,
+   * and no full-width header sits above them. Stack: the page header on top. Absent (a Bot's panel): no title.
+   */
+  title?: string;
 }
 
 /**
@@ -83,7 +95,7 @@ export interface TasksViewProps {
  * the Bot to look again. The keyboard: `c` adds, j/k or ↓/↑ move, ⏎ opens,
  * ⌘⏎ marks as done, Esc goes back.
  */
-export function TasksView({ projectId: projectIdProp, layout = 'auto', scope, detailTrailing, detailHeaderClassName, onConnectApps }: TasksViewProps) {
+export function TasksView({ projectId: projectIdProp, layout = 'auto', scope, detailTrailing, detailHeaderClassName, onConnectApps, title }: TasksViewProps) {
   const params = useUiParams<{ id?: string }>();
   const projectId = projectIdProp ?? params.id ?? '';
   const t = useTranslations('botTasks');
@@ -130,14 +142,20 @@ export function TasksView({ projectId: projectIdProp, layout = 'auto', scope, de
 
   const [folded, setFolded] = useState<ReadonlySet<TaskGroupId>>(() => (url.doneOpen ? new Set() : new Set(['done'])));
   const groups: TaskGroup[] = useMemo(() => {
-    if (tab === 'suggested') return [];
+    // The Suggested tab draws its own list; its rows are one group here, so the pager and j/k walk them.
+    if (tab === 'suggested') {
+      const rows = suggested.data?.tasks ?? [];
+      return rows.length ? [{ id: 'suggested', tasks: rows }] : [];
+    }
     if (tab === 'scheduled') {
       const rows = scheduledTasks(scheduled.data?.tasks ?? []);
       return rows.length ? [{ id: 'scheduled', tasks: rows }] : [];
     }
-    return groupTasks([...(open.data?.tasks ?? []), ...(done.data?.tasks ?? [])]);
-  }, [tab, open.data, done.data, scheduled.data]);
-  const visible = useMemo(() => visibleTasks(groups, folded), [groups, folded]);
+    // All: the open work, then what the Bot suggests, then Done.
+    return groupTasks([...(open.data?.tasks ?? []), ...(suggested.data?.tasks ?? []), ...(done.data?.tasks ?? [])]);
+  }, [tab, open.data, done.data, scheduled.data, suggested.data]);
+  // The Scheduled tab draws one list with no header to fold: every row of it is visible.
+  const visible = useMemo(() => visibleTasks(groups, tab === 'scheduled' ? NONE_FOLDED : folded), [groups, folded, tab]);
   // The pager and j/k walk the tasks; a chat reminder row opens no task.
   const ids = useMemo(() => walkableIds(visible), [visible]);
   const active = tab === 'scheduled' ? scheduled : tab === 'suggested' ? suggested : open;
@@ -196,6 +214,32 @@ export function TasksView({ projectId: projectIdProp, layout = 'auto', scope, de
     },
     [update, selected, ids, shape, select, t],
   );
+  const queryClient = useQueryClient();
+  /** Every task list of the workspace (each view, each Bot filter) and its reminders read again. */
+  const refreshLists = useCallback(() => {
+    if (!projectId) return;
+    void queryClient.invalidateQueries({ queryKey: qk.project.botTaskLists(projectId) });
+    void queryClient.invalidateQueries({ queryKey: qk.project.reminders(projectId) });
+  }, [queryClient, projectId]);
+  const cancelling = useRef(new Set<string>());
+  // One request per row, each with its own outcome.
+  const cancelReminder = useCallback(
+    (task: BotTask) => {
+      if (!projectId || !task.session_id || cancelling.current.has(task.task_id)) return;
+      // A reminder whose time has passed fired, or fires now: it is no longer one to cancel. Show where it went.
+      if (task.next_at && Date.parse(task.next_at) <= Date.now()) return refreshLists();
+      cancelling.current.add(task.task_id);
+      deleteSessionReminder(projectId, task.session_id, task.task_id)
+        .then(() => infoToast(t('toast.reminderCancelled'), { description: task.title }))
+        .catch(() => errorToast(t('toast.reminderNotCancelled')))
+        .finally(() => {
+          refreshLists();
+          // The row leaves with the refetch: a second press before that is the same cancel.
+          setTimeout(() => cancelling.current.delete(task.task_id), CANCEL_SETTLE_MS);
+        });
+    },
+    [projectId, refreshLists, t],
+  );
   const archive = useCallback(
     (task: BotTask) => {
       // The split layout moves to the next task; the stack layout (a panel, a narrow page) goes back to its list.
@@ -225,6 +269,20 @@ export function TasksView({ projectId: projectIdProp, layout = 'auto', scope, de
   const chat = useBotMessages(projectId, scoped ? askBotId : null, { enabled: false });
   const newestPost = useMemo(() => newestBotPost(chat.messages), [chat.messages]);
   const wait = useSuggestionWait(useBotSuggestionsRequestedAt(projectId, askBotId).data, suggestedCount, newestPost);
+  // The Bot's answer is when its work shows: a reminder it set, a task it started or finished. Read the lists again then.
+  // Only in a Bot's panel, where the chat is beside the list; the Tasks page keeps its poll.
+  const postSeq = newestPost?.seq ?? null;
+  const postAt = newestPost?.at ?? 0;
+  const seenPost = useRef<{ bot: string | null; seq: number | null }>({ bot: null, seq: null });
+  useEffect(() => {
+    const seen = seenPost.current;
+    if (seen.bot === askBotId && seen.seq === postSeq) return;
+    // The first post seen for a Bot can be history that loaded: it counts only when recent (the panel opened just after an answer).
+    const first = seen.bot !== askBotId || seen.seq === null;
+    seenPost.current = { bot: askBotId, seq: postSeq };
+    if (postSeq === null || (first && Date.now() - postAt > RECENT_POST_MS)) return;
+    refreshLists();
+  }, [askBotId, postSeq, postAt, refreshLists]);
   // What the server said to the last request: the apps the Bot looks through, or that it holds none.
   const [asked, setAsked] = useState<{ botId: string; requested: boolean; apps: string[] } | null>(null);
   const answer = asked && asked.botId === askBotId ? asked : null;
@@ -309,12 +367,11 @@ export function TasksView({ projectId: projectIdProp, layout = 'auto', scope, de
   const keyState = useRef({ ids, selected, shape, focusWalk: shape === 'stack', scoped: !!scoped, open: (id: string) => select(id), done: (_: string) => {} });
   useLayoutEffect(() => {
     keyState.current = {
-      // The Suggested tab walks its own rows.
-      ids: tab === 'suggested' ? suggestions.map((task) => task.task_id) : ids,
+      ids,
       selected,
       shape,
-      // The stack layout and the Suggested tab have no selection while the list shows: the walk moves focus.
-      focusWalk: shape === 'stack' || tab === 'suggested',
+      // The stack layout has no selection while the list shows: the walk moves focus.
+      focusWalk: shape === 'stack',
       scoped: !!scoped,
       open: (id: string) => select(id),
       done: (id: string) => window.dispatchEvent(new CustomEvent('kortix:task-mark-done', { detail: id })),
@@ -417,9 +474,24 @@ export function TasksView({ projectId: projectIdProp, layout = 'auto', scope, de
           onStart={startSuggestion}
           onDismiss={dismissSuggestion}
           botOf={crossBot}
+          hrefOf={(task) => hrefOf({ taskId: task.task_id })}
+          selected={selected}
+          onPrefetch={prefetch}
         />
       }
-      renderRow={(task) => (
+      renderRow={(task) =>
+        task.state === 'suggested' ? (
+          <SuggestionRow
+            key={task.task_id}
+            task={task}
+            bot={crossBot(task)}
+            href={hrefOf({ taskId: task.task_id })}
+            selected={task.task_id === selected}
+            onPrefetch={prefetch}
+            onStart={startSuggestion}
+            onDismiss={dismissSuggestion}
+          />
+        ) : (
         <TaskRow
           key={task.task_id}
           task={task}
@@ -430,9 +502,11 @@ export function TasksView({ projectId: projectIdProp, layout = 'auto', scope, de
           onPrefetch={prefetch}
           onDone={markDone}
           onArchive={archive}
+          onCancel={cancelReminder}
           onOpen={(row) => select(row.task_id)}
         />
-      )}
+        )
+      }
     />
   );
 
@@ -447,23 +521,40 @@ export function TasksView({ projectId: projectIdProp, layout = 'auto', scope, de
       pager={pager ? { index: pager.index, total: pager.total, prevHref: pager.prev ? hrefOf({ taskId: pager.prev }) : null, nextHref: pager.next ? hrefOf({ taskId: pager.next }) : null } : null}
       onBack={() => select(null, !!scoped)}
       trailing={shape === 'stack' ? detailTrailing : undefined}
-      headerClassName={shape === 'stack' ? detailHeaderClassName : undefined}
+      headerClassName={shape === 'stack' ? detailHeaderClassName : title ? SPLIT_HEADER_CLASS : undefined}
       chatLink={!scoped}
       onDone={markDone}
       onArchive={archive}
+      onStart={startSuggestion}
     />
   ) : null;
 
   return (
     <div ref={root} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {title && shape === 'stack' ? <ProjectPageHeader title={title} /> : null}
       {shape === 'split' ? (
         <ResizablePanelGroup direction="horizontal" autoSaveId="kortix:tasks-split" className="min-h-0 flex-1">
-          <ResizablePanel id="tasks-list" order={1} minSize={24} maxSize={40} defaultSize={30} className="flex min-w-0 flex-col">
+          <ResizablePanel id="tasks-list" order={1} minSize={24} maxSize={40} defaultSize={34} className="flex min-w-0 flex-col">
+            {title ? (
+              <div className="kx-titlebar-row flex h-12 shrink-0 items-center gap-2 px-3">
+                <SidebarToggle />
+                <h1 className="text-foreground truncate text-sm font-medium">{title}</h1>
+              </div>
+            ) : null}
             {list}
           </ResizablePanel>
           <ResizableHandle className="w-0 border-l after:absolute after:inset-y-0 after:-left-1.5 after:w-3" />
           <ResizablePanel id="tasks-detail" order={2} minSize={45} className="flex min-w-0 flex-col">
-            {detail ?? (loading ? <TaskDetailSkeleton layout="split" /> : <NoneSelected empty={visible.length === 0} />)}
+            {detail ??
+              (loading ? (
+                <TaskDetailSkeleton layout="split" headerClassName={title ? SPLIT_HEADER_CLASS : undefined} />
+              ) : (
+                <>
+                  {/* The control row stays, empty, so its rule runs on under the title as with a task open. */}
+                  {title ? <div aria-hidden className={cn('shrink-0', SPLIT_HEADER_CLASS)} /> : null}
+                  <NoneSelected empty={visible.length === 0} />
+                </>
+              ))}
           </ResizablePanel>
         </ResizablePanelGroup>
       ) : detail ? (
@@ -476,6 +567,9 @@ export function TasksView({ projectId: projectIdProp, layout = 'auto', scope, de
     </div>
   );
 }
+
+/** The detail's control row on the Tasks page: the title row's height, with the one rule under the detail side. */
+const SPLIT_HEADER_CLASS = 'h-12 border-b border-border';
 
 /** Now, re-read once a minute: the rows' "9m" moves without a read. */
 function useNow(): number {
@@ -571,24 +665,37 @@ function TaskListPane({
       />
     );
   } else if (groups.length === 0) {
-    body = (
+    const emptyAction =
+      tab === 'scheduled' || !onSuggest ? undefined : (
+        <Button variant="outline" onClick={onSuggest}>
+          {suggestedCount > 0 ? t('empty.viewSuggestions') : t('suggested.ask')}
+        </Button>
+      );
+    // A Bot's narrow panel says it in one quiet line; the Tasks page has room for the full empty state.
+    body = compact ? (
+      <div className="flex flex-col items-center gap-3 px-6 py-10 text-center">
+        <p className="text-muted-foreground text-sm text-pretty">{tab === 'scheduled' ? t('emptyScheduled.description') : t('empty.description')}</p>
+        {emptyAction}
+      </div>
+    ) : (
       <EmptyState
         size="sm"
         className="py-12"
         title={tab === 'scheduled' ? t('emptyScheduled.title') : t('empty.title')}
         description={tab === 'scheduled' ? t('emptyScheduled.description') : t('empty.description')}
-        action={
-          tab === 'scheduled' || !onSuggest ? undefined : (
-            <Button variant="outline" onClick={onSuggest}>
-              {suggestedCount > 0 ? t('empty.viewSuggestions') : t('suggested.ask')}
-            </Button>
-          )
-        }
+        action={emptyAction}
       />
     );
+  } else if (tab === 'scheduled') {
+    // One list under a tab that already names it: no group header.
+    body = <ul className="px-1.5 pb-6">{groups.flatMap((group) => group.tasks).map(renderRow)}</ul>;
   } else {
     body = (
-      <div className="flex flex-col gap-3 pb-6">
+      <div className="flex flex-col gap-5 pb-6">
+        {/* Only finished work: say that nothing is open, above the folded Done group. */}
+        {compact && tab === 'all' && groups.every((group) => group.id === 'done') ? (
+          <p className="text-muted-foreground pt-1 pl-12.5 text-sm">{t('empty.nothingOpen')}</p>
+        ) : null}
         {groups.map((group) => (
           <TaskGroupSection key={group.id} group={group} open={!folded.has(group.id)} onToggle={() => onToggle(group.id)} renderRow={renderRow} nested={compact} />
         ))}
@@ -604,16 +711,15 @@ function TaskListPane({
             <TabsTrigger value="all" className="w-fit flex-none">
               {t('tabs.all')}
             </TabsTrigger>
+            {/* No count on the tab: All lists the suggestions under their own header, with theirs. */}
+            <TabsTrigger value="suggested" className="w-fit flex-none">
+              {t('tabs.suggested')}
+            </TabsTrigger>
             {remindersOn ? (
               <TabsTrigger value="scheduled" className="w-fit flex-none">
                 {t('tabs.scheduled')}
               </TabsTrigger>
             ) : null}
-            {/* Last: its count comes and goes, and nothing sits after it to move. */}
-            <TabsTrigger value="suggested" className="w-fit flex-none">
-              {t('tabs.suggested')}
-              {suggestedCount > 0 ? <CountBadge count={suggestedCount} /> : null}
-            </TabsTrigger>
           </TabsList>
         </Tabs>
         <div className="flex-1" />
@@ -650,17 +756,25 @@ function TaskGroupSection({
   return (
     <section aria-labelledby={id}>
       <Heading id={id} className="px-1.5">
+        {/* A section label on the rows' outer edge: "Done · 3", then the caret that folds it. The count is quiet text, not a badge. */}
         <button
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="hover:text-foreground focus-visible:ring-ring text-muted-foreground flex h-8 w-full items-center gap-3 rounded-lg px-3 text-left text-xs outline-none transition-colors duration-(--duration-fast) focus-visible:ring-2"
+          className="group/fold text-foreground hover:bg-hover focus-visible:ring-ring flex h-8 w-fit items-center gap-1.5 rounded-lg px-3 text-left text-sm outline-none transition-colors duration-(--duration-fast) select-none focus-visible:ring-2"
         >
-          <span className={LEAD}>
-            <CaretDownIcon aria-hidden className={cn('size-3 transition-transform duration-(--duration-fast) ease-out motion-reduce:transition-none', !open && '-rotate-90')} />
+          <span>{t(group.id)}</span>
+          <span className="text-muted-foreground tabular-nums">
+            <span aria-hidden>• </span>
+            {group.tasks.length}
           </span>
-          <span className="text-foreground font-medium">{t(group.id)}</span>
-          <CountBadge count={group.tasks.length} />
+          <CaretDownIcon
+            aria-hidden
+            className={cn(
+              'text-muted-foreground group-hover/fold:text-foreground size-3 transition-[transform,color] duration-(--duration-fast) ease-out motion-reduce:transition-none',
+              !open && '-rotate-90',
+            )}
+          />
         </button>
       </Heading>
       {open ? <ul className="px-1.5">{group.tasks.map(renderRow)}</ul> : null}

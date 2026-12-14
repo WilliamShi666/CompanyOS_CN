@@ -45,7 +45,6 @@ mock.module('@/components/kortix/settings-list', () => ({
   SettingsSelectRow: host('settings-select-row'),
 }));
 mock.module('@/components/kortix/native-select', () => ({ NATIVE_SELECT_AVAILABLE: false }));
-mock.module('@/components/billing/PricingTierBadge', () => ({ PricingTierBadge: none }));
 mock.module('@/components/settings/EditProfileSheet', () => ({ EditProfileSheet: none }));
 mock.module('@/components/settings/ProfilePicture', () => ({ ProfilePicture: none }));
 mock.module('@/lib/kortix-web', () => ({ KORTIX_WEB_URL: 'https://example.com' }));

@@ -201,6 +201,9 @@ mock.module('../backend', () => ({
   },
 }));
 
+const { PlatinumHttpError } = await import('../../shared/platinum');
+const { __resetDialDeadForTests, __setDialProbeForTests, recordDialTimeout, maybeProbeDialDeadCandidate } = await import('../forward/dial-dead');
+const { PROXY_CONNECT_TIMEOUT_MESSAGE } = await import('../forward/upstream');
 const { preview, forwardToSandbox, resolvePreviewWsUpstream } = await import('./preview');
 const { publicShareApp } = await import('./public-share');
 const { KORTIX_USER_CONTEXT_HEADER } = await import('../../shared/kortix-user-context');
@@ -298,6 +301,7 @@ function forward(overrides?: {
 beforeEach(() => {
   wakePending = false;
   __resetPromptDedupe();
+  __resetDialDeadForTests();
   currentRecord = { ...ACTIVE_RECORD };
   previewAccessAllowed = true;
   sessionAccessAllowed = true;
@@ -636,6 +640,115 @@ describe('forwardToSandbox on a stopped sandbox', () => {
 });
 
 // ── the retry / wake machinery ───────────────────────────────────────────────
+
+describe('forwardToSandbox request-scoped failure diagnostics', () => {
+  async function diagnosedForward() {
+    return realRequestContext.runWithContext('GET', '/v1/p/ext-1/8000/kortix/runtime/workflows', async () => {
+      const response = await forward({ port: 8000, path: '/kortix/runtime/workflows' });
+      return { response, fields: realRequestContext.getDiagnosticFields() };
+    });
+  }
+
+  test('a refused daemon connection records the failed attempts without error text or identity', async () => {
+    queueFetch(refused(), refused(), refused(), refused());
+    const { response, fields } = await diagnosedForward();
+    expect(response.status).toBe(502);
+    expect(fields).toMatchObject({ proxy_attempts: '4', proxy_last_failure: 'connection_refused' });
+    expect(JSON.stringify(fields)).not.toContain('127.0.0.1');
+    expect(JSON.stringify(fields)).not.toContain('ext-1');
+  });
+
+  test('a control-plane refusal records its numeric HTTP status, not its body or arbitrary code', async () => {
+    ingressFailures = Array.from({ length: 4 }, () => new PlatinumHttpError(
+      'synthetic-sensitive-error', 409, '{"code":"synthetic-sensitive-code"}',
+    ));
+    const { response, fields } = await diagnosedForward();
+    expect(response.status).toBe(502);
+    expect(fields).toMatchObject({ proxy_attempts: '4', proxy_last_failure: 'provider_http_409' });
+    expect(JSON.stringify(fields)).not.toContain('synthetic-sensitive');
+    expect(fetchCalls).toBe(0);
+  });
+
+  test('connect timeout and provider timeout stay distinct', async () => {
+    ingressFailures = Array.from({ length: 4 }, () => Object.assign(new Error('sensitive-timeout'), { name: 'TimeoutError' }));
+    const provider = await diagnosedForward();
+    expect(provider.response.status).toBe(502);
+    expect(provider.fields).toMatchObject({ proxy_attempts: '4', proxy_last_failure: 'timeout' });
+    queueFetch(...Array.from({ length: 4 }, () => new DOMException(PROXY_CONNECT_TIMEOUT_MESSAGE, 'TimeoutError')));
+    __setDialProbeForTests(async () => true);
+    const daemon = await diagnosedForward();
+    expect(daemon.response.status).toBe(502);
+    expect(daemon.fields).toMatchObject({ proxy_last_failure: 'connect_timeout' });
+  });
+
+  test('a confirmed dial-dead request records zero attempts and never fetches', async () => {
+    recordDialTimeout('ext-1:8000');
+    recordDialTimeout('ext-1:8000');
+    __setDialProbeForTests(async () => false);
+    await maybeProbeDialDeadCandidate('ext-1:8000', { url: 'http://sandbox.local/__kortix/dial-liveness', headers: {} });
+    queueFetch(new Response('must not fetch'));
+    const { response, fields } = await diagnosedForward();
+    expect(response.status).toBe(502);
+    expect(fields).toMatchObject({ proxy_attempts: '0', proxy_last_failure: 'dial_dead' });
+    expect(fetchCalls).toBe(0);
+  });
+
+  test('HTTP failures remain distinct from transport errors, even after recovery', async () => {
+    queueFetch(new Response('synthetic body', { status: 503 }), new Response('ok'));
+    const recovered = await diagnosedForward();
+    expect(recovered.response.status).toBe(200);
+    expect(recovered.fields).toMatchObject({ proxy_attempts: '2', proxy_last_failure: 'upstream_503' });
+    queueFetch(...Array.from({ length: 4 }, () => new Response('synthetic body', { status: 502 })));
+    const failed = await diagnosedForward();
+    expect(failed.response.status).toBe(502);
+    expect(failed.fields).toMatchObject({ proxy_attempts: '4', proxy_last_failure: 'upstream_502' });
+  });
+
+  test('the mounted HTTP caller records recovered failure diagnostics across a real upstream socket', async () => {
+    let upstreamCalls = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        expect(new URL(request.url).pathname).toBe('/kortix/runtime/workflows');
+        upstreamCalls += 1;
+        return upstreamCalls === 1
+          ? new Response('unavailable', { status: 503 })
+          : Response.json({ workflows: [] });
+      },
+    });
+    ingress = { url: `http://127.0.0.1:${server.port}`, headers: {} };
+    globalThis.fetch = ORIGINAL_FETCH;
+    try {
+      await realRequestContext.runWithContext('GET', '/v1/p/ext-1/8000/kortix/runtime/workflows', async () => {
+        const response = await mountedPreview.request('/v1/p/ext-1/8000/kortix/runtime/workflows');
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ workflows: [] });
+        expect(realRequestContext.getDiagnosticFields()).toMatchObject({ proxy_attempts: '2', proxy_last_failure: 'upstream_503' });
+      });
+      expect(upstreamCalls).toBe(2);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('unknown exceptions never put their content in diagnostics', async () => {
+    queueFetch(...Array.from({ length: 4 }, () => new Error('synthetic-private-error')));
+    const { response, fields } = await diagnosedForward();
+    expect(response.status).toBe(502);
+    expect(fields).toMatchObject({ proxy_attempts: '4', proxy_last_failure: 'other' });
+    expect(JSON.stringify(fields)).not.toContain('synthetic-private-error');
+  });
+
+  test('a fresh successful request has one attempt and no inherited failure', async () => {
+    queueFetch(refused(), refused(), refused(), refused());
+    await diagnosedForward();
+    queueFetch(new Response('ok'));
+    const { response, fields } = await diagnosedForward();
+    expect(response.status).toBe(200);
+    expect(fields.proxy_attempts).toBe('1');
+    expect(fields.proxy_last_failure).toBeUndefined();
+  });
+});
 
 describe('forwardToSandbox retry and wake', () => {
   // The retry sleeps are 1 ms here (the PROXY_RETRY_DELAYS_MS mock above).

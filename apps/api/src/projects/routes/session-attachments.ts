@@ -12,7 +12,9 @@ import {
 } from "../lib/access";
 import { callerKortixSessionId } from "../../middleware/caller-session";
 import { sessionAttachmentStore } from "../lib/session-attachments";
+import { openSessionAttachmentMedia, sessionAttachmentMediaResponse } from "../lib/session-attachment-media";
 import { isUuid } from '../../shared/validate';
+import { assertUploadType, UPLOAD_SNIFF_BYTES } from '../../shared/upload-type-policy';
 
 const path = "/{workspaceId}/sessions/{sessionId}/attachments";
 const params = z.object({
@@ -63,7 +65,7 @@ export function registerSessionAttachmentsRoutes(): void {
       },
       responses: {
         201: json(attachmentSchema, "Saved attachment"),
-        ...errors(400, 403, 404, 409, 413, 503),
+        ...errors(400, 403, 404, 409, 413, 415, 503),
       },
     }),
     async (c) => {
@@ -101,20 +103,26 @@ export function registerSessionAttachmentsRoutes(): void {
       if (file.size > MAX_SESSION_ATTACHMENT_BYTES)
         return c.json({ error: "Attachments must be 50 MiB or smaller." }, 413);
       const filename = file.name.trim() || "File";
-      const mime = (file.type || "application/octet-stream")
-        .split(";")[0]!
-        .trim()
-        .toLowerCase();
-      if (filename.length > 1024 || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(mime)) {
+      if (filename.length > 1024) {
         return c.json({ error: "Invalid attachment filename or MIME type" }, 400);
       }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      // The shared upload type policy: 415 for a program, a type off the
+      // allowlist, or bytes that contradict the name. The stored type is the
+      // one the policy accepted, never the client's Content-Type.
+      const { mime } = assertUploadType({
+        surface: 'session_attachment',
+        filename,
+        mime: file.type,
+        head: bytes.subarray(0, UPLOAD_SNIFF_BYTES),
+      });
       const scope = { projectId, sessionId, attachmentId };
       try {
         const saved = await sessionAttachmentStore().put({
           ...scope,
           filename,
           mime,
-          bytes: new Uint8Array(await file.arrayBuffer()),
+          bytes,
         });
         const current = await loadVisibleSession(
           loaded,
@@ -150,7 +158,10 @@ export function registerSessionAttachmentsRoutes(): void {
       tags: ["sessions"],
       summary: "Read private attachment bytes without starting the sandbox",
       ...auth,
-      request: { params: params.extend({ attachmentId: z.string().uuid() }) },
+      request: {
+        params: params.extend({ attachmentId: z.string().uuid() }),
+        query: z.object({ media: z.string().optional().openapi({ description: "1 streams audio/video bytes and enables HTTP Range" }) }),
+      },
       responses: {
         200: {
           description: "Attachment bytes",
@@ -160,7 +171,9 @@ export function registerSessionAttachmentsRoutes(): void {
             },
           },
         },
-        ...errors(400, 403, 404, 503),
+        206: { description: "Partial audio or video bytes" },
+        416: { description: "Requested byte range is not satisfiable" },
+        ...errors(400, 403, 404, 415, 503),
       },
     }),
     async (c) => {
@@ -185,11 +198,14 @@ export function registerSessionAttachmentsRoutes(): void {
       if (!visible || sessionIsTombstoned(visible.row))
         return c.json({ error: "Not found" }, 404);
       try {
-        const blob = await sessionAttachmentStore().read({
-          projectId,
-          sessionId,
-          attachmentId,
-        });
+        const scope = { projectId, sessionId, attachmentId };
+        if (c.req.valid("query").media === "1") {
+          const range = c.req.header("range");
+          const upstream = await openSessionAttachmentMedia(scope, range, c.req.raw.signal);
+          if (!upstream) return c.json({ error: "Attachment not found" }, 404);
+          return sessionAttachmentMediaResponse(upstream, Boolean(range));
+        }
+        const blob = await sessionAttachmentStore().read(scope);
         if (!blob) return c.json({ error: "Attachment not found" }, 404);
         return c.body(await blob.arrayBuffer(), 200, {
           "Content-Type": blob.type || "application/octet-stream",

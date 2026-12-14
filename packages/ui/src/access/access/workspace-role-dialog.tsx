@@ -80,7 +80,7 @@ export function WorkspaceRoleDialog({
         onOpenChange(open);
       }}
     >
-      <ModalContent className="sm:max-w-md">
+      <ModalContent className="lg:max-w-md">
         <ModalHeader>
           <ModalTitle>{t('title', { name: target?.label ?? '' })}</ModalTitle>
           <ModalDescription>{t('description')}</ModalDescription>

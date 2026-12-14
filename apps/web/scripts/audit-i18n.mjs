@@ -335,6 +335,8 @@ const allowedLiteralValues = new Set([
   'read_only',
   'Maya',
   'text-base font-semibold',
+  // The `.md` file format the artifact import reads (#14565).
+  'md',
 ]);
 
 const ignoredAttributes = new Set([

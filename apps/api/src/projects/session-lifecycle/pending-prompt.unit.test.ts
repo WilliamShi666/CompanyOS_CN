@@ -52,7 +52,7 @@ describe('convertPendingPromptToInboxRow', () => {
         text: 'Look at this screenshot.',
         parts: [
           { type: 'text', text: 'Look at this screenshot.' },
-          { type: 'file', mime: 'image/png', url: 'data:image/png;base64,AAAA', filename: 's.png' },
+          { type: 'file', mime: 'image/png', url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4//8/AAX+Av5Y8msOAAAAAElFTkSuQmCC', filename: 's.png' },
         ],
       },
     });
@@ -80,6 +80,16 @@ describe('convertPendingPromptToInboxRow', () => {
     });
     expect(result.rowValues).toBeNull();
     expect(result.error).toContain('1..');
+    expect(result.code).toBeUndefined();
+  });
+
+  test('a file the upload type policy refuses carries its code, for a 415', () => {
+    const page = Buffer.from('<!doctype html>').toString('base64');
+    const result = convertPendingPromptToInboxRow({
+      ...BASE,
+      pendingPrompt: { parts: [{ type: 'file', mime: 'image/png', url: `data:image/png;base64,${page}`, filename: 's.png' }] },
+    });
+    expect(result).toMatchObject({ rowValues: null, code: 'upload_content_mismatch' });
   });
 });
 

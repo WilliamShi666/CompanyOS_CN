@@ -67,6 +67,32 @@ describe('agentAccessCell', () => {
   test('a built-in connector has no account: it runs as the caller', () => {
     const grant: AgentGrant = { agent: 'worker', permissions: 'all', connectors: [] };
     const cell = agentAccessCell({ slug: 'kortix_toolbox', name: 'Kortix Toolbox', policy_sets: [] }, grant, [], []);
-    expect(cell).toMatchObject({ granted: true, source: 'built_in', accounts: [], problem: null });
+    expect(cell).toMatchObject({ granted: true, source: 'built_in', accounts: [], problem: null, has_hidden_default: false });
+  });
+
+  test('has_hidden_default: the default row is an account the reader is not shown (AD53: only its owner moves it)', () => {
+    const rows = (defaultId: string): AgentGrant => ({
+      agent: 'worker',
+      permissions: 'all',
+      connectors: [],
+      connectorAccess: [
+        { slug: 'gmail', connectionId: 'c-sales', policySet: null, isDefault: defaultId === 'c-sales' },
+        { slug: 'gmail', connectionId: 'c-hidden', policySet: 'read_only', isDefault: defaultId === 'c-hidden' },
+      ],
+    });
+    // The reader sees the Sales team only; another member's private account is the default.
+    const hidden = agentAccessCell(gmail, rows('c-hidden'), [sales], []);
+    expect(hidden.accounts.map((a) => [a.label, a.default])).toEqual([['Sales team', false]]);
+    expect(hidden.has_hidden_default).toBe(true);
+    // Only that hidden account: still hidden.
+    const only: AgentGrant = { ...rows('c-hidden'), connectorAccess: [{ slug: 'gmail', connectionId: 'c-hidden', policySet: null, isDefault: true }] };
+    expect(agentAccessCell(gmail, only, [sales], [])).toMatchObject({ accounts: [], problem: 'no_account', has_hidden_default: true });
+    // The default is shown, or the reader owns the private account: nothing hidden.
+    expect(agentAccessCell(gmail, rows('c-sales'), [sales], []).has_hidden_default).toBe(false);
+    expect(agentAccessCell(gmail, rows('c-hidden'), [sales, { ...marko, connection_id: 'c-hidden' }], []).has_hidden_default).toBe(false);
+    // No access rows: kortix.yaml decides, nothing hidden.
+    const manifest: AgentGrant = { agent: 'worker', permissions: 'all', connectors: ['gmail'] };
+    expect(agentAccessCell(gmail, manifest, [sales], [sales]).has_hidden_default).toBe(false);
+    expect(agentAccessCell(gmail, { agent: 'worker', permissions: 'all', connectors: [] }, [sales], []).has_hidden_default).toBe(false);
   });
 });

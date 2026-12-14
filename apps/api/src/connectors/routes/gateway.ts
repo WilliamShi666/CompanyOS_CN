@@ -29,6 +29,7 @@ import {
   featureNotSupportedResponse,
 } from './shared';
 import { workspaceIdParam } from '../../shared/route-params';
+import { checkUploadType, UPLOAD_SNIFF_BYTES } from '../../shared/upload-type-policy';
 
 function decodedAttachmentHeader(c: Context, name: string): string {
   const value = c.req.header(name);
@@ -98,6 +99,7 @@ async function readAttachmentBytes(c: Context): Promise<Uint8Array> {
 
 const CONNECTOR_DENIAL_REASONS: ReadonlySet<string> = new Set<ConnectorDenialReason>([
   'connector_not_assigned',
+  'connector_capability_withheld',
   'connector_not_found',
   'connector_not_connected',
   'connector_not_shared',
@@ -327,6 +329,7 @@ const callResponse = async (deps: ConnectorRouterDeps, c: any, p: ConnectorPrinc
               requestedAccount,
               availableAccounts,
               suggestions: result.suggestions,
+              connectionId: result.connectionId,
             })
           : {
               ok: false,
@@ -422,6 +425,10 @@ const attachmentResponse = async (
     }
     throw error;
   }
+  // The shared upload type policy (415). The declared Content-Type still rides
+  // with the file to the provider (an .ics invite stays text/calendar).
+  const typed = checkUploadType({ surface: 'connector_attachment', filename: metadata.filename, mime: metadata.contentType, head: bytes.subarray(0, UPLOAD_SNIFF_BYTES) });
+  if (!typed.ok) return c.json({ error: typed.message, message: typed.message, code: typed.code }, 415);
   try {
     const staged = await deps.attachmentStore.stage(
       {
@@ -517,6 +524,7 @@ export function registerGatewayCatalogRoutes(app: OpenAPIHono, deps: ConnectorRo
         401: json(OpaqueSchema, 'Unauthorized'),
         403: json(OpaqueSchema, 'Denied'),
         413: json(OpaqueSchema, 'Attachment exceeds the size limit'),
+        415: json(OpaqueSchema, 'The upload type policy refused the file (code upload_type_blocked, upload_content_mismatch or upload_type_not_allowed)'),
         500: json(OpaqueSchema, 'Attachment storage failure'),
         501: json(OpaqueSchema, 'Attachment staging is unavailable'),
       },
@@ -548,6 +556,7 @@ export function registerProjectAttachmentRoutes(app: OpenAPIHono, deps: Connecto
         400: json(OpaqueSchema, 'Invalid attachment metadata or empty body'),
         403: json(OpaqueSchema, 'Denied'),
         413: json(OpaqueSchema, 'Attachment exceeds the size limit'),
+        415: json(OpaqueSchema, 'The upload type policy refused the file (code upload_type_blocked, upload_content_mismatch or upload_type_not_allowed)'),
         500: json(OpaqueSchema, 'Attachment storage failure'),
         501: json(OpaqueSchema, 'Attachment staging is unavailable'),
       },

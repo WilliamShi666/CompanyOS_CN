@@ -240,7 +240,9 @@ export async function flushDriveSyncBeforeStop(input: {
   driveId?: string;
 }): Promise<boolean> {
   const { isDriveSyncBox } = await import('../../drives/sync');
-  if (!isDriveSyncBox({ provider: input.provider, metadata: input.metadata })) return true;
+  const { recordedDriveCopies } = await import('../../drives/own-files');
+  // A Platinum box syncs only the copies of single files its person picked (drives/own-files.ts).
+  if (!isDriveSyncBox({ provider: input.provider, metadata: input.metadata }) && !recordedDriveCopies(input.metadata)) return true;
   try {
     const serviceKey = await resolveServiceKey(input.externalId);
     if (!serviceKey) return false;

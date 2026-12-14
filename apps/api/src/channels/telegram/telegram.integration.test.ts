@@ -1998,15 +1998,16 @@ describe('Telegram files — migrated PostgreSQL', () => {
     await bindChat(6004);
     const pdf = new TextEncoder().encode('%PDF-1.4 synthetic');
     stored.set('voice-1', { bytes: new Uint8Array([0x4f, 0x67, 0x67, 0x53]) });
-    const documents: Array<[string, string | undefined]> = [
-      ['$(id) rapport.pdf', 'application/pdf'],
-      ['отчёт.pdf', 'application/pdf'],
-      ['notes.TXT', 'text/plain'],
-      ['scan.backup-2026', 'application/pdf'],
-      ['README', undefined],
+    const note = new TextEncoder().encode('synthetic note');
+    const documents: Array<[string, string | undefined, Uint8Array<ArrayBuffer>]> = [
+      ['$(id) rapport.pdf', 'application/pdf', pdf],
+      ['отчёт.pdf', 'application/pdf', pdf],
+      ['notes.TXT', 'text/plain', note],
+      ['scan.backup-2026', 'application/pdf', pdf],
+      ['README', undefined, note],
     ];
-    for (const [i, [name, mime]] of documents.entries()) {
-      stored.set(`doc-${i}`, { bytes: pdf });
+    for (const [i, [name, mime, bytes]] of documents.entries()) {
+      stored.set(`doc-${i}`, { bytes });
       await handleTelegramEvent(mediaUpdate({ document: { file_id: `doc-${i}`, file_name: name, ...(mime ? { mime_type: mime } : {}) } }, { chat: 6004 }));
     }
     await handleTelegramEvent(mediaUpdate({ voice: { file_id: 'voice-1', mime_type: 'audio/ogg; codecs=opus', duration: 7 } }, { chat: 6004 }));

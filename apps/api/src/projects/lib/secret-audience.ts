@@ -55,10 +55,12 @@ interface AudienceGrant {
 /** One value's grants, resolved for one subject. Pure. */
 export function secretReachOf(
   grants: readonly AudienceGrant[] | undefined,
-  subject: { personId: string | null; groupIds: ReadonlySet<string>; agentId: string | null },
+  subject: { personId: string | null; groupIds: ReadonlySet<string>; agentId: string | null; personIsManager?: boolean },
 ): SecretReach | 'out' {
   if (!grants || grants.length === 0) return 'open';
   if (grants.some((grant) => grant.principalType === 'project')) return 'open';
+  // An owner or admin holds `*`: as a person (never through an agent) they reach every shared value.
+  if (subject.personId && subject.personIsManager) return 'person';
   if (
     subject.personId &&
     grants.some(
@@ -147,7 +149,8 @@ export async function loadSecretReach(input: {
     accountId && input.subject.personId
       ? await iamAuthorize.resolvePrincipal({ type: 'user', id: input.subject.personId }, accountId)
       : null;
-  const subject = { ...input.subject, groupIds: new Set(record?.groupIds ?? []) };
+  const personIsManager = record?.kind === 'member' && iamAuthorize.isImplicitManager(record.accountRoleKey ?? null);
+  const subject = { ...input.subject, groupIds: new Set(record?.groupIds ?? []), personIsManager };
   return (secretId) => secretReachOf(grants.get(secretId), subject);
 }
 

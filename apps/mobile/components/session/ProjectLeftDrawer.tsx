@@ -586,12 +586,33 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
     ] as const;
     for (const [section, query] of sides) {
       const key = `${projectId}:${section}`;
+      if (autoReadRef.current.has(key)) continue;
       if (!query.hasNextPage || query.isPending || query.isFetchingNextPage || query.isScanning) continue;
-      if (autoReadRef.current.has(key) || shownCountFor(section)(query.sessions) > 0) continue;
+      if (shownCountFor(section)(query.sessions) > 0) continue;
       autoReadRef.current.add(key);
       showMoreIn(section);
     }
-  });
+  }, [
+    sessionsLoading,
+    projectId,
+    pinned.hasNextPage,
+    pinned.isPending,
+    pinned.isFetchingNextPage,
+    pinned.isScanning,
+    pinned.sessions,
+    shared.hasNextPage,
+    shared.isPending,
+    shared.isFetchingNextPage,
+    shared.isScanning,
+    shared.sessions,
+    automated.hasNextPage,
+    automated.isPending,
+    automated.isFetchingNextPage,
+    automated.isScanning,
+    automated.sessions,
+    shownCountFor,
+    showMoreIn,
+  ]);
   const items = useMemo(
     () =>
       sessionsLoading

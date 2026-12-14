@@ -86,7 +86,8 @@ describe('agentChatNote', () => {
       { name: 'Ledger', driveEnabled: false },
     ]) {
       const note = agentChatNote(input);
-      expect(note).toContain('`kortix board remind "<what to tell them then>" --in 30m`');
+      expect(note).toContain("`kortix board remind '<the message they get then, for example: Call the vendor>' --in 30m`");
+      expect(note).toContain('Keep the message in single quotes');
       expect(note).toContain('`kortix board remind cancel <id>`');
       expect(note).toContain('never a UTC clock time');
       expect(note).toContain('never start a background task for it');

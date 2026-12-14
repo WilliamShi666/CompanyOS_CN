@@ -585,9 +585,9 @@ export function applyLayout(src: DeckSource, id: string, layoutHtml: string): De
       }
     }
     // A placeholder an earlier layout added, never edited, with no slot here: it goes.
-    const dropped = content.filter((c) => !used.has(c) && isUntouchedPlaceholder(c));
-    if (dropped.length) changed = true;
-    const rest = content.filter((c) => !used.has(c) && !dropped.includes(c));
+    const dropped = new Set(content.filter((c) => !used.has(c) && isUntouchedPlaceholder(c)));
+    if (dropped.size) changed = true;
+    const rest = content.filter((c) => !used.has(c) && !dropped.has(c));
     const next = [...order, ...rest];
     if (!changed && next.every((c, i) => c === content[i])) return null;
     if (layoutClass) {
@@ -764,15 +764,15 @@ const safePatch = (patch: StylePatch) =>
 export function setElementsStyle(src: DeckSource, ids: readonly string[], patch: StylePatch): DeckOpResult {
   return edit(src, (doc) => {
     if (!safePatch(patch)) return null;
-    const slides: string[] = [];
+    const slides = new Set<string>();
     for (const id of ids) {
       const el = findElement(doc, id);
       if (!el) continue;
       patchStyle(el, patch);
       const slide = slideIdOf(el);
-      if (slide && !slides.includes(slide)) slides.push(slide);
+      if (slide) slides.add(slide);
     }
-    return slides.length ? { slides } : null;
+    return slides.size ? { slides: [...slides] } : null;
   });
 }
 
@@ -924,7 +924,8 @@ export function group(src: DeckSource, ids: string[]): DeckOpResult {
     if (els.length < 2 || els.some((e) => !e)) return null;
     const parent = els[0]!.parentElement;
     if (!parent || els.some((e) => e!.parentElement !== parent)) return null;
-    const ordered = [...parent.children].filter((c) => els.includes(c));
+    const elSet = new Set(els);
+    const ordered = [...parent.children].filter((c) => elSet.has(c));
     const wrapper = doc.createElement('div');
     wrapper.setAttribute('data-el', uniqueId(collectIds(doc)));
     wrapper.setAttribute('data-kind', 'group');
@@ -1083,7 +1084,7 @@ export function reorderElements(
   direction: ReorderDirection,
   stage: ReorderStage = {},
 ): DeckOpResult {
-  const placed = stage.placed ?? [];
+  const placed = new Set(stage.placed ?? []);
   return edit(src, (doc) => {
     const els = ids.map((id) => findElement(doc, id)).filter((e): e is Element => !!e);
     const byParent = new Map<Element, Element[]>();
@@ -1123,7 +1124,7 @@ export function reorderElements(
       order.forEach((c, i) => {
         const decls = parseDecls(c.getAttribute('style') ?? '');
         const patch: StylePatch = { 'z-index': String(i + 1) };
-        if (!decls.has('position') && !placed.includes(c.getAttribute('data-el') ?? ''))
+        if (!decls.has('position') && !placed.has(c.getAttribute('data-el') ?? ''))
           patch.position = 'relative';
         patchStyle(c, patch);
       });

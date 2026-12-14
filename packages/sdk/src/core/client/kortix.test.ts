@@ -568,6 +568,15 @@ test('project(id).setAgentScope binds the project id + agent name', async () => 
   expect(last().method).toBe('PUT');
 });
 
+test('project(id).agentFileScope reads and saves the caller’s file scope for one agent', async () => {
+  await kortix.project('PID123').agentFileScope.get('researcher');
+  expect(last().url).toContain('/workspaces/PID123/agents/researcher/file-scope');
+  expect(last().method).toBe('GET');
+  await kortix.project('PID123').agentFileScope.set('researcher', ['notes']);
+  expect(last().url).toContain('/workspaces/PID123/agents/researcher/file-scope');
+  expect(last().method).toBe('PUT');
+});
+
 test('kortix.github covers install/list/link/repo endpoints (account-scoped, not project-scoped)', async () => {
   await kortix.github.getInstallation('ACC1');
   expect(last().url).toContain('/workspaces/github/installation?account_id=ACC1');

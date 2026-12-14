@@ -203,7 +203,7 @@ export function GatewayKeys({
       )}
 
       <Modal open={creating} onOpenChange={(n) => (n ? undefined : setCreating(false))}>
-        <ModalContent className="sm:max-w-md">
+        <ModalContent className="lg:max-w-md">
           <ModalHeader>
             <ModalTitle>{tI18nComplete.raw('textd7d351ef148e')}</ModalTitle>
             <ModalDescription>{tI18nComplete.raw('text8a01d0208ec9')}</ModalDescription>

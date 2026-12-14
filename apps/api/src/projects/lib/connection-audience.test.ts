@@ -28,6 +28,13 @@ describe('audienceReachOf', () => {
     expect(audienceReachOf(grants, 'user-2', new Set(['eng']))).toBe('out');
   });
 
+  test('a workspace owner or admin, as a person, is in every narrowed audience; with no person nobody is', () => {
+    const grants = [{ principalType: 'user', principalId: 'someone-else' }];
+    expect(audienceReachOf(grants, 'admin-1', noGroups, null, true)).toBe('in');
+    expect(audienceReachOf(grants, 'admin-1', noGroups, null, false)).toBe('out');
+    expect(audienceReachOf(grants, null, noGroups, 'agent-sa', true)).toBe('out');
+  });
+
   test('an unattended run is in no narrowed audience', () => {
     const grants = [{ principalType: 'group', principalId: 'sales' }];
     expect(audienceReachOf(grants, null, new Set(['sales']))).toBe('out');

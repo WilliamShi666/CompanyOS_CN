@@ -10,7 +10,10 @@
  *     change sharing, and cannot delete a shared folder.
  *   - The person's own private session keeps the person's access.
  *   - With `path_access` on, a folder shared with its person still never
- *     reaches a scheduled run (decision AD12).
+ *     reaches a scheduled run (decision AD12); no session shares or unshares
+ *     a Files folder, its person's own folder included (AD57); and a session
+ *     that may write a folder neither deletes nor moves a folder in it that a
+ *     person shared with another.
  *
  * Storage is faked at the volumes module (the only module that talks to it);
  * routes, authorization, grants and the DB are real.
@@ -41,13 +44,16 @@ mock.module('../drives/volumes', () => ({
   removeVolumeFile: async (_v: string, path: string) => {
     writes.push(`rm ${path}`);
   },
+  moveVolumeFile: async (_v: string, from: string, to: string) => {
+    writes.push(`mv ${from} ${to}`);
+  },
 }));
 
 (config as { PLATINUM_API_KEY?: string }).PLATINUM_API_KEY ||= 'test-key';
 
 const { app } = await import('../index');
 const { createAccountToken } = await import('../repositories/account-tokens');
-const { ensureProjectDrive, openVolumeFor, setFolderGrant } = await import('../drives/service');
+const { ensurePersonalFolder, ensureProjectDrive, listFolderGrants, openVolumeFor, setFolderGrant } = await import('../drives/service');
 const { clearAuthorizeCaches } = await import('../iam/authorize');
 
 const ACCOUNT = crypto.randomUUID();
@@ -56,6 +62,8 @@ const OWNER = crypto.randomUUID();
 const ANALYST = crypto.randomUUID();
 const SCHEDULED = crypto.randomUUID();
 const PRIVATE = crypto.randomUUID();
+/** Somebody a person shared a folder with. */
+const SYNTHETIC_PEER = crypto.randomUUID();
 
 const FEEDBACK = '/Company/Customer feedback';
 const REPORTS = '/Company/Reports/Customer feedback';
@@ -108,6 +116,7 @@ beforeAll(async () => {
     metadata: { experimental: { volumes: true, shared_drives: true } },
   });
   await insertIntoView(db, accountMembers, { userId: OWNER, accountId: ACCOUNT, accountRole: 'owner' });
+  await insertIntoView(db, accountMembers, { userId: SYNTHETIC_PEER, accountId: ACCOUNT, accountRole: 'member' });
   await db.insert(serviceAccounts).values({
     serviceAccountId: ANALYST,
     accountId: ACCOUNT,
@@ -125,6 +134,7 @@ beforeAll(async () => {
   await setFolderGrant({ drive, path: REPORTS, principal: { type: 'agent', id: ANALYST }, level: 'write', grantedBy: OWNER });
   await session(SCHEDULED, { origin: 'schedule', visibility: 'private' });
   await session(PRIVATE, { origin: 'user', visibility: 'private' });
+  tokens.person = (await createAccountToken({ accountId: ACCOUNT, userId: OWNER, name: 'drive-scope-person' })).secretKey;
 });
 
 afterAll(async () => {
@@ -237,6 +247,110 @@ describe('path_access on: a scheduled run still reaches only the folders added t
     } finally {
       await db.update(projects).set({ metadata: { experimental: { volumes: true, shared_drives: true } } }).where(eq(projects.projectId, PROJECT));
       await db.delete(roleAssignments).where(eq(roleAssignments.assignmentId, grantId));
+    }
+  });
+});
+
+// The session sees its person's own folder at `manage` and its agent's folders
+// at the level shared. Neither makes a session one that shares.
+describe('path_access on: a session changes no sharing of Files', () => {
+  const flagged = (on: boolean) =>
+    db
+      .update(projects)
+      .set({ metadata: { experimental: { volumes: true, shared_drives: true, config_volume: true, path_access: on } } })
+      .where(eq(projects.projectId, PROJECT));
+  const restore = () => db.update(projects).set({ metadata: { experimental: { volumes: true, shared_drives: true } } }).where(eq(projects.projectId, PROJECT));
+  const share = (who: string, path: string) =>
+    as(who, `/v1/drives/${driveId}/access`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path, principalType: 'agent', principalId: 'feedback-analyst', level: 'read' }),
+    });
+  const unshare = (who: string, grantId: string) => as(who, `/v1/drives/${driveId}/access/${grantId}`, { method: 'DELETE' });
+
+  test("a person's own session neither gives an agent their own folder nor takes it back; the person does both; off, the session does both, as before", async () => {
+    const drive = await ensureProjectDrive(ACCOUNT, PROJECT);
+    const own = await ensurePersonalFolder(drive, OWNER);
+    const held = async () => (await listFolderGrants(drive)).filter((g) => g.path === own && g.principalType === 'agent').map((g) => g.level);
+    try {
+      await flagged(true);
+      const refused = await share(PRIVATE, own);
+      expect([refused.status, (await body(refused)).code]).toEqual([403, 'session_cannot_share']);
+      expect(await held()).toEqual([]);
+
+      const byPerson = await share('person', own);
+      expect(byPerson.status).toBe(200);
+      const { grantId } = (await byPerson.json()) as { grantId: string };
+      const kept = await unshare(PRIVATE, grantId);
+      expect([kept.status, (await body(kept)).code]).toEqual([403, 'session_cannot_share']);
+      expect(await held()).toEqual(['read']);
+      // 202 while a synthetic box cannot detach: the grant is gone either way.
+      expect((await unshare('person', grantId)).ok).toBe(true);
+      expect(await held()).toEqual([]);
+
+      await flagged(false);
+      const before = await share(PRIVATE, own);
+      expect(before.status).toBe(200);
+      expect((await unshare(PRIVATE, ((await before.json()) as { grantId: string }).grantId)).ok).toBe(true);
+      expect(await held()).toEqual([]);
+    } finally {
+      await restore();
+    }
+  });
+
+  test('a session that may write a folder neither deletes nor moves a folder in it shared with a person; what nobody shared, it does', async () => {
+    const drive = await ensureProjectDrive(ACCOUNT, PROJECT);
+    const inner = `${REPORTS}/Q3`;
+    const grantId = await setFolderGrant({ drive, path: inner, principal: { type: 'user', id: OWNER }, level: 'read', grantedBy: OWNER, source: 'manual' });
+    const rm = (path: string) => as(SCHEDULED, `/v1/drives/${driveId}/files?path=${encodeURIComponent(path)}&recursive=true`, { method: 'DELETE' });
+    const mv = (from: string, to: string) =>
+      as(SCHEDULED, `/v1/drives/${driveId}/files/move`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from, to }) });
+    const stored = async () => (await listFolderGrants(drive, { people: true })).filter((g) => g.grantId === grantId).map((g) => g.path);
+    try {
+      await flagged(true);
+      writes.length = 0;
+      expect((await rm(inner)).status).toBe(403);
+      expect((await mv(inner, `${REPORTS}/Old`)).status).toBe(403);
+      expect(writes).toEqual([]);
+      expect(await stored()).toEqual([inner]);
+      expect((await rm(`${REPORTS}/Q1`)).status).toBe(204);
+      expect((await mv(`${REPORTS}/Q2`, `${REPORTS}/Q2 final`)).status).toBe(200);
+      expect(writes).toEqual([`rm ${REPORTS}/Q1`, `mv ${REPORTS}/Q2 ${REPORTS}/Q2 final`]);
+    } finally {
+      await restore();
+      await db.delete(roleAssignments).where(eq(roleAssignments.assignmentId, grantId));
+    }
+  });
+
+  test("a person's own session holds manage on their folder, and still neither deletes nor moves one in it that is shared; the person does; off, the session does, as before", async () => {
+    const drive = await ensureProjectDrive(ACCOUNT, PROJECT);
+    const own = await ensurePersonalFolder(drive, OWNER);
+    const shared = `${own}/Shared`;
+    const give = () => setFolderGrant({ drive, path: shared, principal: { type: 'user', id: SYNTHETIC_PEER }, level: 'read', grantedBy: OWNER, source: 'manual' });
+    const rm = (who: string, path: string) => as(who, `/v1/drives/${driveId}/files?path=${encodeURIComponent(path)}&recursive=true`, { method: 'DELETE' });
+    const mv = (who: string, from: string, to: string) =>
+      as(who, `/v1/drives/${driveId}/files/move`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ from, to }) });
+    const paths = async () => (await listFolderGrants(drive, { people: true })).filter((g) => g.principalId === SYNTHETIC_PEER).map((g) => g.path);
+    try {
+      await flagged(true);
+      await give();
+      writes.length = 0;
+      const answers = [await rm(PRIVATE, shared), await mv(PRIVATE, shared, `${own}/Renamed`)];
+      for (const r of answers) expect([r.status, (await body(r)).code]).toEqual([403, 'session_cannot_share']);
+      expect(writes).toEqual([]);
+      expect(await paths()).toEqual([shared]);
+      // A folder nobody shared is the session's to delete.
+      expect((await rm(PRIVATE, `${own}/Drafts`)).ok).toBe(true);
+      expect((await rm('person', shared)).ok).toBe(true);
+      expect(await paths()).toEqual([]);
+
+      // Off, no share with a person counts: the session deletes the folder, as before.
+      await flagged(false);
+      await give();
+      expect((await rm(PRIVATE, shared)).ok).toBe(true);
+    } finally {
+      await restore();
+      await db.delete(roleAssignments).where(eq(roleAssignments.principalId, SYNTHETIC_PEER));
     }
   });
 });
