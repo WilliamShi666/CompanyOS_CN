@@ -41,6 +41,7 @@ import {
   type SandboxProviderCapabilities,
   type SandboxStartOptions,
   type SandboxStatus,
+  type SandboxWorkloadType,
 } from './contract';
 import { isPtyWebSocketPath } from './pty-ingress';
 
@@ -279,6 +280,8 @@ export class CnE2bProvider implements SandboxProvider {
   readonly ingressCacheTtlMs = 4 * 60_000;
 
   private readonly tokenCache = new Map<string, CachedCnE2bSandboxAuth>();
+  private readonly workloadTypes = new Map<string, SandboxWorkloadType>();
+  private readonly appEnvs = new Map<string, Record<string, string>>();
   private readonly resolveConfigFn: () => ResolvedCnE2bConfig;
   private readonly fetchFn: typeof globalThis.fetch;
   private readonly ownershipMarkerFn: () => Promise<string>;
@@ -345,7 +348,12 @@ export class CnE2bProvider implements SandboxProvider {
     }
   }
 
-  private redact(text: string, cfg: ResolvedCnE2bConfig, auth?: Partial<CachedCnE2bSandboxAuth>): string {
+  private redact(
+    text: string,
+    cfg: ResolvedCnE2bConfig,
+    auth?: Partial<CachedCnE2bSandboxAuth>,
+    extraSecrets: ReadonlyArray<string | null | undefined> = [],
+  ): string {
     return redactCnE2bSecrets(text, [
       cfg.apiKey,
       config.CN_SANDBOX_API_KEY,
@@ -353,7 +361,30 @@ export class CnE2bProvider implements SandboxProvider {
       config.CN_SANDBOX_ACR_PASSWORD,
       auth?.trafficAccessToken,
       auth?.envdAccessToken,
+      ...extraSecrets,
     ]);
+  }
+
+  private rememberWorkloadType(externalId: string, workloadType: SandboxWorkloadType): void {
+    if (this.workloadTypes.size >= TOKEN_CACHE_MAX) this.workloadTypes.clear();
+    this.workloadTypes.set(externalId, workloadType);
+  }
+
+  private rememberAppEnv(externalId: string, envVars: Record<string, string>): void {
+    if (this.appEnvs.size >= TOKEN_CACHE_MAX) this.appEnvs.clear();
+    this.appEnvs.set(externalId, { ...envVars });
+  }
+
+  private async workloadTypeFor(externalId: string): Promise<SandboxWorkloadType> {
+    const cached = this.workloadTypes.get(externalId);
+    if (cached) return cached;
+    const metadata = await this.loadMetadataFn(externalId).catch(() => null);
+    const raw = metadata?.workloadType;
+    if (raw === 'app' || raw === 'monitor' || raw === 'session') {
+      this.rememberWorkloadType(externalId, raw);
+      return raw;
+    }
+    return 'session';
   }
 
   private async requestJson<T>(
@@ -653,12 +684,17 @@ export class CnE2bProvider implements SandboxProvider {
       trafficAccessToken,
       envdAccessToken,
     });
+    this.rememberWorkloadType(externalId, workloadType);
+    if (workloadType === 'app') {
+      this.rememberAppEnv(externalId, envVars);
+    }
 
     // EXPERIMENTAL, default off (CN_SANDBOX_ENV_INJECT=1). The provider drops
     // `envVars`, so the daemon would boot with no session identity and pi would
     // never start. See `cn-e2b-env-inject.ts`; Platinum never runs this.
     // Gated up front so a flag-off create pays nothing: no extra query, no exec.
-    const envInject = cnE2bEnvInjectEnabled()
+    const sessionEnvInject = workloadType !== 'app' && cnE2bEnvInjectEnabled();
+    const envInject = sessionEnvInject
       ? await injectCnE2bSandboxEnv({
           externalId,
           envVars: buildCnE2bBootEnv({
@@ -670,11 +706,11 @@ export class CnE2bProvider implements SandboxProvider {
           exec: (id, command, execOpts) => this.exec(id, command, execOpts),
         })
       : { injected: false as const, reason: 'disabled' };
-    if (cnE2bEnvInjectEnabled()) {
+    if (sessionEnvInject) {
       if (envInject.injected) {
-        console.log('[cn-e2b] env inject: daemon restarted with the session environment');
+        logger.info('[cn-e2b] env inject: daemon restarted with the session environment');
       } else {
-        console.warn(`[cn-e2b] env inject failed: ${envInject.reason ?? 'unknown'}`);
+        logger.warn(`[cn-e2b] env inject failed: ${envInject.reason ?? 'unknown'}`);
       }
     }
 
@@ -687,7 +723,14 @@ export class CnE2bProvider implements SandboxProvider {
         cnE2bPreset: cfg.preset,
         cnE2bDomain: domain,
         cnE2bTrafficAccessToken: trafficAccessToken,
-        cnE2bEnvInject: envInject.injected ? 'ok' : (cnE2bEnvInjectEnabled() ? 'failed' : 'off'),
+        cnE2bEnvInject:
+          workloadType === 'app'
+            ? 'off'
+            : envInject.injected
+              ? 'ok'
+              : cnE2bEnvInjectEnabled()
+                ? 'failed'
+                : 'off',
         cnE2bEnvdAccessToken: envdAccessToken,
         cnE2bTemplateId: body?.templateID ?? templateID,
         version: SANDBOX_VERSION,
@@ -862,6 +905,8 @@ export class CnE2bProvider implements SandboxProvider {
       { method: 'DELETE', timeoutMs: 20_000 },
     );
     this.evictSandboxAuth(externalId);
+    this.workloadTypes.delete(externalId);
+    this.appEnvs.delete(externalId);
     if (res.status === 404 || (res.status >= 200 && res.status < 300)) return;
     throw new CnE2bHttpError(
       res.status,
@@ -910,7 +955,12 @@ export class CnE2bProvider implements SandboxProvider {
   private async runEnvdProcess(
     externalId: string,
     command: string[],
-    opts: { timeoutMs: number; background: boolean },
+    opts: {
+      timeoutMs: number;
+      background: boolean;
+      noSudo?: boolean;
+      envs?: Record<string, string>;
+    },
   ): Promise<SandboxExecResult> {
     if (command.length === 0) {
       throw new Error('[cn-e2b] exec() called with empty command');
@@ -924,8 +974,11 @@ export class CnE2bProvider implements SandboxProvider {
       throw new Error(`[cn-e2b] Missing envdAccessToken for sandbox ${externalId}`);
     }
 
-    const argv = command[0] === 'sudo' ? command : ['sudo', '-n', '--', ...command];
+    const argv =
+      opts.noSudo || command[0] === 'sudo' ? command : ['sudo', '-n', '--', ...command];
     const [cmd, ...args] = argv;
+    const envs = opts.envs && Object.keys(opts.envs).length > 0 ? opts.envs : undefined;
+    const envSecrets = envs ? Object.values(envs) : [];
     const envdUrl = `https://${ENVD_PORT}-${externalId}.${auth.domain}/process.Process/Start`;
     const headers: Record<string, string> = {
       'Content-Type': 'application/connect+json',
@@ -948,7 +1001,7 @@ export class CnE2bProvider implements SandboxProvider {
         method: 'POST',
         headers,
         body: encodeConnectJsonFrame({
-          process: { cmd, args },
+          process: { cmd, args, ...(envs ? { envs } : {}) },
           stdin: false,
         }),
         signal: controller.signal,
@@ -957,7 +1010,7 @@ export class CnE2bProvider implements SandboxProvider {
       if (!res.ok) {
         const text = await res.text().catch(() => '');
         throw new Error(
-          `[cn-e2b] envd exec failed (${res.status}): ${this.redact(text, cfg, auth).slice(0, 300)}`,
+          `[cn-e2b] envd exec failed (${res.status}): ${this.redact(text, cfg, auth, envSecrets).slice(0, 300)}`,
         );
       }
 
@@ -978,7 +1031,9 @@ export class CnE2bProvider implements SandboxProvider {
               try {
                 const parsed = parseConnectProcessFrames(buf);
                 if (parsed.error) {
-                  throw new Error(`[cn-e2b] envd background start failed: ${parsed.error}`);
+                  throw new Error(
+                    `[cn-e2b] envd background start failed: ${this.redact(parsed.error, cfg, auth, envSecrets)}`,
+                  );
                 }
                 if (parsed.pid !== null || parsed.exited) {
                   await reader.cancel().catch(() => {});
@@ -1011,7 +1066,9 @@ export class CnE2bProvider implements SandboxProvider {
       const bytes = new Uint8Array(await res.arrayBuffer());
       const parsed = parseConnectProcessFrames(bytes);
       if (parsed.error && !parsed.exited) {
-        throw new Error(`[cn-e2b] envd exec stream error: ${this.redact(parsed.error, cfg, auth)}`);
+        throw new Error(
+          `[cn-e2b] envd exec stream error: ${this.redact(parsed.error, cfg, auth, envSecrets)}`,
+        );
       }
       return {
         exitCode: parsed.exitCode ?? (parsed.exited ? 0 : -1),
@@ -1028,9 +1085,11 @@ export class CnE2bProvider implements SandboxProvider {
     command: string[],
     opts: SandboxExecOptions,
   ): Promise<SandboxExecResult> {
+    const workloadType = await this.workloadTypeFor(externalId);
     return this.runEnvdProcess(externalId, command, {
       timeoutMs: opts.timeoutMs,
       background: false,
+      noSudo: workloadType === 'app',
     });
   }
 
@@ -1043,25 +1102,37 @@ export class CnE2bProvider implements SandboxProvider {
     command: string[],
     opts: { timeoutMs?: number } = {},
   ): Promise<void> {
+    const workloadType = await this.workloadTypeFor(externalId);
     await this.runEnvdProcess(externalId, command, {
       timeoutMs: opts.timeoutMs ?? 15_000,
       background: true,
+      noSudo: workloadType === 'app',
     });
   }
 
   async ensureAppRuntimeStarted(externalId: string): Promise<void> {
-    const check = await this.exec(
+    this.rememberWorkloadType(externalId, 'app');
+    const check = await this.runEnvdProcess(
       externalId,
       [
         '/bin/sh',
         '-c',
         `curl -fsS http://127.0.0.1:${APP_CONTROL_PORT}/health >/dev/null 2>&1 || curl -fsS http://127.0.0.1:${APP_CONTROL_PORT}/ >/dev/null 2>&1`,
       ],
-      { timeoutMs: 10_000 },
+      { timeoutMs: 10_000, background: false, noSudo: true },
     );
     if (check.exitCode === 0) return;
-    await this.execBackground(externalId, ['/kortix/bin/kortix-appd', '--daemon'], {
+    const envs = this.appEnvs.get(externalId);
+    if (!envs) {
+      logger.warn('[cn-e2b] App runtime environment is not cached; starting appd without it', {
+        externalId,
+      });
+    }
+    await this.runEnvdProcess(externalId, ['/kortix/bin/kortix-appd', '--daemon'], {
       timeoutMs: 15_000,
+      background: true,
+      noSudo: true,
+      ...(envs ? { envs } : {}),
     });
   }
 

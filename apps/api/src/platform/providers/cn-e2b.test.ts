@@ -19,7 +19,7 @@ function makeConfig(overrides: CnE2bPresetEnvOverrides = {}) {
   });
 }
 
-function encodeFrame(msg: unknown): Uint8Array {
+function encodeFrame(msg: unknown): Uint8Array<ArrayBuffer> {
   const payload = new TextEncoder().encode(JSON.stringify(msg));
   const out = new Uint8Array(5 + payload.length);
   out[0] = 0;
@@ -581,5 +581,210 @@ describe('CnE2bProvider', () => {
     expect('cpuCount' in (bodies[1] ?? {})).toBe(false);
     expect('memoryMB' in (bodies[1] ?? {})).toBe(false);
     expect('diskSizeMB' in (bodies[1] ?? {})).toBe(false);
+  });
+});
+
+describe('CnE2bProvider App runtime exec', () => {
+  function decodeConnectBody(body: BodyInit | null | undefined): Record<string, unknown> {
+    return JSON.parse(
+      new TextDecoder().decode((body as Uint8Array).subarray(5)),
+    ) as Record<string, unknown>;
+  }
+
+  test('ensureAppRuntimeStarted starts appd without sudo and passes cached env through envd envs', async () => {
+    const envdRequests: Array<Record<string, unknown>> = [];
+    const startEvent = encodeFrame({ event: { start: { pid: 4242 } } });
+    const failedExit = encodeFrame({ event: { end: { exitCode: 1, exited: true } } });
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      ownershipMarker: async () => 'v2-owner-hash',
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).endsWith('/sandboxes')) {
+          return new Response(
+            JSON.stringify({
+              sandboxID: 'sbx-app-runtime',
+              templateID: 'kortix-appimg-test-1',
+              envdAccessToken: 'envd_app_tok',
+              trafficAccessToken: 'traffic_app_tok',
+            }),
+            { status: 201 },
+          );
+        }
+        const request = decodeConnectBody(init?.body);
+        envdRequests.push(request);
+        const process = request.process as { cmd?: string } | undefined;
+        return new Response(
+          process?.cmd === '/kortix/bin/kortix-appd' ? startEvent : failedExit,
+          { status: 200, headers: { 'content-type': 'application/connect+json' } },
+        );
+      }) as typeof fetch,
+    });
+
+    const appEnv = {
+      KORTIX_APPD_TOKEN: 'appd_token_with_at_least_32_characters_123',
+      KORTIX_APP_SPEC: JSON.stringify({ target_port: 3000 }),
+      DATABASE_URL: 'postgres://synthetic',
+    };
+    await provider.create({
+      accountId: 'acct-1',
+      userId: 'user-1',
+      name: 'app-runtime',
+      snapshot: 'kortix-appimg-test-1',
+      workloadType: 'app',
+      envVars: appEnv,
+    });
+
+    await provider.ensureAppRuntimeStarted('sbx-app-runtime');
+
+    expect(envdRequests).toHaveLength(2);
+    const health = envdRequests[0]?.process as {
+      cmd: string;
+      args: string[];
+      envs?: Record<string, string>;
+    };
+    expect(health.cmd).toBe('/bin/sh');
+    expect(health.envs).toBeUndefined();
+
+    const launch = envdRequests[1]?.process as {
+      cmd: string;
+      args: string[];
+      envs?: Record<string, string>;
+    };
+    expect(launch.cmd).toBe('/kortix/bin/kortix-appd');
+    expect(launch.args).toEqual(['--daemon']);
+    expect(launch.envs).toMatchObject(appEnv);
+    expect(launch.envs?.KORTIX_SANDBOX_PROVIDER).toBe('cn-e2b');
+    expect(launch.envs?.KORTIX_WORKLOAD_TYPE).toBe('app');
+
+    for (const request of envdRequests) {
+      const process = request.process as { cmd: string; args: string[] };
+      expect(process.cmd).not.toBe('sudo');
+      expect(process.args).not.toContain('sudo');
+    }
+  });
+
+  test('session exec keeps sudo -n after workload caching', async () => {
+    const envdRequests: Array<Record<string, unknown>> = [];
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      ownershipMarker: async () => 'v2-owner-hash',
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).endsWith('/sandboxes')) {
+          return new Response(
+            JSON.stringify({
+              sandboxID: 'sbx-session-sudo',
+              templateID: 'tpl-default-1',
+              envdAccessToken: 'envd_sess_tok',
+              trafficAccessToken: 'traffic_sess_tok',
+            }),
+            { status: 201 },
+          );
+        }
+        envdRequests.push(decodeConnectBody(init?.body));
+        return new Response(
+          encodeFrame({ event: { end: { exitCode: 0, exited: true } } }),
+          { status: 200, headers: { 'content-type': 'application/connect+json' } },
+        );
+      }) as typeof fetch,
+    });
+
+    await provider.create({
+      accountId: 'acct-1',
+      userId: 'user-1',
+      name: 'session-runtime',
+      envVars: { KORTIX_TOKEN: 'tok' },
+    });
+    await provider.exec('sbx-session-sudo', ['true'], { timeoutMs: 1_000 });
+
+    const process = envdRequests[0]?.process as { cmd: string; args: string[] };
+    expect(process.cmd).toBe('sudo');
+    expect(process.args).toEqual(['-n', '--', 'true']);
+  });
+
+  test('create() does not run the session entrypoint injection for App workloads', async () => {
+    const { config } = await import('../../config');
+    const previous = config.CN_SANDBOX_ENV_INJECT;
+    const execCalls: string[][] = [];
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      ownershipMarker: async () => 'v2-owner-hash',
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({
+            sandboxID: 'sbx-app-no-inject',
+            templateID: 'kortix-appimg-test-1',
+            envdAccessToken: 'envd_app_tok',
+          }),
+          { status: 201 },
+        )) as unknown as typeof fetch,
+    });
+    provider.exec = async (_externalId, command) => {
+      execCalls.push(command);
+      return { exitCode: 0, stdout: '', stderr: '' };
+    };
+
+    try {
+      (config as { CN_SANDBOX_ENV_INJECT: boolean }).CN_SANDBOX_ENV_INJECT = true;
+      const result = await provider.create({
+        accountId: 'acct-1',
+        userId: 'user-1',
+        name: 'app-no-inject',
+        snapshot: 'kortix-appimg-test-1',
+        workloadType: 'app',
+        envVars: { KORTIX_APPD_TOKEN: 'appd_token_with_at_least_32_characters_123' },
+      });
+      expect(result.metadata.cnE2bEnvInject).toBe('off');
+      expect(execCalls).toHaveLength(0);
+    } finally {
+      (config as { CN_SANDBOX_ENV_INJECT: boolean }).CN_SANDBOX_ENV_INJECT = previous;
+    }
+  });
+
+  test('envd errors redact cached App environment values', async () => {
+    const secret = 'appd_secret_value_that_must_not_leak_12345';
+    let envdCalls = 0;
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      ownershipMarker: async () => 'v2-owner-hash',
+      fetch: (async (url: string | URL | Request) => {
+        if (String(url).endsWith('/sandboxes')) {
+          return new Response(
+            JSON.stringify({
+              sandboxID: 'sbx-app-redact',
+              templateID: 'kortix-appimg-test-1',
+              envdAccessToken: 'envd_app_tok',
+              trafficAccessToken: 'traffic_redact_tok',
+            }),
+            { status: 201 },
+          );
+        }
+        envdCalls += 1;
+        if (envdCalls === 1) {
+          return new Response(
+            encodeFrame({ event: { end: { exitCode: 1, exited: true } } }),
+            { status: 200, headers: { 'content-type': 'application/connect+json' } },
+          );
+        }
+        return new Response(`envd rejected ${secret}`, { status: 500 });
+      }) as typeof fetch,
+    });
+
+    await provider.create({
+      accountId: 'acct-1',
+      userId: 'user-1',
+      name: 'app-redact',
+      snapshot: 'kortix-appimg-test-1',
+      workloadType: 'app',
+      envVars: { KORTIX_APPD_TOKEN: secret },
+    });
+
+    let message = '';
+    try {
+      await provider.ensureAppRuntimeStarted('sbx-app-redact');
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('[REDACTED]');
+    expect(message).not.toContain(secret);
   });
 });
