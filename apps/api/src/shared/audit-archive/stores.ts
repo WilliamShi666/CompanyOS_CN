@@ -6,10 +6,12 @@
  * never in both and the export keeps its order across the boundary. Each bucket is only ever asked
  * for its own weeks: what the other side also holds there (a copy, a probe) is not read.
  */
-import type { ObjectLockMode } from '../../object-store/s3';
 import type { ArchiveStore } from './archive';
 import type { ArchiveReader } from './export-page';
 import { weekStartOf } from './format';
+
+/** The object store's lock modes, spelled here: shared code imports no service. */
+type ObjectLockMode = 'COMPLIANCE' | 'GOVERNANCE';
 
 export interface ArchiveBucket extends ArchiveReader, Pick<ArchiveStore, 'putLocked' | 'checksum'> {
   lockMode(): Promise<ObjectLockMode | null>;
