@@ -28,6 +28,9 @@ import { NextResponse } from 'next/server';
 /** A cleared cookie carries the same attributes as a set one, so a scanner never sees a weaker Set-Cookie. */
 const CLEARED_COOKIE = { maxAge: 0, path: '/', httpOnly: true, sameSite: 'lax' as const, secure: process.env.NODE_ENV === 'production' };
 
+/** How long after its creation an account's first sign-in still counts as a sign-up. */
+const SIGNUP_EVENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
  * Auth Callback Route - Web Handler
  *
@@ -249,7 +252,14 @@ async function handleCallback(request: NextRequest, searchParams: URLSearchParam
         const createdAt = new Date(data.user.created_at).getTime();
         const now = Date.now();
         const isNewUser = now - createdAt < 60000; // Created within last 60 seconds
-        authEvent = isNewUser ? 'signup' : 'login';
+        // An email account exists from the moment the link is SENT, and people
+        // open it minutes later. The sign-up is the first sign-in: the one that
+        // stamps `terms_accepted_at` below. The week is the window the API
+        // gives `user_signed_up` (`signup-event.ts`); it keeps an old account
+        // that never got a stamp a login.
+        const firstSignIn =
+          termsAccepted && !data.user.user_metadata?.terms_accepted_at && now - createdAt < SIGNUP_EVENT_WINDOW_MS;
+        authEvent = isNewUser || firstSignIn ? 'signup' : 'login';
         authMethod = data.user.app_metadata?.provider || 'email';
 
         // OAuth/SSO signups reach this handler seconds after the account is

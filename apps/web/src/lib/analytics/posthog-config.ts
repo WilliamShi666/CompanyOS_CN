@@ -112,6 +112,19 @@ export function readAdConsent(cookieHeader: string): AnalyticsConsent {
   return consentFor(readConsentCookie(cookieHeader), 'advertisement');
 }
 
+/**
+ * The same answer as a person property. Server events (`subscription_activated`,
+ * the "card connected" conversion) cannot read the banner cookie, so the
+ * Google Ads destination reads it from the person. Only an answer is written:
+ * a second browser that was never asked must not overwrite one.
+ */
+export function adConsentPersonProperty(
+  cookieHeader: string,
+): { ad_consent: 'granted' | 'denied' } | undefined {
+  const answer = readAdConsent(cookieHeader);
+  return answer === 'unknown' ? undefined : { ad_consent: answer };
+}
+
 /** Signed-in and capability-token pages. Their paths and text are customer data. */
 export function isPrivatePath(pathname: string): boolean {
   return isAnalyticsExcludedPath(pathname);

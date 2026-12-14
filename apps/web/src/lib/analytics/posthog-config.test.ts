@@ -12,6 +12,7 @@ import {
   maskReplayText,
   POSTHOG_PROJECT_KEY,
   posthogProjectForHost,
+  adConsentPersonProperty,
   readAdConsent,
   readAnalyticsConsent,
   REPLAY_RATES,
@@ -128,6 +129,20 @@ describe('readAnalyticsConsent', () => {
 
   test('a malformed cookie is unknown', () => {
     expect(readAnalyticsConsent('cookieyes-consent=%E0%A4%A')).toBe('unknown');
+  });
+});
+
+describe('adConsentPersonProperty', () => {
+  const cookie = (value: string) => `cookieyes-consent=${encodeURIComponent(value)}`;
+
+  test('an answer becomes the person property', () => {
+    expect(adConsentPersonProperty(cookie('action:yes,advertisement:yes'))).toEqual({ ad_consent: 'granted' });
+    expect(adConsentPersonProperty(cookie('action:yes,advertisement:no'))).toEqual({ ad_consent: 'denied' });
+  });
+
+  test('a browser that was never asked writes nothing, so it keeps an earlier answer', () => {
+    expect(adConsentPersonProperty('sb-x=1')).toBeUndefined();
+    expect(adConsentPersonProperty(cookie('action:,advertisement:no'))).toBeUndefined();
   });
 });
 
