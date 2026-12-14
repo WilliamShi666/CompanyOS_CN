@@ -38,6 +38,7 @@ import { loadClientCatalog } from '@/i18n/client-catalog';
 import { defaultLocale, type Locale, locales } from '@/i18n/config';
 
 import {
+  adConsentPersonProperty,
   type AnalyticsConsent,
   isPrivatePath,
   maskReplayText,
@@ -226,6 +227,9 @@ async function start(user: PostHogUser | null): Promise<PostHog | null> {
   document.addEventListener('cookieyes_consent_update', () => {
     // The advertising answer can change without the analytics one.
     posthog.register({ ad_consent: readAdConsent(document.cookie) });
+    // A signed-in person who changes the answer: server events read it from the person.
+    const personAnswer = adConsentPersonProperty(document.cookie);
+    if (replayUser && personAnswer) posthog.setPersonProperties(personAnswer);
     const next = readAnalyticsConsent(document.cookie);
     if (next === consent) return;
     consent = next;
