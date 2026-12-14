@@ -598,7 +598,7 @@ describe('kortix CLI black-box behavior', () => {
         'proj_e2e',
       ], tmp, { KORTIX_CONFIG_FILE: configFile });
       expect(retiredProvider.code).toBe(1);
-      expect(retiredProvider.stderr).toContain('--provider must be platinum');
+      expect(retiredProvider.stderr).toContain('--provider must be platinum or cn-e2b');
     }
 
     const access = await runCli([

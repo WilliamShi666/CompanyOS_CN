@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as tar from 'tar';
 import type { AppDeployment } from '@kortix/sdk';
-import { archiveAppDirectory, loadManifestAppDefaults, readAppArchive } from './apps-deploy';
+import { archiveAppDirectory, deployFlags, loadManifestAppDefaults, readAppArchive } from './apps-deploy';
 import { resolveDeploymentTarget } from './apps';
 
 const temporaryRoots: string[] = [];
@@ -107,5 +107,15 @@ describe('kortix apps delete --deployment target', () => {
   test('an unknown target names the deployments that do exist', () => {
     expect(() => resolveDeploymentTarget(deployments, 'v9')).toThrow('Deployment v9 not found (deployments: v3, v2)');
     expect(() => resolveDeploymentTarget([], 'v1')).toThrow(/^Deployment v1 not found$/);
+  });
+});
+
+describe('kortix apps deploy provider', () => {
+  test('accepts platinum and cn-e2b and rejects retired providers', () => {
+    expect(deployFlags(['--provider', 'platinum']).provider).toBe('platinum');
+    expect(deployFlags(['--provider', 'cn-e2b']).provider).toBe('cn-e2b');
+    for (const provider of ['daytona', 'e2b', 'local-docker']) {
+      expect(() => deployFlags(['--provider', provider])).toThrow('--provider must be platinum or cn-e2b');
+    }
   });
 });

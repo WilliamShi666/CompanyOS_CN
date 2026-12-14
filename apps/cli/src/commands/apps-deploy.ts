@@ -214,8 +214,8 @@ interface DeployFlags {
 export function deployFlags(rest: string[]): DeployFlags {
   dropRetiredBudgetFlag(rest);
   const provider = takeFlagValue(rest, ['--provider']) as AppHostingProvider | undefined;
-  if (provider && provider !== 'platinum') {
-    throw new Error('--provider must be platinum');
+  if (provider && provider !== 'platinum' && provider !== 'cn-e2b') {
+    throw new Error('--provider must be platinum or cn-e2b');
   }
   const accessMode = fromWorkspaceAlias(takeFlagValue(rest, ['--access'])) as AppAccessMode | undefined;
   if (

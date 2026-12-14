@@ -5,6 +5,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added (`cn-e2b` App hosting)
+- `AppHostingProvider` includes `'cn-e2b'`, and `kortix apps deploy --provider`
+  accepts `platinum` or `cn-e2b`. Omit the flag to use the server's provider policy.
+  `'daytona'` stays deprecated for historical rows and is rejected as a deploy input.
+
 ### Added (the git export of the config, Config Volume Plan P7.2)
 - `getConfigExport`, `runConfigExport` and `setConfigExportPaused`, on the client
   `kortix.workspace(id).config.{export, exportNow, setExportPaused}`, and the hook

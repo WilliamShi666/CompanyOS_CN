@@ -8,7 +8,7 @@ import type {
 } from './index';
 import { updateWorkspaceSandboxProvider } from './index';
 
-test('Platinum, and the deprecated Daytona value kept for compatibility, are accepted anywhere consumers select or observe a sandbox provider', () => {
+test('Platinum, cn-e2b, and the deprecated Daytona value kept for compatibility are accepted anywhere consumers select or observe a sandbox provider', () => {
   const platformProvider: SandboxProviderName = 'platinum';
   const runtimeProvider: ProjectSessionSandbox['provider'] = 'platinum';
   const createProvider: NonNullable<CreateProjectSessionInput['provider']> = 'platinum';
@@ -16,6 +16,7 @@ test('Platinum, and the deprecated Daytona value kept for compatibility, are acc
   const availableProvider: NonNullable<KortixProject['available_sandbox_providers']>[number] = 'daytona';
   const updateProvider: NonNullable<Parameters<typeof updateWorkspaceSandboxProvider>[1]> = 'daytona';
   const appProvider: AppHostingProvider = 'platinum';
+  const cnE2bAppProvider: AppHostingProvider = 'cn-e2b';
 
   expect([
     platformProvider,
@@ -25,7 +26,8 @@ test('Platinum, and the deprecated Daytona value kept for compatibility, are acc
     availableProvider,
     updateProvider,
     appProvider,
-  ]).toEqual(['platinum', 'platinum', 'platinum', 'platinum', 'daytona', 'daytona', 'platinum']);
+    cnE2bAppProvider,
+  ]).toEqual(['platinum', 'platinum', 'platinum', 'platinum', 'daytona', 'daytona', 'platinum', 'cn-e2b']);
 });
 
 test('retired providers (e2b, managed, justavps) are rejected by every public provider contract', () => {

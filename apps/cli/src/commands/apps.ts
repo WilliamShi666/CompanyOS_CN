@@ -97,6 +97,7 @@ Subcommands:
                                     and build in the stage folder (see stage).
     --name <slug>                   Default: the template's default (convex: backend,
                                     watcher: watcher, connector: connector).
+    --provider <name>               platinum or cn-e2b. Default: server policy.
     --no-deploy                     Write kortix.yaml only.
   source [<slug>]                   Print the folder that holds an App's source: the
                                     manifest path (default apps/<slug>) in the
@@ -149,7 +150,7 @@ Subcommands:
     --build-command <command>       Bundle build command.
     --readiness-path <path>         Default: /.
     --spa | --no-spa                Static/bundle history fallback.
-    --provider <name>               platinum (default).
+    --provider <name>               platinum or cn-e2b (default: server policy).
     --access <mode>                 private (default), workspace, restricted, public, or password.
     --password <value>              Required for new password-protected Apps.
     --members <ids>                 Comma-separated member ids for restricted access.

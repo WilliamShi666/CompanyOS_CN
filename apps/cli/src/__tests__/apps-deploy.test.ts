@@ -697,6 +697,15 @@ describe('kortix apps deploy (characterization)', () => {
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('Unknown deploy option --bogus');
   });
+
+  test('--provider cn-e2b is sent to the deployment API', async () => {
+    mkdirSync(join(tmp, 'site'), { recursive: true });
+    writeFileSync(join(tmp, 'site', 'index.html'), 'hello');
+    const config = writeConfig(startServer());
+    const r = await runCli(['apps', 'deploy', 'site', '--provider', 'cn-e2b', '--project', PROJECT], config);
+    expect(r.code).toBe(0);
+    expect(deploymentCall()?.body).toMatchObject({ provider: 'cn-e2b' });
+  });
 });
 
 describe('loadManifestApps', () => {

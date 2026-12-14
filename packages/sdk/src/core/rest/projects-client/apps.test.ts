@@ -77,9 +77,10 @@ beforeEach(() => {
 
 const last = () => calls.at(-1)!;
 
-test('AppHostingProvider is Platinum plus the deprecated Daytona value kept for compatibility', () => {
-  const exactProviderSet: Equal<AppHostingProvider, 'platinum' | 'daytona'> = true;
-  expect(exactProviderSet).toBe(true);
+test('AppHostingProvider includes Platinum and cn-e2b plus the deprecated Daytona value kept for compatibility', () => {
+  const exactProviderSet: Equal<AppHostingProvider, 'platinum' | 'cn-e2b' | 'daytona'> = true;
+  const cnE2b: AppHostingProvider = 'cn-e2b';
+  expect([exactProviderSet, cnE2b]).toEqual([true, 'cn-e2b']);
 });
 
 test('AppDeployment exposes the immutable deploying actor', () => {
@@ -355,6 +356,17 @@ test('artifact registration, finalization, and deployment preserve the wire spec
     provider: 'platinum',
     environment: { NODE_ENVIRONMENT: 'production' },
     secrets: { DATABASE_URL: 'database-primary' },
+  });
+
+  await createAppDeployment('project-1', 'app-1', {
+    artifact_id: 'artifact-1',
+    source: { kind: 'static' },
+    provider: 'cn-e2b',
+  });
+  expect(last().body).toEqual({
+    artifact_id: 'artifact-1',
+    source: { kind: 'static' },
+    provider: 'cn-e2b',
   });
 });
 
