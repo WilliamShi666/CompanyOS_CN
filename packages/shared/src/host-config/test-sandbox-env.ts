@@ -11,6 +11,8 @@
 const HOST_SANDBOX_ENV_KEYS = [
   // The agent-env.sh contract (packages/shared host-config/sandbox-env.ts).
   'KORTIX_TOKEN',
+  'KORTIX_CONTROL_PROXY_TOKEN',
+  'KORTIX_CONTROL_PROXY_URL',
   'KORTIX_API_URL',
   'KORTIX_FRONTEND_URL',
   'KORTIX_PROJECT_ID',

@@ -2,6 +2,10 @@ import { spawn } from 'node:child_process'
 import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import {
+  CONTROL_PROXY_TOKEN_ENV,
+  isLoopbackHostname,
+} from '../control-proxy/constants'
 import type { Config } from '../config/config'
 import { logger } from '../log/logger'
 
@@ -180,6 +184,102 @@ export interface CloneCredential {
   token: string
 }
 
+export function parseGitCredentialRequestUrl(raw: string): string | null {
+  const fields: Record<string, string> = {}
+  for (const line of raw.split(/\r?\n/)) {
+    const separator = line.indexOf('=')
+    if (separator <= 0) continue
+    fields[line.slice(0, separator)] = line.slice(separator + 1)
+  }
+  if (fields.url?.startsWith('http://') || fields.url?.startsWith('https://')) {
+    return fields.url
+  }
+  if (!fields.protocol || !fields.host) return null
+  const path = fields.path ? `/${fields.path.replace(/^\/+/, '')}` : ''
+  return `${fields.protocol}://${fields.host}${path}`
+}
+
+function canonicalGitUrl(value: string): string | null {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    url.username = ''
+    url.password = ''
+    url.search = ''
+    url.hash = ''
+    url.pathname = url.pathname.replace(/\/+$/, '')
+    return url.toString().replace(/\/$/, '')
+  } catch {
+    return null
+  }
+}
+
+function gitProxyProjectFromPath(pathname: string): string | null {
+  const match = /^\/v1\/git\/([^/]+?)(?:\.git)?\/?$/i.exec(pathname)
+  if (!match?.[1]) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return null
+  }
+}
+
+function controlProxyOrigin(env: NodeJS.ProcessEnv): string | null {
+  if (!env[CONTROL_PROXY_TOKEN_ENV]?.trim()) return null
+  const apiUrl = env.KORTIX_API_URL?.trim()
+  if (!apiUrl) return null
+  try {
+    const parsed = new URL(apiUrl)
+    if (parsed.protocol !== 'http:' || !isLoopbackHostname(parsed.hostname)) return null
+    if (parsed.username || parsed.password) return null
+    return parsed.origin
+  } catch {
+    return null
+  }
+}
+
+function isControlProxyRequest(requestUrl: string, env: NodeJS.ProcessEnv): boolean {
+  const proxyOrigin = controlProxyOrigin(env)
+  if (!proxyOrigin) return false
+  try {
+    const request = new URL(requestUrl)
+    return request.protocol === 'http:' && request.origin === proxyOrigin
+  } catch {
+    return false
+  }
+}
+
+function credentialForGitRequest(
+  cfg: Config,
+  requestUrl: string,
+  env: NodeJS.ProcessEnv,
+): CloneCredential | undefined {
+  if (!cfg.projectId) return undefined
+
+  const proxyOrigin = controlProxyOrigin(env)
+  if (proxyOrigin) {
+    try {
+      const request = new URL(requestUrl)
+      if (
+        request.protocol === 'http:' &&
+        request.origin === proxyOrigin &&
+        gitProxyProjectFromPath(request.pathname) === cfg.projectId
+      ) {
+        const placeholder = env[CONTROL_PROXY_TOKEN_ENV]?.trim()
+        return placeholder ? { username: 'x-access-token', token: placeholder } : undefined
+      }
+    } catch {
+      return undefined
+    }
+  }
+
+  if (!cfg.apiUrl || !cfg.sandboxToken) return undefined
+  const expected = canonicalGitUrl(cfg.repoUrl ?? '')
+  const requested = canonicalGitUrl(requestUrl)
+  if (!expected || !requested || expected !== requested) return undefined
+  return { username: 'x-access-token', token: cfg.sandboxToken }
+}
+
 export async function gitWithAuth(
   credential: CloneCredential | undefined,
   repoUrl: string | undefined,
@@ -192,7 +292,17 @@ export async function gitWithAuth(
   ], opts)
 }
 
-export async function resolveCloneCredential(cfg: Config): Promise<CloneCredential | undefined> {
+export async function resolveCloneCredential(
+  cfg: Config,
+  opts: { requestUrl?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<CloneCredential | undefined> {
+  const env = opts.env ?? process.env
+  // A loopback control-proxy request is answered from its own capability
+  // token; it does not need the canonical repo URL in the caller's environment.
+  // Non-loopback requests still go through the direct-origin refusal below.
+  if (opts.requestUrl && isControlProxyRequest(opts.requestUrl, env)) {
+    return credentialForGitRequest(cfg, opts.requestUrl, env)
+  }
   // No configured remote: the caller works on the checkout's own origin, and
   // buildGitAuthArgs only ever attaches a credential to the Kortix Git proxy,
   // so there is nothing to resolve and nothing to refuse. This is the shape
@@ -207,8 +317,25 @@ export async function resolveCloneCredential(cfg: Config): Promise<CloneCredenti
   ) {
     throw new Error('direct Git origins are refused; KORTIX_REPO_URL must use the Kortix Git proxy')
   }
-  if (!cfg.apiUrl || !cfg.projectId || !cfg.sandboxToken) return undefined
-  return { username: 'x-access-token', token: cfg.sandboxToken }
+  if (!cfg.projectId) return undefined
+  if (opts.requestUrl) {
+    return credentialForGitRequest(cfg, opts.requestUrl, env)
+  }
+  if (cfg.apiUrl && cfg.sandboxToken) {
+    return { username: 'x-access-token', token: cfg.sandboxToken }
+  }
+
+  const proxyOrigin = controlProxyOrigin(env)
+  if (proxyOrigin && cfg.apiUrl) {
+    try {
+      const api = new URL(cfg.apiUrl)
+      if (api.origin === proxyOrigin) {
+        const placeholder = env[CONTROL_PROXY_TOKEN_ENV]?.trim()
+        return placeholder ? { username: 'x-access-token', token: placeholder } : undefined
+      }
+    } catch {}
+  }
+  return undefined
 }
 
 /**
@@ -244,33 +371,37 @@ function credentialHelperSpec(): string {
 export async function configureGitCredentialHelper(
   cfg: Config,
   home: string,
+  opts: { extraHosts?: readonly string[] } = {},
 ): Promise<void> {
   if (!cfg.repoUrl || !cfg.projectId || !cfg.sandboxToken) return
   const host = deriveAuthHost(cfg.repoUrl)
   if (!host) return
   const username = (await resolveCloneCredential(cfg))?.username ?? 'x-access-token'
+  const hosts = [host, ...normalizeExtraAuthHosts(opts.extraHosts)]
 
   const env = { HOME: home }
-  // `--replace-all` keeps re-boots idempotent instead of appending duplicate
-  // helper lines (which git would chain, slowing every credential lookup).
-  const setHelper = await execGit(
-    ['config', '--global', '--replace-all', `credential.${host}.helper`, credentialHelperSpec()],
-    { env },
-  )
-  if (setHelper.code !== 0) {
-    logger.warn('[git] failed to configure credential helper', {
-      host,
-      stderr: setHelper.stderr.slice(0, 200),
-    })
-    return
+  for (const targetHost of hosts) {
+    // `--replace-all` keeps re-boots idempotent instead of appending duplicate
+    // helper lines (which git would chain, slowing every credential lookup).
+    const setHelper = await execGit(
+      ['config', '--global', '--replace-all', `credential.${targetHost}.helper`, credentialHelperSpec()],
+      { env },
+    )
+    if (setHelper.code !== 0) {
+      logger.warn('[git] failed to configure credential helper', {
+        host: targetHost,
+        stderr: setHelper.stderr.slice(0, 200),
+      })
+      continue
+    }
+    // Pin the username so git doesn't prompt for it when the remote URL carries
+    // no userinfo (GitHub expects the literal `x-access-token`).
+    await execGit(
+      ['config', '--global', '--replace-all', `credential.${targetHost}.username`, username],
+      { env },
+    )
+    logger.info('[git] configured managed credential helper (global)', { host: targetHost })
   }
-  // Pin the username so git doesn't prompt for it when the remote URL carries
-  // no userinfo (GitHub expects the literal `x-access-token`).
-  await execGit(
-    ['config', '--global', '--replace-all', `credential.${host}.username`, username],
-    { env },
-  )
-  logger.info('[git] configured managed credential helper (global)', { host })
 }
 
 /**
@@ -282,27 +413,49 @@ export async function configureGitCredentialHelper(
  * `git -C <repo> push` authenticates no matter who/where invokes it. Must run
  * after the repo is materialized.
  */
-export async function configureRepoCredentialHelper(cfg: Config, target: string): Promise<void> {
+export async function configureRepoCredentialHelper(
+  cfg: Config,
+  target: string,
+  opts: { extraHosts?: readonly string[] } = {},
+): Promise<void> {
   if (!cfg.repoUrl || !cfg.projectId || !cfg.sandboxToken) return
   if (!(await pathExists(`${target}/.git`))) return
   const host = deriveAuthHost(cfg.repoUrl)
   if (!host) return
   const username = (await resolveCloneCredential(cfg))?.username ?? 'x-access-token'
+  const hosts = [host, ...normalizeExtraAuthHosts(opts.extraHosts)]
 
-  const setHelper = await execGit(
-    ['-C', target, 'config', '--local', '--replace-all', `credential.${host}.helper`, credentialHelperSpec()],
-  )
-  if (setHelper.code !== 0) {
-    logger.warn('[git] failed to configure repo-local credential helper', {
-      host,
-      stderr: setHelper.stderr.slice(0, 200),
-    })
-    return
+  for (const targetHost of hosts) {
+    const setHelper = await execGit(
+      ['-C', target, 'config', '--local', '--replace-all', `credential.${targetHost}.helper`, credentialHelperSpec()],
+    )
+    if (setHelper.code !== 0) {
+      logger.warn('[git] failed to configure repo-local credential helper', {
+        host: targetHost,
+        stderr: setHelper.stderr.slice(0, 200),
+      })
+      continue
+    }
+    await execGit(
+      ['-C', target, 'config', '--local', '--replace-all', `credential.${targetHost}.username`, username],
+    )
+    logger.info('[git] configured managed credential helper (repo-local)', { host: targetHost, target })
   }
-  await execGit(
-    ['-C', target, 'config', '--local', '--replace-all', `credential.${host}.username`, username],
-  )
-  logger.info('[git] configured managed credential helper (repo-local)', { host, target })
+}
+
+function normalizeExtraAuthHosts(hosts: readonly string[] | undefined): string[] {
+  if (!hosts?.length) return []
+  const out: string[] = []
+  for (const raw of hosts) {
+    try {
+      const parsed = new URL(raw)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue
+      if (!isLoopbackHostname(parsed.hostname)) continue
+      if (parsed.username || parsed.password) continue
+      out.push(parsed.origin)
+    } catch {}
+  }
+  return [...new Set(out)]
 }
 
 /**
@@ -316,12 +469,13 @@ export async function runGitCredentialHelper(
   action: string | undefined,
 ): Promise<number> {
   if (action !== 'get') return 0
-  // Drain stdin (git feeds protocol=…\nhost=…\n). We don't need the contents —
-  // the token is project-scoped, not host-derived — but we must consume it so
-  // git's write side doesn't block on a full pipe.
-  await readAllStdin().catch(() => '')
+  // Drain stdin (git feeds protocol=…\nhost=…\npath=…). The request URL decides
+  // whether a loopback control proxy request gets the placeholder or a canonical
+  // request gets the real session token.
+  const request = await readAllStdin().catch(() => '')
+  const requestUrl = parseGitCredentialRequestUrl(request)
 
-  const output = await resolveGitCredentialOutput(cfg)
+  const output = await resolveGitCredentialOutput(cfg, requestUrl ?? undefined)
   if (output) process.stdout.write(output)
   return 0
 }
@@ -332,10 +486,14 @@ export async function runGitCredentialHelper(
  * `username`/`password` reply. Returns null when no credential is available
  * (git then falls back to its other helpers / prompts).
  */
-export async function resolveGitCredentialOutput(cfg: Config): Promise<string | null> {
+export async function resolveGitCredentialOutput(
+  cfg: Config,
+  requestUrl?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string | null> {
   let credential: CloneCredential | undefined
   try {
-    credential = await resolveCloneCredential(cfg)
+    credential = await resolveCloneCredential(cfg, { requestUrl, env })
   } catch (err) {
     logger.warn('[git] credential helper could not resolve token', {
       err: err instanceof Error ? err.message : String(err),

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { createApiClient } from '../api/client.ts';
 import { activeHost, useHost } from '../api/config.ts';
+import { loadEnvAuth } from '../api/auth.ts';
 import { resolveProjectContext } from '../command-helpers.ts';
 import { connectorProjectContext } from '../connector-gateway/gateway.ts';
 import { resolveProjectId, resolveProjectRef } from '../project-link.ts';
@@ -16,7 +17,7 @@ import { resolveProjectId, resolveProjectRef } from '../project-link.ts';
 
 const ENV_KEYS = [
   'KORTIX_TOKEN',
-  'KORTIX_TOKEN',
+  'KORTIX_CONTROL_PROXY_TOKEN',
   'KORTIX_API_URL',
   'KORTIX_PROJECT_ID',
   'BASH_ENV',
@@ -52,6 +53,28 @@ describe('in-sandbox auth resolution', () => {
     const host = activeHost();
     expect(host?.token).toBe('kortix_pat_cli');
     expect(host?.url).toBe('https://tunnel.example/v1');
+  });
+
+  it('uses the loopback control-proxy placeholder when the real sandbox token is absent', () => {
+    process.env.KORTIX_API_URL = 'http://127.0.0.1:4322/v1';
+    process.env.KORTIX_CONTROL_PROXY_TOKEN = 'kortix-control-proxy-placeholder';
+    const host = activeHost();
+    expect(host?.token).toBe('kortix-control-proxy-placeholder');
+    expect(host?.url).toBe('http://127.0.0.1:4322/v1');
+  });
+
+  it('never sends the control-proxy placeholder to a non-loopback API', () => {
+    process.env.KORTIX_API_URL = 'https://tunnel.example/v1';
+    process.env.KORTIX_CONTROL_PROXY_TOKEN = 'kortix-control-proxy-placeholder';
+    expect(activeHost()?.token ?? '').toBe('');
+    expect(loadEnvAuth()).toBeNull();
+  });
+
+  it('prefers a real KORTIX_TOKEN over the control-proxy placeholder', () => {
+    process.env.KORTIX_API_URL = 'http://127.0.0.1:4322/v1';
+    process.env.KORTIX_TOKEN = 'kortix_pat_real';
+    process.env.KORTIX_CONTROL_PROXY_TOKEN = 'kortix-control-proxy-placeholder';
+    expect(activeHost()?.token).toBe('kortix_pat_real');
   });
 
   it('loads sandbox CLI auth from BASH_ENV agent-env.sh when non-interactive shells did not source it', async () => {

@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionLogMessageSchema, SESSION_LOG_MINOR, SESSION_LOG_SCHEMA } from '@kortix/api-contract/session-log'
+import { CONTROL_PROXY_PLACEHOLDER_TOKEN } from '@/lib/control-proxy/constants'
 import { LLM_PROXY_PLACEHOLDER_KEY } from '@/services/llm-proxy/llm-proxy'
 import { resetKortixEventBusForTests, sessionLogEventBus } from '@/services/event-bus/kortix-event-bus'
 import { writeAgentEnvFile } from '@/harness/shared/agent-env-file'
@@ -127,6 +128,57 @@ describe('buildExternalHarnessEnv', () => {
       'aicodewith/claude-opus-4-6',
     )
     expect(resolvePromptModelId({ providerID: 'claude-agent', modelID: 'sonnet' })).toBe('claude-agent/sonnet')
+  })
+
+  test('exposes only the loopback control-proxy capability and non-secret session context', () => {
+    const env = buildExternalHarnessEnv({
+      harnessId: 'codex',
+      llmProxyPort: 4399,
+      baseEnv: {
+        PATH: '/usr/local/bin:/usr/bin',
+        HOME: '/home/kortix',
+        KORTIX_API_URL: 'https://api.cn.test/v1',
+        KORTIX_PROJECT_ID: 'proj-1',
+        KORTIX_SESSION_ID: 'sess-1',
+        KORTIX_BRANCH_NAME: 'session-abc',
+        KORTIX_DEFAULT_BRANCH: 'main',
+        KORTIX_FRONTEND_URL: 'https://dev.kortix.test',
+        KORTIX_TOKEN: 'kortix_sb_real_secret',
+        KORTIX_CONTROL_PROXY_URL: 'http://127.0.0.1:4322',
+      },
+    })
+
+    expect(env.KORTIX_TOKEN).toBeUndefined()
+    expect(env.KORTIX_API_URL).toBe('http://127.0.0.1:4322/v1')
+    expect(env.KORTIX_CONTROL_PROXY_TOKEN).toBe(CONTROL_PROXY_PLACEHOLDER_TOKEN)
+    expect(env.KORTIX_PROJECT_ID).toBe('proj-1')
+    expect(env.KORTIX_SESSION_ID).toBe('sess-1')
+    expect(env.KORTIX_BRANCH_NAME).toBe('session-abc')
+    expect(env.KORTIX_DEFAULT_BRANCH).toBe('main')
+    expect(env.KORTIX_FRONTEND_URL).toBe('https://dev.kortix.test')
+    expect(env.GIT_CONFIG_COUNT).toBe('2')
+    expect(env.GIT_CONFIG_KEY_0).toBe('url.http://127.0.0.1:4322/v1/git/.insteadOf')
+    expect(env.GIT_CONFIG_VALUE_0).toBe('https://api.cn.test/v1/git/')
+    expect(env.GIT_CONFIG_KEY_1).toBe('http.http://127.0.0.1:4322/.extraheader')
+    expect(JSON.stringify(env)).not.toContain('kortix_sb_real_secret')
+  })
+
+  test('leaves the CLI without a loopback API base when no control proxy is running', () => {
+    const env = buildExternalHarnessEnv({
+      harnessId: 'codex',
+      llmProxyPort: 4399,
+      baseEnv: {
+        PATH: '/usr/local/bin:/usr/bin',
+        HOME: '/home/kortix',
+        KORTIX_API_URL: 'https://api.cn.test/v1',
+        KORTIX_TOKEN: 'kortix_sb_real_secret',
+      },
+    })
+
+    expect(env.KORTIX_TOKEN).toBeUndefined()
+    expect(env.KORTIX_API_URL).toBeUndefined()
+    expect(env.KORTIX_CONTROL_PROXY_TOKEN).toBeUndefined()
+    expect(env.GIT_CONFIG_COUNT).toBeUndefined()
   })
 
   test('external boot omits KORTIX_TOKEN from agent-env.sh and parses MCP bridge boot config', () => {

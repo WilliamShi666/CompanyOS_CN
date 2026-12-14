@@ -8,6 +8,7 @@ import type { SandboxBootState } from '@/harness/contract/boot-state'
 import type { HarnessService } from '@/harness/harness'
 import type { ProjectEnvStore } from '@/services/sandbox-env/project-env'
 import type { ResourceMonitor } from '@/services/resources/resources'
+import { controlProxyConfiguredPort } from '@/lib/control-proxy/constants'
 import { egressShimPort } from '@/services/egress-shim'
 import { logger } from '@/lib/log/logger'
 import { slowRequestLogger } from './slow-request'
@@ -242,7 +243,7 @@ export type ProxyServer = DaemonServer
  * proxy. The port watcher also skips every socket this process owns.
  */
 export function daemonPorts(cfg: Config): number[] {
-  const ports = [cfg.servicePort, cfg.staticPort, egressShimPort(), CDP_PORT]
+  const ports = [cfg.servicePort, cfg.staticPort, egressShimPort(), CDP_PORT, controlProxyConfiguredPort(process.env)]
   const llm = llmProxyBaseUrl()
   if (llm) {
     const port = Number(new URL(llm).port)

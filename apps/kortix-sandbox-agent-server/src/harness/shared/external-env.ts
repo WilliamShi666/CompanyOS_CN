@@ -1,5 +1,7 @@
 import { join } from 'node:path'
 import { resolveKortixRuntimeStateDirectory } from '@/lib/config/runtime-state-dir'
+import { CONTROL_PROXY_PLACEHOLDER_TOKEN } from '@/lib/control-proxy/constants'
+import { controlProxyGitConfigEnv, resolveControlProxyGitConfig } from '@/lib/control-proxy/git-config'
 import { LLM_PROXY_PLACEHOLDER_KEY } from '@/services/llm-proxy/llm-proxy'
 import { KORTIX_SUPERVISOR_TOKEN_ENV } from './supervisor'
 
@@ -93,6 +95,19 @@ const BASE_SYSTEM_ALLOWLIST = [
   'no_proxy',
 ] as const
 
+/**
+ * Non-secret session context the CLI needs for parity with the native harness:
+ * which workspace/session/branch it acts on and where the dashboard lives.
+ * The credential itself is never in this list.
+ */
+const SESSION_CONTEXT_ENV_KEYS = [
+  'KORTIX_PROJECT_ID',
+  'KORTIX_SESSION_ID',
+  'KORTIX_BRANCH_NAME',
+  'KORTIX_DEFAULT_BRANCH',
+  'KORTIX_FRONTEND_URL',
+] as const
+
 const SECRET_KEY_PATTERNS = [/_API_KEY$/i, /_SECRET(?:_KEY)?$/i, /_AUTH_TOKEN$/i, /^KORTIX_TOKEN/i]
 
 function isForbiddenExtraKey(key: string): boolean {
@@ -145,6 +160,12 @@ export function buildExternalHarnessEnv(input: BuildExternalHarnessEnvInput): Re
       env[key] = value
     }
   }
+  for (const key of SESSION_CONTEXT_ENV_KEYS) {
+    const value = base[key]
+    if (typeof value === 'string' && value.length > 0) {
+      env[key] = value
+    }
+  }
 
   const isolatedStateDir = resolveIsolatedHarnessStateDir(input.harnessId, input.runtimeStateDir)
   const proxyOrigin = `http://127.0.0.1:${input.llmProxyPort}`
@@ -177,6 +198,21 @@ export function buildExternalHarnessEnv(input: BuildExternalHarnessEnvInput): Re
       if (isForbiddenExtraKey(key)) continue
       env[key] = value
     }
+  }
+
+  // External harness CLI/git calls cannot hold the real session token. Route
+  // them through the daemon's loopback control proxy with a fixed, non-secret
+  // placeholder that the proxy validates before injecting the real credential
+  // upstream. The canonical API origin stays in the daemon process only.
+  const controlProxy = resolveControlProxyGitConfig(
+    base.KORTIX_API_URL,
+    base.KORTIX_CONTROL_PROXY_URL,
+    CONTROL_PROXY_PLACEHOLDER_TOKEN,
+  )
+  if (controlProxy) {
+    env.KORTIX_API_URL = `${controlProxy.loopbackOrigin}/v1`
+    env.KORTIX_CONTROL_PROXY_TOKEN = CONTROL_PROXY_PLACEHOLDER_TOKEN
+    Object.assign(env, controlProxyGitConfigEnv(controlProxy))
   }
 
   // Final defense in depth: ensure no secret key leaked via any input path.

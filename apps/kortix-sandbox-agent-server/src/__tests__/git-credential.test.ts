@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it } from 'bun:test'
 
+import { CONTROL_PROXY_PLACEHOLDER_TOKEN } from '@/lib/control-proxy/constants'
 import type { Config } from '@/lib/config/config'
 import {
   buildGitAuthArgs,
@@ -50,6 +51,27 @@ describe('git credential helper', () => {
     expect(await resolveGitCredentialOutput(baseConfig({ apiUrl: undefined }))).toBeNull()
     expect(await resolveGitCredentialOutput(baseConfig({ projectId: undefined }))).toBeNull()
     expect(await resolveGitCredentialOutput(baseConfig({ sandboxToken: undefined }))).toBeNull()
+  })
+
+  it('answers a loopback control-proxy request with the placeholder, never the real session token', async () => {
+    const out = await resolveGitCredentialOutput(
+      baseConfig({ repoUrl: undefined, apiUrl: undefined, sandboxToken: undefined }),
+      'http://127.0.0.1:4322/v1/git/proj-1.git',
+      {
+        KORTIX_API_URL: 'http://127.0.0.1:4322/v1',
+        KORTIX_CONTROL_PROXY_TOKEN: CONTROL_PROXY_PLACEHOLDER_TOKEN,
+      },
+    )
+    expect(out).toBe(`username=x-access-token\npassword=${CONTROL_PROXY_PLACEHOLDER_TOKEN}\n`)
+  })
+
+  it('does not hand the session token to a direct origin even when a request URL is supplied', async () => {
+    const out = await resolveGitCredentialOutput(
+      baseConfig({ repoUrl: 'https://git.example.test/repo' }),
+      'https://git.example.test/repo',
+      { KORTIX_API_URL: 'http://127.0.0.1:4322/v1' },
+    )
+    expect(out).toBeNull()
   })
 
   it('configures git with a host-scoped credential helper pointing at this binary', async () => {
@@ -115,6 +137,28 @@ describe('git credential helper', () => {
       expect(user.trim()).toBe('x-access-token')
     } finally {
       await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('also configures the helper for the loopback control proxy host when requested', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'kortix-cred-home-'))
+    try {
+      await configureGitCredentialHelper(baseConfig(), home, { extraHosts: ['http://127.0.0.1:4322'] })
+      const env = { ...process.env, HOME: home }
+      const { stdout: canonical } = await execFileAsync(
+        'git',
+        ['config', '--global', '--get', 'credential.https://api.kortix.test.helper'],
+        { env, encoding: 'utf8' },
+      )
+      expect(canonical.trim()).toContain('git-credential')
+      const { stdout: loopback } = await execFileAsync(
+        'git',
+        ['config', '--global', '--get', 'credential.http://127.0.0.1:4322.helper'],
+        { env, encoding: 'utf8' },
+      )
+      expect(loopback.trim()).toContain('git-credential')
+    } finally {
+      await rm(home, { recursive: true, force: true })
     }
   })
 

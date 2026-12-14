@@ -42,6 +42,7 @@ export const SERVICES = [
   'chrome',
   'computer-link',
   'config-provider',
+  'control-proxy',
   'drive-sync',
   'egress-shim',
   'event-bus',

@@ -3,8 +3,10 @@ import { join } from 'node:path'
 import { HARNESS_REGISTRY, SubagentIsolationSchema, type HarnessId, type SubagentIsolation } from '@kortix/api-contract/harness-registry'
 import type { CompiledAgentSet } from '@kortix/api-contract/runtime-relay'
 import { resolveKortixRuntimeStateDirectory } from '@/lib/config/runtime-state-dir'
+import { controlProxyConfiguredPort } from '@/lib/control-proxy/constants'
 import { configureGitCredentialHelper, configureGlobalGitIdentity } from '@/lib/git/git'
 import { logger } from '@/lib/log/logger'
+import { controlProxyReady, startControlProxy } from '@/services/control-proxy'
 import { startEgressShim } from '@/services/egress-shim'
 import { startLlmProxy, setLlmProxyHeaderProvider } from '@/services/llm-proxy/llm-proxy'
 import { configureRuntimeConvergence, scheduleRuntimeAssetsReconcile } from '@/services/runtime-assets/runtime-assets'
@@ -189,11 +191,27 @@ export async function runExternalHarnessBoot<S extends HarnessService>(
     logger.warn(`[boot:${harnessId}] failed reaping stale supervisor groups`, { err: (err as Error).message })
   })
 
+  const controlProxyUrl = startControlProxy(
+    controlProxyConfiguredPort(process.env),
+    cfg.apiUrl ?? process.env.KORTIX_API_URL,
+    cfg.sandboxToken ?? process.env.KORTIX_TOKEN,
+  )
+  if (controlProxyUrl && controlProxyReady()) {
+    process.env.KORTIX_CONTROL_PROXY_URL = controlProxyUrl
+    bootMark('control-proxy')
+  } else {
+    logger.warn(
+      `[boot:${harnessId}] control proxy unavailable; external harness CLI auth will fall back to stored credentials`,
+    )
+  }
+
   const gitReady = (async () => {
     await configureGlobalGitIdentity(cfg, home).catch((err) => {
       logger.warn(`[boot:${harnessId}] git identity setup failed`, { err: (err as Error).message })
     })
-    await configureGitCredentialHelper(cfg, home).catch((err) => {
+    await configureGitCredentialHelper(cfg, home, {
+      extraHosts: process.env.KORTIX_CONTROL_PROXY_URL ? [process.env.KORTIX_CONTROL_PROXY_URL] : [],
+    }).catch((err) => {
       logger.warn(`[boot:${harnessId}] git credential helper failed`, { err: (err as Error).message })
     })
     bootMark('git-identity')

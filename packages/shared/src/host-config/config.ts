@@ -208,15 +208,40 @@ export function deleteConfig(): void {
  *   3. `--host` flag (handled at the call site via `getHost(name)`)
  *   4. The `active` host in config.json
  */
+function isLoopbackHttpUrl(value: string | undefined): boolean {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:') return false;
+    if (url.username || url.password) return false;
+    const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
 /**
- * True when the platform-injected `KORTIX_TOKEN` is present.
- * `activeHost()` then resolves to a
- * synthetic env host, which must outrank a checkout link's host —
- * inside a sandbox the named host has no stored credentials, so honoring
- * the link would strand a fully-authenticated CLI on "not logged in".
+ * The credential the CLI presents to the API from inside a sandbox.
+ *
+ * A normal session injects `KORTIX_TOKEN`. An external harness session strips
+ * that real credential from its subprocess environment and receives only the
+ * loopback control-proxy capability (`KORTIX_CONTROL_PROXY_TOKEN` plus a
+ * loopback `KORTIX_API_URL`). The local daemon proxy validates that fixed
+ * placeholder and injects the real session token upstream. Never return the
+ * placeholder for a non-loopback API URL: it must not leave the sandbox.
+ *
+ * `activeHost()` then resolves to a synthetic env host, which must outrank a
+ * checkout link's host — inside a sandbox the named host has no stored
+ * credentials, so honoring the link would strand an authenticated CLI on
+ * "not logged in".
  */
 function sandboxCliToken(): string | undefined {
-  return sandboxEnvValue('KORTIX_TOKEN');
+  const direct = sandboxEnvValue('KORTIX_TOKEN');
+  if (direct) return direct;
+  const proxyToken = sandboxEnvValue('KORTIX_CONTROL_PROXY_TOKEN')?.trim();
+  if (!proxyToken) return undefined;
+  return isLoopbackHttpUrl(sandboxEnvValue('KORTIX_API_URL')) ? proxyToken : undefined;
 }
 
 export function hasEnvTokenHost(): boolean {
