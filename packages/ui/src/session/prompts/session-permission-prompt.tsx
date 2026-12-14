@@ -97,6 +97,17 @@ function permissionLanguage(p: PermissionRequest): string {
   return p.permission === 'bash' ? 'bash' : 'text';
 }
 
+/**
+ * A 409 ALREADY_DECIDED means another reply (another tab, the auto-approve
+ * backstop, a double submit) settled the ask first. The card treats that as
+ * success: the ask is decided, so it must neither toast an error nor retry.
+ */
+function isAlreadyDecidedError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { status, code } = error as { status?: unknown; code?: unknown };
+  return status === 409 && code === 'ALREADY_DECIDED';
+}
+
 /** Wraps a permission detail: a real toggle when there is more to reveal,
  *  inert markup when the detail already fits on one line. */
 function DetailShell({
@@ -184,6 +195,28 @@ export function SessionPermissionPrompt({
   // Which button is loading: `${requestId}:once|always|reject`, 'session-all',
   // or `config:${type}` / 'config:*'.
   const [busy, setBusy] = useState<string | null>(null);
+  // Every reply path (row buttons, "Allow everything", the auto-approve
+  // backstop) shares these promises. Claiming an id before the POST keeps one
+  // ask from being submitted twice when `autoApprove` flips mid-batch
+  // (BUG-019: duplicate POSTs answered 200 then 409 and wedged the page).
+  const repliesRef = useRef<Map<string, Promise<void>>>(new Map());
+  const sendReply = useCallback(
+    (requestId: string, kind: 'once' | 'always' | 'reject'): Promise<void> => {
+      const existing = repliesRef.current.get(requestId);
+      if (existing) return existing;
+      const send = Promise.resolve()
+        .then(() => onReply(requestId, kind))
+        .catch((error: unknown) => {
+          if (isAlreadyDecidedError(error)) return;
+          // A real failure releases the claim so the card can be retried.
+          repliesRef.current.delete(requestId);
+          throw error;
+        });
+      repliesRef.current.set(requestId, send);
+      return send;
+    },
+    [onReply],
+  );
   // Request ids currently showing their full (untruncated) detail text.
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
   const toggleExpanded = useCallback((requestId: string) => {
@@ -199,14 +232,14 @@ export function SessionPermissionPrompt({
     async (requestId: string, kind: 'once' | 'always' | 'reject') => {
       setBusy(`${requestId}:${kind}`);
       try {
-        await onReply(requestId, kind);
+        await sendReply(requestId, kind);
       } catch (e) {
         errorToast(e instanceof Error ? e.message : tI18nComplete.raw('text088abd95f7eb'));
       } finally {
         setBusy(null);
       }
     },
-    [onReply, tI18nComplete],
+    [sendReply, tI18nComplete],
   );
 
   const allowAllForSession = useCallback(async () => {
@@ -220,16 +253,19 @@ export function SessionPermissionPrompt({
       } catch {
         // fall through to the client-side backstop
       }
-      setAutoApproveAll(sessionId, true);
       // The ruleset only stops FUTURE asks — approve what's already pending.
-      await Promise.all(permissions.map((p) => onReply(p.id, 'once')));
+      // Claim every pending id BEFORE flipping `autoApprove`, so the effect
+      // below finds them already sent and skips them.
+      const replies = permissions.map((p) => sendReply(p.id, 'once'));
+      setAutoApproveAll(sessionId, true);
+      await Promise.all(replies);
       successToast(tI18nComplete.raw('text672a76cd238a'));
     } catch (e) {
       errorToast(e instanceof Error ? e.message : tI18nComplete.raw('text292fd30cb1b5'));
     } finally {
       setBusy(null);
     }
-  }, [setAutoApproveAll, sessionId, permissions, tI18nComplete, onReply]);
+  }, [setAutoApproveAll, sessionId, permissions, tI18nComplete, sendReply]);
 
   const turnOffAutoApprove = useCallback(async () => {
     setAutoApproveAll(sessionId, false);
@@ -257,7 +293,7 @@ export function SessionPermissionPrompt({
           behavior: { ...behavior, permission: next },
         });
         const covered = permissions.filter((p) => type === '*' || p.permission === type);
-        await Promise.all(covered.map((p) => onReply(p.id, 'always')));
+        await Promise.all(covered.map((p) => sendReply(p.id, 'always')));
         successToast(
           type === '*'
             ? tI18nComplete.raw('texte5776302ca62')
@@ -269,23 +305,20 @@ export function SessionPermissionPrompt({
         setBusy(null);
       }
     },
-    [agentBlock, updateAgentConfig, permissions, tI18nComplete, onReply],
+    [agentBlock, updateAgentConfig, permissions, tI18nComplete, sendReply],
   );
 
   // Client-side backstop for "allow everything this session": auto-approve any
   // ask that still arrives (e.g. the runtime ignored the session ruleset).
-  const autoRepliedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!autoApprove) return;
     for (const p of permissions) {
-      if (autoRepliedRef.current.has(p.id)) continue;
-      autoRepliedRef.current.add(p.id);
-      void onReply(p.id, 'once').catch(() => {
-        // Let a later effect run retry it (e.g. a transient network blip).
-        autoRepliedRef.current.delete(p.id);
+      if (repliesRef.current.has(p.id)) continue;
+      void sendReply(p.id, 'once').catch(() => {
+        // sendReply released the claim; a later effect run retries it.
       });
     }
-  }, [autoApprove, permissions, onReply]);
+  }, [autoApprove, permissions, sendReply]);
 
   // A manifest `skills:` grant outranks the `skill` rule, so writing one would change nothing.
   const uniqueTypes = useMemo(

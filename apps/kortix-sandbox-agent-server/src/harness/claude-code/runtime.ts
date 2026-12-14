@@ -10,7 +10,7 @@ import type { Config } from '@/lib/config/config'
 import { logger } from '@/lib/log/logger'
 import { egressShimEnv } from '@/services/egress-shim'
 import { kortixEventBus } from '@/services/event-bus/kortix-event-bus'
-import { ExternalAskBroker } from '../shared/external-asks'
+import { ExternalAskBroker, PARKED_PERMISSION_REASON } from '../shared/external-asks'
 import {
   buildExternalHarnessEnv,
   normalizeExternalModelId,
@@ -47,6 +47,45 @@ export type ClaudeSdkQueryFn = (params: {
   prompt: string
   options?: ClaudeSdkOptions
 }) => AsyncIterable<SDKMessage> & { interrupt?: () => Promise<unknown>; close?: () => void }
+
+/**
+ * A turn with no SDK progress for this long is dead, not merely slow. The
+ * observed failure mode was a `/messages` request ending in 499 followed by an
+ * SDK stream that never yielded another frame or completed. Keep this generous
+ * enough for long model/tool work; tests override it through the environment.
+ */
+export const DEFAULT_CLAUDE_TURN_IDLE_TIMEOUT_MS = 15 * 60_000
+
+class ClaudeTurnIdleTimeoutError extends Error {
+  readonly code = 'turn_idle_timeout'
+
+  constructor(timeoutMs: number) {
+    super(
+      `Claude Code made no progress for ${Math.round(timeoutMs / 1000)}s. ` +
+        'The model request may have been interrupted; retry the turn.',
+    )
+    this.name = 'ClaudeTurnIdleTimeoutError'
+  }
+}
+
+class ClaudeStreamEndedWithoutResultError extends Error {
+  readonly code = 'missing_result'
+
+  constructor() {
+    super('Claude Code stream ended without a final result; retry the turn.')
+    this.name = 'ClaudeStreamEndedWithoutResultError'
+  }
+}
+
+function resolveClaudeTurnIdleTimeoutMs(env: NodeJS.ProcessEnv): number {
+  const raw = env.KORTIX_CLAUDE_TURN_IDLE_TIMEOUT_MS?.trim()
+  const parsed = raw ? Number(raw) : Number.NaN
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : DEFAULT_CLAUDE_TURN_IDLE_TIMEOUT_MS
+}
+
+function isClaudeTurnIdleTimeoutError(err: unknown): err is ClaudeTurnIdleTimeoutError {
+  return err instanceof ClaudeTurnIdleTimeoutError || (err instanceof Error && err.name === 'ClaudeTurnIdleTimeoutError')
+}
 
 export interface ClaudeCodeRuntimeHooks {
   queryFn?: ClaudeSdkQueryFn
@@ -437,7 +476,7 @@ export class ClaudeCodeRuntime implements ExternalRuntimeHandle {
         currentTool: toolName,
         turnActive: true,
       })
-      const reply = await this.asks.requestPermission({
+      const outcome = await this.asks.requestPermissionWithOutcome({
         id: ctx.toolUseID || randomUUID(),
         sessionID: this.rootId,
         permission: toolName,
@@ -449,13 +488,20 @@ export class ClaudeCodeRuntime implements ExternalRuntimeHandle {
         signal: ctx.signal,
         onStateChanged: () => scheduleRuntimeProjectionPush('ask-permission'),
       })
+      const reply = outcome.reply
       this.sessionLog.updateAgentActivity({
         id: this.rootId,
         attention: null,
         liveness: 'working',
-        currentAction: reply === 'reject' ? `Denied ${toolName}` : `Approved ${toolName}`,
+        currentAction: outcome.parked ? `Awaiting review: ${toolName}` : reply === 'reject' ? `Denied ${toolName}` : `Approved ${toolName}`,
         turnActive: true,
       })
+      // A parked call was not denied by anyone: it did not run and waits in
+      // Review. Saying "Permission denied" made the model retry other tools,
+      // parking a new ask per attempt and flooding the session (BUG-019).
+      if (outcome.parked) {
+        return { behavior: 'deny', message: PARKED_PERMISSION_REASON }
+      }
       if (reply === 'reject') {
         return { behavior: 'deny', message: `Permission denied for ${toolName}.` }
       }
@@ -623,7 +669,10 @@ export class ClaudeCodeRuntime implements ExternalRuntimeHandle {
         await runWithTurnTrace(trace, async () => {
           let finalText = ''
           let turnStatus: 'idle' | 'error' = 'idle'
-          let turnError: { name?: string; message?: string } | undefined
+          let turnError: { name?: string; message?: string; isRetryable?: boolean } | undefined
+          const idleTimeoutMs = resolveClaudeTurnIdleTimeoutMs(this.env)
+          let queryStream: (AsyncIterable<SDKMessage> & { interrupt?: () => Promise<unknown>; close?: () => void }) | null =
+            null
 
           try {
             const sdkOptions = this.buildSdkOptions({
@@ -635,21 +684,53 @@ export class ClaudeCodeRuntime implements ExternalRuntimeHandle {
             const stream = this.hooks.queryFn
               ? this.hooks.queryFn({ prompt: text, options: sdkOptions })
               : await defaultQueryFn({ prompt: text, options: sdkOptions })
+            queryStream = stream
             if (this.activeTurn) this.activeTurn.queryStream = stream
 
-            for await (const message of stream) {
+            let sawResult = false
+            const iterator = stream[Symbol.asyncIterator]()
+            for (;;) {
+              const next = await this.nextSdkMessage(iterator, abortController, idleTimeoutMs)
+              if (next.done) break
               if (abortController.signal.aborted) break
+              const message = next.value
+              if (message.type === 'result') sawResult = true
+              if (message.type === 'system' && message.subtype === 'api_retry') {
+                logger.warn('[claude-code] model request retrying', {
+                  attempt: message.attempt,
+                  maxRetries: message.max_retries,
+                  retryDelayMs: message.retry_delay_ms,
+                  errorStatus: message.error_status,
+                })
+              }
               const outcome = this.mapper.handleMessage(message)
               if (outcome) {
                 finalText = outcome.finalText
                 if (outcome.isError) {
                   turnStatus = 'error'
-                  turnError = { name: 'ClaudeCodeError', message: outcome.errorMessage ?? 'Claude Code failed' }
+                  turnError = {
+                    name: 'ClaudeCodeError',
+                    message: outcome.errorMessage ?? 'Claude Code failed',
+                    isRetryable: false,
+                  }
                 }
               }
             }
+            if (!sawResult && !abortController.signal.aborted) {
+              throw new ClaudeStreamEndedWithoutResultError()
+            }
           } catch (err) {
-            if (abortController.signal.aborted) {
+            if (isClaudeTurnIdleTimeoutError(err)) {
+              this.stopQueryStream(queryStream)
+              const msg = err.message
+              this.sessionLog.completeAssistantMessage(this.rootId, assistantMessageId, {
+                status: 'error',
+                finish: 'error',
+                error: { code: 'turn_idle_timeout', message: msg },
+              })
+              turnStatus = 'error'
+              turnError = { name: err.name, message: msg, isRetryable: false }
+            } else if (abortController.signal.aborted) {
               this.sessionLog.completeAssistantMessage(this.rootId, assistantMessageId, {
                 status: 'aborted',
                 finish: 'aborted',
@@ -663,7 +744,7 @@ export class ClaudeCodeRuntime implements ExternalRuntimeHandle {
                 error: { code: 'runtime_error', message: msg },
               })
               turnStatus = 'error'
-              turnError = { name: err instanceof Error ? err.name : 'Error', message: msg }
+              turnError = { name: err instanceof Error ? err.name : 'Error', message: msg, isRetryable: false }
             }
           } finally {
             this.mcpBridge?.setActiveTurnMessageId(null)
@@ -692,7 +773,7 @@ export class ClaudeCodeRuntime implements ExternalRuntimeHandle {
               ...(turnError ? { error: turnError } : {}),
               ...(finalText ? { finalText } : {}),
             })
-            turnOutcome = abortController.signal.aborted ? 'aborted' : turnStatus === 'error' ? 'error' : 'completed'
+            turnOutcome = turnStatus === 'error' ? 'error' : abortController.signal.aborted ? 'aborted' : 'completed'
             this.activeTurn = null
             markDone()
           }
@@ -705,6 +786,67 @@ export class ClaudeCodeRuntime implements ExternalRuntimeHandle {
     this.turnQueue.push({ run: executeTurn, cancel: () => resolveTurnOutcome('aborted') })
     void this.drainQueue()
     return { messageId, done: turnDone }
+  }
+
+  /**
+   * Wait for one SDK frame, but never forever. The timer rejects and aborts the
+   * turn; the stream is separately interrupted/closed by stopQueryStream().
+   */
+  private nextSdkMessage(
+    iterator: AsyncIterator<SDKMessage>,
+    abortController: AbortController,
+    timeoutMs: number,
+  ): Promise<IteratorResult<SDKMessage>> {
+    if (abortController.signal.aborted) {
+      return Promise.reject(
+        abortController.signal.reason instanceof Error
+          ? abortController.signal.reason
+          : new Error('Aborted'),
+      )
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let onAbort: () => void
+      const finish = (fn: () => void) => {
+        if (settled) return
+        settled = true
+        if (timer) clearTimeout(timer)
+        abortController.signal.removeEventListener('abort', onAbort)
+        fn()
+      }
+      onAbort = () => {
+        finish(() => {
+          reject(
+            abortController.signal.reason instanceof Error
+              ? abortController.signal.reason
+              : new Error('Aborted'),
+          )
+        })
+      }
+      timer = setTimeout(() => {
+        const timeoutError = new ClaudeTurnIdleTimeoutError(timeoutMs)
+        abortController.abort(timeoutError)
+        finish(() => reject(timeoutError))
+      }, timeoutMs)
+      abortController.signal.addEventListener('abort', onAbort, { once: true })
+      void iterator.next().then(
+        (result) => finish(() => resolve(result)),
+        (err) => finish(() => reject(err)),
+      )
+    })
+  }
+
+  private stopQueryStream(
+    stream: { interrupt?: () => Promise<unknown>; close?: () => void } | null | undefined,
+  ): void {
+    if (!stream) return
+    try {
+      void stream.interrupt?.().catch(() => {})
+    } catch {}
+    try {
+      stream.close?.()
+    } catch {}
   }
 
   private async drainQueue(): Promise<void> {

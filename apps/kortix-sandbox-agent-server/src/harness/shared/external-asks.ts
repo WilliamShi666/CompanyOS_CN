@@ -6,11 +6,11 @@ import type {
   RuntimeQuestionRequest,
 } from '@kortix/api-contract/transcript'
 import { relayPermission, relayQuestion } from './turn-relay'
-import { INTERACTIVE_TOOL_TIMEOUT_MS, withToolHardTimeout } from './tool-timeout'
+import { INTERACTIVE_TOOL_TIMEOUT_MS, ToolTimeoutError, withToolHardTimeout } from './tool-timeout'
 
 interface PendingPermissionEntry {
   request: RuntimePermissionRequest
-  resolve: (reply: RuntimePermissionReply) => void
+  resolve: (result: ExternalPermissionOutcome) => void
   settled: boolean
 }
 
@@ -18,6 +18,28 @@ interface PendingQuestionEntry {
   request: RuntimeQuestionRequest
   resolve: (answers: string[][] | null) => void
   settled: boolean
+}
+
+/**
+ * What a parked permission call tells the model. Unlike a person's refusal,
+ * nobody denied it: the call did not run, the ask waits in Review, and the
+ * decision will arrive as a new message. Without this distinction the model
+ * reads a plain denial and retries other tools, parking a new ask each time
+ * (BUG-019). Mirrors `PARKED_PERMISSION_REASON` used by pi.
+ */
+export const PARKED_PERMISSION_REASON =
+  'This call needs a person\'s approval and did not run. The request waits in their Review inbox; nobody answered it yet. ' +
+  'Continue with work that does not need this call. When they approve, you get a message: then run exactly the same call again and it runs. ' +
+  'If nothing else is left, end your turn and say in one line what you wait for. Do not retry the call before that message.'
+
+/** A permission ask's reply, plus whether it was a live answer or a park. */
+export interface ExternalPermissionOutcome {
+  reply: RuntimePermissionReply
+  /**
+   * True when nobody answered live: the call must not run, the ask stays open
+   * in apps/api, and a later decision arrives as a new message.
+   */
+  parked: boolean
 }
 
 /**
@@ -67,7 +89,16 @@ export class ExternalAskBroker {
     entry.settled = true
     this.permissions.delete(requestId)
     if (reply === 'always') this.grants.add(entry.request.permission)
-    entry.resolve(reply)
+    entry.resolve({ reply, parked: false })
+    return true
+  }
+
+  private parkPermission(requestId: string): boolean {
+    const entry = this.permissions.get(requestId)
+    if (!entry || entry.settled) return false
+    entry.settled = true
+    this.permissions.delete(requestId)
+    entry.resolve({ reply: 'reject', parked: true })
     return true
   }
 
@@ -93,10 +124,7 @@ export class ExternalAskBroker {
     let parked = 0
     for (const [id, entry] of this.permissions) {
       if (entry.settled) continue
-      entry.settled = true
-      this.permissions.delete(id)
-      entry.resolve('reject')
-      parked += 1
+      if (this.parkPermission(id)) parked += 1
     }
     for (const [id, entry] of this.questions) {
       if (entry.settled) continue
@@ -123,7 +151,29 @@ export class ExternalAskBroker {
     },
     relayFn: typeof relayPermission = relayPermission,
   ): Promise<RuntimePermissionReply> {
-    if (this.hasGrant(input.permission)) return 'always'
+    return (await this.requestPermissionWithOutcome(input, relayFn)).reply
+  }
+
+  /**
+   * Same as {@link requestPermission}, but keeps whether the ask was parked
+   * apart from a person's refusal so adapters can tell the model the truth.
+   */
+  async requestPermissionWithOutcome(
+    input: {
+      id: string
+      sessionID: string
+      permission: string
+      patterns?: string[]
+      callID?: string
+      messageID?: string
+      tool?: string
+      args?: unknown
+      signal?: AbortSignal
+      onStateChanged?: () => void
+    },
+    relayFn: typeof relayPermission = relayPermission,
+  ): Promise<ExternalPermissionOutcome> {
+    if (this.hasGrant(input.permission)) return { reply: 'always', parked: false }
 
     const request: RuntimePermissionRequest = {
       id: input.id,
@@ -137,7 +187,7 @@ export class ExternalAskBroker {
       ...(input.callID && input.messageID ? { tool: { messageID: input.messageID, callID: input.callID } } : {}),
     }
 
-    const replyPromise = new Promise<RuntimePermissionReply>((resolve) => {
+    const replyPromise = new Promise<ExternalPermissionOutcome>((resolve) => {
       this.permissions.set(request.id, { request, resolve, settled: false })
     })
     input.onStateChanged?.()
@@ -148,18 +198,24 @@ export class ExternalAskBroker {
       const relay = await relayFn(request, { tool: toolName, argsHash })
       if (relay?.approved) {
         if (relay.grant) this.grants.add(relay.grant)
-        this.replyPermission(request.id, relay.grant ? 'always' : 'once')
-        return relay.grant ? 'always' : 'once'
+        const reply: RuntimePermissionReply = relay.grant ? 'always' : 'once'
+        this.replyPermission(request.id, reply)
+        return { reply, parked: false }
       }
       if (relay?.liveWaitMs === 0) {
-        this.replyPermission(request.id, 'reject')
-        return 'reject'
+        // Nobody answers a worker/trigger/unattended session live: park the call
+        // instead of pretending the person denied it.
+        this.parkPermission(request.id)
+        return { reply: 'reject', parked: true }
       }
       const timeout = Math.min(this.timeoutMs, relay?.liveWaitMs ?? this.timeoutMs)
       return await withToolHardTimeout('permission', timeout, input.signal, () => replyPromise)
-    } catch {
+    } catch (err) {
       this.permissions.delete(request.id)
-      return 'reject'
+      // A live wait that expires is a park too: the ask remains open in
+      // apps/api and a later approval reaches the agent as a new message.
+      if (err instanceof ToolTimeoutError) return { reply: 'reject', parked: true }
+      return { reply: 'reject', parked: false }
     } finally {
       this.permissions.delete(request.id)
       input.onStateChanged?.()
