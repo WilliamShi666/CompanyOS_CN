@@ -7,7 +7,7 @@ import {
 import { getSupabase } from "../../shared/supabase";
 import { type BucketStorage, bucketStorage } from "../../object-store/bucket-storage";
 
-const BUCKET = "session-attachments";
+export const SESSION_ATTACHMENT_BUCKET = "session-attachments";
 type StorageError = { statusCode?: string | number; code?: string; message?: string };
 const missing = (error: StorageError) =>
   ["404", "NoSuchKey", "NoSuchBucket"].includes(
@@ -15,7 +15,7 @@ const missing = (error: StorageError) =>
   ) || /not found|does not exist/i.test(error?.message ?? "");
 const digest = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
-const key = (scope: SessionAttachmentScope) => {
+export const sessionAttachmentKey = (scope: SessionAttachmentScope) => {
   sessionAttachmentRef(scope);
   return `${scope.projectId}/${scope.sessionId}/${scope.attachmentId}`;
 };
@@ -30,7 +30,7 @@ export function createSessionAttachmentStore(storage: {
   from(bucket: string): BucketStorage;
 }) {
   const read = async (scope: SessionAttachmentScope): Promise<Blob | null> => {
-    const result = await storage.from(BUCKET).download(key(scope));
+    const result = await storage.from(SESSION_ATTACHMENT_BUCKET).download(sessionAttachmentKey(scope));
     if (result.error) {
       if (missing(result.error)) return null;
       throw result.error;
@@ -48,7 +48,7 @@ export function createSessionAttachmentStore(storage: {
     ) {
       if (input.bytes.byteLength > MAX_SESSION_ATTACHMENT_BYTES)
         throw new Error("Attachments must be 50 MiB or smaller.");
-      const upload = () => storage.from(BUCKET).upload(key(input), input.bytes, {
+      const upload = () => storage.from(SESSION_ATTACHMENT_BUCKET).upload(sessionAttachmentKey(input), input.bytes, {
         upsert: false,
         contentType: input.mime,
         cacheControl: "0",
@@ -86,11 +86,11 @@ export function createSessionAttachmentStore(storage: {
       };
     },
     async remove(scope: SessionAttachmentScope) {
-      const result = await storage.from(BUCKET).remove([key(scope)]);
+      const result = await storage.from(SESSION_ATTACHMENT_BUCKET).remove([sessionAttachmentKey(scope)]);
       if (result.error && !missing(result.error)) throw result.error;
     },
     async removeSession(projectId: string, sessionId: string) {
-      key({
+      sessionAttachmentKey({
         projectId,
         sessionId,
         attachmentId: "00000000-0000-0000-0000-000000000000",
@@ -113,7 +113,7 @@ export function createSessionAttachmentStore(storage: {
   async function removePrefix(prefix: string) {
     await drainListing(prefix, `Could not delete the files under ${prefix}`, async (names) => {
       const removed = await storage
-        .from(BUCKET)
+        .from(SESSION_ATTACHMENT_BUCKET)
         .remove(names.map((name) => `${prefix}/${name}`));
       if (removed.error) throw removed.error;
     });
@@ -123,7 +123,7 @@ export function createSessionAttachmentStore(storage: {
   async function drainListing(prefix: string, stuck: string, remove: (names: string[]) => Promise<void>) {
     let previous = '';
     for (;;) {
-      const listed = await storage.from(BUCKET).list(prefix, { limit: 100 });
+      const listed = await storage.from(SESSION_ATTACHMENT_BUCKET).list(prefix, { limit: 100 });
       if (listed.error) {
         if (missing(listed.error)) return;
         throw listed.error;

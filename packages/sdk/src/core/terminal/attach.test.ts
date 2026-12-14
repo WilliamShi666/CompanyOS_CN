@@ -1184,6 +1184,30 @@ describe('exit and detach', () => {
     expect(h.timers.armed).toBe(0);
   });
 
+  test('a restart message keeps the attach: the new shell streams on', async () => {
+    const h = setup();
+    const socket = await h.start();
+    socket.text('{"t":"restart","code":0,"signal":null}');
+    socket.bytes('$ ');
+    await flush();
+    expect(h.ends).toEqual([]);
+    expect(socket.closed).toBeNull();
+    expect(h.text()).toContain('$ ');
+  });
+
+  test('with endOnShellExit a restart ends the attach as the exit of that shell, like ssh', async () => {
+    const h = setup({ endOnShellExit: true });
+    const socket = await h.start();
+    socket.bytes('\x1b[?2004h');
+    h.clear();
+    socket.text('{"t":"restart","code":3,"signal":null}');
+    await flush();
+    expect(h.ends).toEqual([{ kind: 'exit', code: 3, signal: null }]);
+    expect(socket.closed).not.toBeNull();
+    expect(h.text()).toBe('\x1b[?2004l');
+    expect(h.connects).toHaveLength(1);
+  });
+
   test('an exit message as the first frame resolves done', async () => {
     const h = setup();
     await flush();

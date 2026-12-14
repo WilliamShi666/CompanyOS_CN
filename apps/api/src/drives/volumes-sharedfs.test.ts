@@ -96,7 +96,10 @@ async function fakeStorage(path: string, init: RequestInit = {}): Promise<Respon
     return json({ entries: [...entries.values()], next_cursor: null });
   }
   if (sub === '/files/folder' && method === 'POST') {
-    (v.dirs ??= new Set()).add(String((JSON.parse(String(init.body)) as { path: string }).path));
+    const path = String((JSON.parse(String(init.body)) as { path: string }).path);
+    const under = (q: string) => q === path || q.startsWith(`${path}/`);
+    if ([...(v.dirs ?? [])].some(under) || [...v.files.keys()].some(under)) return refuse(409, 'path_exists');
+    (v.dirs ??= new Set()).add(path);
     return json({ outcome: 'created', commit_id: null }, 201);
   }
   if (sub === '/files' && method === 'DELETE') {
@@ -139,7 +142,7 @@ mock.module('../shared/platinum', () => ({
 const {
   openDriveVolume, knownVolumeType, planVolumeUpload, putVolumeUploadBlock, commitVolumeUpload,
   writeVolumeFiles, driveVolumeHead, volumeFolderUsage, readVolumeFile, listVolumeFiles, DriveStorageError,
-  attachSandboxVolume, makeVolumeFolder, writeVolumeFile, isKortixInternalPath, isSharedUploadStaging,
+  attachSandboxVolume, makeVolumeFolder, createVolumeFolder, writeVolumeFile, isKortixInternalPath, isSharedUploadStaging,
 } = await import('./volumes');
 
 let n = 0;
@@ -395,6 +398,18 @@ test('a folder is made with its parents, and a write may carry the file\'s mode'
   // Without a mode the write is the one it always was.
   await writeVolumeFile(volume, '/A/b.txt', fileOf(4, 9), { overwrite: false });
   expect(new URLSearchParams(queries.at(-1)).has('mode')).toBe(false);
+});
+
+test('a folder made exclusively: true for the call that made it, false when a folder or a file under it is there (path_exists); makeVolumeFolder takes either', async () => {
+  served = true;
+  const volume = fresh();
+  await openDriveVolume(volume, undefined, { preferShared: true });
+  expect(await createVolumeFolder(volume, '/Goals/one')).toBe(true);
+  expect(await createVolumeFolder(volume, '/Goals/one')).toBe(false);
+  await writeVolumeFile(volume, '/Goals/two/secret.md', fileOf(4, 3), { overwrite: false });
+  expect(await createVolumeFolder(volume, '/Goals/two')).toBe(false);
+  await makeVolumeFolder(volume, '/Goals/one');
+  expect([...vols.get(volume.name)!.dirs!]).toEqual(['/Goals/one']);
 });
 
 test('Kortix\'s own bookkeeping at a drive\'s root is known by its path', () => {

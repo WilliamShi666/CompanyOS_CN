@@ -146,9 +146,7 @@ function shiftIsSignificant(key: string): boolean {
 }
 
 export function matchesComposerChord(event: KeyEvent, target: Chord): boolean {
-  // A stock macOS terminal: Option+key arrives as a character (`µ` for M).
-  if (target.alt && !target.ctrl && !target.shift && macOptionKey(event) === target.key)
-    return true;
+  // An Option character (`µ`) is typed, not a chord: Option in the input is native.
   if (!event.name) return false;
   const pressed = normalizeKey(event.name, Boolean(event.shift));
   const wanted = normalizeKey(target.key, Boolean(target.shift));

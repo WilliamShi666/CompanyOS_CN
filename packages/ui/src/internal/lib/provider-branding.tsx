@@ -5,7 +5,7 @@ import {
   CATALOG_PROVIDER_ENV,
   MODEL_SELECTOR_PROVIDER_IDS as SHARED_MODEL_SELECTOR_PROVIDER_IDS,
   PROVIDER_LABELS as SHARED_PROVIDER_LABELS,
-} from '@kortix/llm-catalog';
+} from '@kortix/llm-catalog/lite';
 import { KortixLogo } from '../../primitives/kortix-logo';
 import { useUiBrand, useUiHostConfig, useUiImage } from '../../providers/ui-provider';
 import { useState } from 'react';

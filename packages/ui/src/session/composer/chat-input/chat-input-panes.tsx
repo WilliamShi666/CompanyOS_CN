@@ -1,11 +1,11 @@
 'use client';
 
+import { PROVIDER_LABELS } from '@kortix/llm-catalog/lite';
 import { CheckIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 
 import { useTranslations } from '../../../i18n';
 import { needsReconnection } from '../../../internal/lib/account-secret-access';
-import { LLM_PROVIDER_BY_ID } from '../../../internal/lib/llm-providers';
 import { uiRoutes } from '../../../lib/routes';
 import { cn } from '../../../lib/utils';
 import { Button } from '../../../primitives/button';
@@ -266,7 +266,7 @@ export function providerKeysInEffect(providerKeys: ProviderKeys): number {
 function providerLabel(providerId: string): string {
   return providerId === 'codex'
     ? 'ChatGPT'
-    : (LLM_PROVIDER_BY_ID.get(providerId)?.label ?? providerId);
+    : (PROVIDER_LABELS[providerId] ?? providerId);
 }
 
 /**
@@ -309,6 +309,7 @@ export function ProviderKeysPane({ providerKeys }: { providerKeys: ProviderKeys 
       ) : (
         providers.map((providerId) => {
           const chosen = selection[providerId] ?? [];
+          const chosenSet = new Set(chosen);
           const providerKeyList = keys.filter((key) => key.provider_id === providerId);
           return (
             <div
@@ -319,7 +320,7 @@ export function ProviderKeysPane({ providerKeys }: { providerKeys: ProviderKeys 
             >
               <GroupLabel>{providerLabel(providerId)}</GroupLabel>
               {providerKeyList.map((key) => {
-                const checked = chosen.includes(key.secret_id);
+                const checked = chosenSet.has(key.secret_id);
                 const atLimit = !checked && chosen.length >= MAX_KEYS_PER_PROVIDER;
                 return (
                   <ChoiceRow

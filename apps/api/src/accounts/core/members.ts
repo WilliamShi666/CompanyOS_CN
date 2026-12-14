@@ -6,6 +6,7 @@ import { accountRoleForWorkspaceRole, parseWorkspaceRole, workspaceRoleFromRows 
 import { actorOf } from '../../iam/actor';
 import { visibleDirectory } from '../../iam/directory-visibility';
 import { isAudienceObjectType } from '../../iam/audience-grants';
+import { isOwnFolderGrant } from '../../iam/own-folder-grant';
 import { invalidateIamCacheForUser } from '../../iam/cache-invalidation';
 import { accountGroupMembershipRows } from '../../iam/group-read';
 import { accountDirectoryRows, verifiedMfaMemberIds } from '../../iam/membership-read';
@@ -91,9 +92,9 @@ async function auditProjectAssignmentsRevoked(
       scopeType: 'project',
       liveOnly: false,
     });
-    // Audience grants stay (`deleteProjectScopeAssignments`), so they are not revoked.
+    // Audience grants and the own Files folder grant stay (`deleteProjectScopeAssignments`), so they are not revoked.
     for (const row of rows) {
-      if (!isAudienceObjectType(row.objectType)) await auditAssignmentRevoked(writer, accountId, row);
+      if (!isAudienceObjectType(row.objectType) && !isOwnFolderGrant(row)) await auditAssignmentRevoked(writer, accountId, row);
     }
   } catch (err) {
     console.warn('[members] canonical project-assignment revoke audit failed', {

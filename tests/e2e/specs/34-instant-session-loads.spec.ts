@@ -1066,7 +1066,16 @@ test('34 — loading older messages leaves the turn the reader is reading where 
 }, testInfo) => {
   test.setTimeout(300_000);
   const { project, sessionId, root } = await setup(page, 'older', savedTurns(60));
+  // The side panel can request history during idle time before the reader
+  // scrolls. Hold the real response until the observer is watching the anchor.
+  let releaseHistory!: () => void;
+  const reading = new Promise<void>((resolve) => { releaseHistory = resolve; });
   try {
+    await page.exposeFunction('releaseHistory', releaseHistory);
+    await page.route(`**/sessions/${sessionId}/log?*`, async (route) => {
+      if (new URL(route.request().url()).searchParams.has('before_seq')) await reading;
+      await route.continue();
+    });
     await page.route(`**/sessions/${sessionId}/start*`, async (route) => {
       if (route.request().method() !== 'POST') return route.continue();
       await route.fulfill({
@@ -1098,13 +1107,16 @@ test('34 — loading older messages leaves the turn the reader is reading where 
       const shifts: number[] = [];
       let ro: ResizeObserver | null = null;
       let sawRow = false;
-      const mo = new MutationObserver(() => {
+      const watchRow = () => {
         if (!rowUp()) return;
         sawRow = true;
         ro ??= new ResizeObserver(() => shifts.push(seen() - start));
         ro.observe(content);
-      });
+      };
+      const mo = new MutationObserver(watchRow);
       mo.observe(content, { childList: true, subtree: true });
+      watchRow();
+      await (window as unknown as { releaseHistory(): Promise<void> }).releaseHistory();
       const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
       const t0 = performance.now();
       while (performance.now() - t0 < 30_000 && !(turns().length > before && sawRow && !rowUp())) await wait(50);
@@ -1126,6 +1138,7 @@ test('34 — loading older messages leaves the turn the reader is reading where 
     expect(result.maxShiftPx, `the reader's turn never moved on screen (${JSON.stringify(result)})`).toBeLessThanOrEqual(1);
     expect(Math.abs(result.finalShiftPx), 'and ends where it started').toBeLessThanOrEqual(1);
   } finally {
+    releaseHistory();
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await project?.dispose?.();
   }

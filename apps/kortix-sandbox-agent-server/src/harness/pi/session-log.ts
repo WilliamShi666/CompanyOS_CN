@@ -620,6 +620,11 @@ export function piQueued(s: PiSessionSnapshot): SessionLogMessage[] {
   })
 }
 
+/** Native timestamps shared by snapshot and targeted live reads. */
+export function piEntryTime(entry: { type?: string; timestamp?: unknown; message?: { timestamp?: unknown } }): string {
+  return entry.type === 'compaction' ? isoOf(entry.timestamp) : iso(entry.type === 'message' ? entry.message?.timestamp : entry.timestamp)
+}
+
 /** A live message's seq (see the header) and pi timestamp; null for a message pi has not appended that is not the reply it streams or a queued prompt. */
 export function piLive(s: PiSessionSnapshot, threadId: string, messageId: string): { seq: number; created_at: string; queued?: true } | null {
   // As deriveThread times each record.
@@ -627,7 +632,7 @@ export function piLive(s: PiSessionSnapshot, threadId: string, messageId: string
   if (threadId === s.rootId) {
     const seqOf = rootSeqs(s)
     const e = s.entries.find((x) => s.entryMessageIds[x.id] === messageId) as J | undefined
-    if (e) return { seq: seqOf(e.id), created_at: e.type === 'compaction' ? isoOf(e.timestamp) : at(e.type === 'message' ? e.message : e) }
+    if (e) return { seq: seqOf(e.id), created_at: piEntryTime(e) }
     if (messageId === s.reply?.id) return { seq: seqOf(), created_at: at(s.reply) }
     const queued = queuedSeq(s, messageId)
     return queued ? { ...queued, queued: true } : null
@@ -640,7 +645,7 @@ export function piLive(s: PiSessionSnapshot, threadId: string, messageId: string
 }
 
 /** The session-log port over a live pi runtime. `read` returns null while the runtime is down; `target` is where `restore` writes. */
-export function createPiSessionLogPort(read: () => PiSessionSnapshot | null, target?: PiRestoreTarget): SessionLogPort {
+export function createPiSessionLogPort(read: () => PiSessionSnapshot | null, target?: PiRestoreTarget, live?: SessionLogPort['live']): SessionLogPort {
   let lastSession: string | null = null
   /** The last export's images: the strings of the snapshot it read, replaced at each export. */
   let images = new Map<string, string>()
@@ -667,6 +672,7 @@ export function createPiSessionLogPort(read: () => PiSessionSnapshot | null, tar
       return s ? new Set(piSessionLog(s).log.threads.flatMap((t) => t.messages.map((m) => m.message_id))) : null
     },
     live(threadId: string, messageId: string) {
+      if (live) return live(threadId, messageId)
       const s = read()
       return s ? piLive(s, threadId, messageId) : null
     },

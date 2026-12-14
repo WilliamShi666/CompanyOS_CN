@@ -73,7 +73,7 @@ import { useTranslations } from '../../i18n';
  * double-indents the page.
  */
 
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useUiPathname, useUiSearchParams, useUiShallowNavigate } from '../../providers/ui-provider';
 import { Tabs, TabsList, TabsTrigger } from '../../primitives/tabs';
@@ -91,14 +91,25 @@ import { FadedScrollArea } from '../../primitives/faded-scroll-area';
 import { ModelSelector } from '../../session/models/model-selector';
 import type { ResourceScope } from '../shared/agent-resource-scope';
 import { CapabilityPageShell } from '../shared/capability-page-shell';
-import { GatewayAccessTab } from './gateway-access-tab';
 import { DataBoundaryModelsNotice } from './llm-provider/data-boundary-notice';
-import { CustomProviderPanel } from './llm-provider/custom-provider-panel';
 import { ModelsTab } from './llm-provider/models-tab';
 import { ProjectDefaultEffortPicker } from './project-default-effort-picker';
-import { GatewayLogs } from './view/gateway/gateway-logs';
-import { GatewayOverview } from './view/gateway/gateway-overview';
-import { GatewayRouting } from './view/gateway/gateway-routing';
+
+const GatewayAccessTab = lazy(() =>
+  import('./gateway-access-tab').then((m) => ({ default: m.GatewayAccessTab })),
+);
+const CustomProviderPanel = lazy(() =>
+  import('./llm-provider/custom-provider-panel').then((m) => ({ default: m.CustomProviderPanel })),
+);
+const GatewayLogs = lazy(() =>
+  import('./view/gateway/gateway-logs').then((m) => ({ default: m.GatewayLogs })),
+);
+const GatewayOverview = lazy(() =>
+  import('./view/gateway/gateway-overview').then((m) => ({ default: m.GatewayOverview })),
+);
+const GatewayRouting = lazy(() =>
+  import('./view/gateway/gateway-routing').then((m) => ({ default: m.GatewayRouting })),
+);
 import { useSettingsNav } from '../../internal/layout/settings-nav-context';
 import { PROJECT_ACTIONS } from '../../internal/lib/project-actions';
 import { useProjectCan } from '../../internal/lib/use-project-can';
@@ -351,25 +362,41 @@ export function LlmSections({
           provider modal's own "Models" tab. Flattened to a sibling here so it
           keeps a home now that `ProviderConnect` has no tabs of its own. */}
       {tab === 'models' && <ModelsTab projectId={projectId} canWrite={canWrite} />}
-      {tab === 'custom' && <CustomProviderPanel projectId={projectId} canWrite={canWrite} />}
+      {tab === 'custom' && (
+        <Suspense fallback={null}>
+          <CustomProviderPanel projectId={projectId} canWrite={canWrite} />
+        </Suspense>
+      )}
       {tab === 'gateway' && (
-        <GatewayAccessTab
-          projectId={projectId}
-          canWrite={canWrite}
-          onViewModels={() => onTabChange('models')}
-        />
+        <Suspense fallback={null}>
+          <GatewayAccessTab
+            projectId={projectId}
+            canWrite={canWrite}
+            onViewModels={() => onTabChange('models')}
+          />
+        </Suspense>
       )}
       {tab === 'routing' && (
-        <GatewayRouting
-          projectId={projectId}
-          canWrite={canWrite}
-          projectDefaultPending={modelDefaults.isUpdating}
-        />
+        <Suspense fallback={null}>
+          <GatewayRouting
+            projectId={projectId}
+            canWrite={canWrite}
+            projectDefaultPending={modelDefaults.isUpdating}
+          />
+        </Suspense>
       )}
       {/* Stats + the spend cap. `canWrite` reaches the budget controls that
           used to live one tab over. */}
-      {tab === 'overview' && <GatewayOverview projectId={projectId} canWrite={canWrite} />}
-      {tab === 'logs' && <GatewayLogs projectId={projectId} />}
+      {tab === 'overview' && (
+        <Suspense fallback={null}>
+          <GatewayOverview projectId={projectId} canWrite={canWrite} />
+        </Suspense>
+      )}
+      {tab === 'logs' && (
+        <Suspense fallback={null}>
+          <GatewayLogs projectId={projectId} />
+        </Suspense>
+      )}
     </>
   );
 }

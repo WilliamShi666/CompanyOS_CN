@@ -43,7 +43,13 @@ import { BOT_SESSION_SOURCE } from '../bots/keys';
 import { CHILD_SESSION_WINDOW_MS } from '../child-session-limit';
 import type { ProjectRow } from '../serializers';
 import { listOpenAsks } from '../session-asks';
-import { disableActiveSessionReminders, listActiveRemindersOfSessions, rearmSessionReminders, serializeSessionReminder } from '../session-reminders';
+import {
+  disableActiveSessionReminders,
+  listActiveRemindersOfSessions,
+  listFiredRemindersOfSessions,
+  rearmSessionReminders,
+  serializeSessionReminder,
+} from '../session-reminders';
 import type { AgentChatDeps } from './chat';
 import { agentChatOwnerOfSession } from './runs';
 import { openAgentBotChat, usableAgentBotSlugs } from './service';
@@ -226,8 +232,11 @@ function serializeTask(entry: LoadedTask, facts: SessionFacts, now: Date = new D
   };
 }
 
-/** A chat session's own active reminder, as a `kind: reminder` row of the Scheduled view. */
-function serializeChatReminder(row: ReminderRow, botId: string): BotTask {
+/**
+ * A chat session's own reminder as a `kind: reminder` row: an active one in the Scheduled view,
+ * or (`firedAt`) a one-shot that fired, in the Done view.
+ */
+function serializeChatReminder(row: ReminderRow, botId: string, firedAt: Date | null = null): BotTask {
   const wire = serializeSessionReminder(row);
   const prompt = (wire.prompt ?? '').replace(/\s+/g, ' ').trim();
   const title = (wire.name ?? prompt).slice(0, BOT_TASK_LIMITS.title_chars) || 'Reminder';
@@ -238,19 +247,19 @@ function serializeChatReminder(row: ReminderRow, botId: string): BotTask {
     bot_id: botId,
     title,
     brief: '',
-    state: 'started',
+    state: firedAt ? 'done' : 'started',
     origin: 'bot',
-    status: 'scheduled',
+    status: firedAt ? 'done' : 'scheduled',
     session_id: row.sessionId,
     run_id: null,
     current_step: null,
     steps: [],
     summary: null,
-    next_at: wire.next_fire_at,
+    next_at: firedAt ? null : wire.next_fire_at,
     created_at: created,
-    updated_at: row.updatedAt.toISOString(),
+    updated_at: (firedAt ?? row.updatedAt).toISOString(),
     started_at: null,
-    done_at: null,
+    done_at: iso(firedAt),
     archived_at: null,
   };
 }
@@ -278,7 +287,8 @@ async function countSuggestions(chatIds: readonly string[]): Promise<number> {
 /**
  * The caller's tasks (`GET /bot-tasks`). `open`: every started task not done or archived. `scheduled`: the
  * open tasks with an active reminder, plus the chat sessions' own active reminders as `kind:
- * reminder` rows (only while `reminders` is on). `done`: tasks marked done in the last 30 days.
+ * reminder` rows (only while `reminders` is on). `done`: tasks marked done in the last 30 days, plus
+ * the chat sessions' one-shot reminders that fired in that time as `kind: reminder` rows, newest first.
  * `suggested`: the Bots' suggestions the person has not started or dismissed, newest first.
  * `counts` covers the open tasks of every view: the `list_max` (200) updated last, as `open` lists them,
  * and `suggested`, the number of suggestions.
@@ -298,7 +308,7 @@ export async function listBotTasks(
     opts.view === 'done'
       ? loadTasks(scope.chatIds, and(eq(agentChatTasks.state, 'done'), gte(agentChatTasks.doneAt, doneSince)), limit).then((rows) => visibleTasks(actor, rows))
       : Promise.resolve([]),
-    opts.view === 'scheduled' ? chatSessionsOf(scope.chatIds) : Promise.resolve(new Map<string, string>()),
+    opts.view === 'scheduled' || opts.view === 'done' ? chatSessionsOf(scope.chatIds) : Promise.resolve(new Map<string, string>()),
     // A suggestion has no session: nothing to hide from a credential.
     opts.view === 'suggested' ? loadTasks(scope.chatIds, and(eq(agentChatTasks.state, 'suggested')), limit) : Promise.resolve([]),
     countSuggestions(scope.chatIds),
@@ -309,12 +319,22 @@ export async function listBotTasks(
   const openTasks = open.map((entry) => serializeTask(entry, facts));
   const counts = { ...botTaskCounts(openTasks.map((task) => task.status)), suggested };
   if (opts.view === 'suggested') return { tasks: suggestions.map((entry) => serializeTask(entry, facts)), counts };
-  if (opts.view === 'done') return { tasks: done.map((entry) => serializeTask(entry, facts)).slice(0, limit), counts };
+  if (opts.view === 'done') {
+    const fired = resolveFeatureFlag(project.metadata, 'reminders')
+      ? await listFiredRemindersOfSessions(project.projectId, [...chatSessions.keys()].filter((id) => visibleChatSessions.has(id)), doneSince, limit)
+      : [];
+    const rows = [
+      ...done.map((entry) => serializeTask(entry, facts)),
+      ...fired.map((row) => serializeChatReminder(row, scope.slugOf.get(chatSessions.get(row.sessionId ?? '') ?? '') ?? '', row.lastFiredAt)),
+    ].sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? '') || a.task_id.localeCompare(b.task_id));
+    return { tasks: rows.slice(0, limit), counts };
+  }
   if (opts.view === 'open') return { tasks: openTasks.slice(0, limit), counts };
   const reminderRows: BotTask[] = [];
   for (const [sessionId, chatId] of chatSessions) {
     if (!visibleChatSessions.has(sessionId)) continue;
-    for (const row of facts.reminders.get(sessionId) ?? []) reminderRows.push(serializeChatReminder(row, scope.slugOf.get(chatId) ?? ''));
+    // An auto-paused reminder does not fire: it is no row of the Scheduled list.
+    for (const row of facts.reminders.get(sessionId) ?? []) if (!row.autoPausedAt) reminderRows.push(serializeChatReminder(row, scope.slugOf.get(chatId) ?? ''));
   }
   const scheduled = [...openTasks.filter((task) => task.status === 'scheduled'), ...reminderRows].sort(
     (a, b) => (a.next_at ?? '￿').localeCompare(b.next_at ?? '￿') || a.task_id.localeCompare(b.task_id),

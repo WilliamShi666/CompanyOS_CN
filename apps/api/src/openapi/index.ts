@@ -25,6 +25,7 @@ const STATUS_TEXT: Record<number, string> = {
   404: 'Not found',
   409: 'Conflict',
   410: 'Gone',
+  415: 'Unsupported media type',
   429: 'Rate limited',
   500: 'Server error',
   501: 'Not implemented',

@@ -146,6 +146,8 @@ export function TerminalPanel({
   const lastSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   /** One replacement per mount — a bad runtime must not mint terminals forever. */
   const replacedRef = useRef(false);
+  /** When the panel last started a new shell after an exit: a shell that keeps dying waits for Alt+Enter. */
+  const restartedAtRef = useRef(0);
   const createRequestedRef = useRef(false);
 
   const [state, setState] = useState<PtySessionState>(IDLE_STATE);
@@ -244,6 +246,25 @@ export function TerminalPanel({
         setEnsureError(error instanceof Error ? error.message : String(error)),
       );
   }, [state.needsReplacement, createPty]);
+
+  // 5. The shell exited on a daemon that does not restart it in place (a
+  //    newer daemon keeps the connection and starts the new shell itself).
+  //    Start a new terminal, at most once every SHELL_RESTART_MIN_MS.
+  const startNewShell = useCallback(() => {
+    restartedAtRef.current = Date.now();
+    createRequestedRef.current = true;
+    createPty
+      .mutateAsync({ ...PTY_CREATE_BODY, env: { ...PTY_CREATE_BODY.env } })
+      .then((pty) => setPtyId(pty.id))
+      .catch((error: unknown) =>
+        setEnsureError(error instanceof Error ? error.message : String(error)),
+      );
+  }, [createPty]);
+  useEffect(() => {
+    if (!shellExited(state)) return;
+    if (Date.now() - restartedAtRef.current < SHELL_RESTART_MIN_MS) return;
+    startNewShell();
+  }, [state, startNewShell]);
 
   const sendResize = useCallback(
     (nextCols: number, nextRows: number) => {
@@ -355,6 +376,10 @@ export function TerminalPanel({
         setAttachEpoch((epoch) => epoch + 1);
         return;
       }
+      if (shellExited(state)) {
+        startNewShell();
+        return;
+      }
       ptySessionRef.current?.reconnectNow();
       return;
     }
@@ -420,7 +445,7 @@ export function TerminalPanel({
         ) : (
           <text fg={theme.faint}>{detail}</text>
         )}
-        {ready && ptyId && detail ? <text fg={detailColor(state)}>{detail}</text> : null}
+        {ready && ptyId && detail ? <text fg={theme.faint}>{detail}</text> : null}
       </box>
     </Panel>
   );
@@ -438,6 +463,7 @@ function statusDetail(
   if (state.phase === 'reconnecting') {
     return `Reconnecting (${state.attempt})${state.reason ? ` — ${state.reason}` : ''}`;
   }
+  if (shellExited(state)) return 'Shell exited · Alt+Enter starts a new shell';
   if (state.phase === 'closed') {
     return `${state.reason ?? 'Closed'} · Alt+Enter reconnects`;
   }
@@ -445,6 +471,10 @@ function statusDetail(
   return '';
 }
 
-function detailColor(state: PtySessionState): string {
-  return state.phase === 'closed' ? theme.danger : theme.faint;
+/** A shell that keeps dying is not started again sooner than this. */
+const SHELL_RESTART_MIN_MS = 5000;
+
+/** The connection closed because the shell exited (`pty exited (<code>)`), not because the link broke. */
+export function shellExited(state: PtySessionState): boolean {
+  return state.phase === 'closed' && Boolean(state.reason?.includes('pty exited'));
 }

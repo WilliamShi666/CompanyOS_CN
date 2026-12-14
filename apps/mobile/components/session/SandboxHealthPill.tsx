@@ -3,7 +3,7 @@
  * connecting states are silent, matching web's sessionComposerReadiness.
  */
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Easing } from 'react-native';
 import { WarningCircleIcon as CircleAlert } from '@/lib/icons';
 import { useSandboxContext } from '@/contexts/SandboxContext';
@@ -35,7 +35,7 @@ export function SandboxHealthPill({ onHealth, whenReachable }: SandboxHealthPill
   const show = checked && !reachable && faulted;
 
   // Amber dot ping animation (mirrors `animate-ping` on web).
-  const pingAnim = useRef(new Animated.Value(0)).current;
+  const [pingAnim] = useState(() => new Animated.Value(0));
   useEffect(() => {
     if (!show) return;
     const loop = Animated.loop(

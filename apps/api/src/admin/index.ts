@@ -1612,7 +1612,7 @@ adminApp.openapi(
     'x-kortix-exposure': 'internal',
     summary: 'Migrate sandbox to another provider', ...auth,
     request: { params: z.object({ sessionId: z.string() }), body: { content: { 'application/json': { schema: z.object({ targetProvider: z.string() }) } } } },
-    responses: { 200: json(z.record(z.string(), z.any()), 'ok'), ...errors(400, 401, 403, 404) },
+    responses: { 200: json(z.record(z.string(), z.any()), 'ok'), ...errors(400, 401, 403, 404, 409, 503) },
   }),
   async (c: any) => {
     const sessionId = c.req.param('sessionId');
@@ -1636,6 +1636,11 @@ adminApp.openapi(
         provider: oldProvider,
         externalId: sb.externalId,
       }, 409);
+    }
+    const { sandboxCallbackUnreachableReason } = await import('../projects/surface');
+    const callbackUnreachable = sandboxCallbackUnreachableReason();
+    if (callbackUnreachable) {
+      return c.json({ error: callbackUnreachable, code: 'KORTIX_URL_UNREACHABLE' }, 503);
     }
     // A placeholder that never acquired an external provider object contains no
     // user data and can safely be reassigned.

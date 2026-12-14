@@ -55,6 +55,36 @@ export function useTaskStatusWord(): (status: BotTaskStatus) => string {
   return (status) => t(status);
 }
 
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+function getClockFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = clockFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' });
+    clockFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+const weekdayFormatters = new Map<string, Intl.DateTimeFormat>();
+function getWeekdayFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = weekdayFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { weekday: 'short' });
+    weekdayFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+const monthDayTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+function getMonthDayTimeFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = monthDayTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    monthDayTimeFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /**
  * An absolute time a person can check at a glance: "4:06 PM" today,
  * "Tomorrow 9:00 AM", "Fri 3:00 PM" within the week, "Dec 18, 9:00 AM" after.
@@ -65,7 +95,7 @@ export function useTaskWhen(): (iso: string | null | undefined, now?: number) =>
   return (iso, now = Date.now()) => {
     const at = iso ? new Date(iso) : null;
     if (!at || Number.isNaN(at.getTime())) return '';
-    const clock = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(at);
+    const clock = getClockFormat(locale).format(at);
     const day = (offset: number) => {
       const d = new Date(now);
       d.setDate(d.getDate() + offset);
@@ -74,8 +104,8 @@ export function useTaskWhen(): (iso: string | null | undefined, now?: number) =>
     if (at.toDateString() === day(0)) return t('today', { time: clock });
     if (at.toDateString() === day(1)) return t('tomorrow', { time: clock });
     if (at.getTime() > now && at.getTime() - now < 6 * 86_400_000) {
-      return t('weekday', { day: new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(at), time: clock });
+      return t('weekday', { day: getWeekdayFormat(locale).format(at), time: clock });
     }
-    return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(at);
+    return getMonthDayTimeFormat(locale).format(at);
   };
 }

@@ -548,13 +548,13 @@ function fetchUrlsOf(input: Record<string, unknown>): string[] {
   if (typeof input.url === 'string') raw.push(input.url);
   if (typeof input.urls === 'string') raw.push(...input.urls.split(','));
   else if (Array.isArray(input.urls)) raw.push(...input.urls);
-  const out: string[] = [];
+  const out = new Set<string>();
   for (const value of raw) {
     if (typeof value !== 'string') continue;
     const url = value.trim();
-    if (url && !out.includes(url)) out.push(url);
+    if (url) out.add(url);
   }
-  return out;
+  return [...out];
 }
 
 /**

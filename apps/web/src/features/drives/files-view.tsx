@@ -27,12 +27,17 @@ import {
 } from '@kortix/ui/files';
 import Hint from '@kortix/ui/hint';
 import { useOptionalSidebar } from '@kortix/ui/sidebar';
-import { ProjectFilesView, SidebarToggle } from '@kortix/ui/workspace';
+import { SidebarToggle } from '@kortix/ui/workspace';
+
+const ProjectFilesView = dynamic(
+  () => import('@kortix/ui/workspace').then((m) => m.ProjectFilesView),
+  { ssr: false },
+);
 import { sessionOversightQueryKey } from '@kortix/ui/access/iam/session-oversight-card';
 import { useAuth } from '@/features/providers/auth-provider';
 import { useTranslations } from '@/i18n/use-translations';
 import { type Drive, getProjectDetail, getSessionOversight } from '@kortix/sdk';
-import { contract, qk, useCan } from '@kortix/sdk/react';
+import { contract, qk, useCan, useFeatureFlag } from '@kortix/sdk/react';
 import {
   FolderSimpleIcon,
   HardDriveIcon,
@@ -46,12 +51,14 @@ import {
   MagnifyingGlassIcon,
 } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useDebounce } from '@kortix/ui';
 import { type ComponentType, type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { DriveConflictsBar } from './drive-conflicts-bar';
 import {
+  CONFIG_TREE_FOLDERS,
   DriveFilesProvider,
   driveExplorerSource,
   distinguishPeople,
@@ -59,13 +66,17 @@ import {
   heldDriveOf,
   parentDrivePath,
   toDrivePath,
+  useConfigTreeInFiles,
   useDriveFileSearch,
 } from './drive-explorer-source';
 import { useBoxPaths } from './drive-box-path';
 import { DriveFolderTree } from './drive-folder-tree';
-import { FolderAccessDialog } from './folder-access-dialog';
-import { FolderAccessPanel } from './folder-access-panel';
-import { folderAudience } from './folder-audience';
+const FolderAccessDialog = dynamic(
+  () => import('./folder-access-dialog').then((m) => m.FolderAccessDialog),
+  { ssr: false },
+);
+import { FolderAccessPanel, generalAccessTitle } from './folder-access-panel';
+import { configAudience, folderAudience, isConfigAccess, isConfigTreePath, workspaceLevel } from './folder-audience';
 
 /**
  * The workspace file browser. Drive and Repo keep their own listings and
@@ -233,7 +244,12 @@ function FilesExplorer({ drive, projectId, jump }: { drive: Drive; projectId: st
   const structural = path === PEOPLE_ROOT;
   const canWrite = !structural && (access === 'write' || access === 'manage');
   const [sharing, setSharing] = useState(false);
+  // An item shared from its menu (a config file or folder): the dialog opens on it, not on the folder shown.
+  const [sharedItem, setSharedItem] = useState<string | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
+  // `path_access` on: Files is shared with people and teams too, and shows the workspace config.
+  const pathAccess = useFeatureFlag(projectId, 'path_access').enabled;
+  const configTree = useConfigTreeInFiles(projectId);
 
   // A folder that is gone (deleted, moved, or never there) is not an error
   // page: step up to the nearest folder that lists.
@@ -249,15 +265,23 @@ function FilesExplorer({ drive, projectId, jump }: { drive: Drive; projectId: st
   // (the folder-mount cap) is refused before any byte moves.
   const usage = useDriveUsage(drive.driveId);
   const maxUploadBytes = usage.data?.limits.fileBytes ?? null;
-  const isDrive = useMemo(() => driveFolderTest(drive.sharedWithMe), [drive.sharedWithMe]);
-  const source = useMemo(
-    () => ({
+  const isDrive = useMemo(() => driveFolderTest(drive.sharedWithMe, configTree), [drive.sharedWithMe, configTree]);
+  const source = useMemo(() => {
+    const { fixedAt } = driveExplorerSource.capabilities;
+    return {
       ...driveExplorerSource,
       useFileSearch: useDriveFileSearch,
-      capabilities: { ...driveExplorerSource.capabilities, search: true, write: canWrite, maxUploadBytes, driveAt: isDrive },
-    }),
-    [canWrite, maxUploadBytes, isDrive],
-  );
+      capabilities: {
+        ...driveExplorerSource.capabilities,
+        search: true,
+        write: canWrite,
+        maxUploadBytes,
+        driveAt: isDrive,
+        // The API never renames, moves or deletes the config tree's top folders.
+        ...(configTree ? { fixedAt: (p: string) => !!fixedAt?.(p) || CONFIG_TREE_FOLDERS.includes(toDrivePath(p)) } : {}),
+      },
+    };
+  }, [canWrite, maxUploadBytes, isDrive, configTree]);
   const open = (p: string) => navigateToPath(p.replace(/^\//, '') || '/');
   const boxPath = useBoxPaths(drive)(path);
   // People's own folders list under their names (`/Users/ana.lima` → "Ana Lima").
@@ -293,18 +317,18 @@ function FilesExplorer({ drive, projectId, jump }: { drive: Drive; projectId: st
       {path === '/' ? (
         <PlaceTitle icon={HardDrivesIcon} title={t('allFiles')} />
       ) : (
-        <FolderTitle drive={drive} path={path} label={nameOfPath(path, here)} isDrive={isDrive(path)} />
+        <FolderTitle drive={drive} path={path} label={nameOfPath(path, here)} isDrive={isDrive(path)} pathAccess={pathAccess} />
       )}
     </div>
   );
   // Where sessions see the folder, then Share. A folder the caller only
   // passes through (on the way to a share) has no sharing they may see, and
-  // nothing is shared while `shared_drives` is off.
+  // nothing is shared while `shared_drives` and `path_access` are off.
   const sharingActions =
     path !== '/' && !structural && access !== 'none' ? (
       <>
         {boxPath ? <BoxPathChip path={boxPath} /> : null}
-        {drive.sharedDrives ? (
+        {drive.sharedDrives || pathAccess ? (
           <Popover open={accessOpen} onOpenChange={setAccessOpen}>
             <PopoverTrigger asChild>
               <Button
@@ -320,6 +344,7 @@ function FilesExplorer({ drive, projectId, jump }: { drive: Drive; projectId: st
             <PopoverContent align="end" className="w-88 p-4">
               <FolderAccessPanel
                 driveId={drive.driveId}
+                projectId={projectId}
                 path={path}
                 name={nameOfPath(path, here)}
                 onManage={() => {
@@ -350,6 +375,9 @@ function FilesExplorer({ drive, projectId, jump }: { drive: Drive; projectId: st
         actionRowClassName="kx-titlebar-row"
         rootLabel={t('allFiles')}
         rootIcon={<HardDrivesIcon className="text-muted-foreground" />}
+        // The workspace config's files and folders are shared one by one, from their menus.
+        onShare={configTree ? (p) => setSharedItem(toDrivePath(p)) : undefined}
+        canShare={(p) => isConfigTreePath(toDrivePath(p))}
         location={location}
         pathLabel={labelPath}
         searchInToolbar
@@ -373,13 +401,20 @@ function FilesExplorer({ drive, projectId, jump }: { drive: Drive; projectId: st
         }
       />
       <DriveConflictsBar driveId={drive.driveId} onOpenFolder={open} />
-      <FolderAccessDialog
-        driveId={drive.driveId}
-        projectId={projectId}
-        path={path}
-        open={sharing}
-        onOpenChange={setSharing}
-      />
+      {(sharing || sharedItem !== null) && (
+        <FolderAccessDialog
+          driveId={drive.driveId}
+          projectId={projectId}
+          accountId={drive.accountId}
+          path={sharedItem ?? path}
+          open={sharing || sharedItem !== null}
+          onOpenChange={(next) => {
+            setSharing(next);
+            if (!next) setSharedItem(null);
+          }}
+          sharedDrives={!!drive.sharedDrives}
+        />
+      )}
     </FileExplorerSourceProvider>
   );
 }
@@ -496,10 +531,15 @@ function PlaceTitle({ icon: Glyph, title, meta }: { icon: DriveGlyph; title: str
 }
 
 /** A folder's name and who can open it: Everyone, Admins only, how many people, its owner, or what Kortix derives it from (/Project: repository access). */
-function FolderTitle({ drive, path, label, isDrive }: { drive: Drive; path: string; label: string; isDrive: boolean }) {
+function FolderTitle({ drive, path, label, isDrive, pathAccess }: { drive: Drive; path: string; label: string; isDrive: boolean; pathAccess: boolean }) {
   const t = useTranslations('drives');
   const access = useFolderAccess(drive.driveId, path);
   const audience = access.data ? folderAudience(access.data.grants) : null;
+  // A config path (only `path_access` serves general access): what everyone in the workspace gets.
+  const config = access.data && isConfigAccess(access.data) ? access.data : null;
+  const everyone = config ? (config.general ? workspaceLevel(configAudience(config)) : (config.generalAccess?.others ?? 'none')) : 'none';
+  // With `path_access` on, a folder shared with a person or a team names who has it.
+  const peopleNamed = pathAccess && !!audience?.named.some((n) => n.type !== 'agent');
   const personal = drive.personalFolder;
   const inPeople = isUnder(path, PEOPLE_ROOT);
   // Admins open a person's own folder only while an owner allows it (Security).
@@ -511,7 +551,9 @@ function FolderTitle({ drive, path, label, isDrive }: { drive: Drive; path: stri
   });
   let meta: ReactNode = null;
   if (path === PEOPLE_ROOT) return <PlaceTitle icon={UsersIcon} title={label} />;
-  if (personal && isUnder(path, personal)) meta = oversight.data?.enabled ? t('folderInfo.audienceYouAndAdmins') : t('audienceOnlyYou');
+  if (config) meta = everyone === 'none' ? t('folderShare.titleRestricted') : generalAccessTitle(t, path, everyone);
+  else if (personal && isUnder(path, personal)) meta = oversight.data?.enabled ? t('folderInfo.audienceYouAndAdmins') : t('audienceOnlyYou');
+  else if (peopleNamed) meta = t('folderShare.titleShared', { names: audience!.named.map((n) => n.label).join(', ') });
   else if (audience?.mode === 'specific' && audience.named.length > 0)
     meta = t('folderInfo.audienceAgentUsers', { agent: audience.named.map((n) => n.label).join(', ') });
   else if (inPeople) meta = (

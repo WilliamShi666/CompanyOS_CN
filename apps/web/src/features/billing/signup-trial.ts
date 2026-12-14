@@ -4,17 +4,20 @@ import {
   setWorkspaceOnboardingComplete,
   setupWorkspace,
   startSignupTrial,
-  startTrialWorkspace,
   syncSubscription,
 } from '@kortix/sdk';
 
+import { saveSignupUseCase } from '@/features/workspace/new/signup-answers';
+import { readOnboardingProfile } from '@kortix/ui/workspace/home/workspace-onboarding-steps';
+
 /**
- * The signup trial on the web (KRTX-5516). A person's first workspace starts
- * as an account with no repository, and goes straight to the trial Checkout
- * (`openFirstWorkspaceTrial`). The repository is made only after the card is
- * in: the return sets the workspace up (`readySignupTrialWorkspace`) and opens
- * it, ready for a first prompt. The Checkout returns to the workspace with one
- * of these params, naming the account; `SignupTrialReturnWatcher` handles both.
+ * The signup trial on the web (KRTX-5516). A person's first workspace is
+ * created while they answer the first setup questions, its setup wizard runs,
+ * and the wizard's last action is the trial Checkout
+ * (`openSignupTrialCheckout`). The workspace opens only once the card is in:
+ * the return stamps it onboarded (`readySignupTrialWorkspace`) and opens it,
+ * ready for a first prompt. The Checkout returns to the workspace with one of
+ * these params, naming the account; `SignupTrialReturnWatcher` handles both.
  */
 export const SIGNUP_TRIAL_PARAM = 'signup_trial';
 export const SIGNUP_TRIAL_CANCELED_PARAM = 'signup_trial_canceled';
@@ -40,20 +43,6 @@ export async function openSignupTrialCheckout(projectId: string, accountId: stri
 }
 
 /**
- * A person's first workspace on the trial: the API creates it without a
- * repository and opens its Checkout, which returns to `/workspaces/<id>`
- * (the server fills the ids in). False when the API has no trial for this
- * person: the caller creates the workspace the usual way.
- */
-export async function openFirstWorkspaceTrial(name: string): Promise<boolean> {
-  const url = (param: string) => `${window.location.origin}/workspaces/{WORKSPACE_ID}?${param}={ACCOUNT_ID}`;
-  const result = await startTrialWorkspace({ name, successUrl: url(SIGNUP_TRIAL_PARAM), cancelUrl: url(SIGNUP_TRIAL_CANCELED_PARAM) });
-  if (result.status !== 'checkout_created') return false;
-  window.location.assign(result.checkout_url);
-  return true;
-}
-
-/**
  * The create is still between its row insert and its seed (the repository
  * or config-volume starter): `metadata.git.seed.reason` is `pending`. The
  * workspace has no manifest yet, and a failed seed deletes the row.
@@ -69,10 +58,12 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * The account's workspace, ready for a first prompt, after the trial started.
- * A workspace with no repository yet (`setup_required`: it pays now) is set
- * up here, at most `setupTries` times; a workspace a create already made is
- * waited for until its seed is done (`workspaceSeedPending`). Then it is
- * stamped onboarded, so it opens on the first chat, not the setup wizard.
+ * The workspace is waited for until its seed is done (`workspaceSeedPending`).
+ * One with no repository (`setup_required`: a Checkout opened before
+ * 2026-12-14, when the repository came after the card) is set up here, at most
+ * `setupTries` times, and takes the use case this browser holds
+ * (`saveSignupUseCase`) unless it has one. Then it is stamped onboarded, so it
+ * opens on the first chat, not the setup wizard.
  * `firstVisit` says this call stamped it. The server stamps once and names
  * the one call that did (`onboarding_completed_now`), so of two returns at
  * once, or a reopened one, in any tab or browser, one is the first visit.
@@ -100,10 +91,10 @@ export async function readySignupTrialWorkspace(
       continue;
     }
     if (workspace.state !== 'active' || workspaceSeedPending(workspace.metadata)) continue;
-    const firstVisit =
-      !workspace.metadata?.onboarding_completed_at &&
-      (await setWorkspaceOnboardingComplete(workspace.project_id, true)).onboarding_completed_now === true;
-    return { projectId: workspace.project_id, firstVisit };
+    if (workspace.metadata?.onboarding_completed_at) return { projectId: workspace.project_id, firstVisit: false };
+    if (!readOnboardingProfile(workspace).use_case) await saveSignupUseCase(workspace.project_id);
+    const stamped = await setWorkspaceOnboardingComplete(workspace.project_id, true);
+    return { projectId: workspace.project_id, firstVisit: stamped.onboarding_completed_now === true };
   }
   return null;
 }

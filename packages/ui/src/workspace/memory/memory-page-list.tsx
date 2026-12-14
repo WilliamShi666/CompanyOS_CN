@@ -187,6 +187,8 @@ export function MemoryPageList({
     </div>
   );
 
+  const collapsedSet = new Set(collapsed);
+
   return (
     <nav aria-label={t('pagesLabel')} className={cn('flex w-72 shrink-0 flex-col border-r px-3.5 pt-5 pb-4', className)}>
       {anchor ? anchor(header) : header}
@@ -213,7 +215,7 @@ export function MemoryPageList({
             <MemoryPageGroup
               key={group.type}
               label={t(`group.${group.type}`)}
-              open={!collapsed.includes(group.type)}
+              open={!collapsedSet.has(group.type)}
               onToggle={() => toggle(group.type)}
             >
               {group.pages.map((page) => (

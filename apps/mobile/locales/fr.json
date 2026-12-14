@@ -1379,7 +1379,15 @@
       "signInAgain": "Se reconnecter"
     },
     "restoreFailed": "Impossible de restaurer cet espace de travail",
-    "setUpFailed": "Impossible de configurer cet espace de travail"
+    "setUpFailed": "Impossible de configurer cet espace de travail",
+    "heardFrom": {
+      "title": "Comment avez-vous connu Kortix ?",
+      "google_search": "Recherche Google",
+      "ai_assistant": "Assistant IA",
+      "friend_or_colleague": "Ami ou collègue",
+      "other": "Ailleurs",
+      "skip": "Passer"
+    }
   },
   "artifacts": {
     "title": "Artefacts",

@@ -74,8 +74,8 @@ export function AgentBoundaryRows({
   const configureOthers = decides(OTHERS_KEY, 'block');
   const callOthers = decides(CALL_KEY, 'always_run');
   // Every declared agent, then a name a rule still holds that kortix.yaml no longer declares.
-  const declared = others.map((agent) => agent.name.toLowerCase());
-  const extra = [...new Set([...namedAgents(rules, others, OTHERS_KEY), ...namedAgents(rules, others, CALL_KEY)])].filter((name) => !declared.includes(name));
+  const declared = new Set(others.map((agent) => agent.name.toLowerCase()));
+  const extra = [...new Set([...namedAgents(rules, others, OTHERS_KEY), ...namedAgents(rules, others, CALL_KEY)])].filter((name) => !declared.has(name));
   const rows = [...others.map((agent) => ({ name: agent.name.toLowerCase(), slug: agent.name, label: agent.label })), ...extra.map((name) => ({ name, slug: name, label: name }))];
 
   const control = (key: string, label: string, defaultAction: ConnectorPolicyAction) => (

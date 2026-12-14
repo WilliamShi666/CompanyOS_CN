@@ -3852,9 +3852,15 @@
     },
     "agents": {
       "type": "object",
-      "description": "Agent name → agent block, here or in an imported file. A name is lowercase letters, digits, `-` and `_`, at most 128 characters.",
+      "description": "Agent name → agent block, here or in an imported file. A name is lowercase letters, digits, `-` and `_`, at most 128 characters. `constructor` and `prototype` are reserved.",
       "propertyNames": {
-        "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$"
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$",
+        "not": {
+          "enum": [
+            "constructor",
+            "prototype"
+          ]
+        }
       },
       "additionalProperties": {
         "type": "object",

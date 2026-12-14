@@ -12,6 +12,7 @@ import { loadSlackTokenForProject } from '../install-store';
 import { getFileInfo } from '../slack-api';
 import { logger } from '../../lib/logger';
 import { normalizeJsonObject } from '../../shared/json';
+import { base64UploadHead, checkUploadType } from '../../shared/upload-type-policy';
 
 const SLACK_API = 'https://slack.com/api';
 // Only ever attach the bot token to Slack's FILE-serving hosts — `url` is
@@ -163,7 +164,7 @@ interface SlackUploadFile {
   title?: string;
 }
 
-type UploadError = { ok: false; error: string; status: 400 | 404 | 413 | 502 };
+type UploadError = { ok: false; error: string; status: 400 | 404 | 413 | 415 | 502; code?: string };
 
 /**
  * The files of an upload body: `files: [{ filename, content_base64, title? }]`
@@ -189,6 +190,11 @@ export function readUploadFiles(body: Record<string, unknown>): { ok: true; file
   }
   if (bytes > MAX_UPLOAD_BYTES) {
     return { ok: false, error: `the files are larger than ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB in total`, status: 413 };
+  }
+  // The shared upload type policy, before any Slack call.
+  for (const { filename, contentBase64 } of files) {
+    const typed = checkUploadType({ surface: 'channel_post', filename, head: base64UploadHead(contentBase64) });
+    if (!typed.ok) return { ok: false, error: typed.message, status: 415, code: typed.code };
   }
   return { ok: true, files };
 }

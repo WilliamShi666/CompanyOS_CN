@@ -1,7 +1,7 @@
 'use client';
 
 import type { FileNode } from '../../../internal/files/types';
-import { infiniteQueryOptions, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { type FileListPage, listFiles } from '../api/runtime-files';
 import { useProjectContext } from '../context';
@@ -97,24 +97,5 @@ export function fileListResult(query: FileListQuery, data: FileNode[] | undefine
     isFetchingNextPage: query.isFetchingNextPage,
     nextPageError: query.isFetchNextPageError ? query.error : null,
     truncated: !!last?.truncated && !last.nextCursor,
-  };
-}
-
-export function useInvalidateFileList() {
-  const queryClient = useQueryClient();
-  const ctx = useProjectContext();
-  const projectId = ctx?.projectId ?? '';
-  const ref = ctx?.ref ?? '';
-
-  return (dirPath?: string) => {
-    if (dirPath) {
-      queryClient.invalidateQueries({
-        queryKey: fileListKeys.dir(projectId, ref, dirPath),
-      });
-    } else {
-      queryClient.invalidateQueries({
-        queryKey: fileListKeys.all,
-      });
-    }
   };
 }

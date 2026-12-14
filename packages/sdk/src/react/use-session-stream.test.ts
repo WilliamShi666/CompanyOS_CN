@@ -13,6 +13,7 @@ import { __resetSessionControlStreamsForTests, openSessionStream } from '../core
 import { onSessionStopped } from '../core/http/session-stopped';
 import { sessionStartKey } from '../core/rest/projects-client';
 import { qk } from './query-keys';
+import { useSessionWorkingStore } from '../browser/stores/session-working-store';
 import { applySessionControlFrame, patchCachedSessionTitle, useSessionStream, useSessionStreamEnded } from './use-session-stream';
 
 const P = 'p1';
@@ -496,5 +497,37 @@ describe('applySessionControlFrame — a replayed frame keeps its age', () => {
     const replayed = { ...frame('kortix.control.turn', { known: true, turns: [], working }), receivedAtMs: 10 };
     applySessionControlFrame(client, P, S, replayed, {}, 70_000);
     expect(client.getQueryData<{ atMs: number }>(qk.project.sessionTurn(P, S))?.atMs).toBe(10);
+  });
+
+  test('an unchanged turn frame refreshes atMs on 20s heartbeats (>=15s) and always when a local receipt or abort is active', () => {
+    const client = new QueryClient();
+    const key = qk.project.sessionTurn(P, S);
+    const working = { state: 'idle', since: null, turn_token: null, pending_delivery: false };
+    useSessionWorkingStore.getState().reset();
+    try {
+      applySessionControlFrame(client, P, S, frame('kortix.control.turn', { known: true, turns: [], working }, 1), {}, 10_000);
+      expect(client.getQueryData<{ atMs: number }>(key)?.atMs).toBe(10_000);
+
+      // Within 15s and no local receipt/abort: coalesced (atMs stays 10_000).
+      applySessionControlFrame(client, P, S, frame('kortix.control.turn', { known: true, turns: [], working }, 2), {}, 20_000);
+      expect(client.getQueryData<{ atMs: number }>(key)?.atMs).toBe(10_000);
+
+      // 20s server heartbeat (>=15s): refreshes atMs!
+      applySessionControlFrame(client, P, S, frame('kortix.control.turn', { known: true, turns: [], working }, 3), {}, 30_000);
+      expect(client.getQueryData<{ atMs: number }>(key)?.atMs).toBe(30_000);
+
+      // Active send receipt: even 1s later, atMs MUST update so predates() grace works.
+      useSessionWorkingStore.getState().noteSendReceipt(S, { messageId: 'm1', atMs: 30_500 });
+      applySessionControlFrame(client, P, S, frame('kortix.control.turn', { known: true, turns: [], working }, 4), {}, 31_000);
+      expect(client.getQueryData<{ atMs: number }>(key)?.atMs).toBe(31_000);
+
+      // Active abort receipt: even 1s later, atMs MUST update.
+      useSessionWorkingStore.getState().reset();
+      useSessionWorkingStore.getState().noteAbortReceipt(S, 31_500);
+      applySessionControlFrame(client, P, S, frame('kortix.control.turn', { known: true, turns: [], working }, 5), {}, 32_000);
+      expect(client.getQueryData<{ atMs: number }>(key)?.atMs).toBe(32_000);
+    } finally {
+      useSessionWorkingStore.getState().reset();
+    }
   });
 });

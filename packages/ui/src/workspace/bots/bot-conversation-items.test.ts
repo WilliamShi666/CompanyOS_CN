@@ -839,6 +839,10 @@ describe('tasks the Bot handed off', () => {
     const task = [run('r1', '2026-01-01T10:00:15Z')];
     expect(withTasks([person('p1', '2026-01-01T10:00:00Z')], task, 'chat-1').map((item) => item.key)).toEqual(['p1', 'task:r1']);
     expect(withTasks([person('p1', '2026-01-01T10:00:00Z'), bot('b1', '2026-01-01T10:00:20Z')], task, 'chat-1').map((item) => item.key)).toEqual(['p1', 'task:r1', 'b1']);
+    // Two tasks from the Tasks panel, no person message between: each chip stays above its own outcome.
+    const two = [run('r1', '2026-01-01T10:00:15Z'), run('r2', '2026-01-01T10:05:00Z')];
+    const lines = [person('p1', '2026-01-01T10:00:00Z'), bot('b1', '2026-01-01T10:01:00Z'), bot('b2', '2026-01-01T10:06:00Z')];
+    expect(withTasks(lines, two, 'chat-1').map((item) => item.key)).toEqual(['p1', 'task:r1', 'b1', 'task:r2', 'b2']);
   });
 
   test('a task started long after the last line stays under that line', () => {

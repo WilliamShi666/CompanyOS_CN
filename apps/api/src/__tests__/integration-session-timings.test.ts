@@ -27,6 +27,7 @@ import {
   timingEventProperties,
 } from '../projects/speed/session-timings';
 import { db } from '../shared/db';
+import { config } from '../config';
 import { removeSeeded, seedProject, seedSession, type SeededProject } from './helpers/integration-fixtures';
 
 const USER = crypto.randomUUID();
@@ -341,6 +342,7 @@ describe('a new box boot', () => {
       timeline: [
         { label: 'static-web', atMs: 30 },
         { label: 'proxy-up', atMs: 200 },
+        { label: 'config-release-fetched', atMs: 500 },
         { label: 'config-release-proven', atMs: 900 },
         { label: 'pi-ready', atMs: 1_700 },
         { label: 'runtime-ready', atMs: 2_000 },
@@ -351,7 +353,7 @@ describe('a new box boot', () => {
       box_until_daemon_ms: 1_500, box_daemon_start_ms: 200, box_config_ms: 700,
       box_runtime_start_ms: 800, box_ready_ms: 300, box_daemon_ms: 2_000,
     });
-    expect(booted.facts).toMatchObject({ path: 'new', image: 'cached', volume: true, initial_prompt: false });
+    expect(booted.facts).toMatchObject({ path: 'new', image: 'cached', volume: true, initial_prompt: false, path_access: false, config_source: 'route' });
     expect(booted.emittedAt).not.toBeNull();
     expect(timingEventProperties(booted)).not.toHaveProperty('person');
 
@@ -370,6 +372,31 @@ describe('a new box boot', () => {
     // The report arrives 1_257 ms after the epoch from a daemon that has run 1_280 ms.
     await recordBootRelayTiming({ sandboxId: sessionId, receivedAtMs: epoch + 1_257, timeline: [{ label: 'runtime-ready', atMs: 1_280 }] });
     expect((await row(startTimingKey(sessionId, epoch))).steps).toMatchObject({ box_until_daemon_ms: 0, box_daemon_ms: 1_280 });
+  });
+
+  test('a boot in view mode says so, and that its config came from the published release', async () => {
+    const viewed = await seedProject('session-timings-view', {
+      metadata: { experimental: { config_volume: true, path_access: true }, path_access_seed: { version: 'synthetic', at: new Date().toISOString() } },
+    });
+    seeded.push(viewed);
+    const sessionId = await seedSession(viewed, USER);
+    const epoch = Date.now() - 3_000;
+    await db.insert(sessionSandboxes).values({
+      sandboxId: sessionId, sessionId, accountId: viewed.account_id, projectId: viewed.project_id,
+      status: 'active', metadata: { initSucceededAt: new Date(epoch).toISOString() },
+    });
+    const saved = { KORTIX_PATH_ACCESS: config.KORTIX_PATH_ACCESS, PLATINUM_API_KEY: config.PLATINUM_API_KEY };
+    Object.assign(config, { KORTIX_PATH_ACCESS: 'on', PLATINUM_API_KEY: saved.PLATINUM_API_KEY || 'synthetic' });
+    try {
+      await recordBootRelayTiming({
+        sandboxId: sessionId,
+        receivedAtMs: epoch + 2_000,
+        timeline: [{ label: 'proxy-up', atMs: 100 }, { label: 'config-release-published', atMs: 200 }, { label: 'config-release-proven', atMs: 300 }, { label: 'runtime-ready', atMs: 900 }],
+      });
+    } finally {
+      Object.assign(config, saved);
+    }
+    expect((await row(startTimingKey(sessionId, epoch))).facts).toMatchObject({ path_access: true, config_source: 'published' });
   });
 
   test('a boot whose box never reports is sent by the sweep a minute after it answered', async () => {

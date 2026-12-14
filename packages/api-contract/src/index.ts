@@ -1102,6 +1102,32 @@ export const SessionMetadataInputSchema = JsonObjectSchema.refine(
 /** The context the CLI's worker contract rides in, and its schema cap. */
 export const SESSION_INITIAL_CONTEXT_MAX_CHARS = 8_192;
 
+/** The most paths one file scope names (`file_scope`, Drive-style Access Plan A5.5). */
+export const FILE_SCOPE_MAX_PATHS = 100;
+
+/**
+ * Which of the person's own files (their folder `/Users/<name>`) a session's
+ * agent sees, with `path_access` on (decisions AD24, AD25): paths relative to
+ * that folder, a folder covering what is in it. `[]`: none of them. The
+ * folder's `Memory` stays in every scope (AD25 clarification).
+ */
+export const FileScopeSchema = z.array(z.string().min(1).max(1024)).max(FILE_SCOPE_MAX_PATHS);
+
+/**
+ * A person's saved file scope for one agent: what a new session of that agent
+ * sees of their own folder when its create names no `file_scope`. `null`: no
+ * default saved, the whole folder.
+ */
+export const AgentFileScopeSchema = z.object({
+  agent_name: z.string(),
+  file_scope: FileScopeSchema.nullable(),
+  updated_at: z.string().nullable(),
+});
+export type AgentFileScope = z.infer<typeof AgentFileScopeSchema>;
+
+/** `PUT …/agents/:agentName/file-scope`: a list saves it, `null` removes it. */
+export const AgentFileScopeInputSchema = z.object({ file_scope: FileScopeSchema.nullable() }).strict();
+
 /** Authoritative public body for POST /v1/projects/:projectId/sessions. */
 export const SessionCreateInputSchema = z
   .object({
@@ -1150,6 +1176,16 @@ export const SessionCreateInputSchema = z
      * `group_not_found`.
      */
     group_id: z.string().uuid().nullable().optional(),
+    /**
+     * Which of the launcher's own files the session's agent sees
+     * ({@link FileScopeSchema}). Read only while the workspace's
+     * `path_access` flag is on; with it off, a list answers 400
+     * `file_scope_unavailable` and `null` changes nothing. Absent: the person's saved default for the
+     * session's agent (`GET …/agents/:agentName/file-scope`), else the whole
+     * folder. `null`: the whole folder, whatever the default says. `[]`: none.
+     * It applies only while the session is the person's own private session.
+     */
+    file_scope: FileScopeSchema.nullable().optional(),
     session_id: z
       .string()
       .regex(

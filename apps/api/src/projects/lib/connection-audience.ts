@@ -31,12 +31,15 @@ export function audienceReachOf(
   userId: string | null,
   groupIds: ReadonlySet<string>,
   agentId: string | null = null,
+  /** The person is a workspace owner or admin: admin roles reach every shared account. */
+  personIsManager = false,
 ): ConnectionAudienceReach {
   if (!grants || grants.length === 0) return 'open';
   if (grants.some((grant) => grant.principalType === 'project')) return 'open';
   if (agentId && grants.some((grant) => grant.principalType === 'service_account' && grant.principalId === agentId)) {
     return 'agent';
   }
+  if (userId && personIsManager) return 'in';
   if (userId && grants.some((grant) => iamAuthorize.objectGrantReaches(grant, userId, groupIds))) return 'in';
   return 'out';
 }
@@ -75,5 +78,7 @@ export async function loadConnectionAudience(input: {
     ? await iamAuthorize.resolvePrincipal({ type: 'user', id: userId }, input.accountId)
     : null;
   const groupIds = new Set(record?.groupIds ?? []);
-  return (objectId) => audienceReachOf(grants.get(objectId), userId, groupIds, input.agentId ?? null);
+  // An owner or admin holds `*`: as a person (never through an agent) they reach every shared account.
+  const manager = record?.kind === 'member' && iamAuthorize.isImplicitManager(record.accountRoleKey ?? null);
+  return (objectId) => audienceReachOf(grants.get(objectId), userId, groupIds, input.agentId ?? null, manager);
 }

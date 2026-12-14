@@ -220,7 +220,10 @@ function SessionBackedChat() {
 }
 
 export function SessionFixtureBench() {
-  const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const params = useMemo(
+    () => new URLSearchParams(typeof window !== 'undefined' ? window.location.search : ''),
+    [],
+  );
   const messageCount = Number(params.get('messages') ?? 100);
   const deltaCount = Number(params.get('deltas') ?? 200);
   const autorun = params.get('autorun') === '1';

@@ -13,7 +13,7 @@ import { useTranslations } from '../i18n';
 
 import { ClickablePath, wrapChildrenWithPaths } from '../internal/components/clickable-path';
 import { MarkdownCode } from './code';
-import { closeOpenGenuiFence, openGenuiFence, separateGenuiClosers } from './code/genui-fence';
+import { closeOpenGenuiFence, openGenuiFence, separateGenuiClosers, type OpenGenuiFence } from './code/genui-fence';
 import { parseFileLinkHref, remarkWorkspaceFileLinks } from './file-links';
 import { InsideLinkContext } from './code/inside-link-context';
 import {
@@ -32,6 +32,9 @@ import {
 import { MarkdownOrderedList } from './ordered-list';
 import type { PluggableList } from 'unified';
 import {
+  extractLinkReferenceDefinitions,
+  findSettledStreamingSplit,
+  hasFootnoteDefinition,
   hasLinkReferenceDefinition,
   isInternalUrl,
   isStreamingLinkPlaceholder,
@@ -58,8 +61,8 @@ import { useOpenPreviewLink } from '../internal/hooks/use-open-preview-link';
 import { cn } from '../lib/utils';
 import { ImageIcon } from '@phosphor-icons/react';
 import { useUiLink, useUiRouter } from '../providers/ui-provider';
-import React, { useCallback, useContext, useMemo, useState } from 'react';
-import { parseMarkdownIntoBlocks, Streamdown } from 'streamdown';
+import React, { useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { Block, parseMarkdownIntoBlocks, Streamdown, type StreamdownProps } from 'streamdown';
 
 function SlackMark({ className }: { className?: string }) {
   return <SlackLogoIcon weight="fill" className={className} />;
@@ -472,6 +475,49 @@ export function MarkdownImage({
  * `MarkdownRenderContext` instead. The stable map also lets Streamdown's
  * per-block memo skip every block the new text did not touch.
  */
+const MarkdownParagraph = ({ children }: { children?: React.ReactNode }) => (
+  <div className="text-foreground my-4 leading-relaxed font-medium [overflow-wrap:anywhere] first:mt-0 last:mb-0 [&:has(img)]:my-0">
+    {wrapChildrenWithPaths(children)}
+  </div>
+);
+
+/**
+ * Wrap children of `li` / `blockquote` with clickable paths while skipping
+ * nested `p` / `ul` / `ol` elements that already run path detection themselves.
+ * Prevents double-traversing loose list items and blockquotes.
+ */
+function wrapContainerChildrenWithPaths(children: React.ReactNode): React.ReactNode {
+  if (children == null || typeof children === 'boolean' || typeof children === 'number') {
+    return children;
+  }
+  if (typeof children === 'string') {
+    return wrapChildrenWithPaths(children);
+  }
+  if (React.isValidElement(children)) {
+    const el = children as React.ReactElement<{ node?: { tagName?: string } }>;
+    const tag = typeof el.type === 'string' ? el.type : el.props?.node?.tagName;
+    if (el.type === MarkdownParagraph || tag === 'p' || tag === 'ul' || tag === 'ol') {
+      return children;
+    }
+    return wrapChildrenWithPaths(children);
+  }
+  if (Array.isArray(children)) {
+    let out: React.ReactNode[] | null = null;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      const next = wrapContainerChildrenWithPaths(child);
+      if (next !== child) {
+        if (!out) out = children.slice(0, i);
+        out.push(next);
+      } else if (out) {
+        out.push(child);
+      }
+    }
+    return out ?? children;
+  }
+  return wrapChildrenWithPaths(children);
+}
+
 const MARKDOWN_COMPONENTS = {
   // Headings — graduated hierarchy bounded by text-base (h6) → text-xl (h1).
   // Only 3 named sizes live in that range, so deeper levels step down via
@@ -497,11 +543,7 @@ const MARKDOWN_COMPONENTS = {
     </h6>
   ),
 
-  p: ({ children }: { children?: React.ReactNode }) => (
-    <div className="text-foreground my-4 leading-relaxed font-medium [overflow-wrap:anywhere] first:mt-0 last:mb-0 [&:has(img)]:my-0">
-      {wrapChildrenWithPaths(children)}
-    </div>
-  ),
+  p: MarkdownParagraph,
 
   ul: ({ children }: { children?: React.ReactNode }) => (
     <ul className="marker:text-muted-foreground my-4 list-outside list-disc space-y-1 pl-6 first:mt-0 last:mb-0 [&_p]:mb-2 [&_p]:last:mb-0">
@@ -515,7 +557,7 @@ const MARKDOWN_COMPONENTS = {
   li: ({ children }: { children?: React.ReactNode }) => (
     <li className="text-foreground leading-relaxed font-medium [overflow-wrap:anywhere]">
       <SetupLinkInlineContext.Provider value={true}>
-        {wrapChildrenWithPaths(children)}
+        {wrapContainerChildrenWithPaths(children)}
       </SetupLinkInlineContext.Provider>
     </li>
   ),
@@ -543,7 +585,7 @@ const MARKDOWN_COMPONENTS = {
 
   blockquote: ({ children }: { children?: React.ReactNode }) => (
     <blockquote className="border-border text-muted-foreground my-5 border-l-2 pl-6 italic [&>p]:my-2">
-      {wrapChildrenWithPaths(children)}
+      {wrapContainerChildrenWithPaths(children)}
     </blockquote>
   ),
 
@@ -684,13 +726,82 @@ const MARKDOWN_COMPONENTS = {
   },
 };
 
+const NON_FOOTNOTE_DEF_BLOCK_RE = /^(?: {0,3}\[(?!\^)[^\]\n]{1,999}\]:[ \t]*\S.*(?:\n|$))+$/;
+
 /**
- * Streamdown's block split, except that a message defining reference-style
- * link targets stays one block, so `[text][1]` can reach `[1]: https://…`.
- * See `hasLinkReferenceDefinition`.
+ * Streamdown's block split, preserving block-level memoization even when a
+ * message defines reference-style links (`[1]: https://…`): definitions are
+ * extracted once and appended only to blocks that contain `[` (so reference
+ * links still resolve without collapsing the whole message into one block).
+ * GFM footnotes (`[^1]: …`) stay one block so footnotes share one footer list.
  */
 function parseMarkdownBlocks(markdown: string): string[] {
-  return hasLinkReferenceDefinition(markdown) ? [markdown] : parseMarkdownIntoBlocks(markdown);
+  if (hasFootnoteDefinition(markdown)) return [markdown];
+  const blocks = parseMarkdownIntoBlocks(markdown);
+  if (blocks.length <= 1 || !hasLinkReferenceDefinition(markdown)) return blocks;
+  const defs = extractLinkReferenceDefinitions(markdown);
+  if (!defs) return blocks;
+  return blocks.map((block) => {
+    if (!block.includes('[')) return block;
+    if (NON_FOOTNOTE_DEF_BLOCK_RE.test(block.trim())) return block;
+    return `${block}\n\n${defs}`;
+  });
+}
+
+type StreamdownBlockProps = React.ComponentProps<typeof Block> & {
+  activeBlockIndex?: number;
+  streamingRehypePlugins?: PluggableList;
+};
+
+/**
+ * Per-block wrapper that applies `STREAMING_REHYPE_PLUGINS` (`rehypeStreamWords`)
+ * and `shouldParseIncompleteMarkdown` ONLY to the active trailing streaming block.
+ * Every earlier settled block keeps settled `rehypePlugins` for its whole life,
+ * so flipping `isStreaming: true -> false` transitions only the single final
+ * block instead of tearing down and re-rendering the entire reply.
+ */
+const StreamingAwareBlock = React.memo<StreamdownBlockProps>(
+  function StreamingAwareBlock({
+    activeBlockIndex = -1,
+    streamingRehypePlugins,
+    rehypePlugins,
+    shouldParseIncompleteMarkdown: _ignored,
+    index,
+    ...rest
+  }) {
+    const isActive = index === activeBlockIndex;
+    return (
+      <Block
+        {...rest}
+        index={index}
+        rehypePlugins={isActive && streamingRehypePlugins ? streamingRehypePlugins : rehypePlugins}
+        shouldParseIncompleteMarkdown={isActive}
+      />
+    );
+  },
+  (prev, next) => {
+    const prevActive = prev.index === prev.activeBlockIndex;
+    const nextActive = next.index === next.activeBlockIndex;
+    if (
+      prevActive !== nextActive ||
+      prev.content !== next.content ||
+      prev.index !== next.index ||
+      prev.rehypePlugins !== next.rehypePlugins ||
+      prev.remarkPlugins !== next.remarkPlugins ||
+      prev.components !== next.components ||
+      (nextActive && prev.streamingRehypePlugins !== next.streamingRehypePlugins)
+    ) {
+      return false;
+    }
+    return true;
+  },
+);
+StreamingAwareBlock.displayName = 'StreamingAwareBlock';
+
+interface StreamPrefixCache {
+  rawPrefix: string;
+  preparedPrefix: string;
+  settledBlocks: string[];
 }
 
 export interface UnifiedMarkdownProps {
@@ -718,6 +829,11 @@ export interface UnifiedMarkdownProps {
    * (the transcript and the share view); everywhere else such a fence is an ordinary code block.
    */
   genui?: boolean;
+  /**
+   * Optional precomputed open generative UI fence from `ThrottledMarkdown` so
+   * streaming ticks never scan the full reply for `openui` fences twice.
+   */
+  precomputedGenuiOpen?: OpenGenuiFence | null;
   /**
    * `chat`: every single newline is a line break, as chat text is written
    * (one item per line stays one per line). Only chat transcript text sets it
@@ -748,7 +864,17 @@ const STREAMING_REHYPE_PLUGINS_NO_RAW = [...katexRehypePluginsNoRaw, rehypeStrea
 // Single source of truth for markdown rendering across the app — clean, minimal,
 // readable in both themes.
 export const UnifiedMarkdown = React.memo<UnifiedMarkdownProps>(
-  ({ content, trust, variant = 'message', className, isStreaming = false, documentPath, genui = false, lineBreaks = 'commonmark' }) => {
+  ({
+    content,
+    trust,
+    variant = 'message',
+    className,
+    isStreaming = false,
+    documentPath,
+    genui = false,
+    precomputedGenuiOpen,
+    lineBreaks = 'commonmark',
+  }) => {
     const tHardcodedUi = useTranslations('hardcodedUi');
     const { proxyUrl } = useSandboxProxy();
     const proxy = useCallback((url: string | undefined) => proxyUrl(url), [proxyUrl]);
@@ -801,31 +927,135 @@ export const UnifiedMarkdown = React.memo<UnifiedMarkdownProps>(
     // A generative UI fence still open at the end streams (the model is writing it) or was cut
     // off. It is closed here, so nothing after it, such as Streamdown's completion of unfinished
     // markdown, lands inside the block, and its last line tells the block which of the two it is.
-    // A nested fence (`code === null`) in history may be one its container already closed: closing
-    // it again would render an extra empty code block, so it is closed only while streaming.
-    // A closer the model glued to the last statement (`…")````) moves to its own line first, or
-    // CommonMark would not close the fence and the prose after it would land inside the block.
-    const source = useMemo(() => (genui ? separateGenuiClosers(safeContent) : safeContent), [genui, safeContent]);
-    const genuiOpen = useMemo(() => (genui ? openGenuiFence(source) : null), [genui, source]);
+    // Fast-path skip when `openui` does not appear or `ThrottledMarkdown` already computed it.
+    const source = useMemo(() => {
+      if (!genui || precomputedGenuiOpen !== undefined || !/openui/i.test(safeContent)) {
+        return safeContent;
+      }
+      return separateGenuiClosers(safeContent);
+    }, [genui, precomputedGenuiOpen, safeContent]);
+    const genuiOpen = useMemo(() => {
+      if (!genui) return null;
+      if (precomputedGenuiOpen !== undefined) return precomputedGenuiOpen;
+      if (!/openui/i.test(source)) return null;
+      return openGenuiFence(source);
+    }, [genui, precomputedGenuiOpen, source]);
     const renderContext = useMemo(
       () => ({ isStreaming, proxy, policy: effectivePolicy, trust, variant, genui }),
       [isStreaming, proxy, effectivePolicy, trust, variant, genui],
     );
 
-    // Whole-string rewrites (KaTeX prep, system-tag strip, the pending setup
-    // link, autolink). Run bare, they re-ran on EVERY render of this component
-    // — including every render caused by something other than a new token —
-    // for the full length of the answer. Memoising on the string collapses
-    // that to once per distinct value. It sits ABOVE the empty-content early
-    // return so the hook order stays fixed.
-    const finalContent = useMemo(() => {
-      if (!source) return '';
+    // Incremental settled-block prefix cache for streaming messages: completed
+    // blocks before the last safe `\n\n` boundary are prepared and lexed ONCE
+    // so every 32ms tick only processes the small active tail (O(tail) instead
+    // of O(L^2)).
+    const streamCacheRef = useRef<StreamPrefixCache | null>(null);
+    const { finalContent, precomputedBlocks } = useMemo(() => {
+      if (!source) {
+        streamCacheRef.current = null;
+        return { finalContent: '', precomputedBlocks: null as string[] | null };
+      }
+      const useBlockMode = streamedAtMount || isStreaming;
+      if (!useBlockMode) {
+        streamCacheRef.current = null;
+        const closed =
+          genuiOpen && (genuiOpen.code !== null || isStreaming)
+            ? closeOpenGenuiFence(source, genuiOpen, isStreaming ? 'streaming' : 'cut-off')
+            : source;
+        return {
+          finalContent: prepareMarkdownSource(closed, isStreaming),
+          precomputedBlocks: null as string[] | null,
+        };
+      }
+
+      const prev = streamCacheRef.current;
+      const canExtend =
+        prev !== null &&
+        source.startsWith(prev.rawPrefix) &&
+        !hasLinkReferenceDefinition(source.slice(prev.rawPrefix.length)) &&
+        !hasFootnoteDefinition(source.slice(prev.rawPrefix.length));
+
+      if (canExtend && prev) {
+        const newCut = findSettledStreamingSplit(source, prev.rawPrefix.length);
+        let rawPrefix = prev.rawPrefix;
+        let preparedPrefix = prev.preparedPrefix;
+        let settledBlocks = prev.settledBlocks;
+        if (newCut > rawPrefix.length) {
+          const delta = source.slice(rawPrefix.length, newCut);
+          const preparedDelta = prepareMarkdownSource(delta, false);
+          const deltaBlocks = parseMarkdownIntoBlocks(preparedDelta);
+          rawPrefix = source.slice(0, newCut);
+          preparedPrefix = preparedPrefix + preparedDelta;
+          settledBlocks = [...settledBlocks, ...deltaBlocks];
+        }
+        const tailRaw = source.slice(rawPrefix.length);
+        const closedTail =
+          genuiOpen && (genuiOpen.code !== null || isStreaming)
+            ? closeOpenGenuiFence(tailRaw, genuiOpen, isStreaming ? 'streaming' : 'cut-off')
+            : tailRaw;
+        const preparedTail = prepareMarkdownSource(closedTail, isStreaming);
+        const tailBlocks = preparedTail ? parseMarkdownIntoBlocks(preparedTail) : [];
+        streamCacheRef.current = { rawPrefix, preparedPrefix, settledBlocks };
+        return {
+          finalContent: preparedPrefix + preparedTail,
+          precomputedBlocks: [...settledBlocks, ...tailBlocks],
+        };
+      }
+
+      // Fresh computation (first streaming tick, non-append edit, or message
+      // with reference link/footnote definitions).
+      if (!hasLinkReferenceDefinition(source) && !hasFootnoteDefinition(source)) {
+        const cut = findSettledStreamingSplit(source, 0);
+        if (cut > 0) {
+          const rawPrefix = source.slice(0, cut);
+          const preparedPrefix = prepareMarkdownSource(rawPrefix, false);
+          const settledBlocks = parseMarkdownIntoBlocks(preparedPrefix);
+          const tailRaw = source.slice(cut);
+          const closedTail =
+            genuiOpen && (genuiOpen.code !== null || isStreaming)
+              ? closeOpenGenuiFence(tailRaw, genuiOpen, isStreaming ? 'streaming' : 'cut-off')
+              : tailRaw;
+          const preparedTail = prepareMarkdownSource(closedTail, isStreaming);
+          const tailBlocks = preparedTail ? parseMarkdownIntoBlocks(preparedTail) : [];
+          streamCacheRef.current = { rawPrefix, preparedPrefix, settledBlocks };
+          return {
+            finalContent: preparedPrefix + preparedTail,
+            precomputedBlocks: [...settledBlocks, ...tailBlocks],
+          };
+        }
+      }
+
+      streamCacheRef.current = null;
       const closed =
         genuiOpen && (genuiOpen.code !== null || isStreaming)
           ? closeOpenGenuiFence(source, genuiOpen, isStreaming ? 'streaming' : 'cut-off')
           : source;
-      return prepareMarkdownSource(closed, isStreaming);
-    }, [source, genuiOpen, isStreaming]);
+      const prepared = prepareMarkdownSource(closed, isStreaming);
+      return {
+        finalContent: prepared,
+        precomputedBlocks: parseMarkdownBlocks(prepared),
+      };
+    }, [source, genuiOpen, isStreaming, streamedAtMount]);
+
+    const precomputedBlocksRef = useRef<{ content: string; blocks: string[] | null }>({
+      content: finalContent,
+      blocks: precomputedBlocks,
+    });
+    precomputedBlocksRef.current = { content: finalContent, blocks: precomputedBlocks };
+    const resolveBlocks = useCallback((markdown: string): string[] => {
+      const current = precomputedBlocksRef.current;
+      if (current.blocks && current.content === markdown) return current.blocks;
+      return parseMarkdownBlocks(markdown);
+    }, []);
+
+    const settledRehypePlugins = policy.rawHtml ? katexRehypePlugins : katexRehypePluginsNoRaw;
+    const streamingRehypePlugins = policy.rawHtml
+      ? STREAMING_REHYPE_PLUGINS
+      : STREAMING_REHYPE_PLUGINS_NO_RAW;
+    const activeBlockIndex =
+      isStreaming && precomputedBlocks && precomputedBlocks.length > 0
+        ? precomputedBlocks.length - 1
+        : -1;
 
     if (!safeContent) {
       return (
@@ -849,25 +1079,18 @@ export const UnifiedMarkdown = React.memo<UnifiedMarkdownProps>(
             <Streamdown
               isAnimating={isStreaming}
               mode={streamedAtMount || isStreaming ? 'streaming' : 'static'}
-              // Completing half-written markdown is for text that is still
-              // arriving. A settled message renders exactly as written.
-              parseIncompleteMarkdown={isStreaming}
-              parseMarkdownIntoBlocksFn={parseMarkdownBlocks}
+              // Settled blocks never re-run `remend` or `rehypeStreamWords`;
+              // `StreamingAwareBlock` enables them only on `activeBlockIndex`.
+              parseIncompleteMarkdown={false}
+              parseMarkdownIntoBlocksFn={resolveBlocks}
+              BlockComponent={StreamingAwareBlock as StreamdownProps['BlockComponent']}
               components={MARKDOWN_COMPONENTS as any}
               remarkPlugins={remarkPlugins}
-              // Module-level arrays for the same reason as MARKDOWN_COMPONENTS: a
-              // new array each render made every block re-parse on every token.
-              // While streaming, each word also fades in as it mounts. Dropping
-              // the plugin at the end re-renders every block once as plain text.
-              rehypePlugins={
-                isStreaming
-                  ? policy.rawHtml
-                    ? STREAMING_REHYPE_PLUGINS
-                    : STREAMING_REHYPE_PLUGINS_NO_RAW
-                  : policy.rawHtml
-                    ? katexRehypePlugins
-                    : katexRehypePluginsNoRaw
-              }
+              rehypePlugins={settledRehypePlugins}
+              {...({
+                activeBlockIndex,
+                streamingRehypePlugins,
+              } as Record<string, unknown>)}
             >
               {finalContent}
             </Streamdown>

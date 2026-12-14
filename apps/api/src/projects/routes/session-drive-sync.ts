@@ -2,9 +2,11 @@ import type { Context } from 'hono';
 import { normalizeDrivePath } from '../../drives/access';
 import { assertDriveFilesFit, assertDriveWriteFits, forgetDriveUsage } from '../../drives/limits';
 import { noteDriveWrite } from '../../drives/conflicts';
+import { type RecordedDriveCopies, copyAllows, copyListed, copyShowsDir, recordedDriveCopies } from '../../drives/own-files';
 import {
   type DriveRow,
   type RecordedDriveMount,
+  authorizedDriveCopies,
   authorizedSyncMounts,
   driveVolume,
   getDrive,
@@ -52,6 +54,12 @@ import { projectsApp } from '../lib/app';
 // session may use now is honored. A block upload is authorized by the paths
 // its plan named, kept on the sandbox row, and every one is checked again at
 // each block and at the commit.
+//
+// A Platinum box mounts its drives and syncs nothing, except the single files
+// its person picked from their own folder (drives/own-files.ts): its daemon
+// holds them as copies and syncs them through these routes. Such a box
+// reaches exactly those files (and conflict copies of them), checked live on
+// every call (drives/service.ts authorizedDriveCopies).
 
 const MAX_PUT_BYTES = 64 * 1024 * 1024;
 const BLOCK_BYTES = 1024 * 1024;
@@ -87,8 +95,22 @@ interface SyncScope {
   accountId: string;
   mounts: RecordedDriveMount[];
   synced: boolean;
+  /** A Platinum box's copies of its person's picked files, as the session may use them now. Null: none. */
+  copies: RecordedDriveCopies | null;
+  /** The box records copies (whether or not the session may still use them). */
+  recordsCopies: boolean;
   uploads: Record<string, UploadPlanRecord>;
 }
+
+/** May the box read, write or list `path` of this drive: through its synced drives, or through its copies. */
+function scopeAllows(scope: SyncScope, driveId: string, path: string, need: 'read' | 'write' | 'list'): boolean {
+  if (scope.synced) return syncMountAllows(scope.mounts, driveId, path, need === 'write' ? 'write' : 'read');
+  if (need === 'list' && copyShowsDir(scope.copies, driveId, path)) return true;
+  return copyAllows(scope.copies, driveId, path, need === 'write' ? 'write' : 'read');
+}
+
+/** The box syncs something: its drives (off Platinum), or its copies. */
+const syncsAny = (scope: SyncScope): boolean => scope.synced || !!scope.copies;
 
 function refuse(c: Ctx, status: 400 | 403 | 404 | 413, error: string): Response {
   return c.json({ error }, status);
@@ -105,11 +127,17 @@ async function scopeOf(c: Ctx): Promise<SyncScope | Response> {
   if (!accountId) return refuse(c, 403, 'Drive sync takes the session sandbox credential');
   const row = await liveSessionSandbox({ sessionId, projectId, accountId });
   if (!row) return refuse(c, 403, 'The session sandbox is not live');
+  const synced = isDriveSyncBox(row);
+  // Read only for a Platinum box that records copies: every other box runs what it ran before.
+  const recordsCopies = !synced && row.provider === 'platinum' && !!recordedDriveCopies(row.metadata);
+  const copies = recordsCopies ? await authorizedDriveCopies({ sessionId, accountId, projectId, metadata: row.metadata }) : null;
   return {
     sandboxId: row.sandboxId,
     accountId,
     mounts: await authorizedSyncMounts({ ...row, accountId }),
-    synced: isDriveSyncBox(row),
+    synced,
+    copies,
+    recordsCopies,
     uploads: uploadPlans(row.metadata),
   };
 }
@@ -117,24 +145,24 @@ async function scopeOf(c: Ctx): Promise<SyncScope | Response> {
 /** The drive and the checked path, or a refusal. Drives not given to the session read as missing. */
 async function driveFor(
   c: Ctx,
-  need: 'read' | 'write',
+  need: 'read' | 'write' | 'list',
   rawPath: string | undefined,
-): Promise<{ drive: DriveRow; path: string } | Response> {
+): Promise<{ drive: DriveRow; path: string; scope: SyncScope } | Response> {
   const scope = await scopeOf(c);
   if (scope instanceof Response) return scope;
-  if (!scope.synced) return refuse(c, 404, 'This session mounts its drives; there is nothing to sync');
+  if (!syncsAny(scope)) return refuse(c, 404, 'This session mounts its drives; there is nothing to sync');
   const driveId = param(c, 'driveId');
   const path = normalizeDrivePath(rawPath);
   if (!path) return refuse(c, 400, 'Invalid path');
-  if (!isUuid(driveId) || !syncMountAllows(scope.mounts, driveId, path, 'read')) {
+  if (!isUuid(driveId) || !scopeAllows(scope, driveId, path, need === 'write' ? 'read' : need)) {
     return refuse(c, 404, 'Drive not found');
   }
-  if (need === 'write' && !syncMountAllows(scope.mounts, driveId, path, 'write')) {
+  if (need === 'write' && !scopeAllows(scope, driveId, path, 'write')) {
     return refuse(c, 403, 'This drive is read-only in this session');
   }
   const drive = await getDrive(driveId);
   if (!drive || drive.accountId !== scope.accountId) return refuse(c, 404, 'Drive not found');
-  return { drive, path };
+  return { drive, path, scope };
 }
 
 async function storage<T>(c: Ctx, op: () => Promise<T>): Promise<T | Response> {
@@ -216,11 +244,11 @@ async function planFor(c: Ctx): Promise<{ scope: SyncScope; drive: DriveRow; pla
   if (scope instanceof Response) return scope;
   const driveId = param(c, 'driveId');
   const plan = scope.uploads[param(c, 'uploadId')];
-  if (!scope.synced || !isUuid(driveId) || !plan || plan.driveId !== driveId) {
+  if (!syncsAny(scope) || !isUuid(driveId) || !plan || plan.driveId !== driveId) {
     return refuse(c, 404, 'Upload not found');
   }
   for (const path of plan.paths) {
-    if (!syncMountAllows(scope.mounts, driveId, path, 'write')) {
+    if (!scopeAllows(scope, driveId, path, 'write')) {
       return refuse(c, 403, 'This drive is read-only in this session');
     }
   }
@@ -234,7 +262,16 @@ export function registerSessionDriveSyncRoutes(): void {
   projectsApp.get(`${base}/mounts`, async (c: Ctx) => {
     const scope = await scopeOf(c);
     if (scope instanceof Response) return scope;
-    if (!scope.synced) return c.json({ ready: false, mounts: [], notes: null });
+    if (!scope.synced) {
+      // A Platinum box with copies, to a daemon that asks for them (`copies=1`):
+      // the copies the session may use now. None any more: they leave the box.
+      if (!scope.recordsCopies || c.req.query('copies') !== '1') return c.json({ ready: false, mounts: [], notes: null });
+      const { copies } = scope;
+      const mounts = copies
+        ? [{ driveId: copies.driveId, name: 'me', mountPath: copies.mountPath, readOnly: copies.readOnly, subdir: copies.subdir, files: copies.files }]
+        : [];
+      return c.json({ ready: true, mounts, notes: null });
+    }
     const { mounts: recorded, text } = await sessionDriveNotes(param(c, 'sessionId'));
     // Only what the session may use now: a revoked folder leaves the box's sync at once.
     const mounts = recorded.flatMap((m) => {
@@ -260,7 +297,7 @@ export function registerSessionDriveSyncRoutes(): void {
     const mounted = await scopeOf(c);
     if (mounted instanceof Response) return mounted;
     const mount = mounted.synced ? mounted.mounts.find((m) => m.driveId === param(c, 'driveId')) : undefined;
-    const got = await driveFor(c, 'read', mount?.subdir ?? '/');
+    const got = await driveFor(c, 'list', mount?.subdir ?? mounted.copies?.subdir ?? '/');
     if (got instanceof Response) return got;
     const head = await storage(c, () =>
       readDriveVolume(got.drive, (volume) => driveVolumeHead(volume).then((h) => h.token), () => null),
@@ -270,7 +307,7 @@ export function registerSessionDriveSyncRoutes(): void {
   });
 
   projectsApp.get(`${base}/:driveId/files`, async (c: Ctx) => {
-    const got = await driveFor(c, 'read', c.req.query('path'));
+    const got = await driveFor(c, 'list', c.req.query('path'));
     if (got instanceof Response) return got;
     const page = await storage(c, () =>
       readDriveVolume(
@@ -285,7 +322,10 @@ export function registerSessionDriveSyncRoutes(): void {
     );
     if (page instanceof Response) return page;
     // Kortix's own bookkeeping (staging of a shared upload, fold markers) never syncs into a box.
-    return c.json({ ...page, entries: page.entries.filter((e) => !isKortixInternalPath(e.path)) });
+    // A box with copies sees only its copied files and the folders on the way to them.
+    const { copies } = got.scope;
+    const shown = (e: { path: string; type: string }) => !isKortixInternalPath(e.path) && (got.scope.synced || (!!copies && copyListed(copies, got.drive.driveId, e)));
+    return c.json({ ...page, entries: page.entries.filter(shown) });
   });
 
   projectsApp.get(`${base}/:driveId/files/stat`, async (c: Ctx) => {

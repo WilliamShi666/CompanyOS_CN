@@ -1,6 +1,16 @@
 [
   {
     "method": "ALL",
+    "path": "/internal/managed-pi/:externalId/*",
+    "typed": false,
+    "operation_id": null,
+    "action": null,
+    "exposure": null,
+    "summary": null,
+    "tags": []
+  },
+  {
+    "method": "ALL",
     "path": "/v1/llm-gateway/*",
     "typed": false,
     "operation_id": null,
@@ -918,7 +928,7 @@
     "path": "/v1/workspaces/:workspaceId/channels/phone/numbers/:connectionId",
     "typed": true,
     "operation_id": "channels.phone.numbers.delete",
-    "action": "project.read",
+    "action": "project.connector.write",
     "exposure": "agent",
     "summary": "Remove a phone number. One Kortix bought goes back to the carrier and cannot be recovered; one from the workspace's own Telnyx workspace stays there, unrouted",
     "tags": [
@@ -1634,6 +1644,66 @@
   {
     "method": "GET",
     "path": "/health/ready",
+    "typed": false,
+    "operation_id": null,
+    "action": null,
+    "exposure": null,
+    "summary": null,
+    "tags": []
+  },
+  {
+    "method": "GET",
+    "path": "/internal/managed-pi/:externalId/kortix/health",
+    "typed": false,
+    "operation_id": null,
+    "action": null,
+    "exposure": null,
+    "summary": null,
+    "tags": []
+  },
+  {
+    "method": "GET",
+    "path": "/internal/managed-pi/:externalId/kortix/runtime/agents",
+    "typed": false,
+    "operation_id": null,
+    "action": null,
+    "exposure": null,
+    "summary": null,
+    "tags": []
+  },
+  {
+    "method": "GET",
+    "path": "/internal/managed-pi/:externalId/kortix/runtime/events",
+    "typed": false,
+    "operation_id": null,
+    "action": null,
+    "exposure": null,
+    "summary": null,
+    "tags": []
+  },
+  {
+    "method": "GET",
+    "path": "/internal/managed-pi/:externalId/kortix/runtime/log",
+    "typed": false,
+    "operation_id": null,
+    "action": null,
+    "exposure": null,
+    "summary": null,
+    "tags": []
+  },
+  {
+    "method": "GET",
+    "path": "/internal/managed-pi/:externalId/kortix/runtime/log/messages/:messageId",
+    "typed": false,
+    "operation_id": null,
+    "action": null,
+    "exposure": null,
+    "summary": null,
+    "tags": []
+  },
+  {
+    "method": "GET",
+    "path": "/internal/managed-pi/:externalId/kortix/runtime/pending",
     "typed": false,
     "operation_id": null,
     "action": null,
@@ -3979,6 +4049,18 @@
   },
   {
     "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/agents/:agentName/file-scope",
+    "typed": true,
+    "operation_id": "agents.fileScope.get",
+    "action": "project.session.start",
+    "exposure": "human",
+    "summary": "Read which of your files new sessions of an agent see",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/v1/workspaces/:workspaceId/approvals",
     "typed": true,
     "operation_id": "approvals.list",
@@ -5815,6 +5897,18 @@
     "action": "project.read",
     "exposure": "agent",
     "summary": "Read a goal's events",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/grant-requests",
+    "typed": true,
+    "operation_id": "grant_requests.list",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "List open access requests",
     "tags": [
       "workspaces"
     ]
@@ -7794,7 +7888,7 @@
     "path": "/v1/workspaces/:workspaceId/channels/phone/numbers/:connectionId",
     "typed": true,
     "operation_id": "channels.phone.numbers.update",
-    "action": "project.read",
+    "action": "project.connector.write",
     "exposure": "agent",
     "summary": "Update a phone number: its agent, who reaches it, what a call does, how the agent sounds on a call, who it may contact first",
     "tags": [
@@ -8358,6 +8452,36 @@
   {
     "method": "POST",
     "path": "/internal/gateway/usage",
+    "typed": false,
+    "operation_id": null,
+    "action": null,
+    "exposure": null,
+    "summary": null,
+    "tags": []
+  },
+  {
+    "method": "POST",
+    "path": "/internal/managed-pi/:externalId/kortix/abort",
+    "typed": false,
+    "operation_id": null,
+    "action": null,
+    "exposure": null,
+    "summary": null,
+    "tags": []
+  },
+  {
+    "method": "POST",
+    "path": "/internal/managed-pi/:externalId/kortix/runtime/sessions/:root/abort",
+    "typed": false,
+    "operation_id": null,
+    "action": null,
+    "exposure": null,
+    "summary": null,
+    "tags": []
+  },
+  {
+    "method": "POST",
+    "path": "/internal/managed-pi/:externalId/kortix/runtime/sessions/:root/prompt",
     "typed": false,
     "operation_id": null,
     "action": null,
@@ -10505,6 +10629,18 @@
   },
   {
     "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/agents/:agentName/grants",
+    "typed": true,
+    "operation_id": "agents.grants.add",
+    "action": "project.agent.write",
+    "exposure": "agent",
+    "summary": "Give an agent one App, connector, secret, Kortix permission, skill, command, extension or tool",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
     "path": "/v1/workspaces/:workspaceId/approvals/:executionId",
     "typed": true,
     "operation_id": "approvals.resolve",
@@ -11344,7 +11480,7 @@
     "path": "/v1/workspaces/:workspaceId/channels/phone/numbers",
     "typed": true,
     "operation_id": "channels.phone.numbers.create",
-    "action": "project.read",
+    "action": "project.connector.write",
     "exposure": "agent",
     "summary": "Buy a phone number (a new account of the phone connector)",
     "tags": [
@@ -12139,6 +12275,30 @@
     "action": "project.read",
     "exposure": "agent",
     "summary": "Wait on the goal's creator",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/grant-requests",
+    "typed": true,
+    "operation_id": "grant_requests.create",
+    "action": "project.read",
+    "exposure": "agent",
+    "summary": "Ask for access to one resource",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/grant-requests/:requestId/decide",
+    "typed": true,
+    "operation_id": "grant_requests.decide",
+    "action": "project.read",
+    "exposure": "internal",
+    "summary": "Allow or deny an access request",
     "tags": [
       "workspaces"
     ]
@@ -13726,7 +13886,7 @@
     "operation_id": "connectors.agent_access.set",
     "action": "project.agent.write",
     "exposure": "human",
-    "summary": "Set the accounts an agent runs a connector as, each with its rule set; [] returns it to kortix.yaml",
+    "summary": "Set the accounts an agent runs a connector as, each with its rule set; the accounts the caller does not see stay",
     "tags": [
       "connector"
     ]
@@ -13943,6 +14103,18 @@
     "action": "project.agent.write",
     "exposure": "agent",
     "summary": "Set an agent's configuration",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/workspaces/:workspaceId/agents/:agentName/file-scope",
+    "typed": true,
+    "operation_id": "agents.fileScope.set",
+    "action": "project.session.start",
+    "exposure": "human",
+    "summary": "Choose which of your files new sessions of an agent see",
     "tags": [
       "workspaces"
     ]

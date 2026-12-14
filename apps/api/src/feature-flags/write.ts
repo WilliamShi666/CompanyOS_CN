@@ -14,6 +14,7 @@ import {
   metadataClearSubtreeKey,
   metadataMergeSubtree,
   refuseMovedAgentAccess,
+  refuseMovedConfigHead,
   settleConfigImportAfterSwitch,
   seedPathAccess,
   splitAgentsForPathAccess,
@@ -71,7 +72,7 @@ export async function writeProjectFeatureFlag(
   await refuseWithoutRequiredFlag(projectId, feature, enabled);
   if (feature === 'config_volume') await flushBeforeConfigVolumeOff(projectId, enabled);
   const switchImport = feature === 'config_volume' ? await importBeforeConfigVolumeOn(projectId, enabled, actorUserId) : null;
-  const accessHash = await splitBeforePathAccessOn(projectId, feature, enabled);
+  const split = await splitBeforePathAccessOn(projectId, feature, enabled);
   // A flag's earlier keys go with every write, so a reset returns it to its default (registry.ts RENAMED_FROM).
   const earlier = RENAMED_FROM[feature] ?? [];
   const metadataExpr =
@@ -90,7 +91,11 @@ export async function writeProjectFeatureFlag(
       .for('update');
     if (!before) return null;
     // The access rows the split moved into the agents' files are still the rows (M5): else 409, and nothing is written.
-    if (accessHash !== null) await refuseMovedAgentAccess(projectId, accessHash, tx);
+    // And the head is still the version the switch checked (A4.9): a save in between ran with the flag off.
+    if (split) {
+      await refuseMovedAgentAccess(projectId, split.accessHash, tx);
+      await refuseMovedConfigHead(projectId, split.versionId, tx);
+    }
     const [updated] = await updateProjectRowsReturning(eq(projectsView.projectId, projectId), { metadata: metadataExpr, updatedAt: sql`date_trunc('milliseconds', now())` }, tx);
     return updated ? { row: updated, previousMetadata: before.metadata } : null;
   });
@@ -174,10 +179,12 @@ async function importBeforeConfigVolumeOn(projectId: string, enabled: boolean | 
  * made to count. One log line names what the switch deleted.
  * The split also moves each agent's connector access rows into its file
  * (M5): it returns the hash of the rows, and the flag write refuses with 409
- * `agent_split_access_moved` when a row changed since (null: no switch).
+ * `agent_split_access_moved` when a row changed since, and with 409
+ * `agent_split_head_moved` when the config head is no longer the version it
+ * checked (null: no switch).
  * A write that turns `path_access` off moves nothing back.
  */
-async function splitBeforePathAccessOn(projectId: string, feature: FeatureFlagKey, enabled: boolean | null): Promise<string | null> {
+async function splitBeforePathAccessOn(projectId: string, feature: FeatureFlagKey, enabled: boolean | null): Promise<{ accessHash: string; versionId: string } | null> {
   // Only these two keys decide what `path_access` resolves to (registry `requires`).
   if (feature !== 'path_access' && feature !== 'config_volume') return null;
   const row = await loadProjectRow(projectId);
@@ -195,7 +202,7 @@ async function splitBeforePathAccessOn(projectId: string, feature: FeatureFlagKe
   logger.info(
     `[path-access-switch] project ${projectId}: ${seed.pruned} stale config grant(s), ${oldPeople} Drive share(s) with a person or a team from before 2026-11-03 and ${inertProjectFolder} inert /Project grant(s) deleted; ${stamped} open held change(s) given revision 1; ${split.access.moved} access row(s) in the agents' files, ${split.access.skipped} of agents the config does not declare skipped`,
   );
-  return split.access.hash;
+  return { accessHash: split.access.hash, versionId: split.versionId };
 }
 
 /** `metadata` once `enabled` is written for `feature` (and its earlier keys cleared), as the SQL merge writes it. */

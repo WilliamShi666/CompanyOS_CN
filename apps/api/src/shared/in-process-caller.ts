@@ -30,7 +30,7 @@ export interface InProcessCaller {
   approvedExecutionId?: string | null;
 }
 
-type Executor = (request: Request, env: Record<symbol, unknown>) => Promise<Response>;
+type Executor = (request: Request, env?: Record<symbol, unknown>) => Promise<Response>;
 // replica-local: the app's own fetch, installed once by app.ts at boot.
 let executor: Executor | null = null;
 
@@ -43,6 +43,17 @@ export function installOperationExecutor(fn: Executor): void {
 export async function runInProcess(request: Request, caller: InProcessCaller): Promise<Response> {
   if (!executor) throw new Error('the operation executor is not installed');
   return executor(request, { [CALLER]: caller });
+}
+
+/**
+ * Run `request` through this API with no in-process caller: its own headers
+ * are its credential, as for an HTTP request (`app.request`). An approved
+ * access request runs its grant route this way, as the person who decides it
+ * (projects/lib/grant-requests.ts).
+ */
+export async function requestInProcess(request: Request): Promise<Response> {
+  if (!executor) throw new Error('the operation executor is not installed');
+  return executor(request);
 }
 
 /** The in-process caller of this request, or null for every HTTP request. */

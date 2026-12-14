@@ -198,7 +198,7 @@ export function SlashMenu({
     list.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [active]);
 
-  if (!state.rect) return null;
+  if (!state.rect || typeof window === 'undefined' || typeof document === 'undefined') return null;
   // Below the caret when the whole list fits there, else on the roomier side, capped to the
   // window with a scroll (a short window: 720 × 480 holds fewer rows than the list has). It never
   // runs past the right edge either.

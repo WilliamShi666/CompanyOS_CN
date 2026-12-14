@@ -1,11 +1,11 @@
 'use client';
 
 import { ApiError, type Bot, type BotChat as BotChatState } from '@kortix/sdk';
-import { qk, useBot, useBotChat, useBotRuns, useNeedsYou, useSession } from '@kortix/sdk/react';
-import { CaretLeftIcon, GearSixIcon, ListChecksIcon, SidebarSimpleIcon } from '@phosphor-icons/react';
+import { qk, useBot, useBotChat, useBotRuns, useSession } from '@kortix/sdk/react';
+import { CaretLeftIcon, CaretRightIcon, GearSixIcon, ListChecksIcon } from '@phosphor-icons/react';
 import { SidebarGlyph } from '../../icons/sidebar-toggle';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 
 import { useTranslations } from '../../i18n';
 import { markSessionOnScreen } from '../../internal/lib/web-notifications';
@@ -22,15 +22,26 @@ import Loading from '../../primitives/loading';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../primitives/resizable';
 import { useOptionalSidebar } from '../../primitives/sidebar';
 import { UiLink as Link, useUiPathname, useUiSearchParams, useUiShallowNavigate } from '../../providers/ui-provider';
-import { SessionDetailPanel } from '../../session/panel/session-detail-panel';
 import { SessionPanelProvider, useOptionalSessionPanel } from '../../session/panel/session-panel-provider';
 import { useSessionPanelSessionSync } from '../../session/panel/use-session-panel-state';
 import { BotConversation } from './bot-conversation';
-import { BOT_PANEL_TABS, BotPanel, type BotPanelTab } from './bot-panel';
-import { AgentEditorDialog, canOpenAgentEditorDialog, type AgentEditorRow } from '../../customize/agents/agent-editor-dialog';
+import type { BotPanelTab } from './bot-panel';
+import type { AgentEditorRow } from '../../customize/agents/agent-editor-dialog';
 import { BotMarkTile } from '../../internal/components/bot-mark';
 import { BotStatusDot, useBotStatusLabel } from './bot-status';
 import { MOD_KEY } from './tasks/task-model';
+
+const AgentEditorDialog = lazy(() =>
+  import('../../customize/agents/agent-editor-dialog').then((m) => ({ default: m.AgentEditorDialog })),
+);
+const BotPanel = lazy(() =>
+  import('./bot-panel').then((m) => ({ default: m.BotPanel })),
+);
+const SessionDetailPanel = lazy(() =>
+  import('../../session/panel/session-detail-panel').then((m) => ({ default: m.SessionDetailPanel })),
+);
+
+const BOT_PANEL_TABS: ReadonlySet<BotPanelTab> = new Set(['tasks', 'folder']);
 
 /** The panel tab ⌘I and the panel button open on, per browser. */
 const PANEL_TAB_KEY = 'kortix:bot-panel-tab';
@@ -322,9 +333,10 @@ function BotLayout({
     closeTerminal?.();
   }, [closeDetail, closeTerminal]);
   const { detailsOpen, setDetailsOpen, tab, setTabState, settingsPane, setSettingsPane } = layout;
-  const canConfigure = canOpenAgentEditorDialog(bot);
+  // Matches `canOpenAgentEditorDialog(bot)` without eagerly pulling the editor module graph.
+  const canConfigure = bot.access.configure;
   // The gear opens the agent editor on General; a viewer who may not configure the agent has no gear.
-  const openSettings = canConfigure ? () => setSettingsPane('general') : undefined;
+  const openSettings = useMemo(() => (canConfigure ? () => setSettingsPane('general') : undefined), [canConfigure, setSettingsPane]);
   const connectApps = useMemo(() => (canConfigure ? () => setSettingsPane('connections') : undefined), [canConfigure, setSettingsPane]);
   const setTab = useCallback(
     (next: BotPanelTab) => {
@@ -401,12 +413,12 @@ function BotLayout({
   );
   // The header's Tasks button: the details on Tasks, or closed when they already show Tasks.
   const tasksShown = mode === 'details' && tab === 'tasks';
-  const toggleTasks = () => {
+  const toggleTasks = useCallback(() => {
     if (tasksShown) return closeDetails();
     if (fileOpen) closeFile();
     setTab('tasks');
     setDetailsOpen(true);
-  };
+  }, [tasksShown, closeDetails, fileOpen, closeFile, setTab, setDetailsOpen]);
 
   const toggleDetails = useCallback(() => {
     if (fileOpen) {
@@ -444,18 +456,23 @@ function BotLayout({
   // A file closes on its own Esc (the viewer's).
   useEffect(() => {
     if (mode !== 'details') return;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]')) return;
       if (document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"]')) return;
       // After every listener has seen the key: the Tasks view's own Esc (a task's detail back to the list) wins.
-      setTimeout(() => {
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => {
         if (!event.defaultPrevented) closeDetails();
       }, 0);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      clearTimeout(closeTimer);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [mode, closeDetails]);
 
   return (
@@ -494,21 +511,27 @@ function BotLayout({
             className={cn('bg-background flex min-w-0 flex-col', expanded && 'absolute inset-0 z-[35]')}
           >
             {mode === 'file' ? (
-              <SessionDetailPanel />
+              <Suspense fallback={<ChatLoading />}>
+                <SessionDetailPanel />
+              </Suspense>
             ) : (
-              <BotPanel projectId={projectId} bot={bot} tab={tab} onTabChange={changeTab} onClose={closeDetails} onConnectApps={connectApps} />
+              <Suspense fallback={<ChatLoading />}>
+                <BotPanel projectId={projectId} bot={bot} tab={tab} onTabChange={changeTab} onClose={closeDetails} onConnectApps={connectApps} />
+              </Suspense>
             )}
           </ResizablePanel>
         </>
       ) : null}
-      {canConfigure ? (
-        <AgentEditorDialog
-          projectId={projectId}
-          bot={bot}
-          row={settingsPane}
-          onRowChange={setSettingsPane}
-          onOpenChange={(open) => setSettingsPane(open ? (settingsPane ?? 'general') : null)}
-        />
+      {canConfigure && settingsPane !== null ? (
+        <Suspense fallback={null}>
+          <AgentEditorDialog
+            projectId={projectId}
+            bot={bot}
+            row={settingsPane}
+            onRowChange={setSettingsPane}
+            onOpenChange={(open) => setSettingsPane(open ? (settingsPane ?? 'general') : null)}
+          />
+        </Suspense>
       ) : null}
     </ResizablePanelGroup>
   );
@@ -544,7 +567,11 @@ function BotHeader({
   const t = useTranslations('botPage');
   const statusLabel = useBotStatusLabel(bot.status);
   // What it works on now: each task that runs (a chat's own run never settles, so it does not count). The chat's own read of the runs, shared.
-  const running = (useBotRuns(projectId, bot.bot_id).data ?? []).filter((run) => run.trigger === 'child' && run.status === 'running').length;
+  const botRuns = useBotRuns(projectId, bot.bot_id);
+  const running = useMemo(
+    () => (botRuns.data ?? []).filter((run) => run.trigger === 'child' && run.status === 'running').length,
+    [botRuns.data],
+  );
   // Only "working": a Bot that waits shows one "Needs you", the button with the feed's count.
   const liveStatus = running > 0 ? t('header.workingOn', { count: running }) : bot.status === 'working' ? statusLabel : null;
   const botsHref = uiRoutes().bots?.(projectId);
@@ -565,15 +592,27 @@ function BotHeader({
             </Link>
           </Button>
         ) : null}
-        {/* The sidebar row's mark, one step up: 21px on its 28px tile. */}
-        <BotMarkTile bot={bot} size={21} />
-        <h1 className="text-foreground min-w-0 truncate text-sm font-medium">{bot.name}</h1>
+        {/* What it works on now, at the bar's leading edge: the centre holds who it is. */}
         {liveStatus ? (
-          <span className="text-muted-foreground flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
+          <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 truncate text-xs tabular-nums">
             <BotStatusDot status={bot.status} className="flex items-center" />
             {liveStatus}
           </span>
         ) : null}
+      </div>
+      {/* Who the chat is with, centred and hanging below the bar: the mark, then its name in a pill that opens
+          the details. The messages dissolve under both (the conversation's top fade). */}
+      <div className="pointer-events-none absolute top-2 left-1/2 z-20 flex max-w-[50%] -translate-x-1/2 flex-col items-center gap-1">
+        <BotMarkTile bot={bot} size={21} tile={40} />
+        <button
+          type="button"
+          onClick={onToggleDetails}
+          aria-label={t('chatHeader.details')}
+          className="bg-background text-foreground hover:bg-hover focus-visible:ring-ring pointer-events-auto flex h-7 max-w-full min-w-0 items-center gap-0.5 rounded-full border pr-2 pl-3 text-sm font-medium outline-none transition-colors duration-(--duration-fast) select-none focus-visible:ring-2"
+        >
+          <h1 className="min-w-0 truncate">{bot.name}</h1>
+          <CaretRightIcon aria-hidden className="text-muted-foreground size-3 shrink-0" />
+        </button>
       </div>
       <div className="flex shrink-0 items-center gap-px">
         <Hint side="bottom" label={t('tabs.work')}>
@@ -589,10 +628,11 @@ function BotHeader({
           </Button>
         </Hint>
         {onOpenSettings ? (
-          <Button variant="ghost" aria-haspopup="dialog" onClick={onOpenSettings}>
-            <GearSixIcon />
-            {t('header.settings')}
-          </Button>
+          <Hint side="bottom" label={t('header.settings')}>
+            <Button variant="ghost" size="icon" aria-label={t('header.settings')} aria-haspopup="dialog" onClick={onOpenSettings}>
+              <GearSixIcon />
+            </Button>
+          </Hint>
         ) : null}
         {panelOpen ? null : (
           <Hint

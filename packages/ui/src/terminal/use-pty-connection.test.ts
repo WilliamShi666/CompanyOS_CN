@@ -135,6 +135,7 @@ function startLifecycle(termCurrent: unknown = fakeTerm) {
     phases: [] as unknown[],
     hasConnected: [] as boolean[],
     unavailable: 0,
+    shellExited: 0,
     resizes: [] as Array<{ cols: number; rows: number }>,
   };
 
@@ -158,6 +159,9 @@ function startLifecycle(termCurrent: unknown = fakeTerm) {
     },
     onUnavailable: () => {
       calls.unavailable += 1;
+    },
+    onShellExited: () => {
+      calls.shellExited += 1;
     },
   });
 
@@ -243,11 +247,13 @@ describe('startPtyConnection — close classification', () => {
     life.stop();
   });
 
-  test('a clean shell exit lands in the buffer and reports disconnected', async () => {
+  test('a clean shell exit says so in the buffer, reports disconnected and asks for a new shell', async () => {
     const life = startLifecycle();
     await flush(150);
     life.lastSocket().serverClose(1000, 'pty exited (0)');
-    expect(fakeTerm.written.join('')).toContain('Connection closed (1000): pty exited (0)');
+    expect(fakeTerm.written.join('')).toContain('Shell exited');
+    expect(fakeTerm.written.join('')).not.toContain('Connection closed');
+    expect(life.calls.shellExited).toBe(1);
     expect(life.calls.statuses.at(-1)).toBe('disconnected');
     expect(life.calls.phases.at(-1)).toBe(null);
     await flush(1200);

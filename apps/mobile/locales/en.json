@@ -1380,7 +1380,15 @@
       "signInAgain": "Sign in again"
     },
     "restoreFailed": "Couldn't restore this workspace",
-    "setUpFailed": "Couldn't set up this workspace"
+    "setUpFailed": "Couldn't set up this workspace",
+    "heardFrom": {
+      "title": "How did you hear about Kortix?",
+      "google_search": "Google search",
+      "ai_assistant": "AI assistant",
+      "friend_or_colleague": "Friend or colleague",
+      "other": "Somewhere else",
+      "skip": "Skip"
+    }
   },
   "artifacts": {
     "title": "Artifacts",

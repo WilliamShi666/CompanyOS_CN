@@ -6,7 +6,10 @@ import { NAV_ROW_ACTION_CLASS, ProjectNavRow } from '../../../internal/layout/pr
 import { useTranslations } from '../../../i18n';
 import { PROJECT_ACTIONS } from '../../../internal/lib/project-actions';
 import { useProjectCan } from '../../../internal/lib/use-project-can';
-import { useArtifactMutations, useFeatureFlag, useProjectApps } from '@kortix/sdk/react';
+import { useCallback } from 'react';
+import { type QueryClient, useQueryClient } from '@tanstack/react-query';
+import { listApps, listArtifactFolders, listArtifacts } from '@kortix/sdk';
+import { contract, qk, useArtifactMutations, useFeatureFlag, useProjectApps } from '@kortix/sdk/react';
 import { BooksIcon, CardsThreeIcon, GlobeSimpleIcon, PlusIcon } from '@phosphor-icons/react';
 import { useUiPathname, useUiRouter } from '../../../providers/ui-provider';
 import { Button } from '../../../primitives/button';
@@ -66,18 +69,48 @@ export function ProjectAppsNavItem({ projectId }: { projectId: string }) {
   return library ? <LibraryNavRow projectId={projectId} /> : <AppsOnlyNavRow projectId={projectId} />;
 }
 
+/** Matches `LibraryView`'s default `useArtifacts(projectId, { scope: 'all', limit: 200 })` cache key. */
+const LIBRARY_ARTIFACT_FILTER = { scope: 'all', limit: 200 } as const;
+const LIBRARY_ARTIFACT_FILTER_KEY = JSON.stringify(LIBRARY_ARTIFACT_FILTER);
+
+function prefetchProjectApps(queryClient: QueryClient, projectId: string): void {
+  void queryClient.prefetchQuery({
+    queryKey: qk.project.apps(projectId),
+    queryFn: () => listApps(projectId),
+    ...contract('inventory'),
+  });
+}
+
+function prefetchProjectArtifacts(queryClient: QueryClient, projectId: string): void {
+  void queryClient.prefetchQuery({
+    queryKey: qk.project.artifactList(projectId, LIBRARY_ARTIFACT_FILTER_KEY),
+    queryFn: () => listArtifacts(projectId, LIBRARY_ARTIFACT_FILTER),
+    ...contract('inventory'),
+  });
+  void queryClient.prefetchQuery({
+    queryKey: [...qk.project.artifacts(projectId), 'folders'],
+    queryFn: () => listArtifactFolders(projectId),
+    ...contract('inventory'),
+  });
+}
+
 /** `library` off: the Apps row, to `/apps`, which lists the project's Apps. */
 function AppsOnlyNavRow({ projectId }: { projectId: string }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const pathname = useUiPathname();
+  const queryClient = useQueryClient();
   const canDeploy = useProjectCan(projectId, PROJECT_ACTIONS.PROJECT_APP_DEPLOY);
   const apps = useProjectApps(projectId);
+  const prefetchApps = useCallback(() => {
+    if (!projectId) return;
+    prefetchProjectApps(queryClient, projectId);
+  }, [projectId, queryClient]);
   const href = projectId ? uiRoutes().apps(projectId) : null;
   const visible = canDeploy.allowed === true || (!canDeploy.isLoading && (apps.data?.length ?? 0) > 0);
   if (!href || !visible) return null;
   const label = tI18nComplete.raw('text89dd748442c1');
   return (
-    <ProjectNavRow active={under(pathname, href)} label={label} href={href} prefetch>
+    <ProjectNavRow active={under(pathname, href)} label={label} href={href} prefetch onIntent={prefetchApps}>
       <span className="shrink-0">
         <GlobeSimpleIcon />
       </span>
@@ -97,7 +130,12 @@ export function useArtifactsRowVisible(projectId: string | undefined): boolean {
 export function ProjectArtifactsNavItem({ projectId }: { projectId: string }) {
   const t = useTranslations('artifacts');
   const pathname = useUiPathname();
+  const queryClient = useQueryClient();
   const visible = useArtifactsRowVisible(projectId);
+  const prefetchArtifacts = useCallback(() => {
+    if (!projectId) return;
+    prefetchProjectArtifacts(queryClient, projectId);
+  }, [projectId, queryClient]);
   const href = projectId ? uiRoutes().artifacts(projectId) : null;
   if (!href || !visible) return null;
   const label = t('title');
@@ -107,6 +145,7 @@ export function ProjectArtifactsNavItem({ projectId }: { projectId: string }) {
       label={label}
       href={href}
       prefetch
+      onIntent={prefetchArtifacts}
       action={<ArtifactCreateMenu projectId={projectId} href={href} />}
     >
       <span className="shrink-0">
@@ -204,7 +243,14 @@ function ArtifactCreateMenu({ projectId, href }: { projectId: string; href: stri
 function LibraryNavRow({ projectId }: { projectId: string }) {
   const tLibrary = useTranslations('appsList');
   const pathname = useUiPathname();
+  const queryClient = useQueryClient();
   const visible = useAppsRowVisible(projectId);
+  const artifactsOn = useFeatureFlag(projectId, 'artifacts').enabled === true;
+  const prefetchLibrary = useCallback(() => {
+    if (!projectId) return;
+    prefetchProjectApps(queryClient, projectId);
+    if (artifactsOn) prefetchProjectArtifacts(queryClient, projectId);
+  }, [artifactsOn, projectId, queryClient]);
   const href = projectId ? uiRoutes().apps(projectId) : null;
   if (!href || !visible) return null;
   const label = tLibrary('library');
@@ -214,6 +260,7 @@ function LibraryNavRow({ projectId }: { projectId: string }) {
       label={label}
       href={href}
       prefetch
+      onIntent={prefetchLibrary}
     >
       {/* shrink-0 so the glyph keeps its box when the label is long or the
               sidebar is narrow — the sibling rows wrap their icons the same way. */}

@@ -11,7 +11,7 @@ import type { AgentConnectorAccessEntry, AgentGrant } from '@kortix/db';
 import { agentConnectorAccess, connectorConnections, connectorPolicySets, connectors } from '@kortix/db';
 import { AGENT_OWN_POLICY_SET_PREFIX, OWN_POLICY_SET_REF, agentOwnPolicySetName } from '@kortix/manifest-schema';
 import { isBuiltInConnector } from '@kortix/shared/built-in-connectors';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull, notInArray, or } from 'drizzle-orm';
 import { withConnectorAccess } from '../iam/agent-connector-access';
 import { canonicalConnectorAlias } from '../shared/connector-alias';
 import { recordAuditEvent } from '../shared/audit';
@@ -67,14 +67,61 @@ export interface AgentAccessInput {
 
 export type SetAgentAccessResult =
   | { ok: true; entries: AgentConnectorAccessEntry[] }
-  | { ok: false; status: 400 | 403 | 404; code: string; error: string };
+  | { ok: false; status: 400 | 403 | 404 | 409; code: string; error: string };
+
+/**
+ * Decision AD53 (Drive-style Access Plan A7.4, A7.6; fail closed): a save of
+ * an agent's accounts on a connector keeps every account the saver cannot
+ * see, and replaces only the accounts the saver sees. The saver sees what
+ * the access view shows them (`agent-access-view.ts`): workspace accounts
+ * and their own private accounts. Another member's private account that the
+ * request does not name stays as it was: its rule set and its default flag
+ * (the database path keeps its row; the YAML path, `agent-access-yaml.ts`,
+ * keeps its entry in place). A default that is such an account stays the
+ * default: a request that marks another default, or a save that would make
+ * such an account the default, answers 409 {@link DEFAULT_ACCOUNT_NOT_YOURS_CODE}.
+ * False: the request replaces every account of the agent on the connector,
+ * on both paths.
+ */
+export const SAVE_KEEPS_ACCOUNTS_THE_SAVER_CANNOT_SEE = true;
+
+/** The 409 of a save that would move the default away from, or onto, an account the saver cannot see (AD53). */
+export const DEFAULT_ACCOUNT_NOT_YOURS_CODE = 'default_account_not_yours';
+
+/** Why a save refused (AD53): the default account is, or would become, one the saver cannot see. */
+export type KeptDefaultRefusal = 'second_default' | 'would_become_default';
+
+/**
+ * Whether the save keeps an account whose private owner is `owner` (a user
+ * id; null: a workspace account): another member's private account, with
+ * {@link SAVE_KEEPS_ACCOUNTS_THE_SAVER_CANNOT_SEE}. `saver`: the person saving.
+ */
+export function keptFromSaver(owner: string | null | undefined, saver: string | null): boolean {
+  const who = (id: string | null | undefined) => id?.trim().toLowerCase() || null;
+  return SAVE_KEEPS_ACCOUNTS_THE_SAVER_CANNOT_SEE && who(owner) !== null && who(owner) !== who(saver);
+}
+
+/** The 409 answer of a {@link KeptDefaultRefusal} on agent `agentName` × connector `slug`: the same sentences on both paths. */
+export function keptDefaultRefusal(refusal: KeptDefaultRefusal, agentName: string, slug: string): { status: 409; code: string; error: string } {
+  const where = `${agentName} on ${slug}`;
+  return {
+    status: 409,
+    code: DEFAULT_ACCOUNT_NOT_YOURS_CODE,
+    error:
+      refusal === 'second_default'
+        ? `The default account of ${where} is another member's private account, and only its owner can change that. Save without marking a default, or ask its owner.`
+        : `After this save, another member's private account would become the default account of ${where}, and only its owner can make it the default. Keep one of your accounts, or ask its owner.`,
+  };
+}
 
 /**
  * Replace what one agent may do on one connector: the accounts it runs as,
- * each with its rule set. An empty list removes its rows, and kortix.yaml
- * decides again. A private account is given only by its owner; an account
- * owned by an agent is reachable by nobody and never given. One row is the
- * default (the first when none is marked).
+ * each with its rule set. The rows of accounts `userId` cannot see stay
+ * ({@link SAVE_KEEPS_ACCOUNTS_THE_SAVER_CANNOT_SEE}, AD53). An empty list
+ * removes the other rows; with none left, kortix.yaml decides again. A
+ * private account is given only by its owner; an account owned by an agent
+ * is reachable by nobody and never given. One row is the default (the first
+ * when none is marked).
  */
 export async function setAgentConnectorAccess(input: {
   projectId: string;
@@ -84,7 +131,7 @@ export async function setAgentConnectorAccess(input: {
   slug: string;
   entries: readonly AgentAccessInput[];
 }): Promise<SetAgentAccessResult> {
-  const fail = (status: 400 | 403 | 404, code: string, error: string): SetAgentAccessResult => ({ ok: false, status, code, error });
+  const fail = (status: 400 | 403 | 404 | 409, code: string, error: string): SetAgentAccessResult => ({ ok: false, status, code, error });
   const [connector] = await db
     .select({ connectorId: connectors.connectorId, slug: connectors.slug })
     .from(connectors)
@@ -104,7 +151,7 @@ export async function setAgentConnectorAccess(input: {
         : 'Each entry names an account (connection_id).',
     );
   }
-  const [accounts, sets] = await Promise.all([
+  const [accounts, sets, held] = await Promise.all([
     ids.some(Boolean)
       ? db
           .select({
@@ -118,6 +165,25 @@ export async function setAgentConnectorAccess(input: {
           .where(inArray(connectorConnections.connectionId, ids.filter((id): id is string => id !== null)))
       : Promise.resolve([]),
     db.select({ name: connectorPolicySets.name }).from(connectorPolicySets).where(eq(connectorPolicySets.connectorId, connector.connectorId)),
+    // AD53: the agent's rows on the connector, with the owner of each account.
+    SAVE_KEEPS_ACCOUNTS_THE_SAVER_CANNOT_SEE
+      ? db
+          .select({
+            connectionId: agentConnectorAccess.connectionId,
+            isDefault: agentConnectorAccess.isDefault,
+            ownerType: connectorConnections.ownerType,
+            ownerId: connectorConnections.ownerId,
+          })
+          .from(agentConnectorAccess)
+          .leftJoin(connectorConnections, eq(connectorConnections.connectionId, agentConnectorAccess.connectionId))
+          .where(
+            and(
+              eq(agentConnectorAccess.projectId, input.projectId),
+              eq(agentConnectorAccess.agentName, input.agentName),
+              eq(agentConnectorAccess.connectorId, connector.connectorId),
+            ),
+          )
+      : Promise.resolve([]),
   ]);
   for (const entry of input.entries) {
     // An agent's own set, inline in its YAML block (`@<agent>`, AD41), is that agent's alone.
@@ -136,8 +202,17 @@ export async function setAgentConnectorAccess(input: {
     }
   }
 
+  // AD53: the rows of another member's private accounts the request does not name stay (the checks above
+  // refuse naming one). Such a default stays the default; a save that leaves only them, none the default: 409.
+  const kept = held.filter((row) => row.ownerType === 'member' && keptFromSaver(row.ownerId, input.userId) && !ids.includes(row.connectionId));
+  const keptDefault = kept.some((row) => row.isDefault);
   const marked = input.entries.findIndex((entry) => entry.default === true);
-  const defaultIndex = input.entries.length === 0 ? -1 : marked >= 0 ? marked : 0;
+  if (keptDefault && marked >= 0) return { ok: false, ...keptDefaultRefusal('second_default', input.agentName, connector.slug) };
+  if (kept.length > 0 && !keptDefault && input.entries.length === 0) {
+    return { ok: false, ...keptDefaultRefusal('would_become_default', input.agentName, connector.slug) };
+  }
+  const defaultIndex = input.entries.length === 0 || keptDefault ? -1 : marked >= 0 ? marked : 0;
+  const keptIds = kept.map((row) => row.connectionId!);
   const entries: AgentConnectorAccessEntry[] = input.entries.map((entry, index) => ({
     slug: connector.slug,
     connectionId: entry.connection_id,
@@ -152,6 +227,7 @@ export async function setAgentConnectorAccess(input: {
           eq(agentConnectorAccess.projectId, input.projectId),
           eq(agentConnectorAccess.agentName, input.agentName),
           eq(agentConnectorAccess.connectorId, connector.connectorId),
+          keptIds.length > 0 ? or(isNull(agentConnectorAccess.connectionId), notInArray(agentConnectorAccess.connectionId, keptIds)) : undefined,
         ),
       );
     if (entries.length === 0) return;

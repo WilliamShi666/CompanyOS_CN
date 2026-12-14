@@ -155,7 +155,8 @@ export function registerChannelPhoneRoutes(): void {
       method: 'post',
       path: '/{workspaceId}/channels/phone/numbers',
       operationId: 'channels.phone.numbers.create',
-      'x-kortix-action': 'project.read',
+      // The handler checks connector.write (a shared or Kortix-bought number); the rules decide on the same action.
+      'x-kortix-action': PROJECT_ACTIONS.PROJECT_CONNECTOR_WRITE,
       'x-kortix-exposure': 'agent',
       tags: ['channels'],
       summary: 'Buy a phone number (a new account of the phone connector)',
@@ -178,7 +179,8 @@ export function registerChannelPhoneRoutes(): void {
       method: 'patch',
       path: '/{workspaceId}/channels/phone/numbers/{connectionId}',
       operationId: 'channels.phone.numbers.update',
-      'x-kortix-action': 'project.read',
+      // The handler checks connector.write (a shared or Kortix-bought number); the rules decide on the same action.
+      'x-kortix-action': PROJECT_ACTIONS.PROJECT_CONNECTOR_WRITE,
       'x-kortix-exposure': 'agent',
       tags: ['channels'],
       summary: 'Update a phone number: its agent, who reaches it, what a call does, how the agent sounds on a call, who it may contact first',
@@ -211,7 +213,8 @@ export function registerChannelPhoneRoutes(): void {
       method: 'delete',
       path: '/{workspaceId}/channels/phone/numbers/{connectionId}',
       operationId: 'channels.phone.numbers.delete',
-      'x-kortix-action': 'project.read',
+      // The handler checks connector.write (a shared or Kortix-bought number); the rules decide on the same action.
+      'x-kortix-action': PROJECT_ACTIONS.PROJECT_CONNECTOR_WRITE,
       'x-kortix-exposure': 'agent',
       tags: ['channels'],
       summary: 'Remove a phone number. One Kortix bought goes back to the carrier and cannot be recovered; one from the workspace\'s own Telnyx account stays there, unrouted',

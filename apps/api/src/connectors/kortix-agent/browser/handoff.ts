@@ -190,7 +190,7 @@ export async function sessionBrowserLiveLink(input: { projectId: string; session
  * the person has control and offers Done. Ends with {@link releaseSessionBrowser},
  * Done on that page, or after 30 minutes.
  */
-export async function takeOverSessionBrowser(input: { projectId: string; sessionId: string; personName: string | null; mayUseAccount: AccountGate }): Promise<{
+export async function takeOverSessionBrowser(input: { projectId: string; sessionId: string; mayUseAccount: AccountGate }): Promise<{
   live_url: string;
   expires_at: string;
   handoff_id: string | null;
@@ -212,7 +212,8 @@ export async function takeOverSessionBrowser(input: { projectId: string; session
       return { live_url: link.url, expires_at: link.expires_at, handoff_id: asked.id };
     }
     const handoff = await platinum.startHandoff(current.browserId, {
-      instructions: `${input.personName ?? 'A person'} has control. The agent waits until they release it.`,
+      // The handoff's own page shows it to the person who has control, under its "You have control" heading.
+      instructions: "The agent's clicks and typing are held until you press Done.",
       timeoutSeconds: TAKEOVER_SECONDS,
       block: 'input',
     });

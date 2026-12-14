@@ -8,6 +8,7 @@ import { selectSessionLog, selectSessionLogThread } from '../../core/session-log
 import { toV1 } from '../../core/session-log/v1';
 import { sessionLogRowsFor, sessionLogThreadWithV1Rows } from '../../core/session-log/v1-view';
 import { selectSessionRows } from '../../react/session-transcript-subscription';
+import { createEventCoalescer } from '../../core/stream/event-attempt';
 import { useSyncStore } from './sync-store';
 
 const log: SessionLog = JSON.parse(readFileSync(join(import.meta.dir, '../../../../api-contract/src/__tests__/fixtures/session-log/golden21.v2.json'), 'utf8'));
@@ -220,6 +221,48 @@ describe('session log: per-delta work (KRTX-2880)', () => {
     unsubscribe();
     expect(textOf(m.message_id, b.id)).toBe(b.text + wire.map((e) => e.properties.delta).join(''));
     expect(updates).toBe(1);
+  });
+
+  test('a burst scans the thread once, even on replay or with repeated wire ids', () => {
+    const { m, b } = textTarget();
+    const queue = createEventCoalescer(
+      { now: Date.now, setTimeout, clearTimeout },
+      (event) => store().applySessionLogEvent(SESSION, event),
+    );
+    const burst = () => {
+      for (const id of ['A', 'A', 'B', 'C']) queue.push(delta(m.message_id, b.id, id, id));
+      queue.flush();
+    };
+    burst(); // No target yet. These ids must still be accepted on replay.
+    const initial = page();
+    // Count visits to a later record that survives every immutable update.
+    const last = initial.messages.at(-1);
+    if (!last || last.message_id === m.message_id) throw new Error('Missing fixture tail');
+    const id = last.message_id;
+    let reads = 0;
+    Object.defineProperty(last, 'message_id', { enumerable: true, get() { reads++; return id; } });
+    store().applySessionLogPage(SESSION, initial);
+    reads = 0;
+    burst();
+    expect(reads).toBe(1);
+    expect(textOf(m.message_id, b.id)).toBe(`${b.text}ABC`);
+    const before = store().sessionLogs;
+    reads = 0;
+    burst();
+    expect(reads).toBe(1);
+    expect(store().sessionLogs).toBe(before);
+    queue.push(delta(m.message_id, b.id, 'D'));
+    queue.push(delta(m.message_id, b.id, 'E'));
+    queue.flush();
+    expect(textOf(m.message_id, b.id)).toBe(`${b.text}ABCDE`);
+  });
+
+  test('an invalid block in a mixed run cannot consume an id or redirect text', () => {
+    store().applySessionLogPage(SESSION, page());
+    const { m, b } = textTarget();
+    const wire = [delta(m.message_id, 'missing', 'wrong', 'one'), delta(m.message_id, b.id, 'ok', 'one')];
+    store().applySessionLogEvent(SESSION, { type: 'log.block.delta', coalesced: wire, properties: {} } as never);
+    expect(textOf(m.message_id, b.id)).toBe(`${b.text}ok`);
   });
 
   test('golden: the rows after every streamed frame equal a from-scratch conversion of the same state', () => {

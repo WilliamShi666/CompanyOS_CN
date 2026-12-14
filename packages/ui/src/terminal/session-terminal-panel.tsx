@@ -47,6 +47,9 @@ const SANDBOX_WAKING_RETRY_INTERVAL_MS = 3_000;
  * lazily spawns one otherwise. The PTY is intentionally NOT killed when the
  * panel closes — switching back to it should land you in the same shell.
  */
+/** A shell that keeps dying is not started again sooner than this. */
+const SHELL_RESTART_MIN_MS = 5000;
+
 export function SessionTerminalPanel({
   sessionId,
   projectId,
@@ -128,6 +131,18 @@ export function SessionTerminalPanel({
   const handleUnavailable = useCallback(() => {
     if (!shouldAutoReplaceTerminal(replacementAttemptRef.current)) return;
     replacementAttemptRef.current += 1;
+    ensuringRef.current = false;
+    setOptimisticPty(null);
+    setTerminalPty(sessionId, null);
+  }, [sessionId, setTerminalPty]);
+
+  // An older daemon ends the terminal when its shell exits (a newer one starts
+  // the new shell in place and never calls this). Start a new terminal, at
+  // most once every SHELL_RESTART_MIN_MS so a shell that keeps dying stops.
+  const shellRestartedAtRef = useRef(0);
+  const handleShellExited = useCallback(() => {
+    if (Date.now() - shellRestartedAtRef.current < SHELL_RESTART_MIN_MS) return;
+    shellRestartedAtRef.current = Date.now();
     ensuringRef.current = false;
     setOptimisticPty(null);
     setTerminalPty(sessionId, null);
@@ -320,6 +335,7 @@ export function SessionTerminalPanel({
         serverUrl={serverUrl}
         hidden={hidden}
         onUnavailable={handleUnavailable}
+        onShellExited={handleShellExited}
         className="absolute inset-0 h-full w-full"
       />
     );

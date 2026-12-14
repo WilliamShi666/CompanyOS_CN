@@ -66,7 +66,7 @@ import { projectToRow } from '@/lib/ui/format';
 import { THEME } from '@/lib/utils/theme';
 
 function SkeletonRow() {
-  const opacity = React.useRef(new Animated.Value(0.5)).current;
+  const [opacity] = React.useState(() => new Animated.Value(0.5));
   React.useEffect(() => {
     const loop = Animated.loop(
       Animated.sequence([

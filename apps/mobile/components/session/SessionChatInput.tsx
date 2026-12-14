@@ -356,20 +356,20 @@ function SessionChatInputImpl({
 
   const handleMentionSelect = useCallback(
     (item: MentionItem) => {
-      const newText = mention.selectMention(item, text);
+      const newText = mention.selectMention(item, textRef.current);
       setText(newText);
       setTimeout(() => inputRef.current?.focus(), 50);
     },
-    [mention, text],
+    [mention],
   );
 
   const handleSkillSelect = useCallback(
     (item: MentionItem) => {
-      const newText = skill.selectSkill(item, text);
+      const newText = skill.selectSkill(item, textRef.current);
       setText(newText);
       setTimeout(() => inputRef.current?.focus(), 50);
     },
-    [skill, text],
+    [skill],
   );
 
   const filteredCommands = useMemo(() => {
@@ -614,7 +614,14 @@ function SessionChatInputImpl({
   const handleAddPress = useCallback(() => {
     attachSheetRef.current?.open();
   }, []);
+  const openAutoSheet = useCallback(() => setShowAutoSheet(true), []);
   const closeAutoSheet = useCallback(() => setShowAutoSheet(false), []);
+  const handleClearStagedCommand = useCallback(() => {
+    setStagedCommand(null);
+    setText('');
+  }, []);
+  const handleRemoveAttachment = attachments.remove;
+  const handleRemovePaste = pasted.remove;
   // One element for the whole mount: the memoized Add sheet skips keystrokes.
   const attachSheetExtras = useMemo(
     () => (
@@ -649,34 +656,65 @@ function SessionChatInputImpl({
     return () => setAddToChat(null);
   }, []);
 
-  const cardHeader =
-    inputSlot || stagedCommand ? (
-      <View className="gap-2">
-        {/* Queue / question slot */}
-        {inputSlot}
-        {stagedCommand ? (
-          <View className="flex-row items-center gap-2">
-            <View className="shrink flex-row items-center gap-1.5 rounded-full bg-secondary py-1.5 pl-3 pr-2">
-              <Icon as={TerminalIcon} size={14} className="text-muted-foreground" />
-              <Text variant="small" numberOfLines={1} className="shrink leading-5">
-                /{stagedCommand.name}
-              </Text>
-              <Pressable
-                onPress={() => {
-                  setStagedCommand(null);
-                  setText('');
-                }}
-                hitSlop={11}
-                accessibilityRole="button"
-                accessibilityLabel={`Remove command ${stagedCommand.name}`}
-                className="active:opacity-60">
-                <Icon as={XIcon} size={14} className="text-muted-foreground" />
-              </Pressable>
+  const cardHeader = useMemo(
+    () =>
+      inputSlot || stagedCommand ? (
+        <View className="gap-2">
+          {/* Queue / question slot */}
+          {inputSlot}
+          {stagedCommand ? (
+            <View className="flex-row items-center gap-2">
+              <View className="shrink flex-row items-center gap-1.5 rounded-full bg-secondary py-1.5 pl-3 pr-2">
+                <Icon as={TerminalIcon} size={14} className="text-muted-foreground" />
+                <Text variant="small" numberOfLines={1} className="shrink leading-5">
+                  /{stagedCommand.name}
+                </Text>
+                <Pressable
+                  onPress={handleClearStagedCommand}
+                  hitSlop={11}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove command ${stagedCommand.name}`}
+                  className="active:opacity-60">
+                  <Icon as={XIcon} size={14} className="text-muted-foreground" />
+                </Pressable>
+              </View>
             </View>
-          </View>
-        ) : null}
-      </View>
-    ) : null;
+          ) : null}
+        </View>
+      ) : null,
+    [inputSlot, stagedCommand, handleClearStagedCommand],
+  );
+
+  const chip = useMemo(
+    () =>
+      modelsLoading
+        ? null
+        : composerChip({
+            connectModel: modelUnavailable,
+            agentName: agent?.name,
+            agentTitle: agent?.title,
+            pendingAgentName,
+            agentsLoading,
+            modelName: model ? pickerModelName(model) : undefined,
+          }),
+    [modelsLoading, modelUnavailable, agent?.name, agent?.title, pendingAgentName, agentsLoading, model],
+  );
+
+  const accessory = useMemo(
+    () =>
+      auto.mode && auto.current ? (
+        <Button
+          variant="secondary"
+          size="icon-md"
+          className="rounded-full"
+          hitSlop={COMPOSER_CONTROL_HIT_SLOP}
+          onPress={openAutoSheet}
+          accessibilityLabel={`AutoContinue, ${auto.current.label}`}>
+          <Icon as={InfinityIcon} size={18} className="text-kortix-purple" />
+        </Button>
+      ) : null,
+    [auto.mode, auto.current, openAutoSheet],
+  );
 
   return (
     <>
@@ -736,36 +774,13 @@ function SessionChatInputImpl({
             attachmentUploads={attachments.uploads}
             onAttach={handleAddPress}
             attachLabel="Add"
-            onRemoveAttachment={attachments.remove}
+            onRemoveAttachment={handleRemoveAttachment}
             pastes={pasted.pastes}
-            onRemovePaste={pasted.remove}
+            onRemovePaste={handleRemovePaste}
             onOpenPaste={openPastedText}
-            chip={
-              modelsLoading
-                ? null
-                : composerChip({
-                    connectModel: modelUnavailable,
-                    agentName: agent?.name,
-                    agentTitle: agent?.title,
-                    pendingAgentName,
-                    agentsLoading,
-                    modelName: model ? pickerModelName(model) : undefined,
-                  })
-            }
+            chip={chip}
             onChipPress={openModelSheet}
-            accessory={
-              auto.mode && auto.current ? (
-                <Button
-                  variant="secondary"
-                  size="icon-md"
-                  className="rounded-full"
-                  hitSlop={COMPOSER_CONTROL_HIT_SLOP}
-                  onPress={() => setShowAutoSheet(true)}
-                  accessibilityLabel={`AutoContinue, ${auto.current.label}`}>
-                  <Icon as={InfinityIcon} size={18} className="text-kortix-purple" />
-                </Button>
-              ) : null
-            }
+            accessory={accessory}
           />
         </View>
       </View>

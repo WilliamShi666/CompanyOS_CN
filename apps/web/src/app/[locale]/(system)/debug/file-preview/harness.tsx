@@ -1,9 +1,9 @@
 'use client';
 
-import { FilePreviewModal, type FileSource } from '@kortix/ui/file-viewer';
+import { FileContentRenderer, FilePreviewModal, FileSourceProvider, type FileSource } from '@kortix/ui/file-viewer';
 import { FileThumbnail, FileExplorerSourceProvider, getFileIcon } from '@kortix/ui/files';
 import { useTranslations } from '@/i18n/use-translations';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 /**
  * The harness body. Loaded with `ssr: false` by `page.tsx` because
@@ -109,6 +109,75 @@ export function DebugFilePreviewHarness() {
           embedded
         />
       </div>
+
+      <WorkbookHarness />
     </div>
+  );
+}
+
+/**
+ * An editable workbook, as the session panel opens one with the artifact editors on (`editWorkbook`): open a
+ * synthetic `.xlsx`, edit it in the grid, Save. The stub's `save` keeps the bytes it was given at the path and
+ * serves them back, so the grid reopens what was saved; `workbook-bytes` links to them.
+ */
+function WorkbookHarness() {
+  const [blob, setBlob] = useState<Blob | null>(null);
+  const [saves, setSaves] = useState(0);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!blob) {
+      setUrl(null);
+      return;
+    }
+    const nextUrl = URL.createObjectURL(blob);
+    setUrl(nextUrl);
+    return () => {
+      URL.revokeObjectURL(nextUrl);
+    };
+  }, [blob]);
+  const source = useMemo<FileSource>(
+    () => ({
+      id: 'debug-workbook',
+      useFileContent: () => NO_CONTENT,
+      useBinaryBlob: () => ({ blobUrl: url, blob, isLoading: false, error: null }),
+      download: async () => undefined,
+      // Like the box daemon, an upload never replaces the file; Save overwrites it, as `writeFile` does.
+      upload: async () => undefined,
+      save: async (_filePath, file) => {
+        setBlob(file);
+        setSaves((n) => n + 1);
+      },
+    }),
+    [blob, url],
+  );
+  return (
+    <section data-testid="workbook-host" className="mt-6 space-y-2">
+      <div className="flex items-center gap-4 text-xs">
+        <input
+          type="file"
+          accept=".xlsx"
+          aria-label="Open a workbook"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            setBlob(file);
+            setSaves(0);
+          }}
+        />
+        <span data-testid="workbook-saves">Saved {saves}×</span>
+        {url && (
+          <a data-testid="workbook-bytes" href={url} download="budget.xlsx" className="underline">
+            Saved bytes
+          </a>
+        )}
+      </div>
+      <div className="h-[70vh] w-full overflow-hidden rounded-lg border">
+        {blob && (
+          <FileSourceProvider value={source}>
+            <FileContentRenderer filePath="/workspace/demo/budget.xlsx" showHeader={false} editWorkbook />
+          </FileSourceProvider>
+        )}
+      </div>
+    </section>
   );
 }

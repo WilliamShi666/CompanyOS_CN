@@ -159,21 +159,21 @@ export function SessionsToolbar({
         <Button
           type="button"
           variant="secondary"
-          className={cn('h-8 gap-1.5 transition-[scale] duration-normal active:scale-[0.96]')}
+          className="transition-[scale] duration-normal active:scale-[0.96]"
           disabled
           aria-busy
         >
-          <Loading className="size-4 shrink-0" />
+          <Loading />
           {tI18nComplete.raw('text18fdd549b2ed')}
         </Button>
       ) : (
         <Button
           asChild
           variant="secondary"
-          className={cn('h-8 gap-1.5 transition-[scale] duration-normal active:scale-[0.96]')}
+          className="transition-[scale] duration-normal active:scale-[0.96]"
         >
           <Link href={newSessionHref(projectId)} prefetch onClick={onNewSession}>
-            <PlusIcon className="size-4 shrink-0" />
+            <PlusIcon />
             {tI18nComplete.raw('text18fdd549b2ed')}
           </Link>
         </Button>

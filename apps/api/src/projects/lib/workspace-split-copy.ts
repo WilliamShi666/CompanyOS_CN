@@ -30,7 +30,9 @@
  *   5. Splits pending invites: the moved project's `bootstrap_grants` entries
  *      leave the source invite and form a new invite in the target.
  *   6. Moves the project through `moveProjectInTransaction` in split mode:
- *      group, custom-role and pending grants are remapped to the copies.
+ *      group, custom-role and pending grants, and the general access rows of
+ *      a custom role (`principal_type = 'role'`, Drive-style Access Plan
+ *      A2.13), are remapped to the copies.
  *
  * Every copied id is returned ({@link SplitCopiedIds}); the runner stores it
  * in `workspace_split_runs.copied_ids` and {@link reverseProjectSplit} deletes

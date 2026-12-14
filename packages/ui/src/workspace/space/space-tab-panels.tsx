@@ -95,12 +95,22 @@ export function SpaceTabPanel({
   }
 }
 
+const conjunctionListFormatters = new Map<string, Intl.ListFormat>();
+function getConjunctionListFormat(locale: string): Intl.ListFormat {
+  let formatter = conjunctionListFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.ListFormat(locale, { type: 'conjunction' });
+    conjunctionListFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /** A space with no tab: what it is for, its agents, and how to add a tab. */
 function SpaceIntro({ projectId, space }: { projectId: string; space: ManifestSpace }) {
   const t = useTranslations('spaces');
   const locale = useLocale();
   const agents = agentsInSpace(space.name, useProjectConfig(projectId)?.agents ?? []);
-  const names = new Intl.ListFormat(locale, { type: 'conjunction' }).format(agents.map((slug) => agentDisplayName(slug)));
+  const names = getConjunctionListFormat(locale).format(agents.map((slug) => agentDisplayName(slug)));
   return (
     <div className="flex max-w-2xl flex-col gap-3 px-5 py-5">
       {agents.length ? (

@@ -24,6 +24,8 @@ import { approvalCallerOf } from '../lib/http-approval-caller';
 import { projectReadView } from '../lib/project-read-view';
 import { listOpenAsks, parseAskId } from '../lib/session-asks';
 import { getColleagueAccessAsk } from '../lib/colleague-access';
+import { decideGrantRequest, getGrantRequest } from '../lib/grant-requests';
+import { credentialHeadersOf, grantDeciderOf } from '../lib/http-grant-decider';
 import { ASK_SESSION_NOT_VISIBLE, askSessionVisible, visibleAskSessionIds, type AskVisibilityCaller } from '../lib/ask-visibility';
 import { answerColleagueAccessAsk } from '../lib/colleague-access-answer';
 import { readAskSessions } from '../lib/session-ask-sessions';
@@ -109,7 +111,7 @@ export function registerSessionAsksRoutes(): void {
         if (surfaceRow?.spaceId && hidden.has(surfaceRow.spaceId)) return false;
         // Only asks of a session the caller may open (lib/ask-visibility.ts) and may decide.
         // A connector approval takes the resolve route's rule on its own session, as Needs you does.
-        return askListable(ask, { openable, reviewVisible, mayDecide: (pair) => mayDecide(caller, sessions, pair) });
+        return askListable(ask, { openable, reviewVisible, mayDecide: (pair) => mayDecide(caller, sessions, pair), mayGrant: caller.isManager });
       });
       return c.json({
         // A title only of a session the caller may open: an approval listed through Review can show on one they may not.
@@ -191,6 +193,26 @@ export function registerSessionAsksRoutes(): void {
           deliver,
         });
         return c.json(answer.body, answer.status);
+      }
+
+      if (parsed.kind === 'grant') {
+        const row = await getGrantRequest(projectId, parsed.id);
+        if (!row || !row.sessionId) return c.json({ error: 'Not found' }, 404);
+        const decision = body.decision;
+        if (decision !== 'allow' && decision !== 'deny') {
+          return c.json({ error: "decision must be 'allow' or 'deny'" }, 400);
+        }
+        const ask = { session_id: row.sessionId, surface_session_id: row.surfaceSessionId ?? row.sessionId, sessionId: row.sessionId, surfaceSessionId: row.surfaceSessionId };
+        const sessions = await readAskSessions(projectId, [row.sessionId, row.surfaceSessionId ?? row.sessionId]);
+        if (askInHiddenSpace(sessions, ask, await hiddenSpaceIds(projectId, loaded.userId, callerKortixSessionId(c)))) {
+          return c.json({ error: 'Not found' }, 404);
+        }
+        // Who may allow is who may grant, whatever session asked: the granting
+        // route decides, run as this person (lib/grant-requests.ts).
+        const deliver = decision === 'allow' || (await mayRunSessionAgent(c, loaded, projectId, row.sessionId));
+        const mayDecide = grantDeciderOf(c, loaded, projectId);
+        const answer = await decideGrantRequest({ row, decision, decidedBy: loaded.userId, credentialHeaders: credentialHeadersOf(c), deliver, mayDecide: () => mayDecide(row) });
+        return c.json(answer.body, answer.status as 200 | 403 | 404 | 409);
       }
 
       if (parsed.kind === 'permission') {

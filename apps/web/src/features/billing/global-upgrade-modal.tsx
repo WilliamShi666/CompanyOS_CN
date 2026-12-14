@@ -1,5 +1,6 @@
 'use client';
 
+import { BillingGateExitConfirmation } from '@/features/billing/billing-gate-exit-confirmation';
 import { FreeGrantNotice } from '@/features/billing/free-grant-notice';
 import { SignupTrialModal } from '@/features/billing/signup-trial-offer';
 import { PlanChanger } from '@/features/billing/plan-card';
@@ -75,7 +76,7 @@ import {
 } from '@phosphor-icons/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ComputeBillingDetails } from './compute-billing-explainer';
 
 export interface UpgradePlansModalProps {
@@ -200,7 +201,71 @@ function useBillingModalAnalytics(opts: {
   );
 }
 
-export function UpgradePlansModal({
+// Explicitly classify every opener: voluntary billing visits never confirm dismissal.
+const BILLING_GATE_TRIGGERS: Record<UpgradeTrigger, boolean> = {
+  send_gate: true,
+  session_blocked: true,
+  session_gate_card: true,
+  new_session: true,
+  new_session_refused: true,
+  api_402: true,
+  api_error: true,
+  no_model_toast: true,
+  model_gate: true,
+  voice_call: true,
+  dictation: true,
+  download: true,
+  sidebar_upgrade: false,
+  sidebar_balance: false,
+  free_pitch: false,
+  command_palette: false,
+};
+
+export function UpgradePlansModal(props: UpgradePlansModalProps) {
+  const [confirmExit, setConfirmExit] = useState(false);
+  const [wasOpen, setWasOpen] = useState(props.open);
+  if (wasOpen !== props.open) {
+    setWasOpen(props.open);
+    setConfirmExit(false);
+  }
+  // Live state wins over the hint captured when the gate opened. Unknown is
+  // not unsubscribed; a successful programmatic close bypasses this callback.
+  const unsubscribed = props.accountState
+    ? !accountHasLiveSubscription(props.accountState)
+    : props.hasSubscription !== undefined
+      ? !props.hasSubscription
+      : props.billingState === 'no_subscription';
+  const eligible = !!props.trigger && BILLING_GATE_TRIGGERS[props.trigger] && unsubscribed;
+  const confirming = props.open && eligible && confirmExit;
+
+  return (
+    <UpgradePlansModalContent
+      {...props}
+      onOpenChange={(next) => {
+        if (!next && eligible) setConfirmExit(true);
+        else props.onOpenChange(next);
+      }}
+      overlayClassName={confirming ? 'bg-transparent backdrop-blur-none' : undefined}
+      exitConfirmation={
+        <BillingGateExitConfirmation
+          open={confirming}
+          onContinue={() => setConfirmExit(false)}
+          onLeave={() => {
+            setConfirmExit(false);
+            props.onOpenChange(false);
+          }}
+        />
+      }
+    />
+  );
+}
+
+interface BillingExitOverlayProps {
+  exitConfirmation?: ReactNode;
+  overlayClassName?: string;
+}
+
+function UpgradePlansModalContent({
   open,
   onOpenChange,
   accountState,
@@ -210,7 +275,9 @@ export function UpgradePlansModal({
   accountLoading,
   trigger,
   accountId,
-}: UpgradePlansModalProps) {
+  exitConfirmation,
+  overlayClassName,
+}: UpgradePlansModalProps & BillingExitOverlayProps) {
   const tI18nHardcoded = useTranslations('hardcodedUi');
   const t = useTranslations('billing.credits.modal');
   const plans = useUpgradePlans();
@@ -251,6 +318,8 @@ export function UpgradePlansModal({
         projectId={routeProjectId}
         accountId={trialAccountId}
         onStart={() => reportClick('start_trial')}
+        exitConfirmation={exitConfirmation}
+        overlayClassName={overlayClassName}
       />
     );
   }
@@ -265,6 +334,8 @@ export function UpgradePlansModal({
         accountLoading={accountLoading}
         leadWithTopUp={layout === 'topup-first'}
         reportClick={reportClick}
+        exitConfirmation={exitConfirmation}
+        overlayClassName={overlayClassName}
       />
     );
   }
@@ -277,7 +348,7 @@ export function UpgradePlansModal({
 
   return (
     <Modal open={open} onOpenChange={onOpenChange}>
-      <ModalContent variant="base" className="gap-0 space-y-0 p-0 lg:max-w-4xl">
+      <ModalContent variant="base" className="gap-0 space-y-0 p-0 lg:max-w-4xl" overlayClassName={overlayClassName}>
         <ModalHeader className="space-y-2 px-6 pt-7 pb-3 md:px-8">
           <ModalTitle className="text-2xl font-medium tracking-tight text-balance">
             {t('title')}
@@ -343,6 +414,7 @@ export function UpgradePlansModal({
             </Item>
           )}
         </div>
+        {exitConfirmation}
       </ModalContent>
     </Modal>
   );
@@ -457,6 +529,16 @@ function UpgradePlanCard({
   );
 }
 
+const COMPACT_NUMBER_FORMATS = new Map<string, Intl.NumberFormat>();
+function getCompactNumberFormat(locale: string): Intl.NumberFormat {
+  let formatter = COMPACT_NUMBER_FORMATS.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { notation: 'compact' });
+    COMPACT_NUMBER_FORMATS.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /**
  * Free's price row, in the credits ladder's layout: the credits on the left,
  * the price and the agent hours on the right. Both columns then read the same
@@ -465,7 +547,7 @@ function UpgradePlanCard({
 function FreePriceRow() {
   const t = useTranslations('billing.credits.tiers');
   const locale = useLocale();
-  const compact = new Intl.NumberFormat(locale, { notation: 'compact' }).format(FREE_MONTHLY_CREDITS);
+  const compact = getCompactNumberFormat(locale).format(FREE_MONTHLY_CREDITS);
   const label = t('credits', { credits: compact });
   // A locale that puts the unit first keeps the whole label at one size.
   const unit = label.startsWith(compact) ? label.slice(compact.length).trim() : null;
@@ -489,7 +571,7 @@ function FreePriceRow() {
   );
 }
 
-interface CreditTopUpModalProps {
+interface CreditTopUpModalProps extends BillingExitOverlayProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   accountState?: AccountState;
@@ -521,6 +603,8 @@ function CreditTopUpModal({
   accountLoading,
   leadWithTopUp,
   reportClick,
+  exitConfirmation,
+  overlayClassName,
 }: CreditTopUpModalProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const t = useTranslations('billing.credits.modal');
@@ -580,7 +664,7 @@ function CreditTopUpModal({
 
   return (
     <Modal open={open} onOpenChange={onOpenChange}>
-      <ModalContent className="gap-0 space-y-0 p-0 sm:max-w-md">
+      <ModalContent className="gap-0 space-y-0 p-0 lg:max-w-md" overlayClassName={overlayClassName}>
         <ModalHeader className="gap-1.5 px-6 pt-6 pb-6">
           <ModalTitle className="pr-8 text-lg font-medium tracking-tight">{copy.title}</ModalTitle>
           <ModalDescription className="text-sm text-pretty">{line}</ModalDescription>
@@ -666,6 +750,7 @@ function CreditTopUpModal({
             </Button>
           </div>
         ) : null}
+        {exitConfirmation}
       </ModalContent>
     </Modal>
   );

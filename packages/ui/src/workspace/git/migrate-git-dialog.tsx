@@ -164,7 +164,7 @@ export function MigrateGitDialog({
 
   return (
     <Modal open={open} onOpenChange={close}>
-      <ModalContent className="flex flex-col overflow-hidden sm:max-w-md">
+      <ModalContent className="flex flex-col overflow-hidden lg:max-w-md">
         <ModalHeader className="shrink-0">
           <ModalTitle>{t('migrateTitle')}</ModalTitle>
           <ModalDescription>{t('migrateDescription')}</ModalDescription>

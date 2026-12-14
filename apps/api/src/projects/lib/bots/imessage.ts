@@ -56,13 +56,13 @@ import { sessionAttachmentStore } from '../session-attachments';
 import { botAccess } from './access';
 import { botActorGroupIds, loadBotMembers, loadBotMembersOf } from './members';
 import { BotChatCreateError, BotError, ensureBotChat, usableBot, visibleBot, type BotActor } from './service';
+import { checkUploadType, UPLOAD_SNIFF_BYTES } from '../../../shared/upload-type-policy';
 
 const PLATFORM = 'imessage';
 /** Most Bots the `switch` reply lists (one digit each). */
 const SWITCH_BOTS_MAX = 9;
 /** `client_message_id` cap of the prompt inbox. */
 const CLIENT_MESSAGE_ID_MAX = 128;
-const MIME_RE = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/;
 
 type BotRow = typeof bots.$inferSelect;
 type HandleRow = typeof botHandles.$inferSelect;
@@ -157,11 +157,6 @@ function cleanFilename(raw: string): string {
   return (raw.trim() || 'File').slice(0, 1024);
 }
 
-function cleanMime(raw: string): string {
-  const mime = (raw.split(';')[0] ?? '').trim().toLowerCase();
-  return MIME_RE.test(mime) ? mime : 'application/octet-stream';
-}
-
 /**
  * Prompt the Bot's one chat as `userId`, the way the web composer does
  * (`routes/session-prompts.ts`): the gate, the chat (`ensureBotChat`), the
@@ -199,7 +194,10 @@ export async function promptBotChatFromImessage(input: ImessagePromptInput): Pro
       return { ok: false, reason: 'invalid', message: 'Attachments must be 50 MiB or smaller.' };
     }
     const filename = cleanFilename(file.filename);
-    const mime = cleanMime(file.mime);
+    // The shared upload type policy: the stored type is the one it accepted.
+    const typed = checkUploadType({ surface: 'channel_message', filename, mime: file.mime, head: file.bytes.subarray(0, UPLOAD_SNIFF_BYTES) });
+    if (!typed.ok) return { ok: false, reason: 'invalid', message: typed.message };
+    const mime = typed.mime;
     const saved = await sessionAttachmentStore().put({
       projectId: project.projectId,
       sessionId,

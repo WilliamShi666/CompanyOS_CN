@@ -320,7 +320,7 @@ flow(
       for (const [name, value] of Object.entries(fields)) form.append(name, value);
       return form;
     };
-    const clip = () => new File([new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00])], 'turn.wav', { type: 'audio/wav' });
+    const clip = () => new File([new TextEncoder().encode('RIFF\0\0\0\0WAVEfmt ')], 'turn.wav', { type: 'audio/wav' });
     const speech = { model: 'ke2e-speech-model', input: 'Hello.', voice: 'ke2e-voice' };
 
     await ctx.step('ANON cannot transcribe, speak or list voices, on the gateway and through the API bridge', async () => {
@@ -352,6 +352,11 @@ flow(
         .filter(([r, message]) => r.statusCode !== 400 || r.json<{ code: string; message: string }>().message !== message)
         .map(([r, message]) => `${message} → ${r.statusCode} ${r.text().slice(0, 160)}`);
       if (wrong.length) throw new Error(wrong.join('\n'));
+    });
+
+    await ctx.step('a file that is no recording by its bytes is 415, whatever its name says', async () => {
+      const page = new File(['<!doctype html><p>Not audio</p>'], 'turn.wav', { type: 'audio/wav' });
+      (await as.post('/v1/audio/transcriptions', upload({ model: 'ke2e-stt-model', file: page }))).status(415).body().has('$.code', 'upload_type_not_allowed');
     });
 
     await ctx.step('a malformed speech request is a 400 that names the field', async () => {

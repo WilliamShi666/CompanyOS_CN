@@ -796,7 +796,7 @@ export const useKortixComputerStore = create<KortixComputerState>()(
         set(initialState);
       },
     }),
-    { name: 'kortix-computer-store' },
+    { name: 'kortix-computer-store', enabled: process.env.NODE_ENV === 'development' },
   ),
 );
 

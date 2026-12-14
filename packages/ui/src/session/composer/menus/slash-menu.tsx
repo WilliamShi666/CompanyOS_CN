@@ -21,6 +21,7 @@ import { useTranslations } from '../../../i18n';
 import { ContextRing } from '../context-ring';
 
 import { MenuCard, MenuRow, MenuSectionHeading, MenuTipFrame } from './menu-shell';
+import { usePublishSuggestionListbox } from './suggestion-aria';
 import type { SlashRow, SlashSection } from './slash-items';
 
 /**
@@ -168,11 +169,16 @@ export function SlashMenu({
   const t = useTranslations('sessionUi.composerMenus');
   // The list card mounts only when a section exists: measure again when it does.
   const { cardRef, maxHeight } = useViewportFitHeight(sections.length > 0);
+  const hasSections = sections.length > 0;
+  usePublishSuggestionListbox(
+    hasSections ? 'composer-suggestions-slash' : null,
+    hasSections ? `slash-row-${selectedIndex}` : null,
+  );
   // A query that matches nothing keeps the card, with one dead row saying so.
   // Returning `null` made the palette DISAPPEAR mid-word — the user could not
   // tell "no match" from "the menu closed", and one backspace brought it back
   // from nowhere.
-  if (!sections.length) {
+  if (!hasSections) {
     return (
       <MenuCard className="mb-2.5 w-[min(22rem,100%)] rounded-xl">
         <p role="status" className="text-muted-foreground px-3 py-2.5 text-sm">
@@ -200,6 +206,7 @@ export function SlashMenu({
         className="flex max-h-96 w-full flex-col rounded-xl"
       >
         <div
+          id="composer-suggestions-slash"
           role="listbox"
           data-suggestion-menu="slash"
           aria-label={t('commandsAndActions')}

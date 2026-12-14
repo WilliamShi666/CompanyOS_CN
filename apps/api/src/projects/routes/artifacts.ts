@@ -361,7 +361,7 @@ export function registerArtifactRoutes(): void {
     summary: 'Publish new files as an artifact (into your folder in Files)',
     ...auth,
     request: { params: ProjectParams, body: { required: true, content: { 'application/json': { schema: PublishBody } } } },
-    responses: { 201: json(ArtifactDetailSchema, 'The artifact'), ...errors(400, 403, 404, 409, 413, 503) },
+    responses: { 201: json(ArtifactDetailSchema, 'The artifact'), ...errors(400, 403, 404, 409, 413, 415, 503) },
   }), async (c) => {
     const { workspaceId: projectId } = c.req.valid('param');
     const access = await authorize(c, projectId, 'write');
@@ -444,7 +444,7 @@ export function registerArtifactRoutes(): void {
     description: 'Each file is written to its path in Files (a save, a commit of the volume). Pass base_version to refuse a stale save (409 version_conflict).',
     ...auth,
     request: { params: ArtifactParams, body: { required: true, content: { 'application/json': { schema: SaveBody } } } },
-    responses: { 200: json(ArtifactDetailSchema, 'The artifact now'), ...errors(400, 403, 404, 409, 413, 503) },
+    responses: { 200: json(ArtifactDetailSchema, 'The artifact now'), ...errors(400, 403, 404, 409, 413, 415, 503) },
   }), async (c) => {
     const { workspaceId: projectId, artifactId } = c.req.valid('param');
     const loaded = await loadArtifact(c, projectId, artifactId, 'write');

@@ -6,23 +6,38 @@ import { useId, useState } from 'react';
 import { useUiComponents, useUiLink } from '../../providers/ui-provider';
 import { useTranslations } from '../../i18n';
 import {
-  type AccountSecretResource, getProjectDetail,
+  type AccountSecretResource,
+  getProject,
 } from '@kortix/sdk';
-import { useAccountSecretResources, useModelAccess, useProjectSession, useSessionProviderSecretPools } from '@kortix/sdk/react';
+import {
+  contract,
+  qk,
+  useAccountSecretResources,
+  useModelAccess,
+  useProjectSession,
+  useSessionProviderSecretPools,
+} from '@kortix/sdk/react';
+import { PROVIDER_LABELS } from '@kortix/llm-catalog/lite';
 import { Button } from '../../primitives/button';
 import { Checkbox, CHECKBOX_LIST_ROW } from '../../primitives/checkbox';
 import Loading from '../../primitives/loading';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../primitives/select';
 import { ErrorState } from '../../primitives/error-state';
 import { needsReconnection } from '../../internal/lib/account-secret-access';
-import { LLM_PROVIDER_BY_ID } from '../../internal/lib/llm-providers';
 import { Field, FieldLabel } from '../../primitives/field';
 import { DialogDepthProvider } from '../../lib/z-stack';
 import { keysForSession, normalizePoolSelection, sessionPersonalKeys, type PersonalKeysReason, type ProviderPoolDrafts } from './provider-pool-draft';
 
 function useResources(projectId: string) {
-  const project = useQuery({ queryKey: ['provider-pool-project', projectId], queryFn: () => getProjectDetail(projectId) });
-  const accountId = project.data?.project?.account_id;
+  // Reuse the warm bare project summary (~10ms) that ProjectShell already caches
+  // instead of issuing a duplicate uncached git-reading `/detail` request.
+  const project = useQuery({
+    queryKey: qk.project.summary(projectId),
+    queryFn: () => getProject(projectId),
+    enabled: !!projectId,
+    ...contract('config'),
+  });
+  const accountId = project.data?.account_id;
   const resources = useAccountSecretResources(accountId, projectId);
   return { project, resources };
 }
@@ -94,7 +109,7 @@ function PoolChoices({ projectId, providers, providerId, onProviderChange, keys,
       <Select value={providerId} onValueChange={onProviderChange} disabled={disabled}>
         <SelectTrigger id={id}><SelectValue /></SelectTrigger>
         <SelectContent>{providers.map((provider) => <SelectItem key={provider} value={provider}>
-          {provider === 'codex' ? 'ChatGPT' : LLM_PROVIDER_BY_ID.get(provider)?.label ?? provider}
+          {provider === 'codex' ? 'ChatGPT' : PROVIDER_LABELS[provider] ?? provider}
         </SelectItem>)}</SelectContent>
       </Select>
     </Field>

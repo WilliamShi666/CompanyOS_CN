@@ -1,4 +1,4 @@
-import { ScrollView } from 'react-native';
+import { FlatList } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { IOS_NATIVE_SELECT_AVAILABLE, IosNativeSelect } from '@/components/kortix/native-select';
@@ -64,12 +64,20 @@ export function SheetSelectField({
         portalHost={OVERLAY_PORTAL_HOST}
         insets={{ top: insets.top, bottom: insets.bottom + 12, left: 16, right: 16 }}
         className="w-64">
-        <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled">
-          {options.map((option) => (
-            <SelectItem key={option.value} {...option} />
-          ))}
-        </ScrollView>
+        <FlatList
+          data={options}
+          keyExtractor={optionKey}
+          renderItem={renderSelectOption}
+          style={{ maxHeight: 320 }}
+          keyboardShouldPersistTaps="handled"
+        />
       </SelectContent>
     </Select>
   );
+}
+
+const optionKey = (option: NonNullable<Option>) => option.value;
+
+function renderSelectOption({ item }: { item: NonNullable<Option> }) {
+  return <SelectItem {...item} />;
 }

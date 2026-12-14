@@ -23,11 +23,11 @@ export function TasksPage({ projectId }: { projectId: string }) {
   }
   return (
     <div className="bg-background flex h-svh max-h-svh min-h-0 flex-1 flex-col overflow-clip">
-      <ProjectPageHeader title={t('title')} />
       {flag.isLoading ? (
         // The list's own skeleton while the flag answers: no read starts before it says yes. The rows sit where the
         // loaded list puts them: under the tabs row (h-11, `reminders` is on by default) and the add field (h-8 + pb-2).
         <div aria-busy className="flex min-h-0 flex-1 flex-col">
+          <ProjectPageHeader title={t('title')} />
           <div aria-hidden className="h-11 shrink-0" />
           <div aria-hidden className="h-10 shrink-0" />
           <ul className="px-1.5">
@@ -37,7 +37,8 @@ export function TasksPage({ projectId }: { projectId: string }) {
           </ul>
         </div>
       ) : (
-        <TasksView projectId={projectId} />
+        // The view draws the title: over the list beside the detail's own row, or as the page header when stacked.
+        <TasksView projectId={projectId} title={t('title')} />
       )}
     </div>
   );

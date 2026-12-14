@@ -3,7 +3,7 @@
  * edits it. The page runs sandboxed (no same origin with the app), so the
  * editor and the page talk only by postMessage on one channel id:
  *
- *   page → editor  ready · hover {tid} · select {tid} · text {tid, html} ·
+ *   page → editor  ready · hover {tid, rect, around} · select {tid} · text {tid, html} ·
  *                  info {tid, tag, kind, rect, computed} · key {key, mod, shift} ·
  *                  move {tid, parent, before}
  *   editor → page  select {tid} · style {tid, prop, value} · rootVar {name, value} ·
@@ -29,7 +29,7 @@ export const BRIDGE_STYLE_PROPS = [
 
 export type BridgeIn =
   | { type: 'ready' }
-  | { type: 'hover'; tid: number | null }
+  | { type: 'hover'; tid: number | null; rect?: { x: number; y: number; w: number; h: number }; around?: boolean }
   | { type: 'select'; tid: number | null }
   | { type: 'text'; tid: number; html: string }
   | { type: 'info'; tid: number; tag: string; rect: { x: number; y: number; w: number; h: number }; computed: Record<string, string>; editing: boolean }
@@ -76,7 +76,8 @@ function byTid(t){return t==null?null:document.querySelector('[data-kx-tid="'+t+
 function box(color,width,chip){var d=document.createElement('div');d.setAttribute('data-kx-ui','');d.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;box-sizing:border-box;display:none;border:'+width+'px solid '+color+';';if(chip){var c=document.createElement('div');c.style.cssText='position:absolute;left:-'+width+'px;bottom:100%;margin-bottom:2px;background:'+color+';color:#fff;font:600 10px/16px ui-sans-serif,system-ui,sans-serif;padding:0 5px;border-radius:3px;white-space:nowrap;';d.appendChild(c);}return d;}
 function mount(){if(ui||!document.body)return;
 // A drawn arrow is a thin line in a small svg: its whole box takes the pointer here, so it is easy to pick.
-var st=document.createElement('style');st.setAttribute('data-kx-ui','');st.textContent='svg{pointer-events:bounding-box}';(document.head||document.body).appendChild(st);
+// A finger drag moves elements instead of scrolling the page (touch screens).
+var st=document.createElement('style');st.setAttribute('data-kx-ui','');st.textContent='svg{pointer-events:bounding-box}html{touch-action:none}';(document.head||document.body).appendChild(st);
 ui={hov:box(ACC,1,false),sel:box(ACC,2,true),line:box(ACC,0,false)};ui.line.style.background=ACC;ui.line.style.borderRadius='2px';
 // The corner handle: drag it to resize the selection.
 ui.grip=document.createElement('div');ui.grip.setAttribute('data-kx-ui','');ui.grip.setAttribute('data-kx-grip','');ui.grip.style.cssText='position:fixed;z-index:2147483647;width:10px;height:10px;box-sizing:border-box;background:#fff;border:2px solid '+ACC+';border-radius:2px;cursor:nwse-resize;display:none;';
@@ -106,7 +107,7 @@ var icon=el.querySelector('svg,img');if(icon){var w=document.createTreeWalker(el
 var s=getSelection();s.removeAllRanges();s.addRange(r);}catch(e){}info();}
 function isText(el){var t=el.tagName.toLowerCase();if(/^(img|video|svg|canvas|iframe|input|textarea|select|hr|br|picture)$/.test(t))return false;var words=(el.textContent||'').trim().length>0;for(var i=0;i<el.children.length;i++){var c=el.children[i].tagName.toLowerCase();if(/^(svg|img)$/.test(c)&&words)continue;if(!/^(b|strong|i|em|u|s|span|a|code|small|sup|sub|br|mark|abbr|time)$/.test(c))return false;}return words||/^(h[1-6]|p|span|a|button|li|label)$/.test(t);}
 function swallow(e){if(editing&&editing.contains(e.target))return true;e.preventDefault();e.stopPropagation();if(e.stopImmediatePropagation)e.stopImmediatePropagation();return false;}
-document.addEventListener('mousemove',function(e){var el=tidOf(e.target);if(el!==hov){hov=el;draw();send({type:'hover',tid:el?+el.getAttribute('data-kx-tid'):null});}},true);
+document.addEventListener('mousemove',function(e){var el=tidOf(e.target);if(el!==hov){hov=el;draw();var r=el&&el.getBoundingClientRect(),se=byTid(sel);send({type:'hover',tid:el?+el.getAttribute('data-kx-tid'):null,rect:r?{x:Math.round(r.left),y:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height)}:undefined,around:!!(el&&se&&el.contains(se))});}},true);
 document.addEventListener('mouseleave',function(){hov=null;draw();send({type:'hover',tid:null});},true);
 ['mousedown','mouseup','pointerdown','pointerup','submit','auxclick'].forEach(function(n){document.addEventListener(n,function(e){if(!(editing&&editing.contains(e.target))){e.preventDefault();e.stopPropagation();
 // Cancelling the press keeps focus where it was (the app around the frame): take it, so keys reach this page.
@@ -126,6 +127,8 @@ if(!drag.on){if(Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)<6)return;d
 var cs=getComputedStyle(drag.el);if(cs.position==='absolute'){var L=parseFloat(cs.left),T=parseFloat(cs.top);drag.free={left:isFinite(L)?L:drag.el.offsetLeft-(parseFloat(cs.marginLeft)||0),top:isFinite(T)?T:drag.el.offsetTop-(parseFloat(cs.marginTop)||0)};drag.el.style.right='auto';drag.el.style.bottom='auto';}}
 if(drag.free){var nl=Math.round(drag.free.left+e.clientX-drag.x),nt=Math.round(drag.free.top+e.clientY-drag.y);drag.el.style.left=nl+'px';drag.el.style.top=nt+'px';drag.to={left:nl,top:nt};draw();return;}
 drag.drop=dropAt(e.clientX,e.clientY);showLine(drag.drop&&drag.drop.line);},true);
+// The browser took the touch over (a system gesture): the drag ends where it was, unsaved.
+document.addEventListener('pointercancel',function(){if(!drag)return;var d=drag;drag=null;showLine(null);document.documentElement.style.cursor='';if(d.on)send({type:'dragging',on:false});},true);
 document.addEventListener('pointerup',function(){if(!drag)return;var d=drag;drag=null;showLine(null);document.documentElement.style.cursor='';if(!d.on)return;send({type:'dragging',on:false});justDragged=true;setTimeout(function(){justDragged=false;},0);
 if(d.free){if(d.to)send({type:'place',tid:+d.el.getAttribute('data-kx-tid'),left:d.to.left,top:d.to.top});return;}
 if(d.drop)send({type:'move',tid:+d.el.getAttribute('data-kx-tid'),parent:+d.drop.parent.getAttribute('data-kx-tid'),before:d.drop.before?+d.drop.before.getAttribute('data-kx-tid'):null});},true);

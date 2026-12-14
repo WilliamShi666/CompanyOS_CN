@@ -156,6 +156,16 @@ interface PtyEntry {
   exitedAt?: number
   /** The signal that ended the shell, when one did. */
   exitSignal?: string
+  /** What the shell is spawned from, again on every restart. */
+  spawn: { command: string; args: string[]; cwd: string; env: Record<string, string>; echo: boolean }
+  /** An interactive shell (no command given): `exit` starts a new one in place. */
+  restartable: boolean
+  /** When the current shell was spawned. */
+  spawnedAt: number
+  /** Shells in a row that died within `QUICK_DEATH_MS`. */
+  quickDeaths: number
+  /** Removed on purpose: its shell never comes back. */
+  removed?: boolean
 }
 
 export interface PtySpawnOptions {
@@ -228,6 +238,10 @@ const EXITED_ENTRY_TTL_MS = 10 * 60_000
  * as the last frames can overtake them at a proxy between the two.
  */
 const EXIT_CLOSE_GRACE_MS = 1000
+/** A shell that ends sooner than this after its spawn died at once, not because a person typed `exit`. */
+const QUICK_DEATH_MS = 1000
+/** After this many quick deaths in a row the terminal ends instead of restarting a shell that cannot run. */
+const MAX_QUICK_DEATHS = 3
 /** `ECHO` in termios `c_lflag`: the same bit on Linux and macOS. */
 const TERMIOS_ECHO = 0o10
 /** One binary frame carries at most this much. */
@@ -399,6 +413,27 @@ export function createPtyRegistry(cfg: Config, hooks: PtyRegistryHooks = {}): Pt
     return `pty exited${exitCode === null || exitCode === undefined ? '' : ` (${exitCode})`}`
   }
 
+  /**
+   * The shell ended. An interactive shell starts again in the same terminal:
+   * every attached client keeps its connection and its scrollback, and reads
+   * one dim line and the new prompt. A command, a removed terminal, or a shell
+   * that keeps dying at once ends the terminal.
+   */
+  function shellEnded(entry: PtyEntry, exitCode: number | null, signal: string | null): void {
+    if (entry.removed || !entry.restartable) return finish(entry, exitCode, signal)
+    entry.quickDeaths = Date.now() - entry.spawnedAt < QUICK_DEATH_MS ? entry.quickDeaths + 1 : 0
+    if (entry.quickDeaths >= MAX_QUICK_DEATHS) return finish(entry, exitCode, signal)
+    for (const client of entry.clients) {
+      pump(entry, client, true)
+      try { client.conn.sendMessage({ t: 'restart', code: exitCode, signal }) } catch {}
+    }
+    const why = signal ?? (exitCode === null ? '' : String(exitCode))
+    const leaveAltScreen = entry.modes.modes.altScreen !== 0 ? '\x1b[?1049l' : ''
+    output(entry, new TextEncoder().encode(`${leaveAltScreen}\r\n\x1b[2mShell exited${why ? ` (${why})` : ''} · new shell\x1b[0m\r\n`))
+    spawnShell(entry)
+    logger.info('[pty] shell restarted', { id: entry.meta.id, exitCode, signal, pid: entry.meta.pid })
+  }
+
   function finish(entry: PtyEntry, exitCode: number | null, signal: string | null): void {
     entry.meta.status = 'exited'
     entry.exitedAt = Date.now()
@@ -462,18 +497,29 @@ export function createPtyRegistry(cfg: Config, hooks: PtyRegistryHooks = {}): Pt
       viewers: new Set(),
       clients: new Set(),
       lastActivityAt: Date.now(),
+      spawn: { command, args, cwd, env: env as Record<string, string>, echo: opts.echo !== false },
+      restartable: !opts.command,
+      spawnedAt: 0,
+      quickDeaths: 0,
     }
+    spawnShell(entry)
+    entries.set(id, entry)
+    return entry
+  }
 
+  /** Start the entry's process at its current size. Its output goes to the entry's ring. */
+  function spawnShell(entry: PtyEntry): void {
+    const { command, args, cwd, env, echo } = entry.spawn
     const proc = Bun.spawn([command, ...args], {
       cwd,
       env,
       onExit: (_subprocess, exitCode, signalCode) => {
         // The PTY's last read can arrive after the exit: let it land first.
-        setTimeout(() => finish(entry, exitCode, signalCode === null ? null : String(signalCode)), 20)
+        setTimeout(() => shellEnded(entry, exitCode, signalCode === null ? null : String(signalCode)), 20)
       },
       terminal: {
-        cols: size.cols,
-        rows: size.rows,
+        cols: entry.cols,
+        rows: entry.rows,
         name: 'xterm-256color',
         data: (_terminal, data) => {
           // Bun reuses the read buffer: the ring keeps its own copy.
@@ -483,12 +529,11 @@ export function createPtyRegistry(cfg: Config, hooks: PtyRegistryHooks = {}): Pt
     })
 
     // Before any client can send input: the flag is set in the same tick as the spawn.
-    if (opts.echo === false && proc.terminal) proc.terminal.localFlags &= ~TERMIOS_ECHO
+    if (!echo && proc.terminal) proc.terminal.localFlags &= ~TERMIOS_ECHO
 
     entry.proc = proc
     entry.meta.pid = proc.pid
-    entries.set(id, entry)
-    return entry
+    entry.spawnedAt = Date.now()
   }
 
   function resize(entry: PtyEntry, cols: number, rows: number): void {
@@ -556,6 +601,7 @@ export function createPtyRegistry(cfg: Config, hooks: PtyRegistryHooks = {}): Pt
     remove(id) {
       const entry = entries.get(id)
       if (!entry) return false
+      entry.removed = true
       try { entry.proc.terminal?.close() } catch {}
       try { entry.proc.kill() } catch {}
       entries.delete(id)

@@ -83,7 +83,7 @@ import {
   sessionDisplayTitle,
   subsessionTitle,
 } from '@/lib/session/session-list';
-import { subAgentRelation, subAgentsOf } from '@/lib/session/sub-agents';
+import { subAgentRelation, subAgentsOf, type SubAgentRelation } from '@/lib/session/sub-agents';
 import { ProjectLeftDrawer } from '@/components/session/ProjectLeftDrawer';
 import {
   SessionActionsLiveBridge,
@@ -206,6 +206,38 @@ const coveringRouteOptions = ({ route }: { route: { params?: object } }) => ({
 
 /** Shared empty list: a fresh `[]` per render would re-render the thread. */
 const EMPTY_SUB_AGENTS: ProjectSession[] = [];
+const EMPTY_PROJECT_SESSIONS: ProjectSession[] = [];
+
+function sameSubAgentRelation(a: SubAgentRelation | null, b: SubAgentRelation | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.type !== b.type) return false;
+  if (a.type === 'parent' && b.type === 'parent') return a.count === b.count;
+  if (a.type === 'child' && b.type === 'child') {
+    return (
+      a.parent.session_id === b.parent.session_id &&
+      a.parentTitle === b.parentTitle &&
+      a.parent.runtime_session_id === b.parent.runtime_session_id &&
+      a.parent.updated_at === b.parent.updated_at
+    );
+  }
+  return false;
+}
+
+function sameSubAgentList(a: ProjectSession[], b: ProjectSession[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].session_id !== b[i].session_id ||
+      a[i].updated_at !== b[i].updated_at ||
+      a[i].name !== b[i].name ||
+      a[i].status !== b[i].status
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** The stack's `screenListeners`, as a function of the focused route. */
 type StackScreenListeners = Extract<
@@ -295,7 +327,7 @@ export function ProjectScreen() {
 
   // Data
   // Repo-first project sessions (web model): GET /projects/:id/sessions.
-  const { data: projectSessions = [] } = useProjectSessions(projectId, { poll: isFocused });
+  const { data: projectSessions = EMPTY_PROJECT_SESSIONS } = useProjectSessions(projectId, { poll: isFocused });
 
   // Project route stack (ProjectRoutes).
   const [homeKey, setHomeKey] = useState(0);
@@ -394,14 +426,28 @@ export function ProjectScreen() {
   const activeParentSession = useProjectSession(projectId, activeParentSessionId).data ?? null;
   // The open thread's sub-agent relation (COR-162): the same relation the
   // session list nests by (`metadata.spawned_by_session`), over the same rows.
-  const activeSubAgentRelation = useMemo(
-    () => subAgentRelation(activeProjectSession, activeParentSession, projectSessions),
-    [activeProjectSession, activeParentSession, projectSessions]
-  );
-  const activeSubAgents = useMemo(
-    () => (activeProjectSession ? subAgentsOf(activeProjectSession.session_id, projectSessions) : EMPTY_SUB_AGENTS),
-    [activeProjectSession, projectSessions]
-  );
+  // Structurally stabilized so unchanged `projectSessions` refetches keep the
+  // same object/array references and do not cascade re-renders into `SessionPage`.
+  const prevSubAgentRelationRef = useRef<SubAgentRelation | null>(null);
+  const activeSubAgentRelation = useMemo(() => {
+    const next = subAgentRelation(activeProjectSession, activeParentSession, projectSessions);
+    if (sameSubAgentRelation(prevSubAgentRelationRef.current, next)) {
+      return prevSubAgentRelationRef.current;
+    }
+    prevSubAgentRelationRef.current = next;
+    return next;
+  }, [activeProjectSession, activeParentSession, projectSessions]);
+  const prevSubAgentsRef = useRef<ProjectSession[]>(EMPTY_SUB_AGENTS);
+  const activeSubAgents = useMemo(() => {
+    const next = activeProjectSession
+      ? subAgentsOf(activeProjectSession.session_id, projectSessions)
+      : EMPTY_SUB_AGENTS;
+    if (sameSubAgentList(prevSubAgentsRef.current, next)) {
+      return prevSubAgentsRef.current;
+    }
+    prevSubAgentsRef.current = next;
+    return next;
+  }, [activeProjectSession, projectSessions]);
   // Their list (`SubAgentListSheet`): the session menus' Subagents
   // (KRTX-5564), and the count chip of a thread with no `···` (a Bot chat).
   const subAgentListSheetRef = useRef<SheetRef>(null);

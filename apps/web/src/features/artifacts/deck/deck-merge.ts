@@ -237,6 +237,13 @@ export function mergeAgentEdit(base: string, mine: string, theirs: string): Merg
   const T = parseDeck(theirs).doc;
   const conflicts: string[] = [];
   let changed = mergeHead(B, M, T, conflicts);
+  const conflictSet = new Set(conflicts);
+  const addConflict = (id: string) => {
+    if (!conflictSet.has(id)) {
+      conflictSet.add(id);
+      conflicts.push(id);
+    }
+  };
 
   // ── Slides ──
   const bSlides = byId(B, 'data-slide');
@@ -276,14 +283,14 @@ export function mergeAgentEdit(base: string, mine: string, theirs: string): Merg
       if (ta === ba) {
         copyAttributes(m, t);
         changed = true;
-      } else if (ta !== ma) conflicts.push(slideConflict(id));
+      } else if (ta !== ma) addConflict(slideConflict(id));
     }
     const [bn, mn, tn] = [b, m, t].map(notesSig);
     if (mn !== bn) {
       if (tn === bn) {
         copyNotes(m, t, T);
         changed = true;
-      } else if (tn !== mn) conflicts.push(notesConflict(id));
+      } else if (tn !== mn) addConflict(notesConflict(id));
     }
   }
 
@@ -317,7 +324,7 @@ export function mergeAgentEdit(base: string, mine: string, theirs: string): Merg
     }
     const contentChanged = !(elSig(m) === elSig(b) && isLeaf(m) === isLeaf(b));
     if (!t) {
-      if (contentChanged) conflicts.push(id);
+      if (contentChanged) addConflict(id);
       continue;
     }
     // Placement: the parent and the previous shared sibling.
@@ -330,11 +337,11 @@ export function mergeAgentEdit(base: string, mine: string, theirs: string): Merg
         placeAt(t, parent, prevShared(m, 'data-el', sharedEls), 'data-el');
         changed = true;
       }
-    } else if (mPlace !== bPlace && tPlace !== bPlace && mPlace !== tPlace) conflicts.push(id);
+    } else if (mPlace !== bPlace && tPlace !== bPlace && mPlace !== tPlace) addConflict(id);
     if (!contentChanged) continue;
     if (elSig(t) === elSig(m)) continue;
     if (elSig(t) !== elSig(b) || isLeaf(t) !== isLeaf(b)) {
-      if (!conflicts.includes(id)) conflicts.push(id);
+      addConflict(id);
       continue;
     }
     if (isLeaf(m)) t.replaceWith(T.importNode(m, true));
@@ -352,7 +359,7 @@ export function mergeAgentEdit(base: string, mine: string, theirs: string): Merg
     if (!t) continue;
     // A container compares by its own attributes: its children may have moved out already.
     if (isLeaf(b) ? t.outerHTML !== b.outerHTML : ownSig(t) !== ownSig(b)) {
-      conflicts.push(id);
+      addConflict(id);
       continue;
     }
     for (const child of [...t.children]) {

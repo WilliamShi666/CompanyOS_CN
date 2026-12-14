@@ -52,6 +52,8 @@ export const NAVIGATION_REFRESH_WAIT_MS = 5_000;
 export const CLIENT_CLOCK_SKEW_MS = 30_000;
 
 const NAVIGATION_HEADERS = ['rsc', 'next-action'];
+const NAVIGATION_HEADER_SET = new Set(NAVIGATION_HEADERS);
+const RSC_HEADER_SET = new Set(['rsc']);
 
 type FetchInput = Parameters<typeof fetch>[0];
 type FetchInit = Parameters<typeof fetch>[1];
@@ -76,15 +78,18 @@ export function sessionNeedsRefresh(expiresAt: number | null, nowMs: number): bo
   return cookieIdentityPlan(expiresAt, nowMs + CLIENT_CLOCK_SKEW_MS) === 'stale';
 }
 
-function hasHeader(headers: HeadersLike | Headers | undefined, names: string[]): boolean {
+function hasHeader(headers: HeadersLike | Headers | undefined, names: ReadonlySet<string>): boolean {
   if (!headers) return false;
   if (typeof (headers as Headers).has === 'function') {
-    return names.some((name) => (headers as Headers).has(name));
+    for (const name of names) {
+      if ((headers as Headers).has(name)) return true;
+    }
+    return false;
   }
   const keys = Array.isArray(headers)
     ? headers.map(([key]) => key)
     : Object.keys(headers as Record<string, string>);
-  return keys.some((key) => names.includes(key.toLowerCase()));
+  return keys.some((key) => names.has(key.toLowerCase()));
 }
 
 function isRequest(input: FetchInput): input is Request {
@@ -106,7 +111,7 @@ function isSameOrigin(input: FetchInput, origin: string): boolean {
 
 /** A same-origin App Router request: a navigation, a prefetch or a Server Action. */
 export function isAppRouterRequest(input: FetchInput, init: FetchInit, origin: string): boolean {
-  return hasHeader(requestHeaders(input, init), NAVIGATION_HEADERS) && isSameOrigin(input, origin);
+  return hasHeader(requestHeaders(input, init), NAVIGATION_HEADER_SET) && isSameOrigin(input, origin);
 }
 
 /** The middleware's bounce: a protected route sent to `/auth` with the way back in `redirect`. */
@@ -160,7 +165,7 @@ export function gateNavigationFetch(
   const send = (input: FetchInput, init: FetchInit): Promise<Response> => {
     const response = baseFetch(input, init);
     // A Server Action decodes its own redirects; only RSC responses feed the router cache.
-    if (!hasHeader(requestHeaders(input, init), ['rsc'])) return response;
+    if (!hasHeader(requestHeaders(input, init), RSC_HEADER_SET)) return response;
     return response.then((res) => (isSignInBounce(res, deps.origin) ? signInDocument(res) : res));
   };
 

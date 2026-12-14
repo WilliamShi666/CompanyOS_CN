@@ -365,6 +365,7 @@ export function useSessionWorking(
   const query = useQuery({
     queryKey: qk.project.sessionTurn(projectId, sessionId),
     enabled: canRead,
+    staleTime: 2_000,
     // The bundle answers only the FIRST read; see `readSessionTurnObservation`.
     queryFn: () =>
       readSessionTurnObservation(projectId, sessionId, {

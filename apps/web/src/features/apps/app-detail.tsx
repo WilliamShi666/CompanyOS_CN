@@ -282,6 +282,8 @@ export function AppDetailModal({
               app={viewedChild}
               url={childAccess.session.data?.url ?? null}
               accessError={viewedChild.viewer_can_access === false || childAccess.session.isError}
+              accessCause={childAccess.session.error}
+              workspaceId={projectId}
               interactive
               className="absolute inset-0 size-full"
             />
@@ -301,6 +303,8 @@ export function AppDetailModal({
               app={app}
               url={access.session.data?.url ?? null}
               accessError={!canAccess || access.session.isError}
+              accessCause={access.session.error}
+              workspaceId={projectId}
               interactive
               className="absolute inset-0 size-full"
             />

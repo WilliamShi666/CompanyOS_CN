@@ -8,7 +8,7 @@ import { isHeicFile } from '../../internal/lib/utils/heic-convert';
 import { findDiagnosticsForFile, useDiagnosticsStore } from '../../internal/stores/diagnostics-store';
 import { isRuntimeStartingError } from '@kortix/sdk';
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type SharedImageResult, useFileSource } from './file-source';
+import { FILE_SAVE_SUGGESTED, type MediaStreamResult, type SharedImageResult, useFileSource } from './file-source';
 import { useFileCaption } from '../../internal/stores/file-preview-store';
 import { useFileAnnotations } from './file-annotations';
 import { getFileCategory, getLanguageFromExt, type FileCategory } from './preview-policy';
@@ -28,6 +28,8 @@ function isImageMime(mimeType?: string): boolean {
 const RASTER_IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 const NO_SHARED_IMAGE: SharedImageResult = { url: null, loading: false, error: null, retry: () => {} };
 const noSharedImage = (): SharedImageResult => NO_SHARED_IMAGE;
+const NO_MEDIA_STREAM: MediaStreamResult = { active: false, url: null, onError: () => {} };
+const noMediaStream = (): MediaStreamResult => NO_MEDIA_STREAM;
 
 function isBlobCategory(cat: FileCategory): cat is BlobCategory {
   return (BLOB_CATEGORIES as readonly string[]).includes(cat);
@@ -76,13 +78,13 @@ export function useFileContentState({
   // Text content (for code/text files, CSV, non-HEIC images).
   // HEIC files are loaded exclusively via the blob pipeline — the text/base64
   // endpoint often returns 500 for HEIC because the server can't encode them.
-  // A zip is fetched ONCE, as bytes. Left on the text path as well it would
-  // also be pulled as base64 through /file/content — a second full download of
-  // an archive that is often the largest thing in the workspace, for a string
-  // no branch below reads (`isContentReady` resolves off the blob for every
-  // BLOB_CATEGORY). Keyed off the filename alone, so it cannot depend on the
-  // response it is disabling.
-  const isZipArchive = getFileCategory(fileName) === 'zip';
+  // Every BLOB_CATEGORY (zip, video, audio, Office) is fetched ONCE, as bytes.
+  // Left on the text path as well it would also be pulled as base64 through
+  // /file/content — a second full download, often of the largest file in the
+  // workspace, for a string no branch below reads (`isContentReady` resolves
+  // off the blob for every BLOB_CATEGORY; KRTX-5752). Keyed off the filename
+  // alone, so it cannot depend on the response it is disabling.
+  const readsBytesOnly = isBlobCategory(getFileCategory(fileName));
   // A raster image of the live workspace draws from the page's shared image
   // store: the bytes the image card already loaded, at once, else one read of
   // the file as bytes. Never the base64 text read, a second download of the
@@ -97,7 +99,7 @@ export function useFileContentState({
     error,
     refetch,
     dataUpdatedAt,
-  } = useFileContent(isHeicImage || isZipArchive || sharedImagePath ? null : filePath);
+  } = useFileContent(isHeicImage || readsBytesOnly || sharedImagePath ? null : filePath);
 
   // The agent's turn end refetches this file. The sqlite renderer still
   // reads its own bytes, and the xlsx renderer re-parses the blob its parent
@@ -193,17 +195,23 @@ export function useFileContentState({
   // that renderer would otherwise read a sandbox path, and there is no
   // sandbox behind Files.
   const readsOwnBytes = fileCategory === 'sqlite';
+  // A video or audio file of the live sandbox plays as a stream: its first
+  // frame needs the first bytes, not the whole file (KRTX-5752). The Blob read
+  // takes over when the stream fails.
+  const mediaStream = (source.useMediaStream ?? noMediaStream)(
+    fileCategory === 'video' || fileCategory === 'audio' ? filePath : null,
+  );
   const blobPath =
-    isBlobCategory(fileCategory) || isHeicImage || (source.bytesOnly && readsOwnBytes) ? filePath : null;
-  const {
-    blobUrl,
-    blob: rawBlob,
-    isLoading: binaryLoading,
-    error: binaryError,
-  } = useBinaryBlob(blobPath);
+    !mediaStream.active && (isBlobCategory(fileCategory) || isHeicImage || (source.bytesOnly && readsOwnBytes))
+      ? filePath
+      : null;
+  const binary = useBinaryBlob(blobPath);
+  const rawBlob = binary.blob;
+  const blobUrl = mediaStream.active ? mediaStream.url : binary.blobUrl;
+  const binaryLoading = mediaStream.active ? !mediaStream.url : binary.isLoading;
   const blobLoading = sharedImagePath ? sharedImage.loading : binaryLoading;
-  const blobError = sharedImagePath ? sharedImage.error : binaryError;
-  const hasBytes = sharedImagePath ? !!sharedImage.url : !!rawBlob;
+  const blobError = sharedImagePath ? sharedImage.error : binary.error;
+  const hasBytes = sharedImagePath ? !!sharedImage.url : mediaStream.active ? !!mediaStream.url : !!rawBlob;
 
   // HEIC conversion — converts the raw HEIC blob to a renderable JPEG URL
   const { url: heicImageUrl, isConverting: heicConverting } = useHeicBlob(
@@ -272,7 +280,15 @@ export function useFileContentState({
         const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
         const file = new File([blob], fileName, { type: 'text/plain' });
         if (source.save) {
-          await source.save(filePath, file, draftRevisionRef.current);
+          const outcome = await source.save(filePath, file, draftRevisionRef.current);
+          if (outcome === FILE_SAVE_SUGGESTED) {
+            // Nothing was saved and the source said where the change went: back to the file's own content.
+            if (draftGeneration.current !== generation) return;
+            latestContentRef.current = fileContent?.content ?? '';
+            setHasUnsavedChanges(false);
+            setDiscardKey((k) => k + 1);
+            return;
+          }
         } else {
           const parentPath = filePath.substring(0, filePath.lastIndexOf('/'));
           await source.upload(file, parentPath || undefined);
@@ -308,7 +324,7 @@ export function useFileContentState({
         setIsSaving(false);
       }
     },
-    [filePath, fileName, refetch, onSaved, readOnly, source, tHardcodedUi, tI18nHardcoded],
+    [filePath, fileName, refetch, onSaved, readOnly, source, tHardcodedUi, tI18nHardcoded, fileContent?.content],
   );
 
   // Discard handler — force-remounts CodeEditor so it re-initialises from fileContent.content.
@@ -329,9 +345,11 @@ export function useFileContentState({
     [readOnly],
   );
 
-  // Cmd+S handler for when CodeEditor is not mounted (e.g. markdown preview)
+  // Cmd+S handler for when CodeEditor is not mounted (e.g. markdown preview). Text only: a workbook's unsaved
+  // edits are the grid's, which saves its own bytes.
+  const isText = fileContent?.type === 'text';
   useEffect(() => {
-    if (readOnly || !isMarkdownPreview) return;
+    if (readOnly || !isMarkdownPreview || !isText) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 's') {
         e.preventDefault();
@@ -342,7 +360,7 @@ export function useFileContentState({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [readOnly, isMarkdownPreview, hasUnsavedChanges, handleSave]);
+  }, [readOnly, isMarkdownPreview, isText, hasUnsavedChanges, handleSave]);
 
   // Warn before leaving the page with unsaved changes
   useEffect(() => {
@@ -449,7 +467,7 @@ export function useFileContentState({
   }, [previewFit, imageProducedNothing]);
 
   return {
-    source, Breadcrumbs, fileContent, isLoading, error,
+    source, Breadcrumbs, fileContent, isLoading, error, suggests: !!source.suggests,
     contentRevision, fetchRevision, hasUnsavedChanges, setHasUnsavedChanges, isSaving,
     saveFlash, latestContentRef, discardKey, fileName, isHeicImage,
     language, fileCategory, isMarkdownFile, isMermaidFile, hasPreviewToggle,
@@ -459,6 +477,6 @@ export function useFileContentState({
     blobLoading, blobError, sharedImagePath, retrySharedImage: sharedImage.retry, heicImageUrl, heicConverting, displayContent,
     handleDownload, handleSave, handleDiscard, handleEditorChange, imageDataUrl,
     needsBlob, isContentReady, contentError, showLoadingState, isSandboxWaking,
-    isNotFound,
+    isNotFound, onMediaError: mediaStream.active ? mediaStream.onError : undefined,
   };
 }

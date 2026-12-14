@@ -174,6 +174,21 @@ describe('parseTerminalServerMessage', () => {
     expect(parseTerminalServerMessage('{"t":"exit","code":0}')).toBeNull();
   });
 
+  test('restart parses like exit, and an invalid field makes it null', () => {
+    expect(parseTerminalServerMessage('{"t":"restart","code":3,"signal":null}')).toEqual({
+      t: 'restart',
+      code: 3,
+      signal: null,
+    });
+    expect(parseTerminalServerMessage('{"t":"restart","code":null,"signal":"SIGHUP"}')).toEqual({
+      t: 'restart',
+      code: null,
+      signal: 'SIGHUP',
+    });
+    expect(parseTerminalServerMessage('{"t":"restart","code":-1,"signal":null}')).toBeNull();
+    expect(parseTerminalServerMessage('{"t":"restart","code":0}')).toBeNull();
+  });
+
   test('pong parses, and an invalid n is null', () => {
     expect(parseTerminalServerMessage('{"t":"pong","n":7}')).toEqual({ t: 'pong', n: 7 });
     expect(parseTerminalServerMessage('{"t":"pong","n":-7}')).toBeNull();

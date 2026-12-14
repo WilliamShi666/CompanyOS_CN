@@ -58,6 +58,7 @@ import { ErrorState } from '../../primitives/error-state';
 import { localizeUiCatalog } from '../../i18n/ui-catalog/localize-ui-catalog';
 import { PRODUCT_CATALOG_TRANSLATION_KEYS } from '../../i18n/ui-catalog/product-catalog-translation-keys.generated';
 import { cn } from '../../internal/lib/utils';
+import { useMountAfterOpen } from '../../hooks/use-lazy-dialog';
 import { hasOpenFloatingLayer } from '../../lib/z-stack';
 import { SelectionBar, type SelectionBarAction } from '../../internal/selection/selection-bar';
 import { selectRange, toggleId } from '../../internal/selection/selection';
@@ -80,7 +81,7 @@ import {
   XIcon as X,
 } from '@phosphor-icons/react';
 import { useUiPathname, useUiRouter, useUiSearchParams } from '../../providers/ui-provider';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { statusToVerdict } from './map';
 import { getLocalizedMockItems } from './mock-data';
 import {
@@ -141,19 +142,15 @@ import {
  * the server render and hydration. Render nothing until mounted so SSR and the
  * first client render agree, then fill it in.
  */
-function TimeAgo({ iso }: { iso: string }) {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+function TimeAgo({ iso, mounted }: { iso: string; mounted: boolean }) {
   return <span className="tabular-nums">{mounted ? formatItemAge(iso) : ''}</span>;
 }
 
 /** "Expires in 3h" on a pending approval. Under one hour a countdown glyph in
  *  the warning accent leads it; the text stays muted (an accent paints a
  *  glyph, never text). Client-only, like `TimeAgo`. Nothing once no time is left. */
-function ExpiresIn({ iso }: { iso: string }) {
+function ExpiresIn({ iso, mounted }: { iso: string; mounted: boolean }) {
   const tHardcodedUi = useTranslations('hardcodedUi');
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
   const left = mounted ? formatExpiresIn(iso) : null;
   if (!left) return null;
   return (
@@ -256,21 +253,29 @@ function RowTile({ item, className }: { item: ReviewItem; className?: string }) 
   );
 }
 
-function ItemRow({
+const ItemRow = memo(function ItemRow({
   item,
   idx,
+  mounted,
   focused,
   active,
   fresh,
   sessionLabel,
   onOpen,
+  canAskChanges,
   onAskChanges,
+  canDismiss,
   onDismiss,
   onOpenSession,
-  selection,
+  hasSelection,
+  selectionChecked,
+  selectionSelecting,
+  selectionDisabled,
+  onToggleSelect,
 }: {
   item: ReviewItem;
   idx: number;
+  mounted: boolean;
   /** The keyboard cursor sits here (no item open). */
   focused: boolean;
   /** This row is the item open in the detail pane. */
@@ -281,25 +286,26 @@ function ItemRow({
    *  Change Request or approval's origin is legible without opening it.
    *  Omitted in the grouped view (the session already names the group). */
   sessionLabel?: string;
-  onOpen: () => void;
+  onOpen: (id: string) => void;
   /** Row menu — the mouse path to the `e` and `d` shortcuts. Absent when the
    *  viewer may not give that verdict on this item. */
-  onAskChanges?: () => void;
-  onDismiss?: () => void;
-  onOpenSession?: () => void;
-  /** A row a bar verb acts on. `selecting`: select mode is on, so a click
-   *  toggles the row (shift: a range) instead of opening it. `disabled`: in
-   *  select mode, a row no bar verb acts on. Null: the row shows no checkbox. */
-  selection: {
-    checked: boolean;
-    selecting: boolean;
-    disabled?: boolean;
-    onToggle: (range: boolean) => void;
-  } | null;
+  canAskChanges: boolean;
+  onAskChanges: (item: ReviewItem) => void;
+  canDismiss: boolean;
+  onDismiss: (id: string) => void;
+  onOpenSession?: (sessionId: string) => void;
+  /** Flat selection props so memo holds across unrelated renders. */
+  hasSelection: boolean;
+  selectionChecked: boolean;
+  selectionSelecting: boolean;
+  selectionDisabled: boolean;
+  onToggleSelect: (id: string, range: boolean) => void;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tBulk = useTranslations('hardcodedUi.reviewBulk');
   const tReview = useTranslations('hardcodedUi.approvalPage');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuMounted = useMountAfterOpen(menuOpen);
   const segment = segmentForStatus(item.status);
   const pending = segment === 'needs_you';
   const number = item.kind === 'change' ? item.detail.number : undefined;
@@ -315,8 +321,8 @@ function ItemRow({
   // Nothing to review: the pane offers only Deny, so the row says so in
   // place of "awaiting approval". Nothing is denied automatically.
   const denyOnly = pending && reviewApprovalDenyOnly(item);
-  const selecting = selection?.selecting ?? false;
-  const selectable = !!selection && !selection.disabled;
+  const selecting = hasSelection && selectionSelecting;
+  const selectable = hasSelection && !selectionDisabled;
   const highRisk = segment !== 'done' && item.risk === 'high';
 
   // One fixed 32 px slot: the tile, swapped for the checkbox on row hover and
@@ -327,13 +333,13 @@ function ItemRow({
       className={cn(selectable && !selecting && 'group-focus-within:hidden group-hover:hidden')}
     />
   );
-  const leading = !selectable || !selection ? (
+  const leading = !selectable ? (
     tile
   ) : (
     <span className="flex size-8 shrink-0 items-center justify-center">
       {selecting ? (
         <Checkbox
-          checked={selection.checked}
+          checked={selectionChecked}
           tabIndex={-1}
           aria-hidden
           className="pointer-events-none"
@@ -347,7 +353,7 @@ function ItemRow({
             onClick={(e) => {
               // The row's own state decides; the checkbox skips its toggle.
               e.preventDefault();
-              selection.onToggle(e.shiftKey);
+              onToggleSelect(item.id, e.shiftKey);
             }}
             className="hidden group-focus-within:flex group-hover:flex"
           />
@@ -388,7 +394,7 @@ function ItemRow({
           <>
             <span className="max-w-[45%] shrink-0 truncate">{item.agent}</span>
             {item.kind === 'approval' && segment !== 'done' && item.expiresAt ? (
-              <ExpiresIn iso={item.expiresAt} />
+              <ExpiresIn iso={item.expiresAt} mounted={mounted} />
             ) : diff && (diff.additions > 0 || diff.deletions > 0) ? (
               <>
                 <Dot />
@@ -426,7 +432,7 @@ function ItemRow({
             />
           </Hint>
         ) : null}
-        <TimeAgo iso={item.createdAt} />
+        <TimeAgo iso={item.createdAt} mounted={mounted} />
       </span>
     </span>
   );
@@ -439,25 +445,25 @@ function ItemRow({
 
   // Select mode: the whole row is the option (trigger-list.tsx), with no
   // open button and no menu inside it to steal the click.
-  if (selecting && selection) {
+  if (selecting) {
     return (
       <li
         data-idx={idx}
         role="option"
-        aria-selected={selection.checked}
-        aria-disabled={selection.disabled || undefined}
+        aria-selected={selectionChecked}
+        aria-disabled={selectionDisabled || undefined}
         tabIndex={selectable ? 0 : -1}
-        onClick={selectable ? (e) => selection.onToggle(e.shiftKey) : undefined}
+        onClick={selectable ? (e) => onToggleSelect(item.id, e.shiftKey) : undefined}
         onKeyDown={(e) => {
           if (selectable && (e.key === ' ' || e.key === 'Enter')) {
             e.preventDefault();
-            selection.onToggle(e.shiftKey);
+            onToggleSelect(item.id, e.shiftKey);
           }
         }}
         className={cn(
           rowClass,
           'outline-none select-none focus-visible:ring-ring focus-visible:ring-2',
-          focused || selection.checked ? 'bg-active' : selectable && 'hover:bg-hover',
+          focused || selectionChecked ? 'bg-active' : selectable && 'hover:bg-hover',
           selectable && 'cursor-pointer',
         )}
       >
@@ -483,7 +489,7 @@ function ItemRow({
       <button
         type="button"
         data-row-open
-        onClick={onOpen}
+        onClick={() => onOpen(item.id)}
         className="focus-visible:ring-ring min-w-0 flex-1 rounded-md text-left focus-visible:ring-2 focus-visible:outline-none"
       >
         {body}
@@ -493,7 +499,7 @@ function ItemRow({
         <span className="group-focus-within:invisible group-hover:invisible">{trailing}</span>
         {/* The row menu takes the right column's place on hover and focus. */}
         <span className="invisible absolute top-0 right-0 group-focus-within:visible group-hover:visible">
-          <DropdownMenu>
+          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
@@ -504,59 +510,61 @@ function ItemRow({
                 <DotsThree className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="w-52"
-              onCloseAutoFocus={(e) => {
-                if (enteringSelect.current) e.preventDefault();
-                enteringSelect.current = false;
-              }}
-            >
-              <DropdownMenuItem onClick={onOpen}>
-                {tI18nComplete.raw('texted077f3d8125')}
-                <DropdownMenuShortcut>↵</DropdownMenuShortcut>
-              </DropdownMenuItem>
-              {onOpenSession && (
-                <DropdownMenuItem onClick={onOpenSession}>
-                  {tI18nComplete.raw('textb205bb47f81a')}
+            {menuMounted ? (
+              <DropdownMenuContent
+                align="end"
+                className="w-52"
+                onCloseAutoFocus={(e) => {
+                  if (enteringSelect.current) e.preventDefault();
+                  enteringSelect.current = false;
+                }}
+              >
+                <DropdownMenuItem onClick={() => onOpen(item.id)}>
+                  {tI18nComplete.raw('texted077f3d8125')}
+                  <DropdownMenuShortcut>↵</DropdownMenuShortcut>
                 </DropdownMenuItem>
-              )}
-              {pending && (onAskChanges || onDismiss) && <DropdownMenuSeparator />}
-              {pending && onAskChanges && (
-                <DropdownMenuItem onClick={onAskChanges}>
-                  {tI18nComplete.raw('text705364916412')}
-                  <DropdownMenuShortcut>e</DropdownMenuShortcut>
-                </DropdownMenuItem>
-              )}
-              {pending && onDismiss && (
-                <DropdownMenuItem variant="destructive" onClick={onDismiss}>
-                  {tI18nComplete.raw('text48845bff334a')}
-                  <DropdownMenuShortcut>d</DropdownMenuShortcut>
-                </DropdownMenuItem>
-              )}
-              {/* The touch and Tab path into select mode (Triggers parity). */}
-              {selectable && selection ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      enteringSelect.current = true;
-                      selection.onToggle(false);
-                    }}
-                  >
-                    <CheckSquareIcon />
-                    {tI18nComplete.raw('text2a78025de6aa')}
-                    <DropdownMenuShortcut>x</DropdownMenuShortcut>
+                {item.sessionId && onOpenSession && (
+                  <DropdownMenuItem onClick={() => onOpenSession(item.sessionId!)}>
+                    {tI18nComplete.raw('textb205bb47f81a')}
                   </DropdownMenuItem>
-                </>
-              ) : null}
-            </DropdownMenuContent>
+                )}
+                {pending && (canAskChanges || canDismiss) && <DropdownMenuSeparator />}
+                {pending && canAskChanges && (
+                  <DropdownMenuItem onClick={() => onAskChanges(item)}>
+                    {tI18nComplete.raw('text705364916412')}
+                    <DropdownMenuShortcut>e</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                )}
+                {pending && canDismiss && (
+                  <DropdownMenuItem variant="destructive" onClick={() => onDismiss(item.id)}>
+                    {tI18nComplete.raw('text48845bff334a')}
+                    <DropdownMenuShortcut>d</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                )}
+                {/* The touch and Tab path into select mode (Triggers parity). */}
+                {selectable ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        enteringSelect.current = true;
+                        onToggleSelect(item.id, false);
+                      }}
+                    >
+                      <CheckSquareIcon />
+                      {tI18nComplete.raw('text2a78025de6aa')}
+                      <DropdownMenuShortcut>x</DropdownMenuShortcut>
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            ) : null}
           </DropdownMenu>
         </span>
       </span>
     </li>
   );
-}
+});
 
 /** One plain bar per row, row height, while the inbox loads. */
 function ListSkeleton({ rows = 4 }: { rows?: number }) {
@@ -697,6 +705,7 @@ export function ReviewCenter({
   sessionLabels,
   verdictAllowed = EVERY_VERDICT,
   needsYouDeck,
+  needsYouRequests,
   sessionAsks = [],
   onSelectAsk,
   selectedAskId,
@@ -717,6 +726,8 @@ export function ReviewCenter({
    * the deck's keys answer nothing out of sight.
    */
   needsYouDeck?: (opts: { paused: boolean }) => ReactNode;
+  /** Access requests no session carries (a person's own), at the top of Needs you: they wait on the viewer too. */
+  needsYouRequests?: ReactNode;
   /** Open session asks appear beside review items in the Needs you list. */
   sessionAsks?: readonly SessionAsk[];
   onSelectAsk?: (id: string) => void;
@@ -778,8 +789,13 @@ export function ReviewCenter({
     () => localizeUiCatalog(KIND_FILTERS, tI18nComplete, PRODUCT_CATALOG_TRANSLATION_KEYS),
     [tI18nComplete],
   );
-  const localizedMockItems = useMemo(() => getLocalizedMockItems(tI18nComplete), [tI18nComplete]);
   const connected = !!onAct;
+  const localizedMockItems = useMemo(
+    () => (!connected && initialItems === undefined ? getLocalizedMockItems(tI18nComplete) : []),
+    [connected, initialItems, tI18nComplete],
+  );
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   const [items, setItems] = useState<ReviewItem[]>(
     initialItems ?? (connected ? [] : localizedMockItems),
   );
@@ -788,6 +804,7 @@ export function ReviewCenter({
   const setSegment = onSegmentChange ?? setLocalSegment;
   const [kindFilter, setKindFilter] = useState<ReviewKind | 'all'>('all');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [searchOpen, setSearchOpen] = useState(false);
   const tPane = useTranslations('hardcodedUi.reviewPane');
   // Two panes from `@3xl` (48rem) of the inbox's own width. CSS lays the panes
@@ -870,8 +887,8 @@ export function ReviewCenter({
   );
   const labelFor = useMemo(() => (id: string) => sessionLabels?.[id], [sessionLabels]);
   const visible = useMemo(
-    () => filterItems(items, segment, kindFilter, query, sessionFilter),
-    [items, segment, kindFilter, query, sessionFilter],
+    () => filterItems(items, segment, kindFilter, deferredQuery, sessionFilter),
+    [items, segment, kindFilter, deferredQuery, sessionFilter],
   );
   // Reviews first; questions when no review waits, until the viewer picks.
   // With no questions there is no switch: the deck is the reviews.
@@ -913,8 +930,10 @@ export function ReviewCenter({
     const seg = items.filter((i) => segmentForStatus(i.status) === segment);
     const options = sessionOptions(seg, labelFor);
     if (segment === 'needs_you') {
+      const seen = new Set(options.map((option) => option.sessionId));
       for (const ask of sessionAsks) {
-        if (!options.some((option) => option.sessionId === ask.surface_session_id)) {
+        if (!seen.has(ask.surface_session_id)) {
+          seen.add(ask.surface_session_id);
           options.push({ sessionId: ask.surface_session_id, label: ask.session_title ?? labelFor(ask.surface_session_id) ?? `Session ${ask.surface_session_id.slice(0, 8)}` });
         }
       }
@@ -954,6 +973,7 @@ export function ReviewCenter({
         : [],
     [visible, segment, verdictAllowed],
   );
+  const selectableIdSet = useMemo(() => new Set(selectableIds), [selectableIds]);
   // Rows that left the list (decided, filtered) drop out of the selection.
   const selectedItems = useMemo(
     () => visible.filter((i) => selectedIds.has(i.id)),
@@ -1294,130 +1314,149 @@ export function ReviewCenter({
   const startBulk = (verb: BulkVerb) => setConfirm({ verb, open: true });
 
   // ── Keyboard shortcuts ──────────────────────────────────────────────────
+  const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyHandlerRef.current = (e: KeyboardEvent) => {
+    const el = document.activeElement;
+    const typing =
+      el instanceof HTMLInputElement ||
+      el instanceof HTMLTextAreaElement ||
+      (el as HTMLElement | null)?.isContentEditable;
+
+    // Every shortcut below is a BARE letter or digit, so a keystroke
+    // carrying a command/control/alt modifier is never one of them — it
+    // belongs to the browser, the OS, or another surface. Without this
+    // guard the single-letter handlers fire alongside the real shortcut:
+    // ⌘K moved the review focus up AND opened the command palette, ⌘J
+    // moved it down AND started a session, and ⌘A — Select All — ran
+    // `quickPrimary` on the focused item, i.e. an ACTION on a review. Added
+    // when ⌘O was given to the palette's workspace switcher, which would
+    // have joined that list by opening the focused review at the same time.
+    //
+    // Not Shift: `?` is Shift+/ and is handled immediately below.
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    if (e.key === '?') {
+      e.preventDefault();
+      setHelpOpen((v) => !v);
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (helpOpen) return setHelpOpen(false);
+      if (typing) return (el as HTMLElement).blur();
+      // A modal closes itself on Escape and marks it handled: only the top
+      // layer closes (a file preview opened from the item, then the item).
+      if (selectedId && !e.defaultPrevented) return setSelectedId(null);
+      // An Esc that a dialog or menu already handled is theirs, not the selection's.
+      if (selectMode && !bulkProgress && !e.defaultPrevented && !hasOpenFloatingLayer()) {
+        exitSelectMode();
+      }
+      return;
+    }
+    // Help or the bulk confirm owns the keyboard. An open item does not:
+    // j/k walk the list beside it.
+    if (helpOpen || confirm.open) return;
+    if (typing) return; // don't hijack search typing
+    if (hasOpenFloatingLayer()) return; // a menu or dialog owns its keys
+
+    if (e.key === '/') {
+      e.preventDefault();
+      setSearchOpen(true);
+      requestAnimationFrame(() => document.getElementById('review-search')?.focus());
+      return;
+    }
+    if (e.key === '1' || e.key === '2' || e.key === '3') {
+      setSegment(segments[Number(e.key) - 1].value);
+      return;
+    }
+    // a/e/d decide the open item whenever one is open, even when a filter
+    // hides its row or empties the list: the verdict goes to what the pane
+    // shows. Select mode gives them no verb.
+    const openItem = selectedId
+      ? (items.find((i) => i.id === selectedId) ?? sourceItems.find((i) => i.id === selectedId))
+      : undefined;
+    if (openItem && !selectMode && (e.key === 'a' || e.key === 'e' || e.key === 'd')) {
+      if (e.key === 'a') quickPrimary(openItem);
+      else if (e.key === 'e') quickAskChanges(openItem);
+      else dismissIds([openItem.id]);
+      return;
+    }
+    // The deck owns its keys; the hidden list's cursor must not decide
+    // an item the deck does not show.
+    if (cards) return;
+    if (visible.length === 0) return;
+    // j/k/x move from the open item's row when one is open, else from the
+    // cursor's row. Select mode moves the cursor, not the open item: there
+    // it wins.
+    const cur =
+      (selectedId && !selectMode ? visible.find((i) => i.id === selectedId) : undefined) ??
+      visible[Math.min(focusedIdx, visible.length - 1)];
+    setKbNav(true);
+
+    if (e.key === 'j' || e.key === 'ArrowDown' || e.key === 'k' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const down = e.key === 'j' || e.key === 'ArrowDown';
+      // From the open item's row when one is open (rows of a deep link
+      // can arrive after it), else from the keyboard cursor.
+      const openAt = cur ? visible.indexOf(cur) : -1;
+      const from = openAt >= 0 ? openAt : Math.min(focusedIdx, visible.length - 1);
+      const to = down ? Math.min(visible.length - 1, from + 1) : Math.max(0, from - 1);
+      setFocusedIdx(to);
+      // DOM focus follows the cursor out of the list (a click left it on a
+      // row), so a later Enter clicks the row the user sees.
+      const active = document.activeElement;
+      if (active && listRef.current?.contains(active)) {
+        listRef.current
+          .querySelector<HTMLElement>(`[data-idx="${to}"] [data-row-open]`)
+          ?.focus({ preventScroll: true });
+      }
+      // With an item open, the pane follows the cursor.
+      if (selectedId && !selectMode && visible[to]) setSelectedId(visible[to].id, 'replace');
+    } else if (e.key === 'x') {
+      if (cur && selectableIdSet.has(cur.id)) toggleSelected(cur.id, false, 'key');
+    } else if (selectMode) {
+      // Select mode: a row's Space or Enter toggles it; no verb shortcut fires.
+      return;
+    } else if (e.key === 'Enter' || e.key === 'o') {
+      // Enter on a focused button or link (Approve, an answer, a session
+      // link) is that control's click, not "open the focused row".
+      if (
+        e.defaultPrevented ||
+        (e.key === 'Enter' && el instanceof HTMLElement && el.closest('button, a, [role="button"]'))
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (cur) setSelectedId(cur.id);
+    } else if (e.key === 'a') {
+      if (cur) quickPrimary(cur);
+    } else if (e.key === 'e') {
+      if (cur) quickAskChanges(cur);
+    } else if (e.key === 'd') {
+      if (cur) dismissIds([cur.id]);
+    }
+  };
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = document.activeElement;
-      const typing =
-        el instanceof HTMLInputElement ||
-        el instanceof HTMLTextAreaElement ||
-        (el as HTMLElement | null)?.isContentEditable;
-
-      // Every shortcut below is a BARE letter or digit, so a keystroke
-      // carrying a command/control/alt modifier is never one of them — it
-      // belongs to the browser, the OS, or another surface. Without this
-      // guard the single-letter handlers fire alongside the real shortcut:
-      // ⌘K moved the review focus up AND opened the command palette, ⌘J
-      // moved it down AND started a session, and ⌘A — Select All — ran
-      // `quickPrimary` on the focused item, i.e. an ACTION on a review. Added
-      // when ⌘O was given to the palette's workspace switcher, which would
-      // have joined that list by opening the focused review at the same time.
-      //
-      // Not Shift: `?` is Shift+/ and is handled immediately below.
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-
-      if (e.key === '?') {
-        e.preventDefault();
-        setHelpOpen((v) => !v);
-        return;
-      }
-      if (e.key === 'Escape') {
-        if (helpOpen) return setHelpOpen(false);
-        if (typing) return (el as HTMLElement).blur();
-        // A modal closes itself on Escape and marks it handled: only the top
-        // layer closes (a file preview opened from the item, then the item).
-        if (selectedId && !e.defaultPrevented) return setSelectedId(null);
-        // An Esc that a dialog or menu already handled is theirs, not the selection's.
-        if (selectMode && !bulkProgress && !e.defaultPrevented && !hasOpenFloatingLayer()) {
-          exitSelectMode();
-        }
-        return;
-      }
-      // Help or the bulk confirm owns the keyboard. An open item does not:
-      // j/k walk the list beside it.
-      if (helpOpen || confirm.open) return;
-      if (typing) return; // don't hijack search typing
-      if (hasOpenFloatingLayer()) return; // a menu or dialog owns its keys
-
-      if (e.key === '/') {
-        e.preventDefault();
-        setSearchOpen(true);
-        requestAnimationFrame(() => document.getElementById('review-search')?.focus());
-        return;
-      }
-      if (e.key === '1' || e.key === '2' || e.key === '3') {
-        setSegment(segments[Number(e.key) - 1].value);
-        return;
-      }
-      // a/e/d decide the open item whenever one is open, even when a filter
-      // hides its row or empties the list: the verdict goes to what the pane
-      // shows. Select mode gives them no verb.
-      const openItem = selectedId
-        ? (items.find((i) => i.id === selectedId) ?? sourceItems.find((i) => i.id === selectedId))
-        : undefined;
-      if (openItem && !selectMode && (e.key === 'a' || e.key === 'e' || e.key === 'd')) {
-        if (e.key === 'a') quickPrimary(openItem);
-        else if (e.key === 'e') quickAskChanges(openItem);
-        else dismissIds([openItem.id]);
-        return;
-      }
-      // The deck owns its keys; the hidden list's cursor must not decide
-      // an item the deck does not show.
-      if (cards) return;
-      if (visible.length === 0) return;
-      // j/k/x move from the open item's row when one is open, else from the
-      // cursor's row. Select mode moves the cursor, not the open item: there
-      // it wins.
-      const cur =
-        (selectedId && !selectMode ? visible.find((i) => i.id === selectedId) : undefined) ??
-        visible[Math.min(focusedIdx, visible.length - 1)];
-      setKbNav(true);
-
-      if (e.key === 'j' || e.key === 'ArrowDown' || e.key === 'k' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        const down = e.key === 'j' || e.key === 'ArrowDown';
-        // From the open item's row when one is open (rows of a deep link
-        // can arrive after it), else from the keyboard cursor.
-        const openAt = cur ? visible.indexOf(cur) : -1;
-        const from = openAt >= 0 ? openAt : Math.min(focusedIdx, visible.length - 1);
-        const to = down ? Math.min(visible.length - 1, from + 1) : Math.max(0, from - 1);
-        setFocusedIdx(to);
-        // DOM focus follows the cursor out of the list (a click left it on a
-        // row), so a later Enter clicks the row the user sees.
-        const active = document.activeElement;
-        if (active && listRef.current?.contains(active)) {
-          listRef.current
-            .querySelector<HTMLElement>(`[data-idx="${to}"] [data-row-open]`)
-            ?.focus({ preventScroll: true });
-        }
-        // With an item open, the pane follows the cursor.
-        if (selectedId && !selectMode && visible[to]) setSelectedId(visible[to].id, 'replace');
-      } else if (e.key === 'x') {
-        if (cur && selectableIds.includes(cur.id)) toggleSelected(cur.id, false, 'key');
-      } else if (selectMode) {
-        // Select mode: a row's Space or Enter toggles it; no verb shortcut fires.
-        return;
-      } else if (e.key === 'Enter' || e.key === 'o') {
-        // Enter on a focused button or link (Approve, an answer, a session
-        // link) is that control's click, not "open the focused row".
-        if (
-          e.defaultPrevented ||
-          (e.key === 'Enter' && el instanceof HTMLElement && el.closest('button, a, [role="button"]'))
-        ) {
-          return;
-        }
-        e.preventDefault();
-        if (cur) setSelectedId(cur.id);
-      } else if (e.key === 'a') {
-        if (cur) quickPrimary(cur);
-      } else if (e.key === 'e') {
-        if (cur) quickAskChanges(cur);
-      } else if (e.key === 'd') {
-        if (cur) dismissIds([cur.id]);
-      }
-    };
+    const onKey = (e: KeyboardEvent) => keyHandlerRef.current(e);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, []);
+
+  // Stable row callbacks so `memo(ItemRow)` holds across state updates.
+  const rowHandlersRef = useRef({ quickAskChanges, dismissIds, toggleSelected });
+  rowHandlersRef.current = { quickAskChanges, dismissIds, toggleSelected };
+  const handleRowOpen = useCallback((id: string) => setSelectedId(id), [setSelectedId]);
+  const handleRowAskChanges = useCallback(
+    (item: ReviewItem) => rowHandlersRef.current.quickAskChanges(item),
+    [],
+  );
+  const handleRowDismiss = useCallback(
+    (id: string) => rowHandlersRef.current.dismissIds([id]),
+    [],
+  );
+  const handleRowToggleSelect = useCallback(
+    (id: string, range: boolean) => rowHandlersRef.current.toggleSelected(id, range, 'pointer'),
+    [],
+  );
 
   // Prefer the optimistic copy (it carries the status you just set); fall
   // back to the server row for the one commit before the copy catches up.
@@ -1427,33 +1466,32 @@ export function ReviewCenter({
       null)
     : null;
 
-  const renderRow = (item: ReviewItem, idx: number, inGroup: boolean) => (
-    <ItemRow
-      key={item.id}
-      item={item}
-      idx={idx}
-      focused={kbNav && idx === focusedIdx}
-      active={item.id === selectedId}
-      fresh={freshIds.has(item.id)}
-      sessionLabel={!inGroup && item.sessionId ? labelFor(item.sessionId) : undefined}
-      onOpen={() => setSelectedId(item.id)}
-      onAskChanges={verdictAllowed(item, 'changes') ? () => quickAskChanges(item) : undefined}
-      onDismiss={verdictAllowed(item, 'dismiss') ? () => dismissIds([item.id]) : undefined}
-      onOpenSession={
-        item.sessionId && onOpenSession ? () => onOpenSession(item.sessionId!) : undefined
-      }
-      selection={
-        selectMode || selectableIds.includes(item.id)
-          ? {
-              checked: selectedIds.has(item.id),
-              selecting: !!selectMode,
-              disabled: !selectableIds.includes(item.id),
-              onToggle: (range) => toggleSelected(item.id, range, 'pointer'),
-            }
-          : null
-      }
-    />
-  );
+  const renderRow = (item: ReviewItem, idx: number, inGroup: boolean) => {
+    const isSelectable = selectableIdSet.has(item.id);
+    return (
+      <ItemRow
+        key={item.id}
+        item={item}
+        idx={idx}
+        mounted={mounted}
+        focused={kbNav && idx === focusedIdx}
+        active={item.id === selectedId}
+        fresh={freshIds.has(item.id)}
+        sessionLabel={!inGroup && item.sessionId ? labelFor(item.sessionId) : undefined}
+        onOpen={handleRowOpen}
+        canAskChanges={verdictAllowed(item, 'changes')}
+        onAskChanges={handleRowAskChanges}
+        canDismiss={verdictAllowed(item, 'dismiss')}
+        onDismiss={handleRowDismiss}
+        onOpenSession={onOpenSession}
+        hasSelection={!!selectMode || isSelectable}
+        selectionChecked={selectedIds.has(item.id)}
+        selectionSelecting={!!selectMode}
+        selectionDisabled={!isSelectable}
+        onToggleSelect={handleRowToggleSelect}
+      />
+    );
+  };
 
   // Select mode makes each row list a multi-select listbox (trigger-list.tsx).
   const listboxProps = {
@@ -1512,37 +1550,40 @@ export function ReviewCenter({
   ];
 
   const confirmCount = bulkIds[confirm.verb].length;
-  const confirmIds = new Set(bulkIds[confirm.verb]);
   // Every item the verb will decide: which app, what it does, to what, how risky.
-  const confirmList = (
-    <ul className="border-border divide-border max-h-72 w-full min-w-0 divide-y overflow-y-auto rounded-xl border">
-      {selectedItems
-        .filter((i) => confirmIds.has(i.id))
-        .map((i) => {
-          const risk = RISK_BADGE[i.risk];
-          // The arguments, as the approval modal reads them: the content
-          // Kortix resolved, else the call's own preview.
-          const details = reviewApprovalDetails(i);
-          const args = reviewArgsSummary(details?.resolved_preview, details?.args_preview);
-          const who = details ? approvalIdentity(details) : null;
-          return (
-            <li key={i.id} className="flex min-w-0 items-center gap-3 px-3 py-2.5" title={details?.action}>
-              {/* md tile (32px) spans the two text lines beside it. */}
-              {who ? <ConnectorAppMark name={who.connector ?? i.title} slug={who.slug} iconUrl={who.iconUrl} size="md" /> : null}
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="text-foreground truncate text-sm leading-5">
-                  {who?.connector && who.action ? `${who.connector} · ${who.action}` : i.title}
+  // Built only while the confirm dialog is open.
+  const confirmList = confirm.open ? (() => {
+    const confirmIds = new Set(bulkIds[confirm.verb]);
+    return (
+      <ul className="border-border divide-border max-h-72 w-full min-w-0 divide-y overflow-y-auto rounded-xl border">
+        {selectedItems
+          .filter((i) => confirmIds.has(i.id))
+          .map((i) => {
+            const risk = RISK_BADGE[i.risk];
+            // The arguments, as the approval modal reads them: the content
+            // Kortix resolved, else the call's own preview.
+            const details = reviewApprovalDetails(i);
+            const args = reviewArgsSummary(details?.resolved_preview, details?.args_preview);
+            const who = details ? approvalIdentity(details) : null;
+            return (
+              <li key={i.id} className="flex min-w-0 items-center gap-3 px-3 py-2.5" title={details?.action}>
+                {/* md tile (32px) spans the two text lines beside it. */}
+                {who ? <ConnectorAppMark name={who.connector ?? i.title} slug={who.slug} iconUrl={who.iconUrl} size="md" /> : null}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-foreground truncate text-sm leading-5">
+                    {who?.connector && who.action ? `${who.connector} · ${who.action}` : i.title}
+                  </span>
+                  {args ? <span className="text-muted-foreground truncate text-xs leading-4">{args}</span> : null}
                 </span>
-                {args ? <span className="text-muted-foreground truncate text-xs leading-4">{args}</span> : null}
-              </span>
-              <Badge variant={risk.variant} size="xs" className="shrink-0">
-                {tBulk(risk.key)}
-              </Badge>
-            </li>
-          );
-        })}
-    </ul>
-  );
+                <Badge variant={risk.variant} size="xs" className="shrink-0">
+                  {tBulk(risk.key)}
+                </Badge>
+              </li>
+            );
+          })}
+      </ul>
+    );
+  })() : null;
   const withList = (text: string) => (
     <div className="space-y-3">
       <p>{text}</p>
@@ -1590,7 +1631,7 @@ export function ReviewCenter({
   const matchingAsksFor = (session: string) => segment === 'needs_you' && kindFilter === 'all'
     ? sessionAsks.filter((ask) =>
         (session === 'all' || ask.surface_session_id === session) &&
-        `${ask.title} ${ask.session_title ?? ''}`.toLowerCase().includes(query.toLowerCase()),
+        `${ask.title} ${ask.session_title ?? ''}`.toLowerCase().includes(deferredQuery.toLowerCase()),
       )
     : [];
   const visibleAsks = matchingAsksFor(sessionFilter);
@@ -2048,6 +2089,7 @@ export function ReviewCenter({
               {needsYouDeck({ paused: !!selected || (cards && deckTab !== 'questions') })}
             </div>
           ) : null}
+          {segment === 'needs_you' && needsYouRequests ? <div className="px-1 pt-1 pb-3 empty:hidden">{needsYouRequests}</div> : null}
           {cards ? (
             <div className={cn('flex min-h-0 flex-1 flex-col', deckTab !== 'reviews' && 'hidden')}>{deckBody}</div>
           ) : null}

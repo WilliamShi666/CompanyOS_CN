@@ -92,6 +92,16 @@ function ReminderTile({ reminder }: { reminder: SessionReminder }) {
   );
 }
 
+const narrowRtfFormatters = new Map<string, Intl.RelativeTimeFormat>();
+function getNarrowRtf(locale: string): Intl.RelativeTimeFormat {
+  let formatter = narrowRtfFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, { style: 'narrow', numeric: 'auto' });
+    narrowRtfFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 function ReminderListRow({
   reminder,
   schedule,
@@ -145,7 +155,7 @@ function ReminderListRow({
         <span className="flex shrink-0 flex-col items-end text-xs tabular-nums">
           <span className={cn('whitespace-nowrap', active ? 'text-foreground' : 'text-muted-foreground')}>
             {active
-              ? nextRunIn(reminder.next_fire_at, new Intl.RelativeTimeFormat(locale, { style: 'narrow', numeric: 'auto' }), now)
+              ? nextRunIn(reminder.next_fire_at, getNarrowRtf(locale), now)
               : t('pausedLabel')}
           </span>
           <span className="text-muted-foreground whitespace-nowrap">{lastRunLabel(asTrigger, tTriggers, locale, now)}</span>

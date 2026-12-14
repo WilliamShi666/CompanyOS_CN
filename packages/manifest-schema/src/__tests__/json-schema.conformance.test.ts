@@ -746,6 +746,16 @@ const FIXTURES: Fixture[] = [
       'default_agent: w\nagents:\n  "Not Valid":\n    workspace: runtime\n  w: {}\n',
   },
   {
+    name: 'a reserved agent name (constructor, a JavaScript object key) is rejected',
+    valid: false,
+    input: 'default_agent: w\nagents:\n  constructor:\n    tools: "*"\n  w:\n    tools: "*"\n',
+  },
+  {
+    name: 'a reserved agent name (prototype) is rejected',
+    valid: false,
+    input: 'default_agent: w\nagents:\n  prototype:\n    tools: "*"\n  w:\n    tools: "*"\n',
+  },
+  {
     name: 'kortix_permissions rejects a non-grantable action',
     valid: false,
     input: 'default_agent: w\nagents:\n  w:\n    kortix_permissions: [billing.not_an_action]\n',

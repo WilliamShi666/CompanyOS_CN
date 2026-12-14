@@ -416,6 +416,14 @@ describe('useFeatureFlags', () => {
     }
   });
 
+  test('the Managed PI flag requires an explicit true on the project row', () => {
+    withDetail({});
+    expect(useFeatureFlags('p').flags.managed_pi).toBe(false);
+
+    withDetail({ managed_pi: true });
+    expect(useFeatureFlags('p').flags.managed_pi).toBe(true);
+  });
+
   test('every member is false until the row answers', () => {
     withDetail(undefined);
     const { flags } = useFeatureFlags('p');

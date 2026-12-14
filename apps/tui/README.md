@@ -14,7 +14,7 @@ file is the operator's guide.
 command typed into its input: `/sessions` picks another session, `/new`
 starts one, `/drive` opens Drive, `/help` lists everything. With no session
 open, the first prompt you type creates one. The sidebar is optional: it
-starts hidden, `/sidebar` (or `Alt+B`) shows it, and the choice is saved in
+starts hidden, `/ui` (or `/sidebar`) shows it, and the choice is saved in
 `tui.json` beside the CLI's `config.json`. The chords are accelerators for the
 same commands.
 
@@ -308,14 +308,20 @@ mouse to the terminal for the whole run: its own selection, copy-on-select and
 
 ### Alt on a Mac
 
-macOS terminals (Terminal.app, iTerm2, Ghostty) send Option+key as a symbol,
-not as Alt, unless "Use Option as Meta" / `macos-option-as-alt` is on. The TUI
-reads those symbols as Alt on a US layout: Option+B (`∫`) shows the sidebar,
+In the input, Option does what macOS does: Option+← / Option+→ move one word,
+Option+Backspace deletes one, and Option+key types its character (`∫`, `π`, and
+`@` `[` `“` on other layouts). The TUI never takes those keys there.
+
+Outside the input, macOS terminals (Terminal.app, iTerm2, Ghostty) send
+Option+key as a symbol, not as Alt, unless "Use Option as Meta" /
+`macos-option-as-alt` is on. The TUI reads those symbols as Alt on a US layout:
 Option+T (`†`) the terminal, Option+[ / ] (`“` `‘`) switch tabs, and so on.
 Option+E, I, N and U are dead keys there and send nothing, so `/effort`,
-`/info` and `/account` are the way to those. Ctrl alternates exist where the
-input does not already use the key: `Ctrl+T` (terminal), `Ctrl+PageUp/PageDown`
-(tabs); the input keeps the emacs keys (`Ctrl+A/E/B/F/W/K/U/D`).
+`/info` and `/account` are the way to those. From the input, use the slash
+command or the Ctrl alternate: `Ctrl+T` (terminal), `Ctrl+PageUp/PageDown`
+(tabs); the input keeps the emacs keys (`Ctrl+A/E/B/F/W/K/U/D`). The layout
+(sidebar, info panel, tabs) changes only through `/ui` and its slash commands,
+never through a key.
 
 ### Keys inside the terminal panel
 
@@ -488,9 +494,9 @@ Every region around the chat is a module, off until you turn it on:
 | Header | `/header` | — | The session title, and its state while it is not ready. On by default. |
 | Tray | `/tray` | — | One row under the input: host · workspace, then what the session showed you (`▣ 2 outputs · Q3 report`), its agents, model · agent · context used. On by default. |
 | Terminal title | `/title` | — | The terminal window's title follows the open session. On by default. |
-| Sidebar | `/sidebar`, `Alt+B` | left, right | The workspace, every screen, the session list. Rows are clickable. |
+| Sidebar | `/ui`, `/sidebar` | left, right | The workspace, every screen, the session list. Rows are clickable. |
 | Session tabs (experimental) | `/tabs` | top, bottom | The sessions opened in this run. Click a tab, or `Alt+[` / `Alt+]` (`Ctrl+PageUp/PageDown`); `/close` closes. |
-| Info panel (experimental) | `/info`, `Alt+I` | right, left | Title, state, context tokens and % used, model, session, forwarded ports. |
+| Info panel (experimental) | `/ui`, `/info` | right, left | Title, state, context tokens and % used, model, session, forwarded ports. |
 
 `/ui` opens the picker above the input: three presets (Minimal, Sidebar,
 Full (experimental)) and every module with its side. `Enter` toggles, `←`/`→` moves a module
@@ -499,7 +505,7 @@ start opens it as the welcome step; `Esc` there keeps Minimal. The choice is
 saved in `tui.json` (`{ "ui": …, "onboarded": true }`); the old
 `{ "sidebar": true }` file still reads.
 
-The sidebar is optional and starts hidden. `/sidebar` or `Alt+B` toggles it
+The sidebar is optional and starts hidden. `/ui` or `/sidebar` toggles it
 and saves the choice in `tui.json` (beside `config.json`), so the next run
 opens the same way. `kortix tui --sidebar` / `--no-sidebar`
 (`KORTIX_TUI_SIDEBAR=1` / `0`) override it for one run. Without the sidebar,

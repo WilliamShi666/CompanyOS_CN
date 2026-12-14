@@ -180,7 +180,7 @@ export function registerSessionPromptsRoutes(): void {
       responses: {
         200: json(CreateSessionPromptResultSchema, 'Already queued (same client_message_id)'),
         202: json(CreateSessionPromptResultSchema, 'Prompt queued'),
-        ...errors(400, 402, 403, 404, 409, 503),
+        ...errors(400, 402, 403, 404, 409, 415, 503),
       },
     }),
     async (c) => {
@@ -288,7 +288,10 @@ export function registerSessionPromptsRoutes(): void {
         return c.json({ error: 'message_id must be a wire message id (msg_…)' }, 400);
       }
       const sanitized = sanitizeInboxPromptParts(rawParts);
-      if ('error' in sanitized) return c.json({ error: sanitized.error }, 400);
+      if ('error' in sanitized) {
+        if (sanitized.code) return c.json({ error: sanitized.error, message: sanitized.error, code: sanitized.code }, 415);
+        return c.json({ error: sanitized.error }, 400);
+      }
       const parts = sanitized.parts;
       for (const part of parts) {
         const attachment = parseSessionAttachmentRef(part.url);

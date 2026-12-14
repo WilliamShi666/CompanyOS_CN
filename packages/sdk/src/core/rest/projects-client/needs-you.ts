@@ -28,7 +28,7 @@ import { unwrap } from './shared';
  * - `task_ready`: one of the caller's Bot tasks is ready for review (`href` is `/tasks?task=<task_id>`).
  *   A task with an open ask is listed through that ask instead.
  */
-export type NeedsYouKind = 'question' | 'permission' | 'approval' | 'access' | 'review' | 'change_request' | 'goal' | 'task_ready';
+export type NeedsYouKind = 'question' | 'permission' | 'approval' | 'access' | 'grant' | 'review' | 'change_request' | 'goal' | 'task_ready';
 
 export interface NeedsYouItem {
   /** Stable across reads, prefixed by its store: `ask:`, `review:`, `cr:`, `call:`, `goal:`, `task:`. */

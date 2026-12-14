@@ -72,6 +72,11 @@ import { railFromGroups, useWorkspaceSettingsRailGroups, type RailRow } from './
 
 import { buildProjectAdminNav } from './project-admin-nav';
 import {
+  ADMIN_RESOURCE_LOADERS,
+  ADMIN_SETTINGS_LOADERS,
+  prefetchAdminSection,
+} from './admin-section-preload';
+import {
   ACCOUNT_TAB_FOR_SECTION,
   DEFAULT_PROJECT_ADMIN_SECTION,
   isProjectAdminResource,
@@ -125,19 +130,19 @@ function lazyPage<M>(load: () => Promise<M>, pick: (mod: M) => SectionPage) {
 /* The package's own pages, one lazy chunk each, mounted exactly as their
    Customize routes mount them. */
 const RESOURCE_PAGES: Partial<Record<ProjectAdminResourceKey, SectionPage>> = {
-  agents: lazyPage(() => import('../../customize/agents/agents-page'), (m) => m.AgentsPage),
-  connectors: lazyPage(() => import('../../customize/connectors/connectors-page'), (m) => m.ConnectorsPage),
-  skills: lazyPage(() => import('../../customize/skills/skills-page'), (m) => m.SkillsPage),
-  drives: lazyPage(() => import('../../customize/agents/agent-drives-section'), (m) => m.AgentDrivesSection),
-  triggers: lazyPage(() => import('../../customize/triggers/triggers-page'), (m) => m.TriggersPage),
-  events: lazyPage(() => import('../../customize/triggers/events/events-page'), (m) => m.EventsPage),
-  evals: lazyPage(() => import('../../customize/evals/evals-page'), (m) => m.EvalsPage),
-  'eval-datasets': lazyPage(() => import('../../customize/evals/eval-datasets-page'), (m) => m.EvalDatasetsPage),
-  'eval-tasks': lazyPage(() => import('../../customize/evals/eval-tasks-page'), (m) => m.EvalTasksPage),
-  'eval-jobs': lazyPage(() => import('../../customize/evals/eval-jobs-page'), (m) => m.EvalJobsPage),
-  models: lazyPage(() => import('../../customize/models/models-page'), (m) => m.ModelsPage),
-  secrets: lazyPage(() => import('../../customize/secrets/secrets-page'), (m) => m.SecretsPage),
-  repo: lazyPage(() => import('../layout/project-files-view'), (m) => m.ProjectFilesView),
+  agents: lazyPage(ADMIN_RESOURCE_LOADERS.agents, (m) => m.AgentsPage),
+  connectors: lazyPage(ADMIN_RESOURCE_LOADERS.connectors, (m) => m.ConnectorsPage),
+  skills: lazyPage(ADMIN_RESOURCE_LOADERS.skills, (m) => m.SkillsPage),
+  drives: lazyPage(ADMIN_RESOURCE_LOADERS.drives, (m) => m.AgentDrivesSection),
+  triggers: lazyPage(ADMIN_RESOURCE_LOADERS.triggers, (m) => m.TriggersPage),
+  events: lazyPage(ADMIN_RESOURCE_LOADERS.events, (m) => m.EventsPage),
+  evals: lazyPage(ADMIN_RESOURCE_LOADERS.evals, (m) => m.EvalsPage),
+  'eval-datasets': lazyPage(ADMIN_RESOURCE_LOADERS['eval-datasets'], (m) => m.EvalDatasetsPage),
+  'eval-tasks': lazyPage(ADMIN_RESOURCE_LOADERS['eval-tasks'], (m) => m.EvalTasksPage),
+  'eval-jobs': lazyPage(ADMIN_RESOURCE_LOADERS['eval-jobs'], (m) => m.EvalJobsPage),
+  models: lazyPage(ADMIN_RESOURCE_LOADERS.models, (m) => m.ModelsPage),
+  secrets: lazyPage(ADMIN_RESOURCE_LOADERS.secrets, (m) => m.SecretsPage),
+  repo: lazyPage(ADMIN_RESOURCE_LOADERS.repo, (m) => m.ProjectFilesView),
 };
 
 /* A host page owns a full-viewport root (`AppsView` is `h-svh`). Inside this
@@ -148,19 +153,19 @@ const HOST_PANE_CLASS = '*:h-full';
 /* The Settings page's panes, mounted with the same props and in the same
    order `ProjectSettingsSectionPane` mounts them. */
 const SETTINGS_PAGES: Record<ProjectAdminSettingsKey, SectionPage> = {
-  general: lazyPage(() => import('../../customize/settings/tabs/general-tab'), (m) => {
+  general: lazyPage(ADMIN_SETTINGS_LOADERS.general, (m) => {
     const { GeneralTab } = m;
     return function GeneralSection(props) {
       return <GeneralTab {...props} part="settings" />;
     };
   }),
-  'danger-zone': lazyPage(() => import('../../customize/settings/tabs/general-tab'), (m) => {
+  'danger-zone': lazyPage(ADMIN_SETTINGS_LOADERS['danger-zone'], (m) => {
     const { GeneralTab } = m;
     return function DangerZoneSection({ projectId }) {
       return <GeneralTab projectId={projectId} part="danger" />;
     };
   }),
-  git: lazyPage(() => import('../../customize/sections/view/git-view'), (m) => {
+  git: lazyPage(ADMIN_SETTINGS_LOADERS.git, (m) => {
     const { GitView } = m;
     return function GitSection({ projectId }) {
       const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
@@ -176,11 +181,7 @@ const SETTINGS_PAGES: Record<ProjectAdminSettingsKey, SectionPage> = {
     };
   }),
   sandbox: lazyPage(
-    () =>
-      Promise.all([
-        import('../../customize/settings/tabs/sandbox-tab'),
-        import('../../customize/settings/tabs/snapshots-tab'),
-      ]),
+    ADMIN_SETTINGS_LOADERS.sandbox,
     ([sandbox, snapshots]) => {
       const { SandboxTab } = sandbox;
       const { SnapshotsTab } = snapshots;
@@ -195,10 +196,10 @@ const SETTINGS_PAGES: Record<ProjectAdminSettingsKey, SectionPage> = {
     },
   ),
   'feature-flags': lazyPage(
-    () => import('../../customize/settings/tabs/experimental-tab'),
+    ADMIN_SETTINGS_LOADERS['feature-flags'],
     (m) => m.ExperimentalTab,
   ),
-  versions: lazyPage(() => import('../../customize/sections/view/config-versions-view'), (m) => {
+  versions: lazyPage(ADMIN_SETTINGS_LOADERS.versions, (m) => {
     const { ConfigVersionsView } = m;
     return function VersionsSection({ projectId }) {
       const t = useI18nTranslations('configVersions');
@@ -467,9 +468,17 @@ function RailTrigger({
   row: RailRow;
 }) {
   const Glyph = row.icon;
+  const queryClient = useQueryClient();
+  const warm = () => prefetchAdminSection(queryClient, projectId, row.key);
   return (
     <TabsTrigger value={row.key} asChild className={RAIL_HORIZONTAL_ROW_CLASS}>
-      <Link href={row.href ?? projectAdminHref(projectId, row.key)} prefetch>
+      <Link
+        href={row.href ?? projectAdminHref(projectId, row.key)}
+        prefetch
+        onPointerEnter={warm}
+        onPointerDown={warm}
+        onFocus={warm}
+      >
         <Glyph className="size-4 shrink-0" />
         <span>{row.label}</span>
       </Link>

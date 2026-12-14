@@ -36,7 +36,9 @@ import { useFileSearch } from '../hooks/use-file-search';
 import type { DriveFileHit, MentionSection, MenuRow, PersonSource, SkillSource } from './menu-items';
 import { buildMentionSections } from './menu-items';
 import { MenuCard, MenuRow as MenuRowButton, MenuSectionHeading, MenuTipFrame } from './menu-shell';
+import { usePublishSuggestionListbox } from './suggestion-aria';
 import { AgentMark } from '../../../internal/components/agent-mark';
+import { KIND_GLYPH } from '../../../primitives/kind-glyphs';
 import { UserAvatar } from '../../../primitives/user-avatar';
 import { buildSpaceMentionSections, type SpaceMentionSource } from './space-mentions';
 import { availableMentionCategories, type MentionCategoryId, parseMentionQuery } from './mention-categories';
@@ -72,9 +74,15 @@ export function MentionMenu({
   const t = useTranslations('sessionUi.composerMenus');
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   // A query that matches nothing keeps the card, with one dead row saying so.
+  const showEmpty = !sections.length && !loading;
+  usePublishSuggestionListbox(
+    showEmpty ? null : 'composer-suggestions-mention',
+    showEmpty ? null : `mention-row-${selectedIndex}`,
+  );
+
   // Returning `null` made the menu DISAPPEAR mid-word — indistinguishable from
   // the menu having closed, and one backspace brought it back from nowhere.
-  if (!sections.length && !loading) {
+  if (showEmpty) {
     return (
       <MenuCard className="w-[min(22rem,calc(100vw-1.5rem))] rounded-xl">
         <p role="status" className="text-muted-foreground px-3 py-2.5 text-sm">
@@ -93,6 +101,7 @@ export function MentionMenu({
     <MenuTipFrame anchorId={active ? `mention-row-${active.index}` : null} tip={rowTip(active)}>
     <MenuCard className="w-[min(22rem,calc(100vw-1.5rem))] rounded-xl">
       <div
+        id="composer-suggestions-mention"
         role="listbox"
         data-suggestion-menu="mention"
         aria-label={t('mentionSuggestions')}
@@ -224,7 +233,11 @@ export function MentionCategoryIcon({ id, className = ICON }: { id: MentionCateg
 function RowIcon({ row }: { row: MenuRow }) {
   if (row.kind === 'category') return <MentionCategoryIcon id={row.value as MentionCategoryId} />;
   if (row.kind === 'skill') return <LightningIcon className={ICON} />;
-  if (row.kind === 'artifact') return <CardsThreeIcon className={ICON} />;
+  if (row.kind === 'artifact') {
+    // The kind's own glyph (the doc, sheet or slides mark the library shows), else the generic artifact mark.
+    const Glyph = row.artifactKind ? KIND_GLYPH[row.artifactKind] : null;
+    return Glyph ? <Glyph className="size-4 shrink-0" /> : <CardsThreeIcon className={ICON} />;
+  }
   if (row.kind === 'app') return <GlobeSimpleIcon className={ICON} />;
   // The agent's pixel mark, the face it has in the agent picker and everywhere else.
   if (row.kind === 'agent') return <AgentMark slug={row.value} size={14} />;

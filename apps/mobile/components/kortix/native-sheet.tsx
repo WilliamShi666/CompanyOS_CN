@@ -54,8 +54,10 @@
  */
 import * as React from 'react';
 // A namespace import: a component test that mocks `react-native` with only the
-// names its own graph uses still loads this module.
+// names its own graph uses still loads this module. `Platform` is imported
+// directly so Expo can tree-shake platform branches.
 import * as RN from 'react-native';
+import { Platform } from 'react-native';
 import type { ViewStyle } from 'react-native';
 import type { BottomSheetModal, BottomSheetModalProps } from '@gorhom/bottom-sheet';
 import type { FormSheetProps } from 'react-native-screens/experimental';
@@ -82,8 +84,8 @@ import { NativeSheetContext, type NativeSheetApi } from '@/components/kortix/nat
 
 /** The native sheet is in this binary (iOS, `RNSFormSheetHost` registered). Fixed per launch. */
 export const NATIVE_SHEET_AVAILABLE = supportsNativeSheet(
-  RN.Platform?.OS,
-  RN.Platform?.OS === 'ios' && hasNativeComponent('RNSFormSheetHost')
+  Platform?.OS,
+  Platform?.OS === 'ios' && hasNativeComponent('RNSFormSheetHost')
 );
 
 // `require` only when the binary has the component: no gamma module loads on
@@ -99,7 +101,7 @@ const FormSheet: ((props: FormSheetProps) => React.JSX.Element) | null = NATIVE_
  * see-through, so it gets the sheet colour.
  */
 const SYSTEM_SHEET_GLASS =
-  RN.Platform?.OS === 'ios' && Number.parseInt(String(RN.Platform?.Version), 10) >= 26;
+  Platform?.OS === 'ios' && Number.parseInt(String(Platform?.Version), 10) >= 26;
 
 type Phase = 'closed' | 'open' | 'closing';
 

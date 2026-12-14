@@ -15,7 +15,7 @@ import { StatusBadge } from '../../primitives/status';
  * What the card asks for. A question keeps "Needs your input"; the others
  * name the action, with the same verbs as the scroll-to-latest button.
  */
-export type NeedsInputAsk = 'question' | 'permission' | 'approval' | 'access';
+export type NeedsInputAsk = 'question' | 'permission' | 'approval' | 'access' | 'grant';
 
 export function NeedsInputStatus({ ask = 'question' }: { ask?: NeedsInputAsk } = {}) {
   const t = useTranslations('questionPrompt');

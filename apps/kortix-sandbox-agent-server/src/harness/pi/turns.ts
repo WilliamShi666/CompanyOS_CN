@@ -195,7 +195,7 @@ export function createPiTurnService(runtime: () => PiRuntime | null): HarnessTur
           ...(body.message_id ? { messageID: body.message_id } : {}),
         })
       } catch (err) {
-        if (err instanceof CommandNotEnabled) return answer(403, { error: 'command_not_enabled', command: err.command, agent: err.agent })
+        if (err instanceof CommandNotEnabled) return answer(403, { error: 'command_not_enabled', code: 'command_not_enabled', command: err.command, agent: err.agent })
         return answer(400, { error: err instanceof Error ? err.message : String(err) })
       }
       try {

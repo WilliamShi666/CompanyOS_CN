@@ -58,7 +58,7 @@ const HELD: ConfigChangeHeld = {
   status: 'held',
   held: true,
   change_request: { cr_id: 'cr-7', number: 7, url: 'https://kortix.example.test/review?id=cr:cr-7' },
-  reason: { code: 'config_level_insufficient', text: 'Saving this change needs write on /Agents/writer.yaml; the writer has read there.' },
+  reason: { code: 'config_level_insufficient', text: 'Saving this change needs write on /Agents/writer.yaml. Its author has read there.' },
   message: 'Nothing was saved yet: a person must merge change request #7 to apply this change.',
 };
 
@@ -408,7 +408,7 @@ test('an AD37 hold (a removal of what another principal holds a grant on) reads 
     ...HELD,
     reason: {
       code: 'removal_needs_manage',
-      text: 'Saving this change needs manage on /Skills/extra; the writer has write there. The change removes what another person, team or agent holds a grant on: that needs manage there (AD37).',
+      text: 'Saving this change needs manage on /Skills/extra. Its author has write there. The change removes what another person, team or agent holds a grant on: that needs manage there (AD37).',
     },
   };
   respond(202, ad37);
@@ -423,7 +423,7 @@ test('an AD39 hold (a skill added to an agent that the writer does not read) rea
     ...HELD,
     reason: {
       code: 'skill_not_readable',
-      text: 'Saving this change needs read on /Skills/vault; the writer has none there. The change adds skill "vault" to agent "writer".',
+      text: 'Saving this change needs read on /Skills/vault. Its author has no access there. The change adds skill "vault" to agent "writer".',
     },
   };
   respond(202, ad39);

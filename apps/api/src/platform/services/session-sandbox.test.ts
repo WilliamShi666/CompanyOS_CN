@@ -372,6 +372,14 @@ mock.module('../../repositories/account-tokens', () => ({
   },
 }));
 
+// These provisioning scenarios start from the person in baseOpts(). The fake
+// database has no session-turn rows for the production resolver to read.
+const realOnBehalfOf = await import('../../projects/lib/on-behalf-of');
+mock.module('../../projects/lib/on-behalf-of', () => ({
+  ...realOnBehalfOf,
+  resolveSessionOnBehalfOf: async () => USER_ID,
+}));
+
 const realServiceAccounts = await import('../../repositories/service-accounts');
 mock.module('../../repositories/service-accounts', () => ({ ...realServiceAccounts,
   ensureAgentServiceAccount: async (opts: Record<string, unknown>) => {

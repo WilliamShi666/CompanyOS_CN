@@ -8,7 +8,7 @@
  * channel's folder is granted to nobody (project admins reach it by role).
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { accounts, memoryThreadLoads, projectSessions, projectSpaces, projects, sessionSandboxes } from '@kortix/db';
+import { accountMembers, accounts, memoryThreadLoads, projectSessions, projectSpaces, projects, sessionSandboxes } from '@kortix/db';
 import { eq, sql } from 'drizzle-orm';
 import { ensurePersonalFolder, ensureProjectDrive } from '../drives/service';
 import { pageIdOf } from '../memory/files';
@@ -19,6 +19,7 @@ import { memoryTurnContext } from '../memory/turn-context';
 import { setVolumeOpsForTests } from '../memory/volume-ops';
 import { config } from '../config';
 import { db } from '../shared/db';
+import { insertIntoView } from './helpers/compat-views';
 import { FakeVolume } from './helpers/memory-fake-volume';
 
 // This lane has no Platinum key; the fake volume stands in for the Drive, which needs one.
@@ -48,6 +49,11 @@ beforeAll(async () => {
   await db.execute(sql`INSERT INTO auth.users (id, email, instance_id, aud, role) VALUES ${sql.join([PRIYA, SAM, OUTSIDER].map(user), sql`, `)}`);
   await db.insert(accounts).values({ accountId: ACCOUNT, name: 'memory-files' });
   await db.insert(projects).values({ projectId: PROJECT, accountId: ACCOUNT, name: 'memory-files', repoUrl: 'https://example.test/m.git', metadata: project.metadata });
+  // A DM's person is a member: the DM's folder lies in their own folder, which no one who left takes (`memberPersonalFolder`).
+  await insertIntoView(db, accountMembers, [
+    { accountId: ACCOUNT, userId: PRIYA, accountRole: 'member' },
+    { accountId: ACCOUNT, userId: SAM, accountRole: 'member' },
+  ]);
   await db.insert(projectSpaces).values([
     { spaceId: MARKETING, accountId: ACCOUNT, projectId: PROJECT, kind: 'channel', slug: 'marketing', name: 'marketing' },
     { spaceId: OLD, accountId: ACCOUNT, projectId: PROJECT, kind: 'channel', slug: 'old', name: 'old', archivedAt: new Date() },

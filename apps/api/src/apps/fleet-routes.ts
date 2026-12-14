@@ -102,7 +102,7 @@ async function handle<T>(c: Context<AppEnv>, permission: AppPermission, body: (a
   const appId = c.req.param('appId') as string;
   const loaded = await authorizedProject(c, projectId, permission);
   if (loaded instanceof Response) return loaded;
-  const app = await visibleApp(projectId, appId, loaded.userId);
+  const app = await visibleApp(projectId, appId, loaded);
   if (!app) return c.json({ error: 'Not found' }, 404);
   try {
     return await body(app);

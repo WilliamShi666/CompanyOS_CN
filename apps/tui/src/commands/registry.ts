@@ -277,14 +277,12 @@ export const COMMANDS = [
     name: 'sidebar',
     description: 'Show or hide the sidebar. The choice is remembered.',
     group: 'view',
-    binding: 'panel.sidebar',
   },
   {
     name: 'info',
     aliases: ['panel'],
     description: 'Show or hide the info panel: title, context, model, ports.',
     group: 'view',
-    binding: 'panel.info',
   },
   {
     name: 'tabs',

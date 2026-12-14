@@ -3,6 +3,7 @@
  * source, with no read and no access rule (stores.ts reads and filters).
  */
 import type { SessionAsk } from '../session-asks';
+import { grantRequestTitle, type GrantRequestRow } from '../grant-requests';
 import { NEEDS_YOU_HREF, NEEDS_YOU_ID, type SourceItem, isoOf, itemDetail, itemTitle } from './map';
 
 /** The paths of a permission ask, when it names more than one (the title names the first). */
@@ -35,6 +36,8 @@ export function openAskItem(ask: SessionAsk, reviewRead = true): SourceItem {
       return { ...base, id: NEEDS_YOU_ID.ask('permission', rowIdOf(ask.id)), kind: 'permission', title: itemTitle(ask.title, `Run ${ask.permission.tool}`), detail: itemDetail(patternsText(ask.permission.patterns)) };
     case 'access':
       return { ...base, id: NEEDS_YOU_ID.ask('access', rowIdOf(ask.id)), kind: 'access', title: itemTitle(ask.title, 'A colleague needs access'), detail: null };
+    case 'grant':
+      return { ...base, id: NEEDS_YOU_ID.ask('grant', rowIdOf(ask.id)), kind: 'grant', title: itemTitle(ask.title, 'Access requested'), detail: itemDetail(ask.grant.reason ?? '') };
     case 'approval': {
       const { answer_session_id: _surface, ...rest } = base;
       const call = { ...rest, id: NEEDS_YOU_ID.call(ask.request_id), kind: 'approval' as const, title: itemTitle(`Approve: ${ask.approval.action}`, 'Approve a connector call'), detail: null };
@@ -42,6 +45,20 @@ export function openAskItem(ask: SessionAsk, reviewRead = true): SourceItem {
       return { ...call, href: NEEDS_YOU_HREF.session(ask.session_id), answer_session_id: ask.session_id };
     }
   }
+}
+
+/** An access request no session carries: it opens in Settings › Access. */
+export function sessionlessGrantItem(row: GrantRequestRow): SourceItem {
+  return {
+    id: NEEDS_YOU_ID.ask('grant', row.id),
+    kind: 'grant',
+    title: itemTitle(grantRequestTitle(row), 'Access requested'),
+    detail: itemDetail(row.reason ?? ''),
+    session_id: null,
+    created_at: isoOf(row.askedAt),
+    resolved_at: null,
+    href: NEEDS_YOU_HREF.accessRequest(row.id),
+  };
 }
 
 /** The sessions of an open ask: the asking session and its surface. */
@@ -61,8 +78,17 @@ export interface AskSessionPair {
  */
 export function askListable(
   row: AskSessionPair & { kind?: string },
-  ctx: { openable: ReadonlySet<string>; reviewVisible: ReadonlySet<string>; mayDecide: (pair: AskSessionPair) => boolean },
+  ctx: {
+    openable: ReadonlySet<string>;
+    reviewVisible: ReadonlySet<string>;
+    mayDecide: (pair: AskSessionPair) => boolean;
+    /** A workspace manager: may grant most resources, so sees every access request. */
+    mayGrant?: boolean;
+  },
 ): boolean {
+  // An access request shows no transcript: whoever may grant sees it, whatever
+  // session asked. The granting route decides the allow (lib/grant-requests.ts).
+  if (row.kind === 'grant' && ctx.mayGrant) return true;
   if (row.kind === 'approval') {
     if (!ctx.reviewVisible.has(row.session_id) && !ctx.openable.has(row.session_id)) return false;
     return ctx.mayDecide({ session_id: row.session_id, surface_session_id: row.session_id });

@@ -13,6 +13,7 @@ import type { AppEnv } from '../../types';
 import { loadProjectForUser, projectCapabilityAllowed } from './access';
 import type { ApprovalCaller } from './approval-authority';
 import { approvalCallerOf } from './http-approval-caller';
+import { grantDeciderOf } from './http-grant-decider';
 import type { NeedsYouCaller } from './needs-you/stores';
 import { projectReadView } from './project-read-view';
 
@@ -39,5 +40,6 @@ export async function needsYouCallerOf(c: Context<AppEnv>, loaded: LoadedProject
     reviewView,
     reviewAct,
     goalUserId,
+    mayDecideGrant: grantDeciderOf(c, loaded, projectId),
   };
 }

@@ -45,6 +45,21 @@ export const RESERVED_SANDBOX_SLUG = 'default';
 /** Regex matching every user-defined slug (triggers, sandboxes, apps, connectors). */
 export const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,127}$/;
 
+/**
+ * Agent names Kortix refuses (Drive-style Access Plan A7.8): every
+ * `Object.prototype` key, `prototype` and `__proto__`. Code that reads a map
+ * of agents by name (`agents[name]`) answers `constructor` with an inherited
+ * value, and an assignment to `__proto__` replaces the map's prototype. Of
+ * these, `constructor` and `prototype` match {@link SLUG_RE}; the name
+ * pattern refuses the others.
+ */
+export const RESERVED_AGENT_NAMES: readonly string[] = [...new Set([...Object.getOwnPropertyNames(Object.prototype), 'prototype', '__proto__'])].sort();
+
+/** True for an agent name Kortix refuses as a JavaScript object key (`constructor`, `prototype`, `__proto__`, `toString`, …). */
+export function isReservedAgentName(name: string): boolean {
+  return RESERVED_AGENT_NAMES.includes(name);
+}
+
 /** Regex matching a space slug (a `spaces.<slug>` key, an agent's `space`, a binding's `space`). Tighter than SLUG_RE: at most 63 characters. */
 export const SPACE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 

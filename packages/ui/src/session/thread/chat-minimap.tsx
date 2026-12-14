@@ -2,7 +2,7 @@
 
 import { useTranslations } from '../../i18n';
 import { CubeIcon } from '@phosphor-icons/react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { cn } from '../../lib/utils';
 import { useIsSidePanelOpen } from '../../internal/stores/kortix-computer-store';
@@ -54,7 +54,7 @@ function MinimapCard({ item }: { item: MinimapItem }) {
   );
 }
 
-export function ChatMinimap({ turns, scrollRef, contentRef }: ChatMinimapProps) {
+export const ChatMinimap = memo(function ChatMinimap({ turns, scrollRef, contentRef }: ChatMinimapProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -261,4 +261,4 @@ export function ChatMinimap({ turns, scrollRef, contentRef }: ChatMinimapProps) 
       </div>
     </nav>
   );
-}
+});

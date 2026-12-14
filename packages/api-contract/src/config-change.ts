@@ -135,8 +135,12 @@ export const ConfigChangeIssueSchema = z.object({
  * refusal; the other fields carry its detail:
  * - 400 `config_path_invalid`, `config_path_not_found`, `config_change_empty`,
  *   `config_file_too_large`, `config_base_invalid`, `config_base_unknown`: `paths` or `base`;
+ *   `config_path_check_too_large`: `paths`, the first file the AD49 check did not read (more
+ *   than its bound of 500 modules, a module over 512 KiB, a file over 5 MiB, or past 32 MiB
+ *   read in all);
  *   `config_change_too_large`: over {@link CONFIG_CHANGE_MAX_PATHS}, {@link CONFIG_CHANGE_MAX_BYTES} or {@link CONFIG_CHANGE_MAX_MESSAGE_BYTES},
- *   or changes between two versions that fill more pages of Platinum's diff than one request reads;
+ *   or changes between two versions that fill more pages of Platinum's diff than one request reads,
+ *   or checks (the compile, the AD49 walk) that list more pages of the version than one change reads;
  * - 403 a denial reason (`role`, `agent_scope_insufficient`, …) with `action`,
  *   or `agent_grant_escalation`, or `config_secret_override_refused`;
  * - 409 `config_conflict`: `files`, the paths that changed since `base`;
@@ -350,8 +354,8 @@ export const ConfigChangeHeldResultSchema = z.object({
    * (the agent may not save it alone) or the code of the check a person
    * decides (`config_level_insufficient`: a level below the change's need;
    * `removal_needs_manage`: the change removes what another person, team or
-   * agent holds a grant on, AD37; `skill_not_readable`: the change adds a
-   * skill to an agent's list that the writer does not read, AD39); `text`
+   * agent holds a grant on, AD37; `skill_not_readable`: the change gives an
+   * agent a skill or a file that the writer does not read, AD39); `text`
    * says it in one sentence, as the change request's record.
    */
   reason: z.object({ code: z.string(), text: z.string() }).optional(),

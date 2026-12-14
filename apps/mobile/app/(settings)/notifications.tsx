@@ -109,7 +109,7 @@ export default function NotificationsScreen() {
   // feature flag hides while the flag is off in every workspace. The list is read from the
   // cache the app shell fills (enabled false): no request of its own.
   const workspaces = useWorkspaces(false);
-  const hiddenKinds = hiddenNotificationKinds(record.data, workspaces.rows.map((row) => row.project));
+  const hiddenKinds = new Set(hiddenNotificationKinds(record.data, workspaces.rows.map((row) => row.project)));
 
   return (
     <SettingsPage>
@@ -122,7 +122,7 @@ export default function NotificationsScreen() {
       {preferences.enabled &&
         (kinds ? (
           <SettingsGroup title="Push">
-            {INBOX_NOTIFICATION_KINDS.filter((kind) => !hiddenKinds.includes(kind)).map((kind) => {
+            {INBOX_NOTIFICATION_KINDS.filter((kind) => !hiddenKinds.has(kind)).map((kind) => {
               const deviceKey = DEVICE_KIND_SWITCH[kind];
               const checked = (kinds[kind]?.push ?? true) && (!deviceKey || preferences[deviceKey]);
               return (

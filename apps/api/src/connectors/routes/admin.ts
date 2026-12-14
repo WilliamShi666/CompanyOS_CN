@@ -3,6 +3,7 @@ import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import { OAuth2ClientCredentialsSchema, UpdateConnectionCredentialInputSchema } from '@kortix/api-contract';
 import type { Context } from 'hono';
 import { INVALID_SOURCE_ADDRESS_CODE, isAllowedSourceValidationError } from '../../shared/source-address-guard';
+import { actorOf } from '../../iam/actor';
 import { auth, errors, json, lenientBody } from '../../openapi';
 import { HELD_CHANGE_RESPONSE } from '../../projects/surface';
 import { UnsafeEgressError } from '../../shared/ssrf-guard';
@@ -417,7 +418,7 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
       }
       let result: CrudOutcome;
       try {
-        result = await deps.setConnectorCredential(projectId, slug, parsed.data);
+        result = await deps.setConnectorCredential(projectId, slug, parsed.data, () => actorOf(c, admin.accountId));
       } catch (error) {
         rethrowDatabaseError(error);
         return c.json({ error: (error as Error).message || 'credential validation failed' }, 400);
@@ -479,7 +480,7 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
       }
       let result: Awaited<ReturnType<NonNullable<ConnectorRouterDeps['setConnectorCredential']>>>;
       try {
-        result = await deps.setConnectorCredential(projectId, slug, { oauth2: parsed.data });
+        result = await deps.setConnectorCredential(projectId, slug, { oauth2: parsed.data }, () => actorOf(c, admin.accountId));
       } catch (error) {
         rethrowDatabaseError(error);
         const detail = (error as Error).message || 'the token request failed';

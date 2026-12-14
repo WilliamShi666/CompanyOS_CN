@@ -74,6 +74,7 @@
       ]
     },
     "overrides": {
+      "@convex-dev/better-auth>convex-helpers": "0.1.132",
       "shell-quote@<1.11.0": "1.11.0",
       "re2js@>=2.2.0 <2.8.7": "2.8.7",
       "systeminformation@<5.33.16": "5.33.16",

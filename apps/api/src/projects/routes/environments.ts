@@ -1,10 +1,12 @@
 import { createRoute, z } from '@hono/zod-openapi';
+import { MANIFEST_FILENAME } from '@kortix/manifest-schema';
 import { environmentBuildsImage } from '@kortix/shared/sandbox';
 import { PROJECT_ACTIONS } from '../../iam/actions';
 import { auth, errors, json } from '../../openapi';
 import { workspaceIdParam } from '../../shared/route-params';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { projectsApp } from '../lib/app';
+import { unreadConfigOf } from '../lib/project-resources';
 import { configReaderAt, rethrowConfigVolumeUnavailable } from '../config-source';
 
 // The environments a workspace's kortix.yaml declares (`environments`): the
@@ -32,10 +34,13 @@ const EnvironmentsBody = z.object({
 
 const strings = (value: unknown): string[] | null => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : null);
 
-/** The editor's view of `environments`, from a parsed (deprecation-rewritten) manifest. */
-export function environmentsView(raw: Record<string, unknown>): z.infer<typeof EnvironmentsBody> {
+/**
+ * The editor's view of `environments`, from a parsed (deprecation-rewritten) manifest. `closed`: an environment
+ * whose file the caller may not read, and (null) the root manifest, which names the default one.
+ */
+export function environmentsView(raw: Record<string, unknown>, closed: (name: string | null) => boolean = () => false): z.infer<typeof EnvironmentsBody> {
   const declared = raw.environments && typeof raw.environments === 'object' && !Array.isArray(raw.environments) ? (raw.environments as Record<string, unknown>) : {};
-  const environments = Object.entries(declared).map(([name, value]) => {
+  const environments = Object.entries(declared).filter(([name]) => !closed(name)).map(([name, value]) => {
     const env = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
     const network = env.network && typeof env.network === 'object' ? (env.network as Record<string, unknown>) : {};
     const allow = strings(network.allow);
@@ -50,7 +55,8 @@ export function environmentsView(raw: Record<string, unknown>): z.infer<typeof E
     };
   });
   const named = typeof raw.default_environment === 'string' ? raw.default_environment.trim() : '';
-  return { default_environment: named && named !== 'default' && named in declared ? named : null, environments };
+  const seen = !closed(null) && environments.some(({ name }) => name === named);
+  return { default_environment: named && named !== 'default' && seen ? named : null, environments };
 }
 
 export function registerEnvironmentsRoutes(): void {
@@ -65,7 +71,7 @@ export function registerEnvironmentsRoutes(): void {
       tags: ['agents'],
       summary: 'List the environments kortix.yaml declares',
       description:
-        "The `environments` of the workspace's kortix.yaml on its default branch: each one's image, outbound network, repos and setup count, and `default_environment`. Change them in kortix.yaml.",
+        "The `environments` of the workspace's kortix.yaml on its default branch: each one's image, outbound network, repos and setup count, and `default_environment`. Change them in kortix.yaml. With `path_access` on, only the ones whose file is shared with the caller.",
       ...auth,
       request: { params: z.object({ workspaceId: z.string() }) },
       responses: { 200: json(EnvironmentsBody, 'Environments'), ...errors(400, 404) },
@@ -82,8 +88,12 @@ export function registerEnvironmentsRoutes(): void {
         rethrowConfigVolumeUnavailable(err);
         return undefined;
       });
-      if (manifest === undefined) return c.json({ error: 'The project has no readable kortix.yaml.', code: 'manifest_read' }, 400);
-      return c.json(environmentsView(manifest?.raw ?? {}), 200);
+      const unread = await unreadConfigOf(loaded.actor, projectId, loaded.row);
+      const root = loaded.row.manifestPath ?? MANIFEST_FILENAME;
+      // That kortix.yaml is broken is for a caller who may read it; another one gets an empty list.
+      if (manifest === undefined && !unread?.file(root)) return c.json({ error: 'The project has no readable kortix.yaml.', code: 'manifest_read' }, 400);
+      const origins = manifest?.imports?.origins.environments ?? {};
+      return c.json(environmentsView(manifest?.raw ?? {}, (name) => unread?.file((name !== null && origins[name]) || root) ?? false), 200);
     },
   );
 }

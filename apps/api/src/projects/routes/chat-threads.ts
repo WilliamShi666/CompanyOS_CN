@@ -91,6 +91,8 @@ export function registerChatThreadRoutes(): void {
       visibility: 'private',
       inSession: false,
       callerSessionId: null,
+      // Not the caller's child, yet it sees no more of the person's files than the caller (file-scope.ts).
+      fileScopeFromSessionId: caller,
       request: requestAuditContext(c),
       idempotencyKey: null,
     });
@@ -149,6 +151,7 @@ export function registerChatThreadRoutes(): void {
           visibility: spec.visibility,
           inSession: false,
           callerSessionId: null,
+          fileScopeFromSessionId: caller,
           request: requestAuditContext(c),
           idempotencyKey: null,
         });

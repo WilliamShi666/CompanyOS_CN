@@ -47,7 +47,6 @@ describe('the project settings [tab] route resolves legacy segments', () => {
     // directly: eight of the legacy ids resolve to `/accounts/[id]` and need
     // an account id this route does not have in hand. The hook resolves one.
     expect(code).toContain('useLegacySectionRedirect(projectId,');
-    expect(code).toContain('?? `/workspaces/${projectId}/settings`');
   });
 
   /**

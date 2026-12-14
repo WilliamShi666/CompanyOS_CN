@@ -101,6 +101,13 @@ export interface KortixRuleInput {
    * sets and the agent boundary still apply.
    */
   pathWritesByLevel?: boolean;
+  /**
+   * A session's read of its own held config changes in view mode (A4.9,
+   * {@link SESSION_OWN_HELD_READ_OPERATIONS}): the operation passes the
+   * agent's list unless the list is Off; its handler serves the session's
+   * own held changes alone. Rules, rule sets and the agent boundary still apply.
+   */
+  ownHeldReads?: boolean;
 }
 
 /**
@@ -113,6 +120,20 @@ export interface KortixRuleInput {
  * it, here and there.
  */
 export const CONFIG_LEVEL_WRITE_OPERATIONS: ReadonlySet<string> = new Set(['config.changes.create', 'config.restore', 'config.versions.revert']);
+
+/**
+ * Decision A4.9-1 (Drive-style Access Plan task A4.9, gap 1, from PR #14423): in
+ * view mode (`path_access` on, the workspace seeded) an agent session reads
+ * the held config changes it authored, and nothing else, without
+ * `project.gitops.read`: the list, one change request and its diff. Their
+ * handlers serve such a session its own held changes alone
+ * (projects/lib/change-request-read.ts `changeRequestVisibleTo`,
+ * `ownHeldChangeRequest`), and skip the IAM check of `project.gitops.read`
+ * for that read only (projects/lib/http-project-access.ts
+ * `assertProjectCapability`). The merge preview and every git read keep the
+ * list check. Empty set: the list decides, as before A4.9.
+ */
+export const SESSION_OWN_HELD_READ_OPERATIONS: ReadonlySet<string> = new Set(['change_requests.list', 'change_requests.get', 'change_requests.diff.get']);
 
 /**
  * The agent boundary of one write: the calling agent, and the agents the
@@ -286,10 +307,12 @@ function workspaceRules(input: KortixRuleInput): KortixRuleDecision {
       argsAvailable: input.argsAvailable ?? false,
     });
 
-  // The agent's list, with a config level write let through on a seeded workspace (see `pathWritesByLevel`).
+  // The agent's list, with a config level write and a session's own held reads let through on a seeded workspace
+  // (see `pathWritesByLevel`, `ownHeldReads`).
   const listAllows = (grant: AgentGrant) =>
     agentListAllows(grant, operation.action) ||
-    (input.pathWritesByLevel === true && Array.isArray(grant.permissions) && grant.permissions.length > 0 && CONFIG_LEVEL_WRITE_OPERATIONS.has(operation.id));
+    (input.pathWritesByLevel === true && Array.isArray(grant.permissions) && grant.permissions.length > 0 && CONFIG_LEVEL_WRITE_OPERATIONS.has(operation.id)) ||
+    (input.ownHeldReads === true && Array.isArray(grant.permissions) && grant.permissions.length > 0 && SESSION_OWN_HELD_READ_OPERATIONS.has(operation.id));
   const decided = (r: ReturnType<typeof scoped>, source: KortixRuleSource): KortixRuleDecision => ({
     action: r.action,
     source,

@@ -31,6 +31,7 @@ import { createAppAccessSession, type App } from '@kortix/sdk';
 import { useAppAccess, useProjectApps, useProjectTriggers } from '@kortix/sdk/react';
 import { HardDrivesIcon, SquaresFourIcon } from '@phosphor-icons/react';
 
+import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
@@ -45,7 +46,10 @@ import {
   hiddenApps,
 } from '@kortix/ui/apps';
 import { APP_GRID_CONTAINER, APP_GRID_COLUMN_OPTIONS, AppGridColumnsControl, useAppGridColumns, type AppGridColumns } from './app-density';
-import { AppDetailModal } from './app-detail';
+const AppDetailModal = dynamic(
+  () => import('./app-detail').then((m) => m.AppDetailModal),
+  { ssr: false },
+);
 import { useDesktopTabsEnabled } from '@/features/desktop-tabs/desktop-tabs-gate';
 import { BackgroundApps, useBackgroundOpen } from './app-background-list';
 import { LibraryView } from './library-view';

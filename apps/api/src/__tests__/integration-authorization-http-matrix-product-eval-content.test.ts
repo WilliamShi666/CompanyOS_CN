@@ -42,7 +42,9 @@ registerAuthorizationMatrix('product-eval-content', Object.fromEntries(operation
       };
       const repoRead = operation.startsWith('evals.tasks.');
       const canReadRepo = cell.caller !== 'service-account' && !((cell.caller === 'person' || cell.caller === 'my-kortix') && cell.role === 'member');
-      const allowed = (cell.role !== 'none' || cell.caller === 'service-account') && (!repoRead || canReadRepo) && !(operation === 'evals.jobs.create' && cell.caller === 'cron');
+      // A job starts sessions: a member with no agent to run starts none, `oracle` included (its script runs in an agent's sandbox).
+      const mayRunAgent = cell.caller === 'service-account' || cell.role !== 'member';
+      const allowed = (cell.role !== 'none' || cell.caller === 'service-account') && (!repoRead || canReadRepo) && (operation !== 'evals.jobs.create' || mayRunAgent) && !(operation === 'evals.jobs.create' && cell.caller === 'cron');
       const response = await cell.request(operation, input);
       if (cell.sessionCaller && cell.policy === 'deny') {
         expect(response.status).toBe(403);

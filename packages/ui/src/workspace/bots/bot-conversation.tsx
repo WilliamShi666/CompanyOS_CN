@@ -475,16 +475,16 @@ function ConversationBody({ bot, session, previousSessionIds, memberCount, confi
   // messages scroll under it, and the column's bottom padding keeps the last one clear.
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-        {/* The top fade: the page colour under the header, clear where the first message rests
-            (the column's top padding), so messages dissolve as they scroll under the header. */}
-        <div aria-hidden className="from-background pointer-events-none absolute inset-x-0 top-0 z-10 h-6 bg-linear-to-b to-transparent" />
+        {/* The top fade, the bottom fade mirrored: the page colour at the top, one plain ramp to clear a little
+            below the Bot's centred mark and name, so messages dissolve as they scroll under them. */}
+        <div aria-hidden className="from-background pointer-events-none absolute inset-x-0 top-0 z-10 h-20 bg-linear-to-b to-transparent" />
         <div ref={scrollRef} onScroll={onScrollAndSee} className="min-h-0 flex-1 overflow-y-auto">
           {shown.length === 0 && !working && !history ? (
-            <div className={cn(COLUMN, 'pt-6 pb-40')}>
-              <BotConversationEmpty bot={bot} onPick={canChat ? pick : undefined} />
+            <div className={cn(COLUMN, 'pt-14 pb-40')}>
+              <BotConversationEmpty bot={bot} />
             </div>
           ) : (
-            <div ref={contentRef} className={cn(COLUMN, 'flex flex-col gap-4 pt-6 pb-40')}>
+            <div ref={contentRef} className={cn(COLUMN, 'flex flex-col gap-4 pt-14 pb-40')}>
               {/* The DM's older pages first; once all are in, the history from before the DM: the older
                   sessions sit above this one's own older pages, and load once those are all in. */}
               {dmMode && dm.hasOlder ? (

@@ -1191,11 +1191,13 @@ export default function BrandPage() {
   // A deep link must open what it points at: /design-system#comp-button opens
   // Components and scrolls to the button demo, on load and on later hash changes.
   useEffect(() => {
+    let scrollTimer: number | undefined;
     const followHash = () => {
       const id = window.location.hash.slice(1);
       if (!id) return;
       const opened = revealSection(id);
-      window.setTimeout(
+      window.clearTimeout(scrollTimer);
+      scrollTimer = window.setTimeout(
         () => {
           const el = document.getElementById(id);
           if (!el) return;
@@ -1208,7 +1210,10 @@ export default function BrandPage() {
 
     followHash();
     window.addEventListener('hashchange', followHash);
-    return () => window.removeEventListener('hashchange', followHash);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.removeEventListener('hashchange', followHash);
+    };
   }, [revealSection]);
   const [collapsibleOpen, setCollapsibleOpen] = useState(false);
 

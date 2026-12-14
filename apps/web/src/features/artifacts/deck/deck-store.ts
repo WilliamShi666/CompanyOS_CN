@@ -518,9 +518,10 @@ export function createDeckStore({
         get().applyElements(setBoxesOp(get().deck, entries), get().selection.elements, coalesce);
       },
       removeElements(ids) {
+        const removeSet = new Set(ids);
         get().applyElements(
           removeElementsOp(get().deck, ids),
-          get().selection.elements.filter((id) => !ids.includes(id)),
+          get().selection.elements.filter((id) => !removeSet.has(id)),
         );
       },
       duplicateElements(ids, offset = 16) {

@@ -18,7 +18,7 @@
  * written inline) is listed read-only under the list.
  */
 
-import { connectorAccountVisibility, connectorRulesHeld, getProjectDetail, listConnectors, type AdminConnector, type AgentConfigBlock } from '@kortix/sdk';
+import { connectorAccountVisibility, getProjectDetail, listConnectors, type AdminConnector, type AgentConfigBlock } from '@kortix/sdk';
 import { contract, qk, useFeatureFlag, useProjectAccountId } from '@kortix/sdk/react';
 import { CaretRightIcon, DotsThreeIcon, LockSimpleIcon, MagnifyingGlassIcon, PlusIcon, UsersThreeIcon } from '@phosphor-icons/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -44,7 +44,8 @@ import { Input } from '../../primitives/input';
 import { Label } from '../../primitives/label';
 import { Modal, ModalBody, ModalContent, ModalDescription, ModalHeader, ModalTitle } from '../../primitives/modal';
 import { Skeleton } from '../../primitives/skeleton';
-import { errorToast, infoToast, successToast } from '../../primitives/toast';
+import { successToast } from '../../primitives/toast';
+import { useHeldWriteToast } from '../../internal/lib/held-write-toast';
 import { agentLocationHref } from '../agents/agent-tabs';
 import { agentGrantHref, rememberPendingAgentGrant, takePendingAgentGrant } from '../connectors/add-for-agent';
 import { connectorHref } from '../connectors/connector-routes';
@@ -62,21 +63,18 @@ import { agentBlockFile, isAgentOwnStoredSet } from '../connectors/tools/policy-
 import { declaredAccessRows, type DeclaredRules } from './declared-access';
 import { useConnectorLogos } from './use-connector-logos';
 import { useAgentConnections, useConnectorAgents, type ConnectionRow, type ConnectorAccount, type LevelPick } from './use-agent-connections';
+import { useHiddenDefaultConnectors } from './use-connector-access';
 
 type Preset = Exclude<AccessLevel, 'custom'> | 'base';
 
 /**
  * Report an access write that did not save. A change the API holds for a
- * person (202, `path_access` on) is a suggestion, not a failure: it says so
- * with the API's sentence.
+ * person (202, `path_access` on) is a suggestion, not a failure: the held toast says so.
  */
 function useWriteFailed(): (error: unknown) => void {
   const t = useTranslations('agentConnections');
-  return (error: unknown) => {
-    const held = connectorRulesHeld(error);
-    if (held) infoToast(t('suggested'), { description: held.message });
-    else errorToast((error as Error)?.message || t('saveFailed'));
-  };
+  const heldToast = useHeldWriteToast();
+  return (error: unknown) => void heldToast.toastWriteFailure(error, (error as Error)?.message || t('saveFailed'));
 }
 
 /** Where Customize… was opened: a given row, or an account about to be given. */
@@ -110,6 +108,9 @@ export function AgentConnections({
   const editable = canEdit ?? agentAccess.canEdit;
   const queryClient = useQueryClient();
   const data = useAgentConnections(projectId, agentName, onSaved);
+  // A7.7: a connector whose default account is another member's private one (`has_hidden_default`, AD53).
+  // The same cached read the rows come from; it names no account.
+  const hiddenDefaults = useHiddenDefaultConnectors(projectId, agentName);
   const logoOf = useConnectorLogos(projectId);
   const [adding, setAdding] = useState(false);
   const [customizing, setCustomizing] = useState<Customizing | null>(null);
@@ -167,7 +168,18 @@ export function AgentConnections({
               onRemove={() => data.remove.mutateAsync(row).then(() => successToast(t('removed', { account: row.label })), fail)}
             />
           ))}
-          {data.given.every((row) => row.builtIn) ? (
+          {hiddenDefaults.map((cell) => (
+            <li key={`hidden-${cell.slug}`} className="flex items-center gap-3 px-4 py-3" data-testid={`runs-as-hidden-${cell.slug}`}>
+              <span className="shrink-0">
+                <ConnectorLogo source={logoOf(cell.slug)} size="md" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium">{cell.name}</span>
+                <span className="text-muted-foreground block truncate text-xs">{t('runsAsHidden')}</span>
+              </span>
+            </li>
+          ))}
+          {data.given.every((row) => row.builtIn) && hiddenDefaults.length === 0 ? (
             <li className="p-6">
               <EmptyState title={t('emptyTitle', { agent: agentLabel })} description={t('emptyDescription')} />
             </li>
@@ -739,7 +751,7 @@ export function ConnectorAgents({ projectId, slug, canEdit: canEditAccess }: { p
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     <span className="truncate text-sm font-medium">{account.label}</span>
                     {account.isDefault ? (
-                      <Badge variant="secondary" size="xs">
+                      <Badge variant="secondary">
                         {tI18nComplete.raw('text21b111cbfe6e')}
                       </Badge>
                     ) : null}

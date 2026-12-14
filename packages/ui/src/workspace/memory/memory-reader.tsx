@@ -3,7 +3,7 @@
 import type { ProjectMemoryPage, ProjectMemoryPageSummary, ProjectMemoryVersion } from '@kortix/sdk';
 import { useDeleteProjectMemoryPage } from '@kortix/sdk/react';
 import { CaretLeftIcon, ClockCounterClockwiseIcon, PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { useLocale, useTranslations } from '../../i18n';
 import { relativeTime } from '../../internal/lib/relative-time';
@@ -16,9 +16,10 @@ import { errorToast, successToast } from '../../primitives/toast';
 import { cn } from '../../lib/utils';
 import { hasOpenFloatingLayer } from '../../lib/z-stack';
 import { hasMemoryAuthor, useMemoryAuthorName } from './memory-labels';
-import { MemoryBody } from './memory-body';
 import { useMemoryVersions, useRestoreMemoryVersion } from './memory-history';
 import { SourceList } from './source-mark';
+
+const MemoryBody = lazy(() => import('./memory-body').then((m) => ({ default: m.MemoryBody })));
 
 /** The reader's three quiet bordered buttons: Edit, History, Delete. */
 const ACTION = 'text-muted-foreground hover:text-foreground font-normal';
@@ -176,28 +177,32 @@ export function MemoryReader({
             />
           </div>
         ) : page && preview ? (
-          <MemoryBody
-            key={`preview:${preview.version_id}`}
-            projectId={projectId}
-            page={{ ...page, body: preview.snapshot.body }}
-            pages={pages}
-            editing={false}
-            onSelectPage={onSelectPage}
-            onDone={() => {}}
-            onReload={() => {}}
-          />
+          <Suspense fallback={<BodySkeleton />}>
+            <MemoryBody
+              key={`preview:${preview.version_id}`}
+              projectId={projectId}
+              page={{ ...page, body: preview.snapshot.body }}
+              pages={pages}
+              editing={false}
+              onSelectPage={onSelectPage}
+              onDone={() => {}}
+              onReload={() => {}}
+            />
+          </Suspense>
         ) : page ? (
           <>
-            <MemoryBody
-              key={`${page.page_id}:${page.version_no}:${editorRun}`}
-              projectId={projectId}
-              page={page}
-              pages={pages}
-              editing={editing}
-              onSelectPage={onSelectPage}
-              onDone={onEditDone}
-              onReload={onReload}
-            />
+            <Suspense fallback={<BodySkeleton />}>
+              <MemoryBody
+                key={`${page.page_id}:${page.version_no}:${editorRun}`}
+                projectId={projectId}
+                page={page}
+                pages={pages}
+                editing={editing}
+                onSelectPage={onSelectPage}
+                onDone={onEditDone}
+                onReload={onReload}
+              />
+            </Suspense>
             <PageFooter projectId={projectId} page={page} onSelectPage={onSelectPage} />
           </>
         ) : (

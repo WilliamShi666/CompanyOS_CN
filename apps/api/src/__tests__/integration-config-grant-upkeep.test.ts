@@ -18,6 +18,10 @@
  *   name removed while off keeps nothing for the day it is used again.
  * - A new agent whose service account (kept for its name) still holds
  *   config grants starts with nothing: they go before AD19 and AD27.
+ * - The folders of Files shared with an agent follow its name too
+ *   (drives/agent-shares.ts): a deleted agent's shares end, a new agent
+ *   starts with none, a renamed one keeps them when an owner or admin
+ *   renames it. Flag off: they stay with the name, as before.
  * - An upkeep that fails leaves the save applied and a durable mark
  *   (`path_access_reconcile_pending`); the next save prunes every stale
  *   grant and clears it.
@@ -36,6 +40,7 @@ const { db } = await import('../shared/db');
 const { setConfigGrant, withConfigGrantLock } = await import('../iam/path-access');
 const { ensureAgentServiceAccount } = await import('../repositories/service-accounts');
 const { createAccountToken } = await import('../repositories/account-tokens');
+const { ensureProjectDrive, listFolderGrants, setFolderGrant } = await import('../drives/service');
 
 const world = pathAccessSeedWorld('kortix-config-grant-upkeep-');
 const { fx, operatorPut, workspaceAt, metadataOf, configRows, rowsOf } = world;
@@ -167,7 +172,7 @@ describe('removing what another principal holds a grant on needs manage (AD37)',
     const held = await change(writer.as, w, [], EXTRA);
     // AD37 has its own reason code: the change removes what another principal holds a grant on.
     expect(held).toMatchObject({ status: 202, body: { held: true, status: 'held', reason: { code: 'removal_needs_manage' } } });
-    expect(String((held.body.reason as { text: string }).text)).toContain('needs manage on /Skills/extra; the writer has write there. The change removes what another person, team or agent holds a grant on');
+    expect(String((held.body.reason as { text: string }).text)).toContain('needs manage on /Skills/extra. Its author has write there. The change removes what another person, team or agent holds a grant on');
     expect(rowsAt(await configRows(w), '/Skills/extra')).toEqual([[`user:${other}`, 'read', 'manual']]);
     expect(fx.fileAtHead(w, 'skills/extra/notes.md')).toBe('# notes\n');
 
@@ -201,7 +206,7 @@ describe('AD37 asks manage at every path the removal clears (G1)', () => {
 
     const held = await change(fileManager.as, w, [], ['skills/single/SKILL.md']);
     expect(held).toMatchObject({ status: 202, body: { held: true, reason: { code: 'removal_needs_manage' } } });
-    expect(String((held.body.reason as { text: string }).text)).toContain('needs manage on /Skills/single;');
+    expect(String((held.body.reason as { text: string }).text)).toContain('needs manage on /Skills/single. Its author has');
     expect(await folderRows()).toEqual(before);
     expect(fx.fileAtHead(w, 'skills/single/SKILL.md')).toContain('# single');
 
@@ -265,7 +270,6 @@ describe('a renamed agent (T16)', () => {
       ].sort((a, b) => a[0]!.localeCompare(b[0]!)),
     );
     expect(rowsOf(rows, 'scribe')).toEqual([
-      ['/Agents', 'read'],
       ['/Agents/scribe.yaml', 'read'],
     ]);
   });
@@ -303,7 +307,6 @@ describe('a rename moves only the grants its writer may share (AD18)', () => {
     expect(await rename(as, w)).toMatchObject({ status: 200, body: { status: 'applied' } });
     const rows = await configRows(w);
     expect(rowsOf(rows, 'scribe')).toEqual([
-      ['/Agents', 'read'],
       ['/Agents/scribe.yaml', 'read'],
     ]);
     expect(rowsOf(rows, 'reader')).toEqual([]);
@@ -319,7 +322,6 @@ describe('a rename moves only the grants its writer may share (AD18)', () => {
     const { w } = await renameWorld();
     expect(await rename(w, w)).toMatchObject({ status: 200, body: { status: 'applied' } });
     expect(rowsOf(await configRows(w), 'scribe')).toEqual([
-      ['/Agents', 'read'],
       ['/Agents/scribe.yaml', 'read'],
       ['/Config', 'write'],
       ['/Skills', 'write'],
@@ -340,7 +342,6 @@ describe('a renamed agent onto a name whose service account still holds grants (
     await left('/Skills/triage', 'manage', 'system');
     await save(w, [{ path: 'agents/scribe.yaml', content: agentFile('scribe', LISTS.reader!) }], ['agents/reader.yaml']);
     expect(rowsOf(await configRows(w), 'scribe')).toEqual([
-      ['/Agents', 'read'],
       ['/Agents/scribe.yaml', 'read'],
     ]);
     expect(rowsOf(await configRows(w), 'reader')).toEqual([]);
@@ -392,6 +393,68 @@ describe('the grants of a name used again (T16)', () => {
       ['/Config', 'read'],
       ['/Skills', 'read'],
     ]);
+  });
+});
+
+describe('the Files folders shared with an agent follow its name (T16, A8.3)', () => {
+  /** A seeded workspace with two folders of Files shared with `agent`, one of them a person's own. */
+  async function filesWorld(agent: string) {
+    const w = await workspaceAt('seeded', FILES);
+    const drive = await ensureProjectDrive(w.accountId, w.projectId);
+    const id = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: agent });
+    const shareFiles = (path: string, level: 'read' | 'write') => setFolderGrant({ drive, path, principal: { type: 'agent', id }, level, grantedBy: w.owner });
+    await shareFiles('/Sales', 'write');
+    await shareFiles('/Users/someone/Notes', 'read');
+    const held = async (name: string) => {
+      const account = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: name });
+      return (await listFolderGrants(drive)).filter((g) => g.principalId === account).map((g) => [g.path, g.level]).sort();
+    };
+    return { w, held };
+  }
+  const BOTH = [
+    ['/Sales', 'write'],
+    ['/Users/someone/Notes', 'read'],
+  ];
+  const NEW_SCRIBE = [{ path: 'agents/scribe.yaml', content: agentFile('scribe', LISTS.reader!) }];
+
+  test('a deleted agent loses them, so an agent made later under its name opens none of them', async () => {
+    const { w, held } = await filesWorld('drafter');
+    expect(await held('drafter')).toEqual(BOTH);
+    await save(w, [], ['agents/drafter.yaml']);
+    expect(await held('drafter')).toEqual([]);
+    await save(w, [{ path: 'agents/drafter.yaml', content: agentFile('drafter', LISTS.writer!) }]);
+    expect(await held('drafter')).toEqual([]);
+  });
+
+  test('a new agent whose name still holds shares (deleted while the flag was off) starts with none', async () => {
+    const { w, held } = await filesWorld('scribe');
+    expect(await held('scribe')).toEqual(BOTH);
+    await save(w, NEW_SCRIBE);
+    expect(await held('scribe')).toEqual([]);
+  });
+
+  test("renamed by the owner: the new name holds the shared folder, never one inside a person's own folder; the old name holds none", async () => {
+    const { w, held } = await filesWorld('reader');
+    await save(w, NEW_SCRIBE, ['agents/reader.yaml']);
+    expect(await held('scribe')).toEqual([['/Sales', 'write']]);
+    expect(await held('reader')).toEqual([]);
+  });
+
+  test('renamed by a person who manages the agents only: neither name holds them', async () => {
+    const { w, held } = await filesWorld('reader');
+    const manager = await bearerOf(w);
+    await share(w, '/Agents', manager.userId, 'manage');
+    expect(await change(manager.as, w, NEW_SCRIBE, ['agents/reader.yaml'])).toMatchObject({ status: 200, body: { status: 'applied' } });
+    expect(await held('scribe')).toEqual([]);
+    expect(await held('reader')).toEqual([]);
+  });
+
+  test('flag off: deleted and made again, they stay with the name, as before', async () => {
+    const { w, held } = await filesWorld('drafter');
+    expect(await operatorPut(w.projectId, 'path_access', false)).toMatchObject({ status: 200 });
+    await save(w, [], ['agents/drafter.yaml']);
+    await save(w, [{ path: 'agents/drafter.yaml', content: agentFile('drafter', LISTS.writer!) }]);
+    expect(await held('drafter')).toEqual(BOTH);
   });
 });
 

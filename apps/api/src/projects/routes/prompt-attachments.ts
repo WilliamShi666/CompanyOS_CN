@@ -136,7 +136,7 @@ export function registerPromptAttachmentsRoutes(): void {
       responses: {
         201: json(metadata.extend({ upload: uploadTarget }), 'Upload handle'),
         // 402: the prompt path's billing error. 429: attachment_budget_exceeded.
-        ...errors(400, 401, 402, 403, 404, 409, 413, 429, 503),
+        ...errors(400, 401, 402, 403, 404, 409, 413, 415, 429, 503),
       },
     }),
     async (c) => {
@@ -208,7 +208,7 @@ export function registerPromptAttachmentsRoutes(): void {
           },
         },
       },
-      responses: { 200: json(metadata, 'Ready attachment'), ...errors(400, 401, 403, 404, 409, 503) },
+      responses: { 200: json(metadata, 'Ready attachment'), ...errors(400, 401, 403, 404, 409, 415, 503) },
     }),
     async (c) => {
       const owner = await scope(c);

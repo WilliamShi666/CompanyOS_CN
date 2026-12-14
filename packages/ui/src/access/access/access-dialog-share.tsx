@@ -176,7 +176,7 @@ export function ShareAccessBody({
         onOpenChange(next);
       }}
     >
-      <ModalContent className="sm:max-w-md">
+      <ModalContent className="lg:max-w-md">
         <ModalHeader>
           <ModalTitle>{t('shareTitle', { label: object.label })}</ModalTitle>
           <ModalDescription>

@@ -347,6 +347,8 @@ export function registerProjectSessionsRoutes(): void {
     if (!launchAgent && agentAccess.memberTier && agentAccess.agentName) {
       body.agent_name = agentAccess.agentName;
     }
+    // `body.file_scope` (which of the person's own files the session sees) is
+    // decided by `createSession` for every creator (session-lifecycle/file-scope.ts).
     if (body.provider_secret_pools !== undefined) {
       for (const [providerId, ids] of Object.entries(body.provider_secret_pools as Record<string, string[]>)) {
         const invalid = await validateProviderSecretPool({
@@ -355,7 +357,7 @@ export function registerProjectSessionsRoutes(): void {
           agentName: normalizeString(body.agent_name) ?? agentAccess.agentName ?? 'default', userId: loaded.userId,
           providerId, ids,
         });
-        if (invalid) return c.json({ error: invalid.error }, invalid.status);
+        if (invalid) return c.json({ error: invalid.error, code: invalid.code }, invalid.status);
       }
     }
     // Bound the client-supplied idempotency key at intake. It's stored in a unique

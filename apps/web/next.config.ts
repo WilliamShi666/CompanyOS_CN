@@ -490,6 +490,8 @@ const nextConfig = (): NextConfig => ({
       'date-fns',
       '@tanstack/react-query',
       'next-intl',
+      'motion',
+      '@base-ui/react',
     ],
   },
 
@@ -1016,6 +1018,19 @@ const nextConfig = (): NextConfig => ({
         destination: '/',
         permanent: true,
       },
+      // Root pages that were removed without a redirect. Google still ranked
+      // them on 2026-12-14, so each one goes to its blog post, or home.
+      {
+        source: '/open-source-ai-management-system',
+        destination: '/blog/open-source-ai-management-system',
+        permanent: true,
+      },
+      {
+        source: '/open-source-ai-agent-platform',
+        destination: '/blog/open-source-ai-agent-platform',
+        permanent: true,
+      },
+      { source: '/ai-operating-system', destination: '/', permanent: true },
       // The blog is its own app now (see the /blog rewrite below) and is
       // English-only, so the localized copies this app used to serve
       // (/de/blog, /ja/blog/<slug>, …) and the old Markdown mirrors
@@ -1219,6 +1234,12 @@ const nextConfig = (): NextConfig => ({
               ]
             : []),
         ],
+      },
+      // Next preserves this server header over the Route Handler's CSP.
+      // Private media must not become an active document on the app origin.
+      {
+        source: '/api/session-attachment-media/:path*',
+        headers: [{ key: 'Content-Security-Policy', value: "default-src 'none'; sandbox" }],
       },
       // The session page is framed by host pages for a living (the Share
       // dialog's Embed snippet). Its rule must come after the global

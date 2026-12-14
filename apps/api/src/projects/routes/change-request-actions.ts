@@ -109,8 +109,9 @@ export function registerChangeRequestActionsRoutes(): void {
           403,
         );
       }
-      // An agent's held config change waits for a person (held-changes.ts): no session merges it, whatever its grant.
-      if (held && isProjectSessionPrincipal(c)) {
+      // An agent's held config change waits for a person (held-changes.ts): no session merges it, whatever its grant;
+      // with `path_access` on, no service account or bot key either, as for a person's suggestion.
+      if (held && (isProjectSessionPrincipal(c) || (personSuggests(loaded.row) && !actsAsPerson(await actorOf(c, loaded.row.accountId))))) {
         return c.json(
           {
             error: `Change request #${cr.number} holds an agent's config change that waits for a person. A person merges it.`,
@@ -145,7 +146,7 @@ export function registerChangeRequestActionsRoutes(): void {
       // In view mode, for a caller without `project.file.read` (M1, `viewHistoryHides`): no answer names a path, an
       // agent or a skill the request's diff or record leaves out for them. Null, with no query, outside view mode.
       const viewHides = await viewHistoryHides(loaded.actor, loaded.row);
-      const recordHides = viewHides ? await viewHeldRecordHides(loaded.actor, loaded.row) : null;
+      const recordHides = await viewHeldRecordHides(loaded.actor, loaded.row);
       const merged = held
         ? // `applyConfigChange` with the held files and base, as this person, within their agent and skill scope:
           // a held path it hides answers 404, as the diff leaves it out (held-changes.ts). In view mode a held path
@@ -316,7 +317,7 @@ export function registerChangeRequestActionsRoutes(): void {
       }
       annotateAuditEvent({ metadata: reverted.audit });
       // The reverted request as GET serves it to this caller.
-      const recordHides = viewHides ? await viewHeldRecordHides(loaded.actor, loaded.row) : null;
+      const recordHides = await viewHeldRecordHides(loaded.actor, loaded.row);
       return c.json(recordHides ? { ...reverted.body, change_request: serializeChangeRequest(reverted.row, null, recordHides) } : reverted.body);
     },
   );

@@ -18,19 +18,27 @@
  *     accounts (closes V6). In a private session that is not the prompter's,
  *     `on_behalf_of` is cleared instead: no one's personal accounts. A turn from
  *     a non-person (trigger, channel sender, service account) clears
- *     `on_behalf_of` and keeps `user_id`.
+ *     `on_behalf_of`, and `user_id` becomes the agent's own service account:
+ *     nobody drives the session, so the agent acts as itself, never as the
+ *     last person who prompted (My Kortix and an ungoverned agent included;
+ *     `ensureSessionTokenAgents` gives a My Kortix token its service account
+ *     first). A person's turn on a My Kortix token drops that service account
+ *     again: My Kortix acts for its person while that person drives it.
  *
  * Readers: `getRequestOnBehalfOf(c)` (fresh, per request, from the auth
  * middleware) or the token row itself. No memo carries it: it changes per turn.
  */
-import { type SQL, and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
-import { accountTokens, projectSessions } from '@kortix/db';
+import { type SQL, and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { accountTokens, projectSessions, readStoredAgentGrant } from '@kortix/db';
+import { MY_KORTIX_AGENT_NAME, isMyKortixAgentName } from '@kortix/shared';
 import { config } from '../../config';
 import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import { membershipExistsSql, membershipRow } from '../../iam/membership-read';
 import { errorMessage } from '../../shared/error-message';
 import { REACHED_BY_OTHERS } from '../../drives/session-reach';
+import { loadTokenBinding } from '../../iam/actor';
+import { ensureAgentServiceAccount } from '../../repositories/service-accounts';
 
 // The request reader `getRequestOnBehalfOf` lives in `middleware/on-behalf-of.ts`.
 // Re-exported here so every importer and mock keeps working.
@@ -203,20 +211,32 @@ export async function clearSessionOnBehalfOfForPrompt(input: {
   sessionId: string;
   prompterUserId: string | null;
 }): Promise<boolean> {
+  // Nobody asked: every agent's token names the agent itself from now on,
+  // never the person who prompted before (platform/services/session-sandbox.ts
+  // sessionTokenUserId). A My Kortix token gets its service account first.
+  await ensureSessionTokenAgents(input);
   const cleared = await db
     .update(accountTokens)
-    .set({ onBehalfOfUserId: null })
+    .set({
+      onBehalfOfUserId: null,
+      userId: sql`coalesce(${accountTokens.serviceAccountId}, ${accountTokens.userId})`,
+    })
     .where(
       and(
         eq(accountTokens.sessionId, input.sessionId),
         eq(accountTokens.accountId, input.accountId),
-        isNotNull(accountTokens.onBehalfOfUserId),
+        eq(accountTokens.status, 'active'),
+        isNull(accountTokens.revokedAt),
         input.prompterUserId === null
-          ? undefined
-          : ne(accountTokens.onBehalfOfUserId, input.prompterUserId),
+          ? or(
+              isNotNull(accountTokens.onBehalfOfUserId),
+              sql`${accountTokens.userId} is distinct from coalesce(${accountTokens.serviceAccountId}, ${accountTokens.userId})`,
+            )
+          : and(isNotNull(accountTokens.onBehalfOfUserId), ne(accountTokens.onBehalfOfUserId, input.prompterUserId)),
       ),
     )
     .returning({ tokenId: accountTokens.tokenId });
+  for (const row of cleared) loadTokenBinding.invalidate(row.tokenId);
   if (cleared.length === 0) return false;
   await db
     .update(projectSessions)
@@ -225,6 +245,66 @@ export async function clearSessionOnBehalfOfForPrompt(input: {
     })
     .where(eq(projectSessions.sessionId, input.sessionId));
   return true;
+}
+
+/** SQL over a token aliased `t`: its grant is My Kortix's. */
+const MY_KORTIX_TOKEN_SQL = sql.raw(`(t.agent_grant->>'agent') in ('${MY_KORTIX_AGENT_NAME}', 'meta')`);
+
+/**
+ * SQL over a token aliased `t`: this turn rewrites it. A member's turn names
+ * the member (and drops a My Kortix token's service account); a turn of no
+ * person names the agent itself; either may change `on_behalf_of`.
+ */
+function tokenTurnChangesSql(member: SQL, prompter: SQL): SQL {
+  return sql`((${member} and (t.user_id is distinct from ${prompter}
+                 or (t.service_account_id is not null and ${MY_KORTIX_TOKEN_SQL})))
+              or (not ${member} and t.user_id is distinct from coalesce(t.service_account_id, t.user_id))
+              or t.on_behalf_of_user_id is distinct from (select on_behalf_of from target))`;
+}
+
+/**
+ * Every live token of session `sessionId` that names no service account gets
+ * its agent's, before a turn that no person drives names the agent: My Kortix
+ * (minted with none while its person drove it), or a token whose service
+ * account could not be ensured at mint. The agent is the token's grant, else
+ * the session's. Throws when one cannot be ensured: the turn is refused and
+ * its delivery retried, never run as the last person.
+ */
+export async function ensureSessionTokenAgents(input: { accountId: string; sessionId: string }): Promise<void> {
+  const rows = await db
+    .select({
+      tokenId: accountTokens.tokenId,
+      agentGrant: accountTokens.agentGrant,
+      projectId: projectSessions.projectId,
+      sessionAgent: projectSessions.agentName,
+    })
+    .from(accountTokens)
+    .innerJoin(projectSessions, eq(projectSessions.sessionId, accountTokens.sessionId))
+    .where(
+      and(
+        eq(accountTokens.sessionId, input.sessionId),
+        eq(accountTokens.accountId, input.accountId),
+        eq(projectSessions.accountId, input.accountId),
+        eq(accountTokens.status, 'active'),
+        isNull(accountTokens.revokedAt),
+        isNull(accountTokens.serviceAccountId),
+      ),
+    );
+  for (const row of rows) {
+    const named = readStoredAgentGrant(row.agentGrant)?.agent ?? row.sessionAgent;
+    const myKortix = isMyKortixAgentName(named);
+    const serviceAccountId = await ensureAgentServiceAccount({
+      accountId: input.accountId,
+      projectId: row.projectId,
+      agentName: myKortix ? MY_KORTIX_AGENT_NAME : named,
+      ...(myKortix ? { displayName: 'My Kortix' } : {}),
+    });
+    await db
+      .update(accountTokens)
+      .set({ serviceAccountId })
+      .where(and(eq(accountTokens.tokenId, row.tokenId), isNull(accountTokens.serviceAccountId)));
+    loadTokenBinding.invalidate(row.tokenId);
+  }
 }
 
 /**
@@ -241,8 +321,8 @@ export async function clearSessionOnBehalfOfForPrompt(input: {
  *     history (which would land in a transcript the creator owns) nor the
  *     creator's (which they would then drive) belong in that turn;
  *   - anyone else (a service account, an API-key caller): `on_behalf_of` is
- *     cleared and stamped, `user_id` is kept — the same result as
- *     `clearSessionOnBehalfOfForPrompt`.
+ *     cleared and stamped, and `user_id` becomes the agent's own service
+ *     account — the same result as `clearSessionOnBehalfOfForPrompt`.
  *
  * A prompter who is not the session's `created_by` (another member, an admin
  * through oversight, a Slack thread participant, a service account or an
@@ -270,6 +350,10 @@ export async function bindSessionTurnIdentity(input: {
 }): Promise<boolean> {
   const prompter = sql`${input.prompterUserId}::uuid`;
   const member = membershipExistsSql(prompter, input.accountId);
+  // A turn of no person names the agent itself: a My Kortix token gets its
+  // service account first. A member's turn needs none.
+  const isMember = (await db.execute<{ member: boolean }>(sql`select ${member} as member`))[0]?.member === true;
+  if (!isMember) await ensureSessionTokenAgents(input);
   // The turn's `on_behalf_of`: the prompter, unless they are not a member, or
   // the session is private and not theirs. A session row that is missing
   // answers no row, which reads as null: fail closed.
@@ -294,21 +378,24 @@ export async function bindSessionTurnIdentity(input: {
          and t.account_id = ${input.accountId}
          and t.status = 'active'
          and t.revoked_at is null
-         and ((${member} and t.user_id is distinct from ${prompter})
-              or t.on_behalf_of_user_id is distinct from (select on_behalf_of from target))
+         and ${tokenTurnChangesSql(member, prompter)}
        order by t.token_id
          for update of t
     ),
     changed as (
       update kortix.account_tokens t
-         set user_id = case when ${member} then ${prompter} else t.user_id end,
+         set user_id = case
+               when ${member} then ${prompter}
+               -- Not a person: the token names the agent itself.
+               else coalesce(t.service_account_id, t.user_id) end,
+             -- My Kortix acts for the person driving it, with no service account of its own.
+             service_account_id = case when ${member} and ${MY_KORTIX_TOKEN_SQL} then null else t.service_account_id end,
              on_behalf_of_user_id = (select on_behalf_of from target)
         from locked l
        where t.token_id = l.token_id
          and t.status = 'active'
          and t.revoked_at is null
-         and ((${member} and t.user_id is distinct from ${prompter})
-              or t.on_behalf_of_user_id is distinct from (select on_behalf_of from target))
+         and ${tokenTurnChangesSql(member, prompter)}
       returning t.token_id, t.user_id, l.user_id as old_user_id
     ),
     -- Before any update of this statement: whether this turn sets the mark.
@@ -344,6 +431,7 @@ export async function bindSessionTurnIdentity(input: {
        and (s.created_by is distinct from ${prompter} or s.reached_by_others_at is not null)
   `);
   const tokens = rows.filter((row) => row.token_id !== null);
+  for (const row of tokens) loadTokenBinding.invalidate(row.token_id!);
   // Every turn of another person, and every turn on a marked session, drops
   // the creator's personal folders first, not only the turn that sets the
   // mark: an earlier turn's drop may have failed, or come before this rule.

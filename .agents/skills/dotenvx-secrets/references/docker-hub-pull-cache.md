@@ -13,6 +13,53 @@ or needed reruns. ECR now asks Docker Hub for a tag at most once every 24 h.
 | ECR login in the build jobs, `DOCKER_HUB` export, fallback to docker.io | `.github/actions/docker-hub-cache/` |
 | `ARG DOCKER_HUB=docker.io` and every `FROM ${DOCKER_HUB}/...` | `apps/api/Dockerfile`, `apps/llm-gateway/Dockerfile`, `apps/web/Dockerfile` |
 | Build jobs that use it | `build-api`, `build-gateway`, `build-frontend` in `deploy-dev.yml` and `build-staging.yml` |
+| Layer caches of those jobs (`BUILD_CACHE`), their lifecycle policy, `build-cache-push-pull` | `infra/terraform/security-baseline/ecr-build-cache.tf`, `iam-gha-ecs-deploy.tf` |
+| Dev images `kortix-dev/{api,frontend,gateway}`, their lifecycle policy, `dev-images-push-pull` | `infra/terraform/security-baseline/ecr-dev-images.tf`, `iam-gha-ecs-deploy.tf` |
+| Non-blocking copy of the dev images to Docker Hub | `.github/actions/docker-hub-copy/`, the `docker-hub-copy-*` and `promote-dev-channel-*` jobs in `deploy-dev.yml` |
+
+The same ECR login serves the layer caches. The action also exports
+`BUILD_CACHE=<registry>/kortix-buildcache`, and each build reads and writes
+`${BUILD_CACHE}/<image>:<tag>`: tag `dev` in `deploy-dev.yml`, `staging-amd64`
+and `staging-arm64` in `build-staging.yml`. `ci.yml` `self-host-schema` reads
+`api:dev`. The caches moved on 2026-12-13: a
+mode=max export sent one Docker Hub request per layer (143 for the API image),
+and dev deploy run 49052930230 failed on 429 in three build jobs. The
+lifecycle policy keeps each listed tag and expires every other cache image 7
+days after its push. A new cache tag goes into `build_cache_tags` first
+(`tests/unit/image-build-speed-workflow.test.ts` enforces it).
+
+## Dev images
+
+Staging, prod and self-host release images stay on Docker Hub. Dev images do
+not. On 2026-12-13, 5 of 6 failed dev deploys failed on `429 Too Many
+Requests` while they pushed `kortix/kortix-<image>:dev-<sha8>`. Since then:
+
+- `build-api`, `build-gateway` and `build-frontend` in `deploy-dev.yml` push
+  `dev-<sha8>` and `dev-latest` to
+  `935064898258.dkr.ecr.eu-central-1.amazonaws.com/kortix-dev/<image>` (the
+  workflow's `DEV_IMAGES`). They log in with `require-login: 'true'`, so an
+  ECR refusal fails the build instead of falling back to Docker Hub. The build
+  jobs make no Docker Hub request.
+- Dev ECS (API, worker, gateway, web) runs the ECR image. The execution roles
+  pull with `AmazonECSTaskExecutionRolePolicy`. The web service in us-east-2
+  pulls across regions.
+- `promote-dev-channel-<image>` moves the ECR `:dev` tag after the deploy is
+  verified. `build-frontend` carries static files from the ECR `:dev` and
+  `:dev-latest`.
+- `docker-hub-copy-<image>` copies the ECR image by digest to Docker Hub
+  `kortix/kortix-<image>:dev-<sha8>` and `:dev-latest`, and
+  `promote-dev-channel-<image>` copies it to `:dev`. Self-hosters
+  (`kortix self-host --version dev` or `dev-<sha8>`) and the weekly Trivy scan
+  in `security-scan.yml` read these tags. A copy tries 4 times, 60, 120 and
+  240 s apart, then ends with the warning `Docker Hub copy failed`. No deploy
+  or verify job waits for it, and the deploy stays green.
+- To repair a Docker Hub tag by hand, run the command in the warning:
+  `docker buildx imagetools create --tag kortix/kortix-<image>:<tag>
+  <ECR image>@<digest>`, logged in to ECR and Docker Hub.
+- The lifecycle policy keeps `dev`, `dev-latest`, the newest 50 `dev-*` images
+  and the newest 150 cosign `sha256-*` artifacts per repository, and expires
+  untagged images after 1 day. Check it:
+  `aws ecr describe-images --region eu-central-1 --repository-name kortix-dev/api`.
 
 ## The secret
 
@@ -108,6 +155,15 @@ images it has cached, but a new tag fails to pull until the secret is current.
   `GetAuthorizationToken` is expected.
 - A failure in `load metadata for <account>.dkr.ecr...`: the login worked, but
   the cache could not serve the image. Run step 2.
+- `importing cache manifest from <account>.dkr.ecr.../kortix-buildcache/<image>:<tag>`
+  followed by `ERROR: failed to configure registry cache importer: ... not found`:
+  the cache tag does not exist yet. The build runs cold and does not fail. The
+  first build of each tag after the move is cold.
+- `exporting cache to registry` followed by `ERROR: error writing layer blob`:
+  ECR refused the cache export (repository missing before the Terraform apply,
+  or no push permission). `ignore-error=true` keeps the build green; the next
+  build is cold. Check the repositories:
+  `aws ecr describe-images --region eu-central-1 --repository-name kortix-buildcache/api`.
 
 ## Limits
 
@@ -122,3 +178,4 @@ images it has cached, but a new tag fails to pull until the secret is current.
     token by design (`tests/unit/aws-env-action.test.ts`).
   - `ci.yml` `self-host-schema` (weekly, and the release pull request into
     `prod`). Its compose stack pulls more Docker Hub images than the build.
+    It logs in to ECR only to read the `api:dev` layer cache.

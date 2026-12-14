@@ -40,18 +40,42 @@ export function agentInitials(name: string): string {
   return `${parts[0][0] ?? ''}${parts[1]?.[0] ?? ''}`.toUpperCase() || 'AI';
 }
 
+/**
+ * True for a person's suggestion: `head_ref` `held:person`. Only `path_access`
+ * makes one, so with the flag off Review reads as before. An agent session's
+ * held change (`held:<session>`) keeps Ship it / Ask for changes: its agent
+ * can take a note back.
+ */
+export function isSuggestionRef(headRef: string | null | undefined): boolean {
+  return headRef === 'held:person';
+}
+
+/**
+ * A person's suggestion (`head_ref` `held:person`, `path_access` on) is
+ * accepted or rejected, never shipped or sent back: it has no agent session
+ * to take a note (Drive-style Access Plan A6.3).
+ */
+export const SUGGESTION_PRIMARY_ACTION = 'Accept suggestion';
+export const SUGGESTION_SECONDARY_ACTION = 'Reject suggestion';
+
+/** True for a change item that is a person's suggestion. */
+export function isSuggestionItem(item: Pick<ReviewItem, 'kind' | 'detail'>): boolean {
+  return item.kind === 'change' && isSuggestionRef((item.detail as { advanced?: { headRef?: string } }).advanced?.headRef);
+}
+
 export function mapApiReviewItem(
   row: ApiReviewItem,
   projectName: string,
   sessionLabels: Record<string, string> = {},
 ): ReviewItem {
   const item = mapSdkReviewItem(row, { sessionLabels });
+  const suggestion = isSuggestionItem(item);
   return {
     ...item,
     project: projectName,
     actor: { name: item.agent, initials: agentInitials(item.agent) },
-    primaryAction: PRIMARY_ACTION[item.kind],
-    secondaryAction: SECONDARY_ACTION[item.kind],
+    primaryAction: suggestion ? SUGGESTION_PRIMARY_ACTION : PRIMARY_ACTION[item.kind],
+    secondaryAction: suggestion ? SUGGESTION_SECONDARY_ACTION : SECONDARY_ACTION[item.kind],
   };
 }
 

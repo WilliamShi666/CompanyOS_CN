@@ -193,8 +193,33 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         if (!active) return;
       }
 
-      setSession(newSession);
-      setUser(newSession?.user ?? null);
+      // Silent token refresh updates the cached bearer token without cascading
+      // a full-tree AuthContext re-render when the user's identity and metadata
+      // are unchanged.
+      if (event === 'TOKEN_REFRESHED' && newSession?.user) {
+        setUser((prev) => {
+          const next = newSession.user;
+          if (
+            prev &&
+            prev.id === next.id &&
+            prev.email === next.email &&
+            prev.updated_at === next.updated_at &&
+            JSON.stringify(prev.user_metadata ?? null) === JSON.stringify(next.user_metadata ?? null)
+          ) {
+            return prev;
+          }
+          return next;
+        });
+        setSession((prev) => {
+          if (prev && prev.user?.id === newSession.user?.id && prev.access_token === newSession.access_token) {
+            return prev;
+          }
+          return newSession;
+        });
+      } else {
+        setSession(newSession);
+        setUser(newSession?.user ?? null);
+      }
 
       // Only getInitialSession clears initial loading, after validation and
       // identity cleanup.

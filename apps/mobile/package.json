@@ -84,6 +84,7 @@
     "expo-system-ui": "~58.0.7",
     "expo-tracking-transparency": "~58.0.2",
     "expo-updates": "58.0.20",
+    "expo-video": "~58.0.13",
     "expo-web-browser": "~58.0.7",
     "fuse.js": "^7.1.0",
     "html-entities": "2.5.3",
@@ -130,6 +131,7 @@
     "@typescript/native-preview": "7.0.0-dev.20260707.2",
     "babel-preset-expo": "58.0.23",
     "canvaskit-wasm": "^0.42.0",
+    "happy-dom": "^21.0.4",
     "maplibre-gl": "6.12.0",
     "mermaid": "11.17.2",
     "patch-package": "^8.0.0",
@@ -138,6 +140,7 @@
     "react-native-svg-transformer": "^1.5.1",
     "react-test-renderer": "19.2.3",
     "sharp": "^0.35.5",
+    "sql.js": "^1.14.1",
     "typescript": "~6.0.3"
   },
   "private": true,

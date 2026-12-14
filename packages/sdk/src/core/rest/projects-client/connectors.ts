@@ -1582,6 +1582,13 @@ export interface AgentConnectorAccessCell {
   /** The account a call that names none runs as. */
   runs_as: { connection_id: string; label: string } | null;
   problem: null | 'no_account' | 'ask_each_time' | 'rule_set_missing';
+  /**
+   * The default account is one the caller is not shown (another member's
+   * private account): `accounts` omits it. {@link setAgentConnectorAccess}
+   * keeps it the default, and a call that marks another default answers
+   * 409 `default_account_not_yours`. Absent from an API older than this field.
+   */
+  has_hidden_default?: boolean;
 }
 
 /** A connector as the access views list it: its rule sets and every account that can be given. */
@@ -1631,8 +1638,11 @@ export interface AgentConnectorAccessInput {
 
 /**
  * Set the accounts an agent runs a connector as, each with its rule set. Replaces
- * what it had; `[]` returns the agent to its kortix.yaml grant. People only.
- * `policy_set: '@<agent>'` is the agent's own set.
+ * the accounts the caller sees; another member's private account the call does
+ * not name stays, with its rule set and default (409 `default_account_not_yours`
+ * when the call would move that default). `[]` with nothing left returns the
+ * agent to its kortix.yaml grant. People only. `policy_set: '@<agent>'` is the
+ * agent's own set.
  *
  * With `path_access` on, the agent's file (`agents/<name>.yaml`) holds this:
  * manage on the file saves it; a lower level makes it a suggestion, thrown as
@@ -1645,12 +1655,22 @@ export async function setAgentConnectorAccess(
   agentName: string,
   slug: string,
   accounts: AgentConnectorAccessInput[],
+  options?: {
+    /**
+     * With `path_access` on: when the save leaves the agent no account on the
+     * connector, the connector also leaves the agent's `connectors` list in
+     * the same config version. `allSlugs`: every connector of the workspace,
+     * to list the others when the list is `all`. The answer's `revoked` says
+     * whether it left; an API with the flag off ignores it (no `revoked`).
+     */
+    revoke?: { allSlugs: readonly string[] };
+  },
 ) {
   return throwIfRulesHeld(
     unwrap(
-      await backendApi.put<{ ok: true; agent: string; slug: string }>(
+      await backendApi.put<{ ok: true; agent: string; slug: string; revoked?: boolean }>(
         `/connectors/workspaces/${projectId}/agents/${encodeURIComponent(agentName)}/access/${encodeURIComponent(slug)}`,
-        { accounts },
+        { accounts, ...(options?.revoke ? { revoke: { all_slugs: [...options.revoke.allSlugs] } } : {}) },
       ),
     ),
   );

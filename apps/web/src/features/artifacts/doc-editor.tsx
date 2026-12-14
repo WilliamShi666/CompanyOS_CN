@@ -76,9 +76,11 @@ export type DocPageOptions = {
  */
 function freshHistory(editor: Editor) {
   const { state, view } = editor;
-  const history = state.plugins.filter((p) => (p as unknown as { key: string }).key.startsWith('history$'));
-  if (!history.length) return;
-  const bare = state.reconfigure({ plugins: state.plugins.filter((p) => !history.includes(p)) });
+  const history = new Set(
+    state.plugins.filter((p) => (p as unknown as { key: string }).key.startsWith('history$')),
+  );
+  if (!history.size) return;
+  const bare = state.reconfigure({ plugins: state.plugins.filter((p) => !history.has(p)) });
   view.updateState(bare.reconfigure({ plugins: state.plugins }));
   // A transaction after it: the toolbar and the find count read the new state.
   view.dispatch(view.state.tr.setMeta('addToHistory', false));
@@ -924,6 +926,7 @@ function EmbedOffer({
     pick.current = (choice) => (choice === 0 ? onClose() : void embed());
   });
 
+  if (typeof document === 'undefined') return null;
   let at: { left: number; bottom: number };
   try {
     at = editor.view.coordsAtPos(offer.to);

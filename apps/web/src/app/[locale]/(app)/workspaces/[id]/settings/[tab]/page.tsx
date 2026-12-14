@@ -65,7 +65,9 @@ export default function ProjectSettingsTabPage() {
       // The redirect never returns this same URL for an unparseable segment:
       // it resolves only known legacy ids, and every rename target is a live
       // tab, so it cannot loop back here.
-      router.replace(legacy.href ?? `/workspaces/${projectId}/settings`);
+      // A legacy link keeps its query: `/settings/access?request=<id>` names
+      // the request the Members section scrolls to.
+      router.replace(legacy.href ? withQuery(legacy.href, window.location.search.slice(1)) : `/workspaces/${projectId}/settings`);
       return;
     }
     useSettingsPanelStore.getState().openSettings(tab);
@@ -73,4 +75,10 @@ export default function ProjectSettingsTabPage() {
   }, [projectId, tab, legacy.href, legacy.pending, router]);
 
   return null;
+}
+
+/** `href` with `query` appended; a query already on `href` keeps its own keys. */
+function withQuery(href: string, query: string): string {
+  if (!query) return href;
+  return `${href}${href.includes('?') ? '&' : '?'}${query}`;
 }

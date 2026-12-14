@@ -104,7 +104,8 @@ export function resolveAgentLocation(
   if (!tab || !tabs.includes(tab)) tab = tabs[0] ?? 'overview';
   if (tab !== 'access' && tab !== 'runtime') return { tab, view: null };
   const own = (tab === 'access' ? ACCESS_VIEWS : RUNTIME_VIEWS) as readonly AgentConfigSectionKey[];
-  const available = own.filter((key) => views.includes(key));
+  const viewSet = new Set(views);
+  const available = own.filter((key) => viewSet.has(key));
   return { tab, view: view && available.includes(view) ? view : (available[0] ?? null) };
 }
 

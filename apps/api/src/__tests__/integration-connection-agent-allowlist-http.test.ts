@@ -295,13 +295,13 @@ describe('KRTX-5245: a shared account allowlisted to one agent — migrated Post
     await allowOutboundOnA();
     const { makeDbGatewayDeps } = await import('../connectors/db-deps-gateway');
     const { handleCall } = await import('../connectors/gateway');
-    const runAs = async (agentPrincipal: { agentId: string; onBehalfOfUserId: null } | null) => {
+    const runAs = async (agentPrincipal: { agentId: string; onBehalfOfUserId: null } | null, userId = ADMIN) => {
       const base = makeDbGatewayDeps({
-        userId: ADMIN,
+        userId,
         accountId: project.account_id,
         projectId: project.project_id,
         sessionId: null,
-        subject: { userId: ADMIN, groupIds: [] },
+        subject: { userId, groupIds: [] },
         agentGrant: null,
         requestedConnectorAccount: account.A,
         agentPrincipal,
@@ -309,22 +309,25 @@ describe('KRTX-5245: a shared account allowlisted to one agent — migrated Post
       const looked: Array<string | null> = [];
       const result = await handleCall(
         { ...base, resolveCredential: (connector, userId) => (looked.push(connector.connectionId ?? null), base.resolveCredential(connector, userId)) },
-        { projectId: project.project_id, accountId: project.account_id, subject: { userId: ADMIN, groupIds: [] }, sessionId: null, connectorSlug: SLUG, actionPath: ACTION, args: {} },
+        { projectId: project.project_id, accountId: project.account_id, subject: { userId, groupIds: [] }, sessionId: null, connectorSlug: SLUG, actionPath: ACTION, args: {} },
       );
       return { status: result.status, looked };
     };
     expect(await runAs({ agentId: sa('outbound'), onBehalfOfUserId: null })).toEqual({ status: 'ok', looked: [account.A] });
-    for (const [who, principal] of [
-      ['general', { agentId: sa('general'), onBehalfOfUserId: null }],
-      ['a service with no agent identity', null],
+    for (const [who, principal, userId] of [
+      // An agent never borrows the owner behind it.
+      ['general', { agentId: sa('general'), onBehalfOfUserId: null }, ADMIN],
+      ['a plain member with no agent', null, MEMBER],
     ] as const) {
-      expect({ who, ...(await runAs(principal)) }).toEqual({ who, status: 'denied', looked: [] });
+      expect({ who, ...(await runAs(principal, userId)) }).toEqual({ who, status: 'denied', looked: [] });
     }
   });
 
-  test('a person outside the allowlist is refused A too (the agent is the audience, not its launcher)', async () => {
+  test('a plain member outside the allowlist is refused A too; an owner reaches every shared account as a person (KRTX-5744)', async () => {
     await allowOutboundOnA();
-    expect(await call(tokens.admin, account.A)).toMatchObject({ ok: false, ran: null });
+    expect(await call(tokens.member, account.A)).toMatchObject({ ok: false, ran: null });
+    expect(await call(tokens.member, account.B)).toMatchObject({ ok: true, ran: 'B' });
+    expect(await call(tokens.admin, account.A)).toMatchObject({ ok: true, ran: 'A' });
     expect(await call(tokens.admin, account.B)).toMatchObject({ ok: true, ran: 'B' });
   });
 

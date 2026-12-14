@@ -400,7 +400,7 @@ function RenameGroupModal({
         onOpenChange(next);
       }}
     >
-      <ModalContent className="sm:max-w-md">
+      <ModalContent className="lg:max-w-md">
         <ModalHeader>
           <ModalTitle>{tI18nComplete.raw('text98d254a311d0')}</ModalTitle>
           <ModalDescription>{tI18nComplete.raw('text68d369fd24f2')}</ModalDescription>

@@ -36,5 +36,11 @@ export function bindProjectPlatformSettings(projectId: string) {
     /** Bind specific secrets + connectors to an agent (the inheritance pyramid's declaration step). */
     setAgentScope: (...a: DropFirst<Parameters<typeof P.setAgentScope>>) =>
       P.setAgentScope(projectId, ...a),
+
+    /** Which of your own files new sessions of an agent see (flag `path_access`). */
+    agentFileScope: {
+      get: (agentName: string) => P.getAgentFileScope(projectId, agentName),
+      set: (...a: DropFirst<Parameters<typeof P.setAgentFileScope>>) => P.setAgentFileScope(projectId, ...a),
+    },
   };
 }

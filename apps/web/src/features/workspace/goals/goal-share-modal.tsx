@@ -146,7 +146,7 @@ export function GoalShareModal({
   return (
     <>
       <Modal open={open} onOpenChange={onOpenChange}>
-        <ModalContent className="sm:max-w-md" data-testid="goal-share">
+        <ModalContent className="lg:max-w-md" data-testid="goal-share">
           <ModalHeader>
             <ModalTitle>{t('shareTitle')}</ModalTitle>
             <ModalDescription className="line-clamp-2 text-pretty">{goal.record.title}</ModalDescription>

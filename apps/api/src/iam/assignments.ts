@@ -33,6 +33,7 @@ import {
 } from './cache-invalidation';
 import { pendingPrincipalId, type Actor, type PrincipalRef } from './actor';
 import { notAnAudienceGrant } from './audience-grants';
+import { notAnOwnFolderGrant } from './own-folder-grant';
 import { projectsView } from '../workspaces/rows';
 import {
   accountScoped,
@@ -1273,7 +1274,9 @@ export async function deleteAccountScopeAssignments(accountId: string, userId: s
 /**
  * The project-scope sibling of `deleteAccountScopeAssignments`. Keeps the
  * person's audience grants (`audience-grants.ts`): deleting the last one would
- * share an "Only you" value with the whole project.
+ * share an "Only you" value with the whole project. Keeps their own Files
+ * folder grant (`own-folder-grant.ts`): offboarding hands the folder to an
+ * owner through it, and it keeps the folder's name taken.
  */
 export async function deleteProjectScopeAssignments(accountId: string, userId: string): Promise<void> {
   await db
@@ -1285,6 +1288,7 @@ export async function deleteProjectScopeAssignments(accountId: string, userId: s
         eq(roleAssignments.principalId, userId),
         projectScopedNoJoin(),
         notAnAudienceGrant(),
+        notAnOwnFolderGrant(),
       ),
     );
   invalidateIamCacheForUser(userId);

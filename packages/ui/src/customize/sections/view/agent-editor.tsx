@@ -88,7 +88,6 @@ import { ToolsSection } from './permission-editor';
 export {
   KORTIX_PERMISSIONS_CATALOG,
   PERMISSION_ACTION_LABEL,
-  PERMISSION_ACTION_ONLY_GROUP_LABEL,
   PERMISSION_ACTION_ONLY_KEYS,
   PERMISSION_ACTIONS,
   PERMISSION_KEY_HELP,
@@ -379,13 +378,6 @@ export function registryGrantOptions(
     commands: registryEntries(manifest, 'commands'),
     extensions: registryEntries(manifest, 'extensions'),
   };
-}
-
-/** The tab the pane opens on, and the one an unknown `?section=` falls back to. */
-export const DEFAULT_AGENT_CONFIG_SECTION: AgentConfigSectionKey = 'overview';
-
-export function isAgentConfigSectionKey(value: string | null): value is AgentConfigSectionKey {
-  return AGENT_CONFIG_SECTIONS.some((s) => s.key === value);
 }
 
 /**

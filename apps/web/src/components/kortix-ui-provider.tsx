@@ -32,17 +32,17 @@ import { isStaticSitePath } from '@/lib/navigation/static-site-path';
 import { isInExtensionPanel } from '@/lib/supabase/panel-cookies';
 import { getEnv } from '@/lib/env-config';
 import { isSilentTimeoutMessage } from '@kortix/ui/internal/lib/timeout-toast-policy';
-import { track, type PanelEvent } from '@/lib/track';
+import { track, type PanelEvent, type SetupEvent } from '@/lib/track';
 
 // Request-deadline noise never reaches a toast. Set at module load, before the first errorToast.
 setSilentErrorToastFilter(isSilentTimeoutMessage);
 
 // Package telemetry goes to posthog (`lib/track`) and Sentry. A transient
 // "runtime not ready" crash is an expected state, never a Sentry event.
-// `track` accepts only PanelEvent names: a misspelled event fails tsc.
+// `track` accepts only PanelEvent and SetupEvent names: a misspelled event fails tsc.
 declare module '@kortix/ui/lib/telemetry' {
   interface UiTelemetryRegister {
-    event: PanelEvent;
+    event: PanelEvent | SetupEvent;
   }
 }
 
@@ -194,6 +194,7 @@ export function KortixUiProvider({ children }: { children: ReactNode }) {
       // apps/web mounts the command palette (⌘K) and the settings shortcut (⌘,).
       commandPaletteShortcut: true,
       // apps/web/public/provider-icons holds the provider logos.
+      sessionAttachmentMediaPath: '/api/session-attachment-media',
       providerIconBaseUrl: '/provider-icons',
       settingsShortcut: true,
     }),

@@ -50,17 +50,22 @@ import {
   useSessionPanelMemoryStore,
 } from '../../internal/stores/session-panel-memory-store';
 import { useUserPreferencesStore } from '../../internal/stores/user-preferences-store';
-import { getProjectSession, SANDBOX_PORTS } from '@kortix/sdk';
+import { getProjectSession, SANDBOX_PORTS, type ProjectSession } from '@kortix/sdk';
+import { qk } from '@kortix/sdk/react';
+import { useQueryClient } from '@tanstack/react-query';
 import { FileTextIcon as FileText } from '@phosphor-icons/react';
 import {
+  createContext,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import { sessionSlashFiles, type SlashFile } from '../composer/menus/slash-files';
 import { AppPreview, AppPreviewBooting } from './easy/app-preview';
 import type { Detail } from './easy/detail-view';
 import {
@@ -86,6 +91,57 @@ const FILE_RESTORE_WAIT_MS = 10_000;
 export { SessionPanelContext, useOptionalSessionPanel } from '../../internal/stores/session-panel-context';
 export type { SessionPanelValue } from '../../internal/stores/session-panel-context';
 import { SessionPanelContext, useOptionalSessionPanel, type SessionPanelValue } from '../../internal/stores/session-panel-context';
+
+/**
+ * Stable action-only slice of `SessionPanelContext`. Consumers that only open
+ * or close panel views (like `SessionChat`) subscribe here instead of the full
+ * state context so opening/switching/updating the right panel never re-renders
+ * the entire chat transcript.
+ */
+export type SessionPanelActions = Pick<
+  SessionPanelValue,
+  | 'openDetail'
+  | 'handleOpenOutput'
+  | 'closeDetail'
+  | 'openTerminal'
+  | 'closeTerminal'
+  | 'openBrowser'
+  | 'openFiles'
+  | 'openAudit'
+  | 'openReminders'
+  | 'openDesktop'
+>;
+
+export const SessionPanelActionsContext = createContext<SessionPanelActions | null>(null);
+
+export function useOptionalSessionPanelActions(): SessionPanelActions | null {
+  return useContext(SessionPanelActionsContext);
+}
+
+const EMPTY_PANEL_SLASH_FILES: SlashFile[] = [];
+
+/** Narrow context for `/` palette session files — stabilized by content so streaming deltas never re-render consumers. */
+export const SessionPanelSlashFilesContext = createContext<SlashFile[]>(EMPTY_PANEL_SLASH_FILES);
+
+export function useOptionalSessionPanelSlashFiles(): SlashFile[] {
+  return useContext(SessionPanelSlashFilesContext);
+}
+
+function sameSlashFiles(a: SlashFile[], b: SlashFile[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].path !== b[i].path ||
+      a[i].name !== b[i].name ||
+      a[i].folder !== b[i].folder ||
+      a[i].origin !== b[i].origin
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * A tool card's body: `boot` while the session's computer starts, `children`
@@ -120,6 +176,7 @@ export function SessionPanelProvider({
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tDesktop = useTranslations('sessionDesktop');
   const tReminders = useTranslations('reminders');
+  const queryClient = useQueryClient();
   const { steps, calls, outputs, context, sources, apps, files, isRunning, outcome } = usePanelDerivations({
     sessionId, projectId, projectSessionId, isSessionBusy,
   });
@@ -127,6 +184,10 @@ export function SessionPanelProvider({
   // The provider owns the detail because the two surfaces that need it are in
   // different subtrees — see this file's header.
   const [detail, setDetail] = useState<Detail | null>(null);
+  const detailRef = useRef(detail);
+  useLayoutEffect(() => {
+    detailRef.current = detail;
+  }, [detail]);
 
   // Leaving a detail always returns to the home cards, so it must also drop the
   // panel out of fullscreen — the store `isExpanded` a detail entered when the
@@ -189,6 +250,10 @@ export function SessionPanelProvider({
    */
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalSwap, setTerminalSwap] = useState(false);
+  const terminalOpenRef = useRef(terminalOpen);
+  useLayoutEffect(() => {
+    terminalOpenRef.current = terminalOpen;
+  }, [terminalOpen]);
 
   // Publish "a detail is showing" (a detail OR the terminal layer) to the
   // store. Panel close and session switch reset the flag store-side.
@@ -259,14 +324,14 @@ export function SessionPanelProvider({
   // plays its own slide-out, and a width animation under it would be a second,
   // competing motion.
   const openTerminal = useCallback(() => {
-    setTerminalSwap(detail !== null);
+    setTerminalSwap(detailRef.current !== null);
     setDetail(null);
     setIsSidePanelOpen(true);
     setIsExpanded(false, { animate: false });
     setTerminalOpen(true);
     setPanelSplit(50);
     setPanelAspect(null);
-  }, [detail, setIsSidePanelOpen, setIsExpanded, setPanelSplit, setPanelAspect]);
+  }, [setIsSidePanelOpen, setIsExpanded, setPanelSplit, setPanelAspect]);
 
   const closeTerminal = useCallback(() => {
     setTerminalSwap(false);
@@ -286,9 +351,10 @@ export function SessionPanelProvider({
   // for a presentation, null otherwise) wins over this default.
   const openDetail = useCallback(
     (next: Detail) => {
-      setTerminalSwap(terminalOpen);
+      const wasTerminalOpen = terminalOpenRef.current;
+      setTerminalSwap(wasTerminalOpen);
       setTerminalOpen(false);
-      setDetail({ ...next, swapIn: terminalOpen });
+      setDetail({ ...next, swapIn: wasTerminalOpen });
       // The detail panel is content-driven — this is the one place that opens
       // it, because this is the one place that gives it something to show.
       setIsSidePanelOpen(true);
@@ -302,7 +368,7 @@ export function SessionPanelProvider({
       // this, but never an aspect.
       if (!next.measures) setPanelAspect(null);
     },
-    [terminalOpen, setIsSidePanelOpen, setPanelSplit, setPanelAspect],
+    [setIsSidePanelOpen, setPanelSplit, setPanelAspect],
   );
 
   // Present mode (W14): the fullscreen deck viewer fetches its own slide/
@@ -607,10 +673,11 @@ export function SessionPanelProvider({
    */
   const openBrowser = useCallback(
     (target?: { url?: string; title?: string; sandboxId?: string }) => {
+      const currentApps = appsRef.current;
       // A targeted request (a `show` preview button, a localhost link in chat)
       // names the exact page it wants. Without honoring it the browser would
       // open on the first running app instead — right surface, wrong page.
-      const output = quickBrowserOutput(apps, target);
+      const output = quickBrowserOutput(currentApps, target);
       // An untargeted open (the header's Browser, the palette) returns to the
       // page this session's Browser was last on, with its Back/Forward — the
       // same way the Terminal keeps its shell across a switch (D-06).
@@ -618,7 +685,7 @@ export function SessionPanelProvider({
         ? undefined
         : resumableFrameHistory(
             sessionId,
-            apps.map((app) => app.url ?? ''),
+            currentApps.map((app) => app.url ?? ''),
           );
       handleOpenOutput(
         resumed && output.kind === 'app' ? { ...output, url: resumed.entries[resumed.index] ?? '' } : output,
@@ -626,7 +693,7 @@ export function SessionPanelProvider({
         'quick',
       );
     },
-    [apps, handleOpenOutput, sessionId],
+    [handleOpenOutput, sessionId],
   );
 
   const { pendingQuickView } = usePanelHandoffs({
@@ -660,13 +727,25 @@ export function SessionPanelProvider({
       return;
     }
     let alive = true;
-    // A FRESH row, never the cached one: it can be 30 s old, and reopening a
-    // Terminal on a session stopped since then wakes its computer (measured).
-    // Its own request, not the query cache's: `fetchQuery` joins the page's
-    // in-flight fetch of the same row, a refetch on arrival cancels that
-    // (`CancelledError`), and the restore was dropped on about half the
-    // returns from another session (measured).
-    void getProjectSession(projectId, projectSessionId, { showErrors: false })
+    // Reuse a recently-fetched session row from the TanStack Query cache when
+    // fresh (< 10s), otherwise ensureQueryData (falling back to a direct read
+    // if an arrival refetch cancels the shared in-flight request).
+    const sessionQueryKey = qk.project.session(projectId, projectSessionId);
+    const queryState = queryClient.getQueryState<ProjectSession>(sessionQueryKey);
+    const freshCached =
+      queryState?.data && Date.now() - queryState.dataUpdatedAt < 10_000
+        ? queryState.data
+        : undefined;
+    const rowPromise = freshCached
+      ? Promise.resolve(freshCached)
+      : queryClient
+          .ensureQueryData<ProjectSession>({
+            queryKey: sessionQueryKey,
+            queryFn: () => getProjectSession(projectId, projectSessionId, { showErrors: false }),
+            staleTime: 10_000,
+          })
+          .catch(() => getProjectSession(projectId, projectSessionId, { showErrors: false }));
+    void rowPromise
       .then((row) => {
         if (!alive) return;
         const panel = panelToRestore({
@@ -690,7 +769,7 @@ export function SessionPanelProvider({
       alive = false;
       setRestoreSettled(true);
     };
-  }, [isActivePanel, memoryKey, isMobile, projectId, projectSessionId, sessionId]);
+  }, [isActivePanel, memoryKey, isMobile, projectId, projectSessionId, sessionId, queryClient]);
   // A file preview reopens once the transcript has derived its output, and only
   // if the person has not opened something else meanwhile.
   useEffect(() => {
@@ -735,6 +814,48 @@ export function SessionPanelProvider({
   // Keyed by content, so a re-derivation with the same paths re-renders no text.
   const outputPathsKey = files.flatMap((f) => (f.path ? [f.path] : [])).join('\n');
   const outputPaths = useMemo(() => (outputPathsKey ? outputPathsKey.split('\n') : []), [outputPathsKey]);
+
+  // Narrow, content-stabilized slash files for the composer `/` palette so
+  // `SessionChat` never subscribes to `SessionPanelContext`.
+  const slashFilesRef = useRef<SlashFile[]>(EMPTY_PANEL_SLASH_FILES);
+  const rawSlashFiles = useMemo(() => {
+    if (files.length === 0 && context.files.length === 0) return EMPTY_PANEL_SLASH_FILES;
+    const derived = sessionSlashFiles({ outputs: files, contextFiles: context.files });
+    return derived.length === 0 ? EMPTY_PANEL_SLASH_FILES : derived;
+  }, [files, context.files]);
+  const slashFiles = sameSlashFiles(slashFilesRef.current, rawSlashFiles)
+    ? slashFilesRef.current
+    : rawSlashFiles;
+  useLayoutEffect(() => {
+    slashFilesRef.current = slashFiles;
+  });
+
+  const actions = useMemo<SessionPanelActions>(
+    () => ({
+      openDetail,
+      handleOpenOutput,
+      closeDetail,
+      openTerminal,
+      closeTerminal,
+      openBrowser,
+      openFiles,
+      openAudit,
+      openReminders,
+      openDesktop,
+    }),
+    [
+      openDetail,
+      handleOpenOutput,
+      closeDetail,
+      openTerminal,
+      closeTerminal,
+      openBrowser,
+      openFiles,
+      openAudit,
+      openReminders,
+      openDesktop,
+    ],
+  );
 
   const value = useMemo<SessionPanelValue>(
     () => ({
@@ -788,8 +909,12 @@ export function SessionPanelProvider({
   );
 
   return (
-    <SessionPanelContext.Provider value={value}>
-      <OutputPathsContext.Provider value={outputPaths}>{children}</OutputPathsContext.Provider>
-    </SessionPanelContext.Provider>
+    <SessionPanelActionsContext.Provider value={actions}>
+      <SessionPanelSlashFilesContext.Provider value={slashFiles}>
+        <SessionPanelContext.Provider value={value}>
+          <OutputPathsContext.Provider value={outputPaths}>{children}</OutputPathsContext.Provider>
+        </SessionPanelContext.Provider>
+      </SessionPanelSlashFilesContext.Provider>
+    </SessionPanelActionsContext.Provider>
   );
 }

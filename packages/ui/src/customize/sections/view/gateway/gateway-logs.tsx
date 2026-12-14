@@ -11,7 +11,7 @@ import {
 } from '@phosphor-icons/react';
 import { useLocale, useTranslations } from '../../../../i18n';
 import { useLocalizedUiCatalog } from '../../../../i18n/ui-catalog/use-localized-ui-catalog';
-import { Fragment, forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, forwardRef, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { HighlightedCode } from '../../../../markdown/code/code-block';
 import { Badge } from '../../../../primitives/badge';
@@ -92,6 +92,43 @@ const EMPTY_COPY: Record<LogFilter, string> = {
   err: 'No failed requests',
 };
 
+let clockFmt: Intl.DateTimeFormat | undefined;
+let shortClockFmt: Intl.DateTimeFormat | undefined;
+let fullTimeFmt: Intl.DateTimeFormat | undefined;
+let dayFmt: Intl.DateTimeFormat | undefined;
+
+function getClockFmt() {
+  return (clockFmt ??= new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }));
+}
+
+function getShortClockFmt() {
+  return (shortClockFmt ??= new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  }));
+}
+
+function getFullTimeFmt() {
+  return (fullTimeFmt ??= new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }));
+}
+
+function getDayFmt() {
+  return (dayFmt ??= new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+  }));
+}
+
 /**
  * Clock time only — the DATE is not on the row.
  *
@@ -103,34 +140,29 @@ const EMPTY_COPY: Record<LogFilter, string> = {
  * dense list scannable: what repeats becomes a heading, what varies stays.
  */
 function fmtClock(iso: string) {
-  return new Date(iso).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  return getClockFmt().format(new Date(iso));
 }
 
 /** Full date + time. The DETAIL pane shows one request, so the date costs
  *  nothing there and answering "when exactly" is the point of the field. */
 function fmtTime(iso: string) {
-  return new Date(iso).toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+  return getFullTimeFmt().format(new Date(iso));
 }
 
-function fmtDay(iso: string) {
+function fmtDay(iso: string, todayKey?: string, yesterdayKey?: string) {
   const d = new Date(iso);
+  const dKey = d.toDateString();
+  if (todayKey && yesterdayKey) {
+    if (dKey === todayKey) return 'Today';
+    if (dKey === yesterdayKey) return 'Yesterday';
+    return getDayFmt().format(d);
+  }
   const today = new Date();
-  const isToday = d.toDateString() === today.toDateString();
-  if (isToday) return 'Today';
+  if (dKey === today.toDateString()) return 'Today';
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: undefined });
+  if (dKey === yesterday.toDateString()) return 'Yesterday';
+  return getDayFmt().format(d);
 }
 
 export function sameDay(a: string, b: string): boolean {
@@ -371,8 +403,8 @@ export function inLogRange(row: Pick<GatewayLogRow, 'created_at'>, range: LogTim
 
 /** "10:58 – 11:03 pm" — the bucket's clock range. */
 export function fmtRange(range: LogTimeRange): string {
-  const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return `${clock(range.start)} – ${clock(range.end)}`;
+  const fmt = getShortClockFmt();
+  return `${fmt.format(range.start)} – ${fmt.format(range.end)}`;
 }
 
 /**
@@ -463,9 +495,9 @@ function LogListHeader() {
 }
 
 /** The date, once per run of rows that share it — see `fmtClock`. */
-function DayDivider({ iso }: { iso: string }) {
+function DayDivider({ label }: { label: string }) {
   return (
-    <div className="text-muted-foreground px-3 pt-3.5 pb-1.5 text-xs font-medium">{fmtDay(iso)}</div>
+    <div className="text-muted-foreground px-3 pt-3.5 pb-1.5 text-xs font-medium">{label}</div>
   );
 }
 
@@ -506,67 +538,70 @@ function SessionLink({
  * link to the session, so the session is one click from the list, opens in a
  * new tab with a modifier, and the markup never nests a link in a button.
  */
-const LogRow = forwardRef<
-  HTMLDivElement,
-  {
-    projectId: string;
-    row: GatewayLogRow;
-    focused: boolean;
-    selected: boolean;
-    onClick: () => void;
-    onHover: () => void;
-  }
->(function LogRow({ projectId, row, focused, selected, onClick, onHover }, ref) {
-  // A failed call that never reached a model has no tokens and no cost; a dash
-  // says "nothing" instead of a 0 that reads like a measurement.
-  const empty = !row.ok && row.input_tokens + row.output_tokens === 0;
-  const locale = useLocale();
-  return (
-    <div
-      ref={ref}
-      onMouseMove={onHover}
-      data-slot="log-row"
-      className={cn(
-        'relative flex h-10 w-full shrink-0 scroll-mt-10 items-center gap-3 rounded-lg px-3 text-left text-xs',
-        'transition-[background-color] duration-(--duration-normal)',
-        selected ? 'bg-muted' : focused ? 'bg-muted/60' : 'hover:bg-muted/60',
-      )}
-    >
-      <button
-        type="button"
-        onClick={onClick}
-        aria-current={selected ? 'true' : undefined}
-        aria-label={`${logTitle(row)} · ${fmtTime(row.created_at)}`}
-        className="focus-visible:ring-ring absolute inset-0 rounded-lg focus-visible:ring-2 focus-visible:outline-none"
-      />
-      <StatusMark ok={row.ok} status={row.status} />
-      <span className="pointer-events-none flex min-w-0 flex-1 items-baseline gap-2">
-        <span className="text-foreground truncate font-medium">{logTitle(row)}</span>
-        {row.provider ? (
-          <span className="text-muted-foreground shrink-0 truncate font-mono">{row.provider}</span>
-        ) : null}
-        {!row.ok ? (
-          <span className="text-destructive truncate font-mono">
-            {logMeta([row.status ? `${row.status}` : null, row.error_code])}
-          </span>
-        ) : null}
-      </span>
-      <span className={cn(LANE.session, 'relative')}>
-        <SessionLink projectId={projectId} row={row} />
-      </span>
-      <span className={cn(LANE.time, 'text-muted-foreground pointer-events-none tabular-nums')}>{fmtClock(row.created_at)}</span>
-      <span className={cn(LANE.latency, 'text-foreground pointer-events-none tabular-nums')}>{fmtLatency(row.latency_ms)}</span>
-      <span className={cn(LANE.tokens, 'pointer-events-none tabular-nums', empty ? 'text-muted-foreground' : 'text-foreground')}>
-        {empty ? '—' : (row.input_tokens + row.output_tokens).toLocaleString()}
-      </span>
-      <span className={cn(LANE.cost, 'pointer-events-none tabular-nums', empty ? 'text-muted-foreground' : 'text-foreground')}>
-        {/* What the request cost YOU — the full caller-facing total, not just
-            the Kortix-billed slice (`kortix_cost`, 0 on a plain BYOK call). */}
-        {empty ? '—' : formatUsdAsCredits(row.total_cost, { locale })}
-      </span>
-    </div>
-  );
-});
+const LogRow = memo(
+  forwardRef<
+    HTMLDivElement,
+    {
+      projectId: string;
+      row: GatewayLogRow;
+      index: number;
+      clockLabel: string;
+      timeLabel: string;
+      focused: boolean;
+      selected: boolean;
+      onSelect: (index: number, logId: string) => void;
+    }
+  >(function LogRow({ projectId, row, index, clockLabel, timeLabel, focused, selected, onSelect }, ref) {
+    // A failed call that never reached a model has no tokens and no cost; a dash
+    // says "nothing" instead of a 0 that reads like a measurement.
+    const empty = !row.ok && row.input_tokens + row.output_tokens === 0;
+    const locale = useLocale();
+    return (
+      <div
+        ref={ref}
+        data-slot="log-row"
+        className={cn(
+          'relative flex h-10 w-full shrink-0 scroll-mt-10 items-center gap-3 rounded-lg px-3 text-left text-xs',
+          'transition-[background-color] duration-(--duration-normal) [content-visibility:auto] [contain-intrinsic-size:auto_40px]',
+          selected ? 'bg-muted' : focused ? 'bg-muted/60' : 'hover:bg-muted/60',
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => onSelect(index, row.log_id)}
+          aria-current={selected ? 'true' : undefined}
+          aria-label={`${logTitle(row)} · ${timeLabel}`}
+          className="focus-visible:ring-ring absolute inset-0 rounded-lg focus-visible:ring-2 focus-visible:outline-none"
+        />
+        <StatusMark ok={row.ok} status={row.status} />
+        <span className="pointer-events-none flex min-w-0 flex-1 items-baseline gap-2">
+          <span className="text-foreground truncate font-medium">{logTitle(row)}</span>
+          {row.provider ? (
+            <span className="text-muted-foreground shrink-0 truncate font-mono">{row.provider}</span>
+          ) : null}
+          {!row.ok ? (
+            <span className="text-destructive truncate font-mono">
+              {logMeta([row.status ? `${row.status}` : null, row.error_code])}
+            </span>
+          ) : null}
+        </span>
+        <span className={cn(LANE.session, 'relative')}>
+          <SessionLink projectId={projectId} row={row} />
+        </span>
+        <span className={cn(LANE.time, 'text-muted-foreground pointer-events-none tabular-nums')}>{clockLabel}</span>
+        <span className={cn(LANE.latency, 'text-foreground pointer-events-none tabular-nums')}>{fmtLatency(row.latency_ms)}</span>
+        <span className={cn(LANE.tokens, 'pointer-events-none tabular-nums', empty ? 'text-muted-foreground' : 'text-foreground')}>
+          {empty ? '—' : (row.input_tokens + row.output_tokens).toLocaleString()}
+        </span>
+        <span className={cn(LANE.cost, 'pointer-events-none tabular-nums', empty ? 'text-muted-foreground' : 'text-foreground')}>
+          {/* What the request cost YOU — the full caller-facing total, not just
+              the Kortix-billed slice (`kortix_cost`, 0 on a plain BYOK call). */}
+          {empty ? '—' : formatUsdAsCredits(row.total_cost, { locale })}
+        </span>
+      </div>
+    );
+  }),
+);
 
 /**
  * Who charged for this request, in the caller's own terms.
@@ -639,14 +674,20 @@ function StatCell({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-/** A stored body, pretty-printed, with Copy. Highlighting is unbounded: this
- *  viewer exists to show exactly what was sent and received. */
+/** Above 50 KB, skip syntax highlighting so megabyte trace payloads render instantly. */
+const MAX_HIGHLIGHT_CHARS = 50_000;
+
+/** A stored body, pretty-printed, with Copy. */
 function PayloadCode({ value }: { value: unknown }) {
   const { text, language } = useMemo(() => formatPayload(value), [value]);
   return (
     <div className="relative">
       <pre className="bg-muted text-foreground max-h-96 overflow-auto rounded-lg px-3.5 py-3 pr-12 font-mono text-xs leading-normal [&_code]:text-xs">
-        <HighlightedCode code={text} language={language} unbounded />
+        {text.length > MAX_HIGHLIGHT_CHARS ? (
+          <code>{text}</code>
+        ) : (
+          <HighlightedCode code={text} language={language} unbounded />
+        )}
       </pre>
       <div className="absolute top-2 right-2">
         <CopyButton text={text} />
@@ -656,9 +697,13 @@ function PayloadCode({ value }: { value: unknown }) {
 }
 
 function hasPayload(value: unknown): boolean {
-  if (value == null) return false;
-  const { text } = formatPayload(value);
-  return text !== '' && text !== 'null';
+  if (value == null || value === '' || value === 'null') return false;
+  if (typeof value === 'object') {
+    if (Array.isArray(value)) return value.length > 0;
+    for (const _ in value as Record<string, unknown>) return true;
+    return false;
+  }
+  return true;
 }
 
 function NavButton({
@@ -1073,16 +1118,11 @@ export function LogHistogram({
       <div className="text-muted-foreground flex justify-between text-xs tabular-nums" aria-hidden>
         {tickAt.map((i) => (
           <span key={i}>
-            {new Date(buckets[i].start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            {getShortClockFmt().format(buckets[i].start)}
           </span>
         ))}
         <span>
-          {live
-            ? t('now')
-            : new Date(buckets[buckets.length - 1].end).toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
+          {live ? t('now') : getShortClockFmt().format(buckets[buckets.length - 1].end)}
         </span>
       </div>
     </section>
@@ -1288,7 +1328,9 @@ export function GatewayLogs({ projectId }: { projectId: string }) {
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
   const [filter, setFilter] = useState<LogFilter>('all');
   const [focused, setFocused] = useState(0);
+  const [kbNav, setKbNav] = useState(false);
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   // The server search waits for a pause in typing; the loaded rows narrow at once.
   const [serverQuery, setServerQuery] = useState('');
   useEffect(() => {
@@ -1306,16 +1348,37 @@ export function GatewayLogs({ projectId }: { projectId: string }) {
     setMenuFilters((prev) => mergeLogFilters(prev, next));
     // A new filter is a new list: the cursor, the open request and a bar's range go with the old one.
     setFocused(0);
+    setKbNav(false);
     setSelectedLogId(null);
     setRange(null);
   };
   const allLogs = useMemo(() => data?.pages.flatMap((p) => p.logs) ?? [], [data]);
   // The histogram draws the search matches; the list also honours a bar's range.
   const searched = useMemo(
-    () => allLogs.filter((row) => matchesLogQuery(row, query)),
-    [allLogs, query],
+    () => allLogs.filter((row) => matchesLogQuery(row, deferredQuery)),
+    [allLogs, deferredQuery],
   );
   const logs = useMemo(() => searched.filter((row) => inLogRange(row, range)), [searched, range]);
+  const logRows = useMemo(() => {
+    const today = new Date();
+    const todayKey = today.toDateString();
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const yesterdayKey = yesterday.toDateString();
+    let prevDayKey: string | null = null;
+    return logs.map((row) => {
+      const date = new Date(row.created_at);
+      const dayKey = date.toDateString();
+      const showDayDivider = prevDayKey !== dayKey;
+      prevDayKey = dayKey;
+      return {
+        row,
+        clockLabel: getClockFmt().format(date),
+        timeLabel: getFullTimeFmt().format(date),
+        dayLabel: showDayDivider ? fmtDay(row.created_at, todayKey, yesterdayKey) : null,
+      };
+    });
+  }, [logs]);
   // Polling is on only while the newest page is the only page — see the hook.
   const isLive = (data?.pages.length ?? 1) <= 1;
   const filtered = hasLogFilters(menuFilters);
@@ -1326,9 +1389,18 @@ export function GatewayLogs({ projectId }: { projectId: string }) {
   const focusedIndex = Math.min(focused, Math.max(0, logs.length - 1));
 
   const focusedRowRef = useRef<HTMLDivElement>(null);
+  const scrollOnFocusRef = useRef(false);
   useEffect(() => {
+    if (!scrollOnFocusRef.current) return;
+    scrollOnFocusRef.current = false;
     focusedRowRef.current?.scrollIntoView({ block: 'nearest' });
   }, [focusedIndex]);
+
+  const handleSelectRow = useCallback((index: number, logId: string) => {
+    setKbNav(false);
+    setFocused(index);
+    setSelectedLogId(logId);
+  }, []);
 
   // One global key handler reading the latest state through refs — full keyboard
   // control: ↑/↓ or j/k to move, ↵ to open, ↑/↓ to step through an open entry,
@@ -1384,10 +1456,14 @@ export function GatewayLogs({ projectId }: { projectId: string }) {
           setSelectedLogId(null);
         } else if (down && idx < ls.length - 1) {
           e.preventDefault();
+          scrollOnFocusRef.current = true;
+          setKbNav(true);
           setSelectedLogId(ls[idx + 1].log_id);
           setFocused(idx + 1);
         } else if (up && idx > 0) {
           e.preventDefault();
+          scrollOnFocusRef.current = true;
+          setKbNav(true);
           setSelectedLogId(ls[idx - 1].log_id);
           setFocused(idx - 1);
         }
@@ -1396,9 +1472,13 @@ export function GatewayLogs({ projectId }: { projectId: string }) {
 
       if (down) {
         e.preventDefault();
+        scrollOnFocusRef.current = true;
+        setKbNav(true);
         setFocused((i) => Math.min(ls.length - 1, i + 1));
       } else if (up) {
         e.preventDefault();
+        scrollOnFocusRef.current = true;
+        setKbNav(true);
         setFocused((i) => Math.max(0, i - 1));
       } else if (e.key === 'Enter') {
         e.preventDefault();
@@ -1413,6 +1493,7 @@ export function GatewayLogs({ projectId }: { projectId: string }) {
   const selectedIndex = selectedLogId ? logs.findIndex((l) => l.log_id === selectedLogId) : -1;
   const step = (to: number) => {
     if (to < 0 || to >= logs.length) return;
+    scrollOnFocusRef.current = true;
     setSelectedLogId(logs[to].log_id);
     setFocused(to);
   };
@@ -1532,23 +1613,20 @@ export function GatewayLogs({ projectId }: { projectId: string }) {
             ) : (
               <>
                 <LogListHeader />
-                {logs.map((row, i) => (
+                {logRows.map(({ row, clockLabel, timeLabel, dayLabel }, i) => (
                   <Fragment key={row.log_id}>
                     {/* The date, once, above the run of rows it covers. */}
-                    {(i === 0 || !sameDay(logs[i - 1].created_at, row.created_at)) && (
-                      <DayDivider iso={row.created_at} />
-                    )}
+                    {dayLabel !== null && <DayDivider label={dayLabel} />}
                     <LogRow
                       ref={i === focusedIndex ? focusedRowRef : undefined}
                       projectId={projectId}
                       row={row}
-                      focused={i === focusedIndex}
+                      index={i}
+                      clockLabel={clockLabel}
+                      timeLabel={timeLabel}
+                      focused={kbNav && i === focusedIndex}
                       selected={row.log_id === selectedLogId}
-                      onHover={() => setFocused(i)}
-                      onClick={() => {
-                        setFocused(i);
-                        setSelectedLogId(row.log_id);
-                      }}
+                      onSelect={handleSelectRow}
                     />
                   </Fragment>
                 ))}

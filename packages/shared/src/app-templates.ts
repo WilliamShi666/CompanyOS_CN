@@ -264,11 +264,18 @@ const CONNECTOR_SERVER = String.raw`// Kortix connector server: edit connector.j
 // Kortix reads GET /kortix/connector when the App deploys: the actions and
 // events connector.js declares. An agent's action call arrives as
 // POST /kortix/actions/<name> with { input, account: { label, credential } }:
-// the credential of the account the call runs on, for this one call.
+// the credential of the account the call runs on, for this one call. The third
+// argument of run() is the caller Kortix signed into the request: who called
+// (userId, email, name, role, groups: a person, or an agent's service account),
+// the agent and who asked it (agent.onBehalfOfUserId), and the approval when a
+// person approved the call first (approval). Null when nothing verifies.
 // POST /tick (an "every" trigger that targets this App) runs poll() and posts
 // the events some trigger listens to as connector.<slug>.<type>.
+const crypto = require('node:crypto');
 const http = require('node:http');
 const connector = require('./connector.js');
+
+const VIEWER_SECRET = String(process.env.KORTIX_APP_VIEWER_SECRET || '');
 
 const PORT = Number(process.env.PORT || 3000);
 const EVENTS_URL = String(process.env.KORTIX_APP_EVENTS_URL || '');
@@ -282,6 +289,29 @@ function manifest() {
       const action = entry[1];
       return { name: entry[0], title: action.title, description: action.description, risk: action.risk, input_schema: action.input_schema };
     }),
+  };
+}
+
+// The caller Kortix signed into x-kortix-app-viewer (HMAC-SHA256 with this
+// App's KORTIX_APP_VIEWER_SECRET), or null. A forged or expired one is null.
+function caller(req) {
+  const parts = String(req.headers['x-kortix-app-viewer'] || '').split('.');
+  if (!VIEWER_SECRET || parts.length !== 2) return null;
+  const expected = crypto.createHmac('sha256', VIEWER_SECRET).update('kortix-app-viewer:v1\0').update(parts[0]).digest('base64url');
+  const given = Buffer.from(parts[1]);
+  const want = Buffer.from(expected);
+  if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) return null;
+  let p;
+  try { p = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')); } catch (e) { return null; }
+  if (!p || p.v !== 1 || typeof p.userId !== 'string' || typeof p.exp !== 'number' || p.exp * 1000 <= Date.now()) return null;
+  return {
+    userId: p.userId,
+    email: p.email || null,
+    name: p.name || null,
+    role: p.role || null,
+    groups: Array.isArray(p.groups) ? p.groups : [],
+    agent: p.agent || null,
+    approval: p.approval || null,
   };
 }
 
@@ -329,7 +359,7 @@ http.createServer(async function (req, res) {
       const action = (connector.actions || {})[name];
       if (!action) return send(res, 404, { error: 'No action ' + name });
       const body = await read(req);
-      return send(res, 200, await action.run(body.input || {}, body.account || {}));
+      return send(res, 200, await action.run(body.input || {}, body.account || {}, caller(req)));
     }
     if (req.method === 'POST' && path === '/tick') return send(res, 200, await tick());
     send(res, 404, { error: 'Not found' });
@@ -347,6 +377,10 @@ const CONNECTOR_DEFINITION = String.raw`// What this connector emits and what it
 // with "subject" and "data" as you post them. Triggers react to them.
 // actions: agents call them through Kortix (kortix connectors call <slug> <name>),
 // with the account's credential in account.credential for that one call.
+// risk: 'read' runs; 'write' and 'destructive' ask a person first by default.
+// run(input, account, caller): caller.userId is who called (a person, or the
+// agent itself); caller.agent names the agent and who asked it (null for a
+// person's own call); caller.approval is set when a person approved first.
 // poll: optional. POST /tick calls it; return new events (each with a stable
 // id: Kortix records an id once). Only the types a trigger listens to are posted.
 
@@ -370,8 +404,9 @@ module.exports = {
       description: 'The newest items in the source system.',
       risk: 'read',
       input_schema: { type: 'object', properties: { limit: { type: 'number' } } },
-      run: async function (input, account) {
+      run: async function (input, account, caller) {
         // Call the source system's API with account.credential here.
+        // caller: who asked (see above). Record caller.userId as the author.
         return { items: [{ id: 'example-1', name: 'Example item' }].slice(0, input.limit || 10) };
       },
     },

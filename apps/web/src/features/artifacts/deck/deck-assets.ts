@@ -181,9 +181,10 @@ const ASSET_ATTRS = ['src', 'poster', 'data-src'] as const;
  */
 export function elementsUsing(root: Document | Element, paths: readonly string[]): string[] {
   if (!paths.length) return [];
+  const pathSet = new Set(paths);
   const ids = new Set<string>();
   for (const el of root.querySelectorAll('[src],[poster],[data-src]')) {
-    if (!ASSET_ATTRS.some((a) => paths.includes(el.getAttribute(a)?.trim() ?? ''))) continue;
+    if (!ASSET_ATTRS.some((a) => pathSet.has(el.getAttribute(a)?.trim() ?? ''))) continue;
     const id = el.closest('[data-el]')?.getAttribute('data-el');
     if (id) ids.add(id);
   }

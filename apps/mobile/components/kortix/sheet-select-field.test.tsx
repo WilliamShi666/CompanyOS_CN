@@ -10,7 +10,7 @@ const haptic = mock(() => {});
 const change = mock((_value: string) => {});
 const modifier = (value: unknown) => ({ value });
 
-mock.module('react-native', () => ({ Platform: platform, View: host('view'), ScrollView: host('scroll') }));
+mock.module('react-native', () => ({ Platform: platform, View: host('view'), ScrollView: host('scroll'), FlatList: host('flatlist') }));
 mock.module('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 50, bottom: 34 }) }));
 mock.module('nativewind', () => ({ useColorScheme: () => ({ colorScheme: 'dark' }) }));
 mock.module('expo', () => ({ requireOptionalNativeModule: () => ({}) }));

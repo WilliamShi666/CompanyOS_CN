@@ -171,6 +171,7 @@ export function StepNav({
   label,
   stepLabel,
   onSelect,
+  locked = 0,
   disabled = false,
   className,
 }: {
@@ -181,6 +182,8 @@ export function StepNav({
   /** The name of the button that returns to step `index`. */
   stepLabel: (index: number) => string;
   onSelect: (index: number) => void;
+  /** The first steps of the flow this screen cannot return to: passed, but no button. */
+  locked?: number;
   disabled?: boolean;
   className?: string;
 }) {
@@ -194,7 +197,7 @@ export function StepNav({
           );
           return (
             <li key={index} className="flex-1" aria-current={index === current ? 'step' : undefined}>
-              {index < current ? (
+              {index < current && index >= locked ? (
                 <button
                   type="button"
                   aria-label={stepLabel(index)}

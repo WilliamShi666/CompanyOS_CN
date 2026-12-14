@@ -31,9 +31,10 @@ type PublicArtifactRouteProps = {
 const ROBOTS: Metadata['robots'] = { index: false, follow: false };
 
 export async function generateMetadata({ params }: PublicArtifactRouteProps): Promise<Metadata> {
-  const { id } = await params;
-  const t = await getTranslations('artifacts');
-  const result = await loadPublicArtifact(id);
+  const [t, result] = await Promise.all([
+    getTranslations('artifacts'),
+    params.then(({ id }) => loadPublicArtifact(id)),
+  ]);
   if (result.kind !== 'shared') return { title: t('notFoundTitle'), robots: ROBOTS };
   const { title, description } = result.artifact;
   return {
@@ -50,9 +51,10 @@ export async function generateMetadata({ params }: PublicArtifactRouteProps): Pr
  * (see ARTIFACT_IFRAME_SANDBOX); it never runs with this site's origin.
  */
 export default async function PublicArtifactPage({ params }: PublicArtifactRouteProps) {
-  const { id } = await params;
-  const t = await getTranslations('artifacts');
-  const result = await loadPublicArtifact(id);
+  const [t, result] = await Promise.all([
+    getTranslations('artifacts'),
+    params.then(({ id }) => loadPublicArtifact(id)),
+  ]);
 
   if (result.kind !== 'shared') {
     return (

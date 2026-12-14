@@ -5,6 +5,7 @@
  * The create handler's validation ladder lives in
  * lib/secret-write-input.ts.
  */
+import { actingWriterId } from '../../iam/acting-writer';
 import { randomUUID } from 'node:crypto';
 import { isMyKortixAgentName } from '@kortix/shared';
 import { PROJECT_ACTIONS } from '../../iam';
@@ -36,6 +37,7 @@ import { deleteWorkspaceProviderKeys, writeWorkspaceProviderKey } from '../../se
 import { myKortixDeliversHandles, resolveSecretDelivery } from '../../secrets/strategy';
 import { getSessionAgentContext } from '../../repositories/model-preferences';
 import { createRoute, z } from '@hono/zod-openapi';
+import { MANIFEST_FILENAME } from '@kortix/manifest-schema';
 import { projectSecrets } from '@kortix/db';
 import { and, eq, isNull } from 'drizzle-orm';
 import {
@@ -65,6 +67,7 @@ import {
 import { SECRET_DELIVERY_NEEDS_PERSON, resolveSecretWriteInput } from '../lib/secret-write-input';
 import { secretIsEnvDelivered, secretValueWriteRefusalFor } from '../lib/secret-env-budget';
 import { callerKortixSessionId } from '../../middleware/caller-session';
+import { unreadConfigOf } from '../lib/project-resources';
 import { loadConnectionSharing } from '../lib/connection-sharing';
 import {
   clearSecretAudience,
@@ -212,6 +215,15 @@ export function registerSecretsRoutes(): void {
       });
     }
 
+    // `env` is lines of kortix.yaml: a caller who may not read it gets none of them, and one status and no error whatever it holds.
+    const unreadConfig = await unreadConfigOf(loaded.actor, projectId, loaded.row);
+    if (unreadConfig?.file(loaded.row.manifestPath ?? MANIFEST_FILENAME)) {
+      required = [];
+      optional = [];
+      manifestStatus = 'loaded';
+      manifestError = null;
+    }
+
     stages.manifest = Math.round(performance.now() - started);
 
     // Per-agent secrets scoping: a scoped agent token only sees the IDENTIFIERS
@@ -280,9 +292,18 @@ export function registerSecretsRoutes(): void {
         ? delivery.reason
         : null;
     };
+    // Which agents hold a secret is a line of each agent's file: one the caller may not read is left out.
+    // Nobody left to name: null, not "no agent".
+    const unread = unreadConfig?.agent;
+    const holdersSeen = (agents: (typeof viewItems)[number]['agents']) => {
+      if (!unread || !Array.isArray(agents) || agents.length === 0) return agents;
+      const seen = agents.filter((name) => !unread(name));
+      return seen.length > 0 ? seen : null;
+    };
     const items = viewItems
       .map((item) => ({
         ...item,
+        agents: holdersSeen(item.agents),
         shared_with: item.secret_id ? (sharing.get(item.secret_id) ?? []) : [],
         usable: !item.secret_id || reachOf(item.secret_id) !== 'out',
         withheld_reason: withheldReason(item.identifier, item.strategy),
@@ -537,7 +558,7 @@ export function registerSecretsRoutes(): void {
                 ...(explicitConsumer !== undefined ? { consumer: explicitConsumer } : {}),
                 ...(explicitPolicy ? { egressPolicy: explicitPolicy } : {}),
                 ...(explicitHandlePrefix ? { handlePrefix: explicitHandlePrefix } : {}),
-                createdBy: loaded.userId,
+                createdBy: actingWriterId(loaded),
                 rotatedAt: now,
                 updatedAt: now,
               })

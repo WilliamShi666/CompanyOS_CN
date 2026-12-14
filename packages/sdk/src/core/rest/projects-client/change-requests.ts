@@ -434,10 +434,11 @@ export interface HeldConfigChangeRequirements {
   agents: string[];
   skills: string[];
   /**
-   * The skill folders an accepter must read (`/Skills/<name>`, or `/Skills`
-   * for a list that gives an agent every skill): the suggestion adds those
-   * skills to an agent's list (AD39). Absent from an API before 2026-12-11,
-   * and when it adds none.
+   * The Files paths an accepter must read, because the suggestion gives them
+   * to an agent (AD39): a skill's folder (`/Skills/<name>`, or `/Skills` for a
+   * list that gives an agent every skill), or the file of a prompt, a tool,
+   * an extension or a command (`/Config/...`). Absent from an API before
+   * 2026-12-11, and when it gives none.
    */
   reads?: string[];
 }
@@ -563,9 +564,9 @@ export async function listConfigSuggestions(
  * - `removal_needs_manage` (403): it removes what another person, team or
  *   agent holds a grant on, and the accepter lacks manage there (AD37);
  *   `action` as above.
- * - `skill_not_readable` (403): it adds a skill to an agent's list, and the
- *   accepter does not read that skill (AD39, `requires.reads`); `action` is
- *   `project.file.read`.
+ * - `skill_not_readable` (403): it gives an agent a skill, a prompt file, a
+ *   tool, an extension or a command, and the accepter does not read its file
+ *   (AD39, `requires.reads`); `action` is `project.file.read`.
  * - `CR_HELD_NEEDS_PERSON` (403): only a person accepts it; a session, a
  *   service account or a bot key never does.
  * - `suggestion_changed` (409): a write joined it since the revision the

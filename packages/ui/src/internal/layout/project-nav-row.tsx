@@ -20,6 +20,7 @@ export function ProjectNavRow({
   className,
   itemClassName,
   action,
+  onIntent,
   children,
   ...link
 }: ComponentProps<typeof HoverPrefetchLink> & {
@@ -34,6 +35,8 @@ export function ProjectNavRow({
    * focused, and always on a phone. Give it `NAV_ROW_ACTION_CLASS`.
    */
   action?: ReactNode;
+  /** Called on hover, pointerdown, or focus to warm data ahead of navigation. */
+  onIntent?: () => void;
   children: ReactNode;
 }) {
   const isMobile = useIsMobile();
@@ -52,6 +55,30 @@ export function ProjectNavRow({
             link.onClick?.(event);
             if (isMobile) setOpenMobile(false);
           }}
+          onPointerEnter={
+            onIntent || link.onPointerEnter
+              ? (event) => {
+                  link.onPointerEnter?.(event);
+                  onIntent?.();
+                }
+              : undefined
+          }
+          onPointerDown={
+            onIntent || link.onPointerDown
+              ? (event) => {
+                  link.onPointerDown?.(event);
+                  onIntent?.();
+                }
+              : undefined
+          }
+          onFocus={
+            onIntent || link.onFocus
+              ? (event) => {
+                  link.onFocus?.(event);
+                  onIntent?.();
+                }
+              : undefined
+          }
         >
           {children}
         </HoverPrefetchLink>

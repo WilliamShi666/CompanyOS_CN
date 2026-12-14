@@ -31,6 +31,11 @@ updates:
       interval: "weekly"
       day: "monday"
     labels: ["dependencies", "github-actions"]
+    groups:
+      # codeql.yml runs init and analyze: they must be the same version, or
+      # every CodeQL run fails (#10925 moved init alone, 2026-12-14).
+      codeql-action:
+        patterns: ["github/codeql-action*"]
 
   - package-ecosystem: "terraform"
     directories:

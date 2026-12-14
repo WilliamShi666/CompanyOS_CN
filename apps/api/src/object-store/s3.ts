@@ -361,6 +361,19 @@ export class ObjectStore {
     }
   }
 
+  /** The first `bytes` bytes of one object (all of a shorter one), or null when it is missing. */
+  async getHead(key: string, bytes: number): Promise<Uint8Array | null> {
+    try {
+      const res = await this.client().send(new GetObjectCommand({ Bucket: this.bucket, Key: key, Range: `bytes=0-${bytes - 1}` }));
+      return res.Body ? await res.Body.transformToByteArray() : new Uint8Array();
+    } catch (err) {
+      if (isMissing(err)) return null;
+      // A range of an empty object is not satisfiable.
+      if (errorName(err) === 'InvalidRange' || httpStatus(err) === 416) return new Uint8Array();
+      throw err;
+    }
+  }
+
   /** The bucket's default Object Lock mode; null when the bucket has no Object Lock configuration. */
   async lockMode(): Promise<ObjectLockMode | null> {
     try {

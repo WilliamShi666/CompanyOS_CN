@@ -98,6 +98,7 @@ describe('suggestionApps', () => {
     accounts: [],
     runs_as: null,
     problem,
+    has_hidden_default: false,
   });
   const connector = (slug: string, name: string, built_in = false): View['connectors'][number] => ({ slug, name, policy_sets: [], built_in, available_accounts: [] });
   const view: View = {

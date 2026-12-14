@@ -26,6 +26,7 @@ import { BotMarkTile } from '../../internal/components/bot-mark';
 import { EditorSectionStyleProvider } from '../sections/view/agent-editor-primitives';
 import type { AgentDraft } from '../sections/view/agent-editor';
 import { AgentColorField, OverviewSettings } from './agent-overview';
+import { AgentFileScopeSection } from './agent-file-scope-section';
 
 type Agent = ProjectConfigSummary['agents'][number];
 
@@ -106,6 +107,7 @@ export function AgentGeneral({
             identityElsewhere
           />
         )}
+        <AgentFileScopeSection projectId={projectId} agentName={agent.name} agentLabel={name} />
       </div>
     </EditorSectionStyleProvider>
   );

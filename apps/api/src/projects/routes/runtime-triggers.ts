@@ -452,7 +452,7 @@ export function registerRuntimeTriggersRoutes(): void {
         if (access.response) return access.response;
         return runReminderResponse(c, access, row.slug);
       }
-      await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_TRIGGER_FIRE, { type: 'trigger', id: row.slug });
+      await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_TRIGGER_FIRE);
       if (spec.target?.app) {
         // Running a handler that calls an App: the caller must be allowed to use that App.
         const problem = await handlerAppProblem(c, loaded, spec.target.app);

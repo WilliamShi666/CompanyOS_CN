@@ -206,7 +206,7 @@ export function VaultItemDialog({
               <Tabs value={tab} onValueChange={setTab}>
                 {/* Outside the scrolling body, so the scroll area never clips the tab bar. */}
                 <div className="px-5 pb-4">
-                  <TabsList variant="segmented" className="w-full" aria-label={t('vaultTabsLabel')}>
+                  <TabsList size="sm" className="w-full" aria-label={t('vaultTabsLabel')}>
                     <TabsTrigger value="login">{t('vaultTabLogin')}</TabsTrigger>
                     <TabsTrigger value="twofa">{t('vaultTabTwoFactor')}</TabsTrigger>
                     <TabsTrigger value="more">{t('vaultTabNoteFields')}</TabsTrigger>

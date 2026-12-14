@@ -392,6 +392,7 @@ export function DocToolbar({
     }),
   });
   if (!editing) return null;
+  const activeSet = new Set(state.active);
   return (
     <div className="pointer-events-none sticky bottom-0 z-10 flex flex-col items-center gap-2 px-3 pb-4">
       <div
@@ -407,8 +408,8 @@ export function DocToolbar({
                     key={tool.id}
                     icon={tool.icon}
                     label={t(tool.labelKey)}
-                    active={state.active.includes(tool.id)}
-                    disabled={tool.id === 'table' && state.active.includes('table')}
+                    active={activeSet.has(tool.id)}
+                    disabled={tool.id === 'table' && activeSet.has('table')}
                     onClick={() => tool.run(editor)}
                   />
                 ))}

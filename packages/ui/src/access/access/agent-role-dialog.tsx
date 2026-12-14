@@ -59,7 +59,7 @@ export function AgentRoleDialog({
         onOpenChange(open);
       }}
     >
-      <ModalContent className="sm:max-w-md">
+      <ModalContent className="lg:max-w-md">
         <ModalHeader>
           <ModalTitle>{t('dialogTitle', { agent: shown?.agentName ?? '' })}</ModalTitle>
           <ModalDescription>{t('dialogDescription')}</ModalDescription>

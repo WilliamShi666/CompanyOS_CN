@@ -13,7 +13,7 @@ import { ModelsTabRow, type ModelContext } from './models-tab-row';
 import type { ModelGroup } from './model-rows';
 
 export function ModelsTabGroup({
-  group, access, enablement, defaults, canWrite, platformFee,
+  group, access, disabledModelSet, enablement, defaults, canWrite, platformFee,
 }: ModelContext & { group: ModelGroup; platformFee: number | undefined }) {
   const tAccess = useTranslations('modelAccess');
   const tList = useTranslations('modelsList');
@@ -86,6 +86,7 @@ export function ModelsTabGroup({
           group={group}
           providerDisabled={providerDisabled}
           access={access}
+          disabledModelSet={disabledModelSet}
           enablement={enablement}
           defaults={defaults}
           canWrite={canWrite}

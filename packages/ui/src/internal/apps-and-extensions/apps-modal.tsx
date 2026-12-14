@@ -26,7 +26,7 @@ import {
   TerminalWindowIcon,
   type Icon,
 } from '@phosphor-icons/react';
-import { useEffect, useId, type ReactNode } from 'react';
+import { useEffect, useId, useSyncExternalStore, type ReactNode } from 'react';
 
 import { Button } from '../../primitives/button';
 import { Modal, ModalContent, ModalDescription, ModalTitle } from '../../primitives/modal';
@@ -209,11 +209,14 @@ function ChromeSection({ onManage }: { onManage: () => void }) {
   );
 }
 
+const subscribeNoop = () => () => {};
+const getClientInShell = () => typeof window !== 'undefined' && isDesktop();
+
 function DevicesSection({ onOpenComputer }: { onOpenComputer: () => void }) {
   const t = useTranslations('appsModal.computer');
   const { owned } = useOwnsPairedComputer();
   const live = owned.some((machine) => machine.isLive);
-  const inShell = typeof window !== 'undefined' && isDesktop();
+  const inShell = useSyncExternalStore(subscribeNoop, getClientInShell, () => false);
   const platform = typeof navigator === 'undefined' ? null : detectPlatform(navigator.userAgent);
   const download =
     platform && !isMobilePlatform(platform) ? desktopDownloadUrl(platform) : desktopDownloadUrl();

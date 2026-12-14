@@ -50,6 +50,7 @@ type AttachmentTileCopyKey =
   | 'billingRequired'
   | 'budgetExceeded'
   | 'tooLarge'
+  | 'fileType'
   | 'expired';
 
 type AttachmentTileTranslator = (key: AttachmentTileCopyKey, values?: { name?: string }) => string;
@@ -58,6 +59,7 @@ const REASON_COPY: Record<AttachmentFailureReason, AttachmentTileCopyKey> = {
   billing: 'billingRequired',
   budget: 'budgetExceeded',
   tooLarge: 'tooLarge',
+  fileType: 'fileType',
   expired: 'expired',
   connection: 'uploadFailed',
 };
@@ -318,7 +320,7 @@ export function AttachmentTiles({
               name={name}
             />
           ) : undefined;
-        // A refusal (billing, budget, size, expiry) answers Retry the same way, so it
+        // A refusal (billing, budget, size, file type, expiry) answers Retry the same way, so it
         // offers only Remove. The reason is a tooltip on the whole tile and a line for
         // screen readers.
         const reason = failed ? attachmentFailureReason(upload?.error) : undefined;
@@ -341,8 +343,9 @@ export function AttachmentTiles({
               </span>
             </Hint>
           ) : undefined;
+        // Refused for its type: the bytes are not the picture the name promises.
         const tile =
-          af.isImage && isPreviewableImage(name, attachmentMime(af)) ? (
+          af.isImage && reason !== 'fileType' && isPreviewableImage(name, attachmentMime(af)) ? (
             <AttachmentImageTile af={af} name={name} corner={corner} overlay={overlay} />
           ) : (
             <AttachmentTile

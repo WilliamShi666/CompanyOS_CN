@@ -47,6 +47,8 @@ export interface PtyConnectionLifecycleInput {
   sendResize: (cols: number, rows: number) => void;
   /** Called when reconnecting this ID can never work (daemon no longer owns it). */
   onUnavailable?: () => void;
+  /** The shell exited and the daemon did not start a new one in its place (an older daemon). */
+  onShellExited?: () => void;
 }
 
 /**
@@ -77,6 +79,7 @@ export function startPtyConnection(input: PtyConnectionLifecycleInput): () => vo
     updateStatus,
     sendResize,
     onUnavailable,
+    onShellExited,
   } = input;
 
   disposedRef.current = false;
@@ -293,9 +296,13 @@ export function startPtyConnection(input: PtyConnectionLifecycleInput): () => vo
       }
       if (action === 'ended') {
         // A clean shell exit is shell output, so it belongs in the buffer.
+        const shellExited = (event.reason || '').includes('pty exited');
         term.writeln(
-          `\r\n\x1b[90mConnection closed${event.code ? ` (${event.code})` : ''}${event.reason ? ': ' + event.reason : ''}\x1b[0m`,
+          shellExited
+            ? '\r\n\x1b[90mShell exited\x1b[0m'
+            : `\r\n\x1b[90mConnection closed${event.code ? ` (${event.code})` : ''}${event.reason ? ': ' + event.reason : ''}\x1b[0m`,
         );
+        if (shellExited) onShellExited?.();
         failuresRef.current = 0;
         showPhase(null);
         updateStatus('disconnected');
@@ -354,9 +361,11 @@ export function usePtyConnection(
     onStatusChange?: (status: ConnectionStatus) => void;
     /** Called when reconnecting this ID can never work (daemon no longer owns it). */
     onUnavailable?: () => void;
+    /** The shell exited and the daemon did not start a new one in its place. */
+    onShellExited?: () => void;
   },
 ) {
-  const { onStatusChange, onUnavailable } = handlers;
+  const { onStatusChange, onUnavailable, onShellExited } = handlers;
   const wsRef = useRef<WebSocket | null>(null);
   const connectionIdRef = useRef<number>(0);
   const connectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -461,6 +470,7 @@ export function usePtyConnection(
       updateStatus,
       sendResize,
       onUnavailable,
+      onShellExited,
     });
     return () => {
       if (resizeTimeoutRef.current) clearTimeout(resizeTimeoutRef.current);

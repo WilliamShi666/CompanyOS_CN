@@ -19,6 +19,7 @@ import {
   MinusCircleIcon as CircleMinus,
   PlusCircleIcon as CirclePlus,
   DotsThreeIcon as Ellipsis,
+  FloppyDiskIcon as Save,
   UploadIcon as Upload,
 } from '@phosphor-icons/react';
 import * as React from 'react';
@@ -576,7 +577,10 @@ function WorkbookSearchPopover({
     (query: string) => findXlsxSearchResults(controllerRef.current, query),
     [],
   );
-  const clearSelection = React.useCallback(() => controller.clearSelection(), [controller]);
+  const clearSelection = React.useCallback(() => {
+    controller.clearSelection();
+    if (controller.readOnly === false) controller.clearHighlightedRanges();
+  }, [controller]);
   const {
     searchDraft,
     setSearchDraft,
@@ -607,16 +611,22 @@ function WorkbookSearchPopover({
     if (appliedResultKeyRef.current === activeResultKey) return;
     appliedResultKeyRef.current = activeResultKey;
     controller.selectCell(activeResult.cell);
+    // An editable grid is Extend's DOM grid, whose rows are not the sheet's pixel heights: Extend reveals the hit.
+    if (controller.readOnly === false) {
+      controller.highlightRanges(cellAddressToA1(activeResult.cell));
+      return;
+    }
 
-    const frame = window.requestAnimationFrame(() => {
+    // Not cancelled on cleanup: the selection changes the controller, which runs this effect again before the
+    // frame. A newer result applied by then wins instead.
+    window.requestAnimationFrame(() => {
+      if (appliedResultKeyRef.current !== activeResultKey) return;
       scrollXlsxCellIntoView({
         controller,
         result: activeResult,
         viewport: viewportRef.current,
       });
     });
-
-    return () => window.cancelAnimationFrame(frame);
   }, [
     activeResult,
     activeResultKey,
@@ -1060,6 +1070,7 @@ const WorkbookSheetTabsInner = React.memo(function WorkbookSheetTabsInner({
 
 export function XlsxWorkbookSurface({
   className,
+  editable = false,
   fileName,
   isDark,
   onDownload,
@@ -1074,6 +1085,8 @@ export function XlsxWorkbookSurface({
   workbookIdentity,
 }: {
   className?: string;
+  /** The grid takes edits; the controller must be editable too. */
+  editable?: boolean;
   fileName?: string;
   isDark: boolean;
   onDownload?: () => void;
@@ -1162,6 +1175,44 @@ export function XlsxWorkbookSurface({
     return () => window.removeEventListener('copy', handleCopy);
   }, [copySelection]);
 
+  const grid = (
+    <div className="bg-muted/20 min-h-0 flex-1">
+      <XlsxViewer
+        // The canvas grid paints the worker's read-only model; an editable workbook is the DOM grid, as in
+        // the Spreadsheet Artifact.
+        experimentalCanvas={!editable}
+        allowResizeInReadOnly
+        className="h-full min-h-0 min-w-0"
+        height="100%"
+        isDark={isDark}
+        readOnly={!editable}
+        rounded={false}
+        showDefaultToolbar={false}
+        showImages
+        fileTooLargeState={
+          <div className="grid h-full w-full min-w-full place-items-center p-6">
+            <div className="bg-background max-w-sm rounded-xl border p-4 text-sm">
+              <p className="font-medium">{tI18nComplete.raw('text8a2819cae213')}</p>
+              <p className="text-muted-foreground mt-1">
+                {tI18nComplete.raw('textd3821f7d63f3')}
+              </p>
+            </div>
+          </div>
+        }
+        loadingState={<ViewerLoadingSurface />}
+        // Extend's own scroller when editable: its cell editor takes focus only there, as in the
+        // Spreadsheet Artifact.
+        renderScroller={editable ? undefined : renderSearchableScroller}
+        errorState={
+          <div className="text-destructive grid h-full w-full min-w-full place-items-center p-6 text-sm">
+            {error?.message ?? tI18nComplete.raw('text8d75c18adecc')}
+          </div>
+        }
+        renderTableHeaderMenu={renderTableHeaderMenu}
+      />
+    </div>
+  );
+
   return (
     <div className={cn('bg-background flex h-[640px] min-h-0 flex-col overflow-hidden', className)}>
       {showToolbar ? (
@@ -1180,50 +1231,24 @@ export function XlsxWorkbookSurface({
         />
       ) : null}
       <div className="flex min-h-0 flex-1 flex-col">
-        <ViewerCopyMenu onCopy={copySelection}>
-          <div className="bg-muted/20 min-h-0 flex-1">
-            <XlsxViewer
-              experimentalCanvas
-              allowResizeInReadOnly
-              className="h-full min-h-0 min-w-0"
-              height="100%"
-              isDark={isDark}
-              readOnly
-              rounded={false}
-              showDefaultToolbar={false}
-              showImages
-              fileTooLargeState={
-                <div className="grid h-full w-full min-w-full place-items-center p-6">
-                  <div className="bg-background max-w-sm rounded-xl border p-4 text-sm">
-                    <p className="font-medium">{tI18nComplete.raw('text8a2819cae213')}</p>
-                    <p className="text-muted-foreground mt-1">
-                      {tI18nComplete.raw('textd3821f7d63f3')}
-                    </p>
-                  </div>
-                </div>
-              }
-              loadingState={<ViewerLoadingSurface />}
-              renderScroller={renderSearchableScroller}
-              errorState={
-                <div className="text-destructive grid h-full w-full min-w-full place-items-center p-6 text-sm">
-                  {error?.message ?? tI18nComplete.raw('text8d75c18adecc')}
-                </div>
-              }
-              renderTableHeaderMenu={renderTableHeaderMenu}
-            />
-          </div>
-        </ViewerCopyMenu>
+        {/* An editable grid is Extend's DOM grid, which has its own right-click menu (edit, rows, pivots). */}
+        {editable ? grid : <ViewerCopyMenu onCopy={copySelection}>{grid}</ViewerCopyMenu>}
         <WorkbookSheetTabs workbookIdentity={workbookIdentity} />
       </div>
     </div>
   );
 }
 
+/** Writes the edited workbook's `.xlsx` bytes over the file it was opened from. Rejects when nothing was saved. */
+export type XlsxSave = (bytes: Uint8Array<ArrayBuffer>) => Promise<unknown>;
+
 export function XlsxViewerPreview({
   className,
   fileName,
   isDark,
   onIsDarkChange,
+  onSave,
+  onUnsavedChange,
   showDownload = true,
   showToolbar = true,
   showUpload = true,
@@ -1234,6 +1259,11 @@ export function XlsxViewerPreview({
   fileName?: string;
   isDark: boolean;
   onIsDarkChange: (isDark: boolean) => void;
+  /** Given: the grid edits (Extend's own cells, formulas, formatting and pivots) and Save (⌘S) hands the
+   *  workbook to it. Absent: read-only. */
+  onSave?: XlsxSave;
+  /** The grid holds edits Save has not written. */
+  onUnsavedChange?: (unsaved: boolean) => void;
   showDownload?: boolean;
   showToolbar?: boolean;
   showUpload?: boolean;
@@ -1247,6 +1277,8 @@ export function XlsxViewerPreview({
       className={className}
       effectiveIsDark={isDark}
       fileName={fileName}
+      onSave={onSave}
+      onUnsavedChange={onUnsavedChange}
       setNightRenderEnabled={onIsDarkChange}
       shouldRenderNightMode
       showDownload={showDownload}
@@ -1262,6 +1294,8 @@ function XlsxViewerContent({
   className,
   effectiveIsDark,
   fileName,
+  onSave,
+  onUnsavedChange,
   setNightRenderEnabled,
   shouldRenderNightMode,
   showDownload,
@@ -1273,6 +1307,8 @@ function XlsxViewerContent({
   className?: string;
   effectiveIsDark: boolean;
   fileName?: string;
+  onSave?: XlsxSave;
+  onUnsavedChange?: (unsaved: boolean) => void;
   setNightRenderEnabled: (checked: boolean) => void;
   shouldRenderNightMode: boolean;
   showDownload: boolean;
@@ -1464,11 +1500,16 @@ function XlsxViewerContent({
         onChange={handleUpload}
       />
       <XlsxWorkbookLoadedViewer
+        // New bytes (a save read back, a refresh) start a new grid: its saved revision restarts with them.
+        key={activeIdentity}
         className={className}
         fileName={activeFileName}
         isDark={effectiveIsDark}
         onDownload={() => downloadWorkbookBuffer(activeBuffer, activeFileName)}
         onIsDarkChange={setNightRenderEnabled}
+        // A workbook opened from this machine (Upload) is not the file: it never saves over it.
+        onSave={uploadedWorkbook ? undefined : onSave}
+        onUnsavedChange={onUnsavedChange}
         onUploadClick={() => fileInputRef.current?.click()}
         renderTableHeaderMenu={(props) => <WorkbookTableHeaderMenu {...props} />}
         showDownloadButton={showDownload}
@@ -1489,6 +1530,8 @@ function XlsxWorkbookLoadedViewer({
   isDark,
   onDownload,
   onIsDarkChange,
+  onSave,
+  onUnsavedChange,
   onUploadClick,
   renderTableHeaderMenu,
   showDownloadButton,
@@ -1504,6 +1547,8 @@ function XlsxWorkbookLoadedViewer({
   isDark: boolean;
   onDownload: () => void;
   onIsDarkChange: (checked: boolean) => void;
+  onSave?: XlsxSave;
+  onUnsavedChange?: (unsaved: boolean) => void;
   onUploadClick: () => void;
   renderTableHeaderMenu: (props: XlsxTableHeaderMenuRenderProps) => React.ReactNode;
   showDownloadButton: boolean;
@@ -1514,6 +1559,7 @@ function XlsxWorkbookLoadedViewer({
   workbookBuffer: ArrayBuffer;
   workbookIdentity: string;
 }) {
+  const editable = !!onSave;
   const controller = useXlsxViewerController(
     React.useMemo(
       () => ({
@@ -1521,16 +1567,19 @@ function XlsxWorkbookLoadedViewer({
         file: workbookBuffer,
         fileName,
         maxFileSizeBytes: XLSX_MAX_FILE_SIZE_BYTES,
-        readOnly: true,
-        useWorker: true,
+        readOnly: !editable,
+        // An edited workbook lives on the main thread, as in the Spreadsheet Artifact.
+        useWorker: !editable,
       }),
-      [fileName, workbookBuffer],
+      [editable, fileName, workbookBuffer],
     ),
   );
+  const save = useWorkbookSave(controller, onSave, onUnsavedChange);
 
   return (
     <XlsxViewerProvider controller={controller} isDark={isDark}>
       <XlsxWorkbookSurface
+        editable={editable && !controller.readOnly}
         className={className}
         fileName={fileName}
         isDark={isDark}
@@ -1542,9 +1591,92 @@ function XlsxWorkbookLoadedViewer({
         showNightRenderToggle={showNightRenderToggle}
         showToolbar={showToolbar}
         showUploadButton={showUploadButton}
-        toolbarActions={toolbarActions}
+        toolbarActions={
+          save ? (
+            <>
+              <WorkbookSaveButton {...save} />
+              {toolbarActions}
+            </>
+          ) : (
+            toolbarActions
+          )
+        }
         workbookIdentity={workbookIdentity}
       />
     </XlsxViewerProvider>
+  );
+}
+
+type WorkbookSaveState = { unsaved: boolean; saving: boolean; save: () => void };
+
+/**
+ * Save for an editable grid: every edit bumps the controller's `revision`, so the workbook is unsaved while
+ * its revision differs from the one it loaded with or last saved at. Save reads the grid's `.xlsx` bytes and
+ * hands them to `onSave`; a rejected save keeps the edits unsaved (the file itself is never touched by a
+ * failed write). Null when the grid is read-only.
+ */
+function useWorkbookSave(
+  controller: XlsxViewerController,
+  onSave: XlsxSave | undefined,
+  onUnsavedChange: ((unsaved: boolean) => void) | undefined,
+): WorkbookSaveState | null {
+  const { revision, getXlsxBytes } = controller;
+  const loaded = !controller.isLoading && !controller.error && controller.sheets.length > 0;
+  const editable = !!onSave && loaded && !controller.readOnly;
+  const [savedRevision, setSavedRevision] = React.useState<number | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  // The revision the workbook loaded with is the first saved one.
+  if (editable && savedRevision === null) setSavedRevision(revision);
+  const unsaved = editable && savedRevision !== null && revision !== savedRevision;
+
+  React.useEffect(() => {
+    onUnsavedChange?.(unsaved);
+  }, [onUnsavedChange, unsaved]);
+  React.useEffect(() => () => onUnsavedChange?.(false), [onUnsavedChange]);
+
+  const save = React.useCallback(async () => {
+    if (!onSave || !unsaved || saving) return;
+    setSaving(true);
+    try {
+      const bytes = await getXlsxBytes();
+      if (!bytes) return;
+      await onSave(new Uint8Array(bytes));
+      setSavedRevision(revision);
+    } catch {
+      // The host said why (a toast); the edits stay unsaved for the next Save.
+    } finally {
+      setSaving(false);
+    }
+  }, [getXlsxBytes, onSave, revision, saving, unsaved]);
+
+  React.useEffect(() => {
+    if (!editable) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 's' || !(event.metaKey || event.ctrlKey)) return;
+      event.preventDefault();
+      void save();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editable, save]);
+
+  return editable ? { unsaved, saving, save: () => void save() } : null;
+}
+
+function WorkbookSaveButton({ unsaved, saving, save }: WorkbookSaveState) {
+  const t = useTranslations('hardcodedUi');
+  return (
+    <ToolbarTooltip label={t.raw('featuresFilesComponentsFileContentRenderer.line586JsxAttrTitleSaveS')}>
+      <Button
+        type="button"
+        variant={unsaved ? 'default' : 'ghost'}
+        className="gap-1.5 transition-transform active:scale-[0.96]"
+        disabled={!unsaved || saving}
+        onClick={save}
+      >
+        {saving ? <Spinner className="size-4" /> : <Save className="size-4" />}
+        {t.raw('i18nComplete.text1509f561f241')}
+      </Button>
+    </ToolbarTooltip>
   );
 }

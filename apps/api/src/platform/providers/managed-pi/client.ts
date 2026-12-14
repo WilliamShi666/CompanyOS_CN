@@ -1,7 +1,7 @@
 /**
  * The Platinum Managed PI REST API (`/v1/agents`, `/v1/sessions`, `/v1/secrets`)
- * as this API calls it, at `config.managedPiTarget()`: MANAGED_PI_API_URL and
- * MANAGED_PI_API_KEY as a pair, else PLATINUM_API_URL and PLATINUM_API_KEY.
+ * as this API calls it, at `config.managedPiTarget()`: MANAGED_PI_API_URL with
+ * MANAGED_PI_API_KEY.
  * The key never leaves this module.
  */
 import { config } from '../../../config';
@@ -19,7 +19,7 @@ export class ManagedPiHttpError extends Error {
 
 function target(): { url: string; key: string } {
   const t = config.managedPiTarget();
-  if (!t) throw new Error('Managed PI needs MANAGED_PI_API_URL and MANAGED_PI_API_KEY (both), or PLATINUM_API_URL and PLATINUM_API_KEY');
+  if (!t) throw new Error('Managed PI needs MANAGED_PI_API_URL and MANAGED_PI_API_KEY (both)');
   return t;
 }
 

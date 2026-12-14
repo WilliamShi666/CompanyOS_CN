@@ -320,7 +320,7 @@ function SessionRowImpl({
       // button (the Checkbox renders one) inside a button is invalid.
       <label
         className={cn(
-          'hover:bg-muted/40 flex h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-left',
+          'hover:bg-muted/40 flex h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-left [content-visibility:auto] [contain-intrinsic-size:auto_44px]',
           'transition-none',
           'has-disabled:pointer-events-none has-disabled:opacity-50',
           selected && 'bg-primary/[0.06]',
@@ -353,7 +353,7 @@ function SessionRowImpl({
       open={open}
       onOpenChange={(next) => onToggleOpen(session.session_id, next)}
       variant="outline"
-      className="group/session bg-popover overflow-hidden"
+      className="group/session bg-popover overflow-hidden [content-visibility:auto] [contain-intrinsic-size:auto_48px]"
     >
       <DisclosureTrigger variant="outline">
         {/* A div, not a button: DisclosureTrigger clones this child and applies
@@ -427,103 +427,105 @@ function SessionRowImpl({
                       <DotsThreeIcon className="size-3.5 shrink-0" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-44">
-                    {hasLifecycleActions ? (
-                      <DropdownMenuItem
-                        className="cursor-pointer"
-                        onSelect={() =>
-                          deferAfterClose(() => actions.onRename(session.session_id, title))
-                        }
-                      >
-                        <PencilSimpleIcon />
-                        {tI18nComplete.raw('text3064d79a295c')}
-                      </DropdownMenuItem>
-                    ) : null}
-                    {hasLifecycleActions ? (
-                      <DropdownMenuItem
-                        className="cursor-pointer"
-                        onSelect={() => deferAfterClose(() => actions.onEditLabels(session))}
-                      >
-                        <TagIcon />
-                        {tLabels('menu')}
-                      </DropdownMenuItem>
-                    ) : null}
-                    {showAccessEntry ? (
-                      <DropdownMenuItem
-                        className="cursor-pointer"
-                        onSelect={() => deferAfterClose(() => actions.onShare(session))}
-                      >
-                        <ShareNetworkIcon />
-                        {canManageSharing ? 'Share' : tI18nComplete.raw('textadc01d813da0')}
-                      </DropdownMenuItem>
-                    ) : null}
-                    {/* The viewer's own list (KRTX-2418): anyone who can open
-                        the session. Absent `pinned_at` = no list state. */}
-                    {hasLifecycleActions && session.pinned_at !== undefined ? (
-                      <>
+                  {menuOpen ? (
+                    <DropdownMenuContent align="end" className="w-44">
+                      {hasLifecycleActions ? (
                         <DropdownMenuItem
                           className="cursor-pointer"
                           onSelect={() =>
-                            deferAfterClose(() => actions.onPin(session.session_id, !session.pinned_at))
+                            deferAfterClose(() => actions.onRename(session.session_id, title))
                           }
                         >
-                          {session.pinned_at ? <PushPinSlashIcon /> : <PushPinIcon />}
-                          {tPinArchive(session.pinned_at ? 'unpin' : 'pin')}
+                          <PencilSimpleIcon />
+                          {tI18nComplete.raw('text3064d79a295c')}
                         </DropdownMenuItem>
+                      ) : null}
+                      {hasLifecycleActions ? (
                         <DropdownMenuItem
                           className="cursor-pointer"
+                          onSelect={() => deferAfterClose(() => actions.onEditLabels(session))}
+                        >
+                          <TagIcon />
+                          {tLabels('menu')}
+                        </DropdownMenuItem>
+                      ) : null}
+                      {showAccessEntry ? (
+                        <DropdownMenuItem
+                          className="cursor-pointer"
+                          onSelect={() => deferAfterClose(() => actions.onShare(session))}
+                        >
+                          <ShareNetworkIcon />
+                          {canManageSharing ? 'Share' : tI18nComplete.raw('textadc01d813da0')}
+                        </DropdownMenuItem>
+                      ) : null}
+                      {/* The viewer's own list (KRTX-2418): anyone who can open
+                          the session. Absent `pinned_at` = no list state. */}
+                      {hasLifecycleActions && session.pinned_at !== undefined ? (
+                        <>
+                          <DropdownMenuItem
+                            className="cursor-pointer"
+                            onSelect={() =>
+                              deferAfterClose(() => actions.onPin(session.session_id, !session.pinned_at))
+                            }
+                          >
+                            {session.pinned_at ? <PushPinSlashIcon /> : <PushPinIcon />}
+                            {tPinArchive(session.pinned_at ? 'unpin' : 'pin')}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            className="cursor-pointer"
+                            onSelect={() =>
+                              deferAfterClose(() =>
+                                actions.onArchive(session.session_id, !session.archived_at),
+                              )
+                            }
+                          >
+                            <ArchiveIcon />
+                            {tPinArchive(session.archived_at ? 'unarchive' : 'archive')}
+                          </DropdownMenuItem>
+                        </>
+                      ) : null}
+                      {canManageLifecycle ? (
+                        <DropdownMenuItem
+                          className="cursor-pointer"
+                          disabled={restarting}
                           onSelect={() =>
-                            deferAfterClose(() =>
-                              actions.onArchive(session.session_id, !session.archived_at),
-                            )
+                            deferAfterClose(() => actions.onRestart(session.session_id, title))
                           }
                         >
-                          <ArchiveIcon />
-                          {tPinArchive(session.archived_at ? 'unarchive' : 'archive')}
+                          {restarting ? (
+                            <Loading className="size-4 shrink-0" />
+                          ) : (
+                            <ArrowCounterClockwiseIcon />
+                          )}
+                          {tI18nComplete.raw('text6b983a81e5e8')}
                         </DropdownMenuItem>
-                      </>
-                    ) : null}
-                    {canManageLifecycle ? (
-                      <DropdownMenuItem
-                        className="cursor-pointer"
-                        disabled={restarting}
-                        onSelect={() =>
-                          deferAfterClose(() => actions.onRestart(session.session_id, title))
-                        }
-                      >
-                        {restarting ? (
-                          <Loading className="size-4 shrink-0" />
-                        ) : (
-                          <ArrowCounterClockwiseIcon />
-                        )}
-                        {tI18nComplete.raw('text6b983a81e5e8')}
-                      </DropdownMenuItem>
-                    ) : null}
-                    {sessionCanBeStopped(session) && canManageLifecycle ? (
-                      <DropdownMenuItem
-                        className="cursor-pointer"
-                        disabled={stopping}
-                        onSelect={() =>
-                          deferAfterClose(() => actions.onStop(session.session_id, title))
-                        }
-                      >
-                        {stopping ? <Loading className="size-4 shrink-0" /> : <SquareIcon />}
-                        {tI18nComplete.raw('textcae7d57bc067')}
-                      </DropdownMenuItem>
-                    ) : null}
-                    {canManageLifecycle ? (
-                      <DropdownMenuItem
-                        className="cursor-pointer"
-                        variant="destructive"
-                        onSelect={() =>
-                          deferAfterClose(() => actions.onDelete(session.session_id, title))
-                        }
-                      >
-                        <TrashIcon />
-                        {tI18nComplete.raw('texte2d0a54968ea')}
-                      </DropdownMenuItem>
-                    ) : null}
-                  </DropdownMenuContent>
+                      ) : null}
+                      {sessionCanBeStopped(session) && canManageLifecycle ? (
+                        <DropdownMenuItem
+                          className="cursor-pointer"
+                          disabled={stopping}
+                          onSelect={() =>
+                            deferAfterClose(() => actions.onStop(session.session_id, title))
+                          }
+                        >
+                          {stopping ? <Loading className="size-4 shrink-0" /> : <SquareIcon />}
+                          {tI18nComplete.raw('textcae7d57bc067')}
+                        </DropdownMenuItem>
+                      ) : null}
+                      {canManageLifecycle ? (
+                        <DropdownMenuItem
+                          className="cursor-pointer"
+                          variant="destructive"
+                          onSelect={() =>
+                            deferAfterClose(() => actions.onDelete(session.session_id, title))
+                          }
+                        >
+                          <TrashIcon />
+                          {tI18nComplete.raw('texte2d0a54968ea')}
+                        </DropdownMenuItem>
+                      ) : null}
+                    </DropdownMenuContent>
+                  ) : null}
                 </DropdownMenu>
               </span>
             ) : null}

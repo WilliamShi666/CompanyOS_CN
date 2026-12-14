@@ -2823,18 +2823,17 @@ flow(
 
       const beta = await fixture.mint({ agentName: 'beta' });
       const views: Record<'alpha' | 'beta', Descriptor> = {} as never;
-      await ctx.step("each session's descriptor is its agent's view: AGENTS.md, its own skill and the agent files the seed opens to every agent (/Agents); no kortix.yaml, no other agent's skill, no prompts/private.md", async () => {
+      await ctx.step("each session's descriptor is its agent's view: AGENTS.md, its own skill and its own agent file; no kortix.yaml, no other agent's file or skill, no prompts/private.md", async () => {
         views.alpha = await box(alpha);
         views.beta = await box(beta);
-        // Neither agent holds `project.file.read`: the seed gives each read on /Agents and its own file, none on /Skills or /Config.
-        const expectView = (d: Descriptor, own: string, other: string) => {
+        // Neither agent holds `project.file.read` or `project.agent.write`: the seed gives each read on its own file alone (AD56).
+        const expectView = (d: Descriptor, agent: string, own: string) => {
           const files = (d.files ?? []).map(([path]) => path);
-          const outside = files.filter((path) => path !== 'AGENTS.md' && path !== own && !path.startsWith('agents/'));
-          if (outside.length > 0 || !files.includes('AGENTS.md') || !files.includes(own) || files.includes(other)) throw new Error(`view: ${files.join(',')}`);
-          for (const agentFile of ['agents/alpha.yaml', 'agents/beta.yaml']) if (!files.includes(agentFile)) throw new Error(`view lacks ${agentFile}: ${files.join(',')}`);
+          const expected = ['AGENTS.md', `agents/${agent}.yaml`, own];
+          if (files.length !== expected.length || expected.some((path) => !files.includes(path))) throw new Error(`view: ${files.join(',')}`);
         };
-        expectView(views.alpha, 'skills/research/SKILL.md', 'skills/vault/SKILL.md');
-        expectView(views.beta, 'skills/vault/SKILL.md', 'skills/research/SKILL.md');
+        expectView(views.alpha, 'alpha', 'skills/research/SKILL.md');
+        expectView(views.beta, 'beta', 'skills/vault/SKILL.md');
         if (views.alpha.config_tree_id === views.beta.config_tree_id) throw new Error('two views with different files share one tree');
       });
 

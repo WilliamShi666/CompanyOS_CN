@@ -398,6 +398,53 @@ export function dropEmptyPolicySets(block: Record<string, unknown>): void {
   if (Object.keys(map).length === 0) delete block.policy_sets;
 }
 
+/** The agent grant lists one item can be added to (`POST /agents/:agentName/grants`). */
+export type AgentGrantKind = 'apps' | 'connectors' | 'secrets' | 'kortix_permissions' | 'skills' | 'commands' | 'extensions' | 'tools';
+
+/**
+ * Add ONE item to ONE of a declared agent's grant lists: the write behind an
+ * approved access request (./grant-requests.ts) and the one-item grant route.
+ * Only ever widens: a list that is already `all` or already holds the item is
+ * left as it is (`alreadyGranted`, nothing to commit). Every other field of the
+ * block is kept verbatim, and the result goes through the same validation as
+ * every agent edit (an ungrantable `kortix_permissions` action is refused).
+ */
+export function widenAgentGrantV2(
+  manifest: ParsedManifest,
+  agentName: string,
+  kind: AgentGrantKind,
+  item: string,
+): (ApplyAgentBlockResult & { notFound?: boolean; alreadyGranted?: boolean }) {
+  const rawAgents = manifest.raw.agents;
+  const existing =
+    rawAgents && typeof rawAgents === 'object' && !Array.isArray(rawAgents)
+      ? (rawAgents as Record<string, unknown>)[agentName]
+      : undefined;
+  const entry = agentBlockOf(agentName, existing);
+  if (!entry.ok) return entry;
+  if (!entry.block) {
+    return { ok: false, notFound: true, error: `No agent "${agentName}" declared in ${manifest.path || 'kortix.yaml'}` };
+  }
+  const normalized = normalizeRequiredConnectorAliases(entry.block);
+  if (!normalized.ok) return normalized;
+  const block: Record<string, unknown> = normalized.block;
+  // `kortix_cli` is the deprecated alias of `kortix_permissions`: widen the canonical key.
+  if (kind === 'kortix_permissions' && block.kortix_permissions === undefined && block.kortix_cli !== undefined) {
+    block.kortix_permissions = block.kortix_cli;
+    delete block.kortix_cli;
+  }
+  const current = block[kind];
+  // An omitted `tools` list is every tool (compile-agent-config.ts): writing one name would narrow it.
+  if (kind === 'tools' && current === undefined) return { ok: true, raw: manifest.raw, alreadyGranted: true };
+  if (current === 'all' || current === '*' || (Array.isArray(current) && current.includes('*'))) {
+    return { ok: true, raw: manifest.raw, alreadyGranted: true };
+  }
+  const list = Array.isArray(current) ? (current as unknown[]).filter((v): v is string => typeof v === 'string') : [];
+  if (list.includes(item)) return { ok: true, raw: manifest.raw, alreadyGranted: true };
+  block[kind] = [...list, item];
+  return applyAgentMapBlock(manifest, agentName, block);
+}
+
 type GrantSecretToAgentResult =
   | {
       ok: true;

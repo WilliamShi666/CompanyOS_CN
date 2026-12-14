@@ -67,7 +67,7 @@ function harness(options: {
   const calls: Harness['calls'] = [];
   const sessionId = options.sessionId === undefined ? 's' : options.sessionId;
   const state = { pools: options.pools ?? [], canEdit: options.canEdit ?? true };
-  client.setQueryData(['provider-pool-project', 'p'], { project: { account_id: 'account' } });
+  client.setQueryData(qk.project.summary('p'), { account_id: 'account' });
   client.setQueryData(['account-secret-resources', 'account', 'p'], { secrets: options.logins ?? [] });
   if (sessionId) {
     client.setQueryData(['session-provider-secret-pools', 'p', sessionId], {
@@ -89,7 +89,7 @@ function harness(options: {
       return Response.json({ pools: state.pools, can_edit: state.canEdit, personal_user_id: 'u1', personal_keys_reason: null });
     }
     if (path.startsWith('/accounts/')) return Response.json({ secrets: options.logins ?? [] });
-    if (path.startsWith('/projects/')) return Response.json({ project: { account_id: 'account' } });
+    if (path.startsWith('/projects/')) return Response.json({ account_id: 'account' });
     return Response.json({});
   }) as unknown as typeof fetch;
   return { client, calls };

@@ -620,7 +620,7 @@ test('a session that holds a Browser account browses in that account’s browser
   expect(await sessionBrowserView({ projectId: project.project_id, sessionId: attended, projectMetadata: ON, mayUseAccount: nobody })).toBeNull();
   const scope = { projectId: project.project_id, sessionId: attended, mayUseAccount: nobody };
   expect(await sessionBrowserLiveLink({ ...scope, mode: 'view' }).catch((e) => e)).toMatchObject({ status: 409, code: 'session_browser_none' });
-  expect(await takeOverSessionBrowser({ ...scope, personName: null }).catch((e) => e)).toMatchObject({ status: 409, code: 'session_browser_none' });
+  expect(await takeOverSessionBrowser(scope).catch((e) => e)).toMatchObject({ status: 409, code: 'session_browser_none' });
   expect(asked).toEqual([connectionId, connectionId, connectionId]);
   expect(calls.slice(callsBefore).some((c) => c.path.endsWith('/live-url') || c.path.endsWith('/handoff'))).toBe(false);
   expect(await sessionBrowserLiveLink({ projectId: project.project_id, sessionId: attended, mode: 'view', mayUseAccount: owner })).toMatchObject({ url: expect.stringContaining('-view') });

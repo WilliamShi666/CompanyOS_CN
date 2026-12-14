@@ -658,6 +658,17 @@ withDb('project transfer', () => {
     expect(moved?.accountId).toBe(TARGET_ACCOUNT);
   });
 
+  test('an access request follows the project', async () => {
+    const { accessGrantRequests } = await import('@kortix/db');
+    const [asked] = await db.insert(accessGrantRequests).values({
+      accountId: SOURCE_ACCOUNT, projectId: PROJECT_ID, requesterType: 'agent', agentName: 'synthetic-agent', sessionId: SESSION_ID,
+      resourceType: 'app', resourceId: 'synthetic-app', level: 'use', expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    }).returning();
+    await transferProjectOwnership({ projectId: PROJECT_ID, fromAccountId: SOURCE_ACCOUNT, toAccountId: TARGET_ACCOUNT });
+    const [moved] = await db.select().from(accessGrantRequests).where(eq(accessGrantRequests.id, asked!.id));
+    expect(moved?.accountId).toBe(TARGET_ACCOUNT);
+  });
+
   test('App hosting rows follow the project by app_id and the site blobs are copied to the target prefix', async () => {
     const { apps, appDeployments, appDomains, appSiteFiles, appSiteBlobs, appVolumes, appRuntimes } = await import('@kortix/db');
     const [app] = await db.insert(apps).values({

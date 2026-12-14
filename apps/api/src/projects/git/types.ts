@@ -89,7 +89,11 @@ export interface ProjectConfigSummary {
     };
   }>;
   skills: Array<{ name: string; path: string; description: string | null }>;
-  commands: Array<{ name: string; path: string; description: string | null }>;
+  /** `declared_in`: the file that declares the command, when the root manifest
+   *  has `imports:`. The read scope hides a command with that file. Absent in a
+   *  summary saved before 2026-12-14. Server-side only: `GET detail` leaves it
+   *  out. */
+  commands: Array<{ name: string; path: string; description: string | null; declared_in?: string }>;
   /** The spaces from the manifest's top-level `spaces:` map, sorted by
    *  `order`, then slug. Each one is a channel with its `tabs`. */
   spaces?: Array<SpaceV3 & { name: string }>;

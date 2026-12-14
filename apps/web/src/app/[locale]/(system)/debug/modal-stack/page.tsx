@@ -165,7 +165,7 @@ const INSPECTOR_Z = 2147483000;
 
 function LayerInspector() {
   const snapshot = useSyncExternalStore(subscribeToBody, readOpenLayers, serverLayers);
-  if (snapshot === null) return null;
+  if (snapshot === null || typeof document === 'undefined') return null;
 
   const layers = JSON.parse(snapshot) as InspectedLayer[];
   const results = layers.map((layer, index) => {

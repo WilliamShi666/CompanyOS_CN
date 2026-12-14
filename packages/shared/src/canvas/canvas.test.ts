@@ -264,6 +264,14 @@ describe('renderCanvasPage', () => {
     expect(html).toContain('&#60;script&#62;alert(1)&#60;/script&#62; <b>b</b>');
     expect(html).not.toContain('<script>alert(1)');
   });
+
+  test("a board's frame lets a link's new tab load outside its sandbox, and keeps the rest of the sandbox", () => {
+    const sandbox = renderCanvasPage(seeded()).match(/<iframe data-src="Main\.html"[^>]* sandbox="([^"]*)"/)?.[1]?.split(' ');
+    expect(sandbox).toContain('allow-popups');
+    expect(sandbox).toContain('allow-popups-to-escape-sandbox');
+    expect(sandbox).not.toContain('allow-top-navigation');
+    expect(sandbox).not.toContain('allow-top-navigation-by-user-activation');
+  });
 });
 
 describe('untrusted canvas input', () => {

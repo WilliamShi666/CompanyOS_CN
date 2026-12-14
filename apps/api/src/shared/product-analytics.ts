@@ -45,7 +45,8 @@ export type ProductEvent =
   /**
    * A new person reached Kortix for the first time (accounts/core/signup-event.ts). `method`: auth provider,
    * `invited`: an invitation to their email was open at sign-up. Sets the person property `signup_kind`
-   * (invited | self_serve) once.
+   * (invited | self_serve) once. Where they came from, when known, on the event and once on the person:
+   * `signup_source` (utm_source, else the referring host, else direct), `signup_referrer`, `signup_landing_path`, `signup_utm_*`.
    */
   | 'user_signed_up'
   /** An account and its owner were persisted. Once per account, not per signup or invited join. */

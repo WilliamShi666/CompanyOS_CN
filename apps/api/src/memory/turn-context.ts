@@ -19,7 +19,7 @@ import { MEMORY_TURN_SYSTEM_MAX_CHARS, type MemoryPageType } from '@kortix/api-c
 import type { MemoryThreadLoadLayer } from '@kortix/db';
 import { mountedAt, mountOf, type NotesMount, oneLine } from '../drives/folders';
 import { PROJECT_FOLDER_UNMOUNTED_NOTE, projectFolderMade } from '../drives/project-folder';
-import { findProjectDrive, listFolderGrants, personalFolderFor, readSessionDriveMounts } from '../drives/service';
+import { findProjectDrive, listFolderGrants, memberPersonalFolder, readSessionDriveMounts } from '../drives/service';
 import { resolveFeatureFlag } from '../feature-flags/registry';
 import { logger } from '../lib/logger';
 import { db } from '../shared/db';
@@ -243,7 +243,7 @@ async function spaceTurnLayers(
   const own = plan[0]!;
   const layers = await Promise.all(
     read.map(async (planned): Promise<TurnLayer | null> => {
-      const personal = planned.dmUserId ? personalFolderFor(grants, planned.dmUserId) : null;
+      const personal = planned.dmUserId ? await memberPersonalFolder(drive, grants, planned.dmUserId) : null;
       const folders = layerFolders(planned, personal);
       if (!folders) return null;
       const others = planned.scope === 'dm' && planned.dmUserId ? (await dmAgentsOf(row.project_id, planned.dmUserId)).filter((dm) => dm.spaceId !== planned.key) : [];

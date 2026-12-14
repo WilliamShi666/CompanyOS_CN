@@ -228,6 +228,7 @@ export async function resolveProjectPrincipal(
           tokenId,
           agentGrant,
           onBehalfOfUserId: getRequestOnBehalfOf(c),
+          userId,
         })
       : null,
   };

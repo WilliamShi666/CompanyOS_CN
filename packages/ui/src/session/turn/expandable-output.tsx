@@ -193,6 +193,28 @@ export function ExpandableRegion({
   );
 }
 
+// One shared ResizeObserver for every mounted ExpandableOutput instead of O(N) instances.
+const expandableResizeCallbacks = new WeakMap<Element, (height: number) => void>();
+let sharedExpandableResizeObserver: ResizeObserver | null = null;
+
+function observeExpandableResize(el: Element, cb: (height: number) => void): () => void {
+  if (typeof ResizeObserver === 'undefined') return () => {};
+  if (!sharedExpandableResizeObserver) {
+    sharedExpandableResizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const observed = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        expandableResizeCallbacks.get(entry.target)?.(observed);
+      }
+    });
+  }
+  expandableResizeCallbacks.set(el, cb);
+  sharedExpandableResizeObserver.observe(el);
+  return () => {
+    expandableResizeCallbacks.delete(el);
+    sharedExpandableResizeObserver?.unobserve(el);
+  };
+}
+
 /**
  * A body that clamps to {@link COLLAPSED_MAX_HEIGHT}, fades out at the bottom,
  * and opens from a centred `Expand` toggle sitting on that fade.
@@ -231,19 +253,17 @@ export function ExpandableOutput({
     // Functional update, so an unchanged height is the SAME value and React
     // bails out of the render entirely — see `nextContentHeight` for why a
     // zero-height observation has to be rejected rather than stored.
-    const measure = () => {
-      const observed = el.getBoundingClientRect().height;
+    const applyHeight = (observed: number) => {
       setContentHeight((previous) => nextContentHeight(previous, observed));
     };
 
     // First read after the next frame, so layout has settled.
-    const rafId = requestAnimationFrame(measure);
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
+    const rafId = requestAnimationFrame(() => applyHeight(el.getBoundingClientRect().height));
+    const unobserve = observeExpandableResize(el, applyHeight);
 
     return () => {
       cancelAnimationFrame(rafId);
-      ro.disconnect();
+      unobserve();
     };
   }, []);
 

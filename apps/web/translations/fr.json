@@ -1449,8 +1449,8 @@
           "description": "Les agents obtiennent des numéros de téléphone sur Telnyx : ils envoient des SMS, passent des appels et parlent en direct, et on les joint par SMS ou par appel. En cours de développement."
         },
         "kortix_bot": {
-          "name": "Agents",
-          "description": "Une page Agents sous Accueil dans la barre latérale. Chaque personne discute en privé avec un agent. L’agent travaille en arrière-plan, demande quand il a besoin de vous et rapporte le résultat."
+          "name": "Kortix Bot",
+          "description": "Une page Bots sous Accueil dans la barre latérale. Chaque personne discute en privé avec un bot. Le bot travaille en arrière-plan, demande quand il a besoin de vous et rapporte le résultat."
         },
         "library": {
           "name": "Library",
@@ -1802,7 +1802,7 @@
       "loadError": "Impossible de charger cette liste",
       "searchGoals": "Rechercher des objectifs",
       "noMatches": "Aucun résultat",
-      "bot": "Agents"
+      "bot": "Bots"
     },
     "customize": "Personnaliser",
     "sessions": "Sessions",
@@ -2885,6 +2885,13 @@
         },
         "once": "une fois",
         "onceLabel": "Montant unique de crédits"
+      },
+      "exit": {
+        "title": "Quitter sans abonnement ?",
+        "description": "Vous pouvez revenir à cette offre quand vous le souhaitez.",
+        "continue": "Continuer l’abonnement",
+        "leave": "Quitter sans abonnement",
+        "contact": "Contacter l’équipe (nouvel onglet)"
       }
     },
     "popular": "Populaire",
@@ -4248,6 +4255,7 @@
     "progress": "Étape {current} sur {total}",
     "continue": "Continuer",
     "skip": "Passer pour l'instant",
+    "skipSetup": "Passer la configuration",
     "tryAgain": "Réessayer",
     "connected": "Connecté",
     "profile": {
@@ -4264,13 +4272,6 @@
       "finance_ops": "Finance et opérations",
       "hr_recruiting": "RH et recrutement",
       "other": "Autre chose"
-    },
-    "model": {
-      "title": "Connecter un modèle",
-      "description": "Les agents ont besoin d'un modèle pour fonctionner. Utilisez votre abonnement ChatGPT ou Claude, ou n'importe quel fournisseur avec votre propre clé.",
-      "ready": "{count, plural, one {# modèle prêt} other {# modèles prêts}}",
-      "addKey": "Ajouter une clé de fournisseur",
-      "readFailed": "La liste des modèles n'a pas pu être lue."
     },
     "chat": {
       "title": "Ajoutez Kortix à {channel}",
@@ -4318,12 +4319,19 @@
       "invalid": "Pas un e-mail : {value}",
       "empty": "Saisissez au moins un e-mail.",
       "already": "Ces e-mails sont déjà invités.",
-      "failed": "{email} : {reason}"
+      "failed": "{email} : {reason}",
+      "trialDescription": "Vos collègues partagent les agents, les skills et la mémoire de ce workspace. Chacun reçoit un e-mail dès que votre essai gratuit commence.",
+      "heldMeta": "Reçoit un e-mail dès que votre essai commence",
+      "added": "Ajouté"
     },
     "finish": {
       "cta": "Ouvrir le workspace",
-      "failed": "La configuration n'a pas pu être terminée. {reason}"
-    }
+      "failed": "La configuration n'a pas pu être terminée. {reason}",
+      "startTrial": "Commencer l’essai gratuit",
+      "trialNote": "Une carte est requise. Aucun débit aujourd'hui.",
+      "checkoutFailed": "Impossible d'ouvrir le paiement de l'essai. Réessayez."
+    },
+    "signOut": "Déconnecter"
   },
   "firstChat": {
     "title": "Votre première discussion avec Kortix",
@@ -9240,7 +9248,9 @@
       "line869JsxTextUncommittedChanges": "Modifié dans cette session",
       "line915JsxTextInvalidJson": "JSON non valide",
       "line963JsxTextQuot": "\"",
-      "line963JsxTextQuotb4125902": "\""
+      "line963JsxTextQuotb4125902": "\"",
+      "suggest": "Suggérer",
+      "suggestTitle": "Envoyer comme suggestion (⌘S)"
     },
     "featuresFilesComponentsFileExplorerPage": {
       "line546JsxTextServerNotReachable": "Serveur inaccessible",
@@ -10925,6 +10935,7 @@
       "billingRequired": "Votre forfait ou vos crédits ne permettent pas de téléverser pour le moment.",
       "budgetExceeded": "Trop de téléversements non envoyés. Les téléversements inutilisés expirent sous 24 heures.",
       "tooLarge": "Ce fichier dépasse 50 Mio.",
+      "fileType": "Ce fichier est un programme ou son contenu ne correspond pas à son nom.",
       "expired": "Ce téléversement a expiré. Supprimez-le, puis joignez de nouveau le fichier.",
       "checkConnection": "Vérifiez votre connexion, puis réessayez.",
       "driveFileUnavailable": "Impossible de joindre {name} depuis Drive. Le fichier a peut-être été déplacé, ou vous ne pouvez plus l’ouvrir.",
@@ -21860,7 +21871,11 @@
       "textae145ed161d9": "API Kortix",
       "text5e2b8e96503d": "S'inscrire",
       "text13264d868d92": "Inscrivez-vous, connectez un outil et regardez la première étape d'approbation arrêter un agent en pleine exécution. Hébergez-le vous-même si vous préférez que tout reste dans votre propre environnement.",
-      "text78b4910d7a6a": "Un nouvel espace de travail démarre avec un essai gratuit de 7 jours : 500 crédits et les modèles gérés. Une carte est requise, et rien n'est prélevé avant la fin de l'essai. Ensuite, l'essai devient le forfait Credits jusqu'à ce que vous l'annuliez. Les forfaits payants sont des crédits : choisissez un montant mensuel, les membres sont gratuits et illimités, et une seule réserve couvre tout l'espace de travail. En auto-hébergement, vous gérez l'infrastructure et payez votre propre calcul et vos modèles."
+      "text78b4910d7a6a": "Un nouvel espace de travail démarre avec un essai gratuit de 7 jours : 500 crédits et les modèles gérés. Une carte est requise, et rien n'est prélevé avant la fin de l'essai. Ensuite, l'essai devient le forfait Credits jusqu'à ce que vous l'annuliez. Les forfaits payants sont des crédits : choisissez un montant mensuel, les membres sont gratuits et illimités, et une seule réserve couvre tout l'espace de travail. En auto-hébergement, vous gérez l'infrastructure et payez votre propre calcul et vos modèles.",
+      "fileScopeInvalid": "Impossible d’utiliser les fichiers choisis. Choisissez des fichiers dans votre propre dossier.",
+      "fileScopeUnavailable": "Le choix de vos fichiers est désactivé dans cet espace de travail. Rechargez et renvoyez.",
+      "requestAccess": "Demander l'accès",
+      "requestAccessSent": "Demandé — une personne qui peut l'accorder décide"
     },
     "publicShareConfirm": {
       "title": "Créer un lien public ?",
@@ -24009,7 +24024,62 @@
     "emptyWorkspaces": "{count, plural, one {# espace de travail ne contient} other {# espaces de travail ne contiennent}} aucun fichier",
     "storageMoreWorkspaces": "{count, plural, one {# autre espace de travail} other {# autres espaces de travail}}",
     "storageWorkspaceLimit": "Chaque espace de travail peut contenir jusqu’à {limit}",
-    "storageShowFewer": "Afficher moins"
+    "storageShowFewer": "Afficher moins",
+    "folderShare": {
+      "description": "Choisissez qui peut ouvrir ce dossier. Les personnes et les équipes l’ouvrent dans Fichiers. Chaque session d’un agent choisi le monte.",
+      "configDescription": "Choisissez qui peut consulter, modifier ou partager cette partie de la configuration de l’espace de travail. Une modification d’une personne qui peut seulement consulter attend une revue.",
+      "audienceAdminsDescription": "Les responsables de l’espace de travail peuvent l’ouvrir. Personne d’autre ne l’obtient tant que vous ne l’ajoutez pas.",
+      "audienceSpecific": "Personnes choisies",
+      "audienceSpecificDescription": "Les personnes, équipes et agents choisis peuvent l’ouvrir, ainsi que les responsables de l’espace de travail. Chaque session d’un agent choisi le monte.",
+      "audienceSpecificPeopleDescription": "Les personnes et équipes choisies peuvent l’ouvrir, ainsi que les responsables de l’espace de travail.",
+      "peopleWithAccess": "Personnes ayant accès",
+      "addPeopleAgents": "Ajouter des personnes, équipes ou agents",
+      "addPeople": "Ajouter des personnes ou équipes",
+      "resultSpecific": "{count, plural, one {Les responsables de l’espace de travail et l’élément choisi peuvent ouvrir ce dossier.} other {Les responsables de l’espace de travail et les # éléments choisis peuvent ouvrir ce dossier.}}",
+      "viewOnly": "Seule une personne qui peut partager ceci peut modifier les accès.",
+      "noAccess": "Aucun accès",
+      "everyone": "Tout le monde dans l’espace de travail",
+      "everyoneAgentsMeta": "Seulement les agents que chaque personne peut utiliser",
+      "roleMeta": "Tous ceux qui ont ce rôle",
+      "generalTitle": "Accès général",
+      "addRole": "Ajouter un rôle",
+      "generalNotStored": "Cet espace de travail n’enregistre pas encore l’accès général : il suit les rôles et ne peut pas être modifié ici.",
+      "agentEditWarning": "Qui peut modifier la définition d’un agent peut changer ce que l’agent fait avec son propre accès. Donnez la modification seulement aux personnes qui peuvent utiliser tout cet accès.",
+      "titleRestricted": "Seulement les personnes ayant accès",
+      "titleEveryone": "Tout le monde : {level}",
+      "titleShared": "Partagé avec {names}",
+      "panelConfigDescription": "Les personnes, équipes et agents ayant accès atteignent ceci et tout son contenu. Tout le monde dans l’espace de travail reçoit le niveau d’accès général.",
+      "panelDescription": "Les personnes, équipes et agents ayant accès reçoivent ce dossier et tout son contenu.",
+      "agentsLevel": {
+        "read": "Peut consulter les agents qu’il utilise",
+        "write": "Peut modifier les agents qu’il utilise",
+        "manage": "Peut partager les agents qu’il utilise"
+      },
+      "titleAgentUsers": "Toute personne autorisée à utiliser {agent} : {level}"
+    },
+    "refusal": {
+      "share_needs_manage": "Seule une personne qui peut partager ceci peut modifier les accès.",
+      "level_insufficient": "Votre accès ici ne permet pas cette modification.",
+      "principal_not_accepted": "Ceci ne peut pas être partagé avec ce type de membre.",
+      "session_cannot_share": "Une session ne peut pas modifier les accès. Modifiez-les ici, dans Fichiers.",
+      "key_scope_insufficient": "Votre clé d’accès ne permet pas de modifier les accès ici.",
+      "grantee_not_in_workspace": "Cette personne n’est pas dans cet espace de travail. Ajoutez-la d’abord à l’espace de travail, puis partagez.",
+      "config_path_follows_agent": "L’accès à ce fichier suit la définition de son agent. Partagez plutôt le fichier de l’agent dans /Agents.",
+      "project_folder_not_shareable": "/Project suit l’accès au dépôt et ne peut pas être partagé ici.",
+      "project_folder_follows_repository": "/Project suit l’accès au dépôt. Partagez-le avec un agent ou modifiez l’accès au dépôt de la personne.",
+      "agent_view_follows_release": "La vue de cet agent suit sa version publiée. Modifiez plutôt l’agent.",
+      "files_reserved_name_taken": "Un dossier de premier niveau utilise déjà un nom réservé : {folders}. Renommez-le, puis réessayez.",
+      "files_move_crosses_config": "Rien ne se déplace entre Fichiers et la configuration de l’espace de travail.",
+      "config_tree_folder_needs_file": "Un dossier de la configuration de l’espace de travail apparaît dès qu’il contient un fichier. Enregistrez-y un fichier.",
+      "config_tree_block_upload": "Un fichier de la configuration de l’espace de travail est enregistré en entier. Ouvrez-le et enregistrez-le au lieu de le téléverser.",
+      "general_access_not_stored": "Cet espace de travail n’enregistre pas encore l’accès général. Demandez à un propriétaire de désactiver puis réactiver l’accès par chemin.",
+      "general_role_top_folder_only": "L’accès d’un rôle se définit seulement sur /Agents, /Skills ou /Config."
+    },
+    "suggestion": {
+      "sent": "Envoyé comme suggestion",
+      "request": "La demande de modification #{number} attend une relecture.",
+      "open": "Ouvrir"
+    }
   },
   "genui": {
     "showData": "Afficher les données",
@@ -25673,6 +25743,8 @@
       "saveAndLeave": "Save and leave",
       "loadError": "Impossible de charger les agents de cet espace de travail.",
       "configLoadError": "Could not load the settings of {name}.",
+      "configNotSharedTitle": "Vous pouvez utiliser {name}, mais pas voir ses réglages",
+      "configNotSharedBody": "Demandez à un admin du workspace de partager ses réglages avec vous dans Fichiers.",
       "details": "Details",
       "notFoundTitle": "Cet agent n’existe pas",
       "notFoundHeader": "Agent not found",
@@ -25847,7 +25919,11 @@
       "summaryExcept": "{all} except {list}",
       "spaceHelp": "Le canal de cet agent : un identifiant comme engineering ou sales. Vide : tout l’espace de travail.",
       "spacePlaceholder": "p. ex. engineering",
-      "railAbilities": "Capacités"
+      "railAbilities": "Capacités",
+      "suggestChanges": "Suggérer les modifications",
+      "suggestNote": "{changed}. Une personne qui gère cet agent les accepte.",
+      "accessSuggestNote": "Les modifications d’accès sont des suggestions. Une personne qui gère cet agent les accepte.",
+      "suggestionOpen": "Suggestion n° {number} ouverte"
     },
     "myKortix": {
       "allowed": "Autorisé",
@@ -25951,7 +26027,8 @@
         "reach": "Portée",
         "work": "Travail",
         "boundary": "Limites",
-        "build": "Construction"
+        "build": "Construction",
+        "bot": "Bot"
       },
       "rows": {
         "general": "Général",
@@ -25973,7 +26050,8 @@
         "commands": "Commandes",
         "workspace": "Espace de travail",
         "advanced": "Avancé"
-      }
+      },
+      "botLabel": "Réglages du bot"
     },
     "meta": {
       "default": "Par défaut",
@@ -26010,7 +26088,10 @@
       "instructionsTitle": "Instructions",
       "noInstructions": "Aucune instruction pour l’instant",
       "instructionsUnavailable": "Impossible de lire le fichier d'instructions. Réessayez plus tard.",
-      "usesTitle": "Ce qu’il peut utiliser"
+      "usesTitle": "Ce qu’il peut utiliser",
+      "botPersonal": "Bot personnel",
+      "botTeam": "Bot d’équipe",
+      "botDefault": "Bot par défaut"
     },
     "people": {
       "manage": "Gérer l’accès",
@@ -26027,7 +26108,11 @@
       "ownedHint": "{name} vous appartient. Toute personne ayant accès à {name} peut l’utiliser, chacune dans sa propre discussion.",
       "grantsTitle": "Qui peut l’utiliser",
       "grantsHint": "Les personnes ayant accès à {name} peuvent l’utiliser, chacune dans sa propre discussion.",
-      "grantsCount": "Accès accordé à {count, plural, =0 {personne pour l’instant} one {# personne ou groupe} other {# personnes ou groupes}}. Chacun a sa propre discussion avec {name}."
+      "grantsCount": "Accès accordé à {count, plural, =0 {personne pour l’instant} one {# personne ou groupe} other {# personnes ou groupes}}. Chacun a sa propre discussion avec {name}.",
+      "botTeamTitle": "Bot d’équipe",
+      "botShareDescription": "Tout le monde dans l’espace de travail peut utiliser {name}, chacun dans son propre chat. Il devient un bot d’équipe.",
+      "botShared": "{name} est maintenant un bot d’équipe",
+      "botShareFailed": "Impossible de partager le bot"
     },
     "identity": {
       "failed": "Impossible de modifier le réglage",
@@ -26371,7 +26456,8 @@
           "saved": "Enregistré",
           "saving": "Enregistrement…",
           "unsaved": "Non enregistré",
-          "error": "Non enregistré"
+          "error": "Non enregistré",
+          "theirs": "Modification de l’agent conservée. Annulez pour retrouver la vôtre"
         },
         "done": "Terminé",
         "loadFailed": "Impossible d’ouvrir ce plan de travail",
@@ -26586,7 +26672,8 @@
       "totals": "Somme {sum} · Moyenne {average} · Nombre {count}",
       "count": "Nombre {count}",
       "googleLink": "Lien Google Sheets",
-      "googleHint": "Kortix importe la feuille via votre connexion Google.",
+      "googleHint": "Les feuilles partagées se chargent tout de suite. Les privées passent par votre connexion Google.",
+      "googleFailed": "Ce lien n’a pas donné de classeur. Vérifiez-le, puis réessayez.",
       "googlePrompt": "Importe la feuille Google Sheets située à {url} dans cet artefact de feuille. Garde chaque onglet avec ses valeurs, formules et mise en forme.",
       "importAction": "Importer",
       "cancel": "Annuler",
@@ -27032,7 +27119,8 @@
       }
     },
     "makeEditable": "Rendre modifiable",
-    "makeEditableHint": "Kortix reconstruit ce fichier en une présentation modifiable",
+    "makeEditableHint": "Crée une copie modifiable à côté de ce fichier",
+    "makeEditableFailed": "Ce fichier n’a pas pu être rendu modifiable.",
     "makeEditablePrompt": "Utilise la skill kortix-slides pour reconstruire le fichier PowerPoint situé à {path} en une présentation Kortix modifiable. Lis chaque diapositive et recrée son texte, ses images, ses tableaux, ses graphiques et ses notes du présentateur au format kortix-deck. Publie-la ensuite comme nouvel artefact de diapositives intitulé « {title} ». Ne modifie pas le fichier d’origine. Construis-la dans un nouveau dossier sous decks/ et publie ce dossier sans --id, pour créer un nouvel artefact.",
     "delete": "Supprimer",
     "deleteTitle": "Supprimer « {name} » ?",
@@ -27050,7 +27138,64 @@
     "addPeople": "Ajouter des personnes par nom ou e-mail",
     "noPeopleMatch": "Personne dans cet espace de travail ne correspond.",
     "removePerson": "Retirer {name}",
-    "appLinkHint": "S’ouvre dans Kortix pour les personnes ayant accès."
+    "appLinkHint": "S’ouvre dans Kortix pour les personnes ayant accès.",
+    "import": {
+      "title": "Importer",
+      "description": "Importez un document, une feuille ou des slides Google, ou un fichier.",
+      "linkLabel": "Lien Google",
+      "removeFile": "Retirer le fichier",
+      "action": "Importer",
+      "downloading": "Téléchargement…",
+      "converting": "Conversion…",
+      "saving": "Enregistrement…",
+      "cancel": "Annuler",
+      "partial": "{count, plural, one {# graphique ou diagramme a été omis} other {# graphiques ou diagrammes ont été omis}}.",
+      "dropTitle": "Déposez pour importer",
+      "error": {
+        "private": {
+          "title": "Ce fichier n’est pas partagé",
+          "hint": "Dans Google, réglez l’accès général sur « Tous les utilisateurs disposant du lien », ou connectez Google Drive à cet espace de travail."
+        },
+        "unsupported": {
+          "title": "Ce type de fichier ne peut pas être importé",
+          "hint": "Importez un fichier PowerPoint, Word, Excel, CSV, Markdown, HTML, texte, ODT ou RTF."
+        },
+        "invalid": {
+          "title": "Ce fichier n’a pas pu être lu",
+          "hint": "Il est peut-être endommagé. Ouvrez-le dans son application et enregistrez-le à nouveau."
+        },
+        "too_large": {
+          "title": "Ce fichier est trop volumineux",
+          "hint": "Les imports vont jusqu’à 16 Mo par fichier et 30 Mo au total. Retirez les grandes images, puis réessayez."
+        },
+        "empty": {
+          "title": "Ce fichier est vide",
+          "hint": "Il ne contient rien à importer."
+        },
+        "legacy": {
+          "title": "C’est un ancien format de fichier",
+          "hint": "Ouvrez-le dans son application, enregistrez-le en {format}, puis importez ce fichier."
+        },
+        "network": {
+          "title": "Vous êtes hors ligne",
+          "hint": "Vérifiez votre connexion, puis réessayez."
+        },
+        "save": {
+          "title": "L’import n’a pas pu être enregistré",
+          "hint": "Rien n’a été créé. Réessayez."
+        }
+      },
+      "pasteTitle": "Importez votre travail dans Kortix",
+      "pasteHint": "Collez un lien Google Docs, Sheets ou Slides, ou déposez un fichier ici.",
+      "pastePlaceholder": "Collez un lien Google",
+      "browse": "Parcourir",
+      "steps": {
+        "download": "Télécharger depuis Google",
+        "read": "Lire le fichier",
+        "convert": "Convertir",
+        "save": "Enregistrer dans Kortix"
+      }
+    }
   },
   "emailConnect": {
     "homeTitle": "Où se trouve la boîte",
@@ -29451,7 +29596,7 @@
       "members": "Membres",
       "review": "Revue",
       "setup": "Terminer la configuration",
-      "bots": "Agents"
+      "bots": "Bots"
     },
     "sections": {
       "agents": "Agents",
@@ -29964,16 +30109,16 @@
     "trigger": "Déclencheur"
   },
   "botPage": {
-    "title": "Agents",
-    "description": "Un agent travaille en arrière-plan et vous rapporte le résultat.",
-    "newBot": "Nouvel agent",
+    "title": "Bots",
+    "description": "Un bot travaille en arrière-plan et vous rapporte le résultat.",
+    "newBot": "Nouveau bot",
     "pickDescription": "Votre chat privé avec lui s’ouvre ici.",
-    "loadFailed": "Impossible de charger les agents",
-    "botLoadFailed": "Impossible de charger cet agent",
-    "botLoadFailedDescription": "L’agent continue de travailler en arrière-plan.",
-    "notFoundTitle": "Cet agent n’existe plus",
+    "loadFailed": "Impossible de charger les bots",
+    "botLoadFailed": "Impossible de charger ce bot",
+    "botLoadFailedDescription": "Le bot continue de travailler en arrière-plan.",
+    "notFoundTitle": "Ce bot n’existe plus",
     "notFoundDescription": "Il a été supprimé, ou vous ne pouvez pas l’utiliser.",
-    "backToBots": "Retour aux agents",
+    "backToBots": "Retour aux bots",
     "tryAgain": "Réessayer",
     "archivedGroup": "Archivés",
     "status": {
@@ -29982,30 +30127,30 @@
       "archived": "Archivé"
     },
     "create": {
-      "title": "Nouvel agent",
-      "description": "Un agent travaille en arrière-plan et vous rapporte le résultat.",
+      "title": "Nouveau bot",
+      "description": "Un bot travaille en arrière-plan et vous rapporte le résultat.",
       "nameLabel": "Nom",
       "namePlaceholder": "Notes de version",
       "nameRequired": "Le nom est obligatoire",
       "instructionsLabel": "Instructions",
-      "instructionsPlaceholder": "Laissez vide et l’agent déduira son rôle de son nom",
+      "instructionsPlaceholder": "Laissez vide et le bot déduira son rôle de son nom",
       "visibilityLabel": "Qui peut l’utiliser",
       "visibilityPrivate": "Moi seulement",
       "visibilityWorkspace": "Tout l’espace de travail",
-      "submit": "Créer l’agent",
+      "submit": "Créer le bot",
       "cancel": "Annuler",
-      "created": "Agent créé",
-      "failed": "Impossible de créer l’agent. Réessayez.",
+      "created": "Bot créé",
+      "failed": "Impossible de créer le bot. Réessayez.",
       "descriptionLabel": "Description",
       "descriptionPlaceholder": "Une ligne sur ce qu’il fait",
-      "pickTitle": "Que doit faire votre agent ?",
+      "pickTitle": "Que doit faire votre bot ?",
       "pickDescription": "Partez d’un modèle ou de zéro. Vous pourrez tout modifier à l’étape suivante.",
       "searchPlaceholder": "Rechercher des modèles",
       "clearSearch": "Effacer la recherche",
       "templatesLabel": "Modèles",
       "scratchName": "Partir de zéro",
       "scratchTagline": "Un nom suffit pour commencer",
-      "scratchDescription": "Un agent vide. Donnez-lui un nom et ajoutez des instructions maintenant ou plus tard.",
+      "scratchDescription": "Un bot vide. Donnez-lui un nom et ajoutez des instructions maintenant ou plus tard.",
       "previewInstructions": "Instructions",
       "noMatch": "Aucun modèle ne correspond à votre recherche",
       "continue": "Continuer",
@@ -30017,14 +30162,14 @@
         "operations": "Opérations"
       },
       "showAll": "Afficher tous les modèles",
-      "customTitle": "Un agent à vous"
+      "customTitle": "Un bot à vous"
     },
     "chat": {
       "privateHint": "Chat privé. Vous seul le voyez.",
       "placeholder": "Message à {name}",
       "openFailed": "Impossible d’ouvrir le chat",
-      "openFailedDescription": "L’agent conserve son travail et sa mémoire.",
-      "startFailed": "Impossible de démarrer l’agent",
+      "openFailedDescription": "Le bot conserve son travail et sa mémoire.",
+      "startFailed": "Impossible de démarrer le bot",
       "newMessages": "Nouveaux messages",
       "earlier": "Afficher les messages précédents",
       "today": "Aujourd’hui {time}",
@@ -30053,7 +30198,7 @@
       "notSent": "Non envoyé",
       "retry": "Réessayer",
       "reattachToRetry": "Joignez à nouveau le fichier pour réessayer",
-      "noAccessLine": "Vous ne pouvez plus discuter avec cet agent.",
+      "noAccessLine": "Vous ne pouvez plus discuter avec ce bot.",
       "sendFailed": "Impossible d’envoyer le message",
       "reply": "Répondre",
       "replyingTo": "Réponse à {name}",
@@ -30201,27 +30346,27 @@
     },
     "startFromTemplate": "Ou partez d’un modèle",
     "sidebar": {
-      "search": "Rechercher des agents",
-      "noMatch": "Aucun agent ne correspond",
-      "empty": "Aucun agent pour l’instant",
-      "loadFailed": "Impossible de charger les agents",
+      "search": "Rechercher des bots",
+      "noMatch": "Aucun bot ne correspond",
+      "empty": "Aucun bot pour l’instant",
+      "loadFailed": "Impossible de charger les bots",
       "archived": "Archivés",
-      "allBots": "Tous les agents",
-      "showBots": "Afficher les agents",
-      "hideBots": "Masquer les agents",
+      "allBots": "Tous les bots",
+      "showBots": "Afficher les bots",
+      "hideBots": "Masquer les bots",
       "showArchived": "Afficher les archivés"
     },
     "home": {
       "templates": "Partir d’un modèle",
-      "loadFailed": "Impossible de charger les agents",
-      "loadFailedDescription": "Les agents continuent de travailler en arrière-plan.",
+      "loadFailed": "Impossible de charger les bots",
+      "loadFailedDescription": "Les bots continuent de travailler en arrière-plan.",
       "groups": {
         "needsYou": "Vous attend",
         "working": "En cours",
         "idle": "Inactif",
         "archived": "Archivés"
       },
-      "search": "Rechercher des agents"
+      "search": "Rechercher des bots"
     },
     "header": {
       "settings": "Paramètres",
@@ -30235,8 +30380,8 @@
       "empty": "Aucune app connectée dans cet espace de travail",
       "connect": "Connecter des apps",
       "loadFailed": "Les apps n’ont pas été chargées",
-      "lockedNote": "Les apps que l’agent {agent} ne peut pas utiliser restent désactivées.",
-      "editAgent": "Modifier l’agent"
+      "lockedNote": "Les apps que le bot {agent} ne peut pas utiliser restent désactivées.",
+      "editAgent": "Modifier le bot"
     },
     "details": {
       "nameLabel": "Nom",
@@ -30254,7 +30399,7 @@
       "navPeople": "Personnes",
       "navChannels": "Canaux",
       "groupBehavior": "Comportement",
-      "navAgent": "Agent",
+      "navAgent": "Bot",
       "navApps": "Apps",
       "navMemory": "Mémoire",
       "instructions": "Instructions",
@@ -30293,14 +30438,14 @@
     },
     "viewTemplates": "Voir les modèles",
     "templates": {
-      "title": "Modèles d’agents",
-      "fact": "{count, plural, one {# modèle} other {# modèles}}. Chacun remplit le nom, la description et les instructions d'un nouvel agent.",
+      "title": "Modèles de bots",
+      "fact": "{count, plural, one {# modèle} other {# modèles}}. Chacun remplit le nom, la description et les instructions d'un nouveau bot.",
       "categories": "Catégories",
       "all": "Tous",
       "featured": "À la une",
       "allTemplates": "Tous les modèles",
       "create": "Utiliser le modèle",
-      "createFrom": "Créer un agent à partir de {name}"
+      "createFrom": "Créer un bot à partir de {name}"
     },
     "tasks": {
       "app": "App en direct",
@@ -30333,6 +30478,7 @@
       "ready": "Prête à relire",
       "working": "En cours",
       "scheduled": "Planifiées",
+      "suggested": "Suggérées",
       "done": "Terminées"
     },
     "status": {
@@ -30354,24 +30500,27 @@
       "markDone": "Marquer « {title} » comme terminée",
       "more": "Autres actions pour « {title} »",
       "open": "Ouvrir",
-      "waiting": "En attente de votre réponse"
+      "waiting": "En attente de votre réponse",
+      "cancelReminder": "Cancel reminder",
+      "cancelReminderOf": "Cancel the reminder “{title}”"
     },
     "add": {
       "label": "Ajouter une tâche",
       "placeholder": "Ajoutez une tâche et {bot} s’y met",
-      "yourBot": "votre agent",
-      "botPicker": "Choisir l’agent",
-      "botPicked": "Agent : {bot}. En choisir un autre",
-      "botSearch": "Rechercher des agents"
+      "yourBot": "votre bot",
+      "botPicker": "Choisir le bot",
+      "botPicked": "Bot : {bot}. En choisir un autre",
+      "botSearch": "Rechercher des bots"
     },
     "filter": {
-      "label": "Afficher les tâches d’un agent",
-      "all": "Tous les agents"
+      "label": "Afficher les tâches d’un bot",
+      "all": "Tous les bots"
     },
     "empty": {
       "title": "Aucune tâche pour l’instant",
       "description": "Ajoutez une tâche ci-dessus ou partez d’une suggestion.",
-      "viewSuggestions": "Voir les suggestions"
+      "viewSuggestions": "Voir les suggestions",
+      "nothingOpen": "Nothing open."
     },
     "emptyScheduled": {
       "title": "Rien de planifié",
@@ -30423,7 +30572,8 @@
       "select": "Sélectionnez une tâche pour voir son travail.",
       "notFound": "Cette tâche n’est pas ici",
       "notFoundDescription": "Elle a été archivée ou appartient à quelqu’un d’autre.",
-      "loadFailed": "Cette tâche ne s’est pas chargée"
+      "loadFailed": "Cette tâche ne s’est pas chargée",
+      "startTask": "Démarrer la tâche"
     },
     "toast": {
       "done": "Marquée comme terminée",
@@ -30444,7 +30594,9 @@
       "dismissFailed": "La suggestion n’a pas été ignorée",
       "dismissed": "Suggestion ignorée",
       "suggestFailed": "La demande n’est pas parvenue à {bot}",
-      "suggestLimit": "Démarrez ou ignorez d’abord une suggestion"
+      "suggestLimit": "Démarrez ou ignorez d’abord une suggestion",
+      "reminderCancelled": "Reminder cancelled",
+      "reminderNotCancelled": "Impossible d’annuler le rappel. Réessayez."
     }
   },
   "gitHosting": {
@@ -30543,6 +30695,7 @@
     "tryAgain": "Réessayer",
     "heldTitle": "En attente d’une personne",
     "heldDescription": "Les modifications d’un agent qu’une personne doit approuver.",
+    "suggestionsDescription": "Modifications qui attendent qu’une personne les accepte.",
     "heldReview": "Examiner",
     "heldAutomerge": "L’agent ne peut pas appliquer lui-même des modifications de configuration.",
     "historyTitle": "Toutes les versions",
@@ -30579,7 +30732,22 @@
     "fileRestoredToast": "Fichier restauré",
     "restoredToast": "Version restaurée",
     "revertFailed": "Impossible d’annuler la version",
-    "restoreFailed": "Impossible de restaurer la version"
+    "restoreFailed": "Impossible de restaurer la version",
+    "suggestionBy": "Suggéré par {author}",
+    "suggestionNeeds": "L’accepter demande {level} sur {paths}",
+    "acceptSuggestion": "Accepter la suggestion",
+    "rejectSuggestion": "Refuser la suggestion",
+    "acceptedToast": "Suggestion acceptée",
+    "rejectedToast": "Suggestion refusée",
+    "acceptFailed": "Impossible d’accepter la suggestion",
+    "rejectFailed": "Impossible de refuser la suggestion",
+    "suggestionChanged": "Cette suggestion a changé après son ouverture. Rien n’a été accepté. Relisez la nouvelle version ci-dessous, puis acceptez-la.",
+    "historyOf": "Historique de {path}",
+    "fileHistory": "Historique du fichier",
+    "showAllVersions": "Afficher toutes les versions",
+    "historyErrorTitle": "Impossible de charger l’historique du fichier",
+    "historyEmptyTitle": "Aucune version de ce fichier",
+    "historyEmptyDescription": "Les versions qui modifient {path} apparaissent ici."
   },
   "connectorEvents": {
     "intro": "Les événements émis par ce connecteur. Un déclencheur peut lancer un agent ou une app sur chacun d'eux.",
@@ -30603,13 +30771,23 @@
     "setupTitle": "Configuration de votre espace de travail",
     "setupDescription": "Votre essai de 7 jours a commencé. Cela prend quelques secondes.",
     "setupFailedTitle": "Votre espace de travail n’est pas encore prêt",
-    "setupFailedDescription": "Votre essai est actif et rien n’est perdu. Réessayez pour terminer la configuration."
+    "setupFailedDescription": "Votre essai est actif et rien n’est perdu. Réessayez pour terminer la configuration.",
+    "invitesFailed": "Certaines invitations n'ont pas été envoyées : {emails}. Invitez-les à nouveau dans les paramètres."
+  },
+  "signupQuestions": {
+    "heardFrom": {
+      "title": "Comment avez-vous connu Kortix ?",
+      "google_search": "Recherche Google",
+      "ai_assistant": "Assistant IA",
+      "friend_or_colleague": "Ami ou collègue",
+      "other": "Ailleurs"
+    },
+    "creating": "Création de votre espace de travail"
   },
   "connectorRulesDraft": {
     "unsaved": "Non enregistré",
     "changedCount": "{count, plural, one {# outil modifié} other {# outils modifiés}}",
     "saved": "{count, plural, one {Règle enregistrée.} other {# règles enregistrées.}}",
-    "suggested": "Envoyé comme suggestion",
     "switchTitle": "{count, plural, one {Abandonner # modification non enregistrée ?} other {Abandonner # modifications non enregistrées ?}}",
     "switchBody": "Un autre ensemble de règles s'ouvre. Enregistrez d'abord pour garder vos modifications ici.",
     "discardAndSwitch": "Abandonner et changer",
@@ -30784,7 +30962,6 @@
     "saveFailed": "Impossible d'enregistrer l'accès",
     "given": "{agent} peut maintenant utiliser {account}",
     "levelSaved": "Accès à {account} enregistré",
-    "suggested": "Envoyé comme suggestion",
     "removed": "Accès à {account} retiré",
     "customizeTitle": "Outils que {agent} peut exécuter sur {account} ({connector})",
     "customizeDescription": "Autoriser, Demander ou Bloquer par outil. Un outil marqué Par défaut suit les règles par défaut du connecteur. Une règle de l'espace de travail l'emporte toujours.",
@@ -30814,7 +30991,8 @@
     "accountNoAgents": "Aucun agent n'utilise encore ce compte",
     "giveAgentNoneAccount": "Chaque agent utilise déjà {account}.",
     "declaredTitle": "Défini dans {file}",
-    "declaredOwnRules": "{count, plural, one {Règles propres · # règle} other {Règles propres · # règles}}"
+    "declaredOwnRules": "{count, plural, one {Règles propres · # règle} other {Règles propres · # règles}}",
+    "runsAsHidden": "S’exécute par défaut avec le compte d’un autre membre"
   },
   "agentChannels": {
     "title": "Canaux",
@@ -30839,17 +31017,17 @@
       "untitledTask": "Tâche sans titre"
     },
     "home": {
-      "title": "Tous les agents",
-      "tabs": "Groupes d’agents",
+      "title": "Tous les bots",
+      "tabs": "Groupes de bots",
       "personal": "Personnels",
       "team": "Équipe",
-      "createBot": "Nouvel agent",
+      "createBot": "Nouveau bot",
       "needsYou": "Vous attend",
       "sessions": "Tâches",
-      "emptyPersonalTitle": "Aucun agent personnel",
-      "emptyPersonalDescription": "Créez un agent que vous seul pouvez utiliser.",
-      "emptyTeamTitle": "Aucun agent d’équipe",
-      "emptyTeamDescription": "Les agents partagés avec le workspace s’affichent ici.",
+      "emptyPersonalTitle": "Aucun bot personnel",
+      "emptyPersonalDescription": "Créez un bot que vous seul pouvez utiliser.",
+      "emptyTeamTitle": "Aucun bot d’équipe",
+      "emptyTeamDescription": "Les bots partagés avec le workspace s’affichent ici.",
       "activityLoadFailed": "L'activité des agents n'a pas été chargée",
       "tasksNeedYou": "{count, plural, one {# tâche a besoin de vous} other {# tâches ont besoin de vous}}",
       "openTasks": "Ouvrir les Tâches"
@@ -30862,7 +31040,7 @@
     "page": {
       "files": {
         "tab": "Dossier",
-        "label": "Fichiers de l’agent",
+        "label": "Fichiers du bot",
         "off": "Le dossier de {name} est désactivé. Activez-le dans ses réglages.",
         "loadFailed": "Les fichiers n’ont pas pu être chargés",
         "empty": "{name} n’a encore enregistré aucun fichier.",
@@ -30940,6 +31118,73 @@
         "allNote": "Les apps connectées plus tard sont aussi activées pour {name}.",
         "listNote": "Les apps connectées plus tard restent désactivées pour {name} jusqu’à ce que vous les activiez."
       }
+    }
+  },
+  "fileScope": {
+    "label": "Vos fichiers",
+    "all": "Tous vos fichiers",
+    "none": "Aucun de vos fichiers",
+    "choose": "Choisir des fichiers…",
+    "picked": "{count} choisis",
+    "chipAll": "Vos fichiers : tous",
+    "chipNone": "Vos fichiers : aucun",
+    "chipPicked": "Vos fichiers : {count} choisis",
+    "pickerTitle": "Choisir vos fichiers",
+    "pickerSessionDescription": "Cette session ne voit que ce que vous choisissez. Memory reste toujours.",
+    "pickerAgentDescription": "Les sessions que vous lancez avec {agent} ne voient que ce que vous choisissez. Memory reste toujours.",
+    "pickerRoot": "Vos fichiers",
+    "pickerPath": "Chemin du dossier",
+    "pickerEmpty": "Ce dossier est vide",
+    "pickerLoadError": "Impossible de charger vos fichiers",
+    "pickerLimit": "Vous pouvez choisir jusqu’à {max} fichiers et dossiers",
+    "insidePicked": "Tout ce qui est ici suit son dossier",
+    "memoryAlways": "Toujours inclus",
+    "pick": "Choisir {name}",
+    "open": "Ouvrir {name}",
+    "useFiles": "Utiliser ces fichiers",
+    "saveDefault": "Enregistrer par défaut",
+    "cancel": "Annuler",
+    "retry": "Réessayer",
+    "sectionTitle": "Vos sessions",
+    "rowHelp": "Votre propre réglage par défaut pour les sessions que vous lancez. Memory reste toujours.",
+    "savedToast": "Défaut enregistré"
+  },
+  "grantRequests": {
+    "title": "{count, plural, one {# demande d'accès} other {# demandes d'accès}}",
+    "rowTitle": "{who} demande {resource}",
+    "resource": "{type} {id}",
+    "resourceLevel": "{type} {id} ({level})",
+    "member": "Un membre",
+    "you": "Vous",
+    "approve": "Approuver",
+    "deny": "Refuser",
+    "waiting": "En attente d'une décision",
+    "askedAgo": "Demandé {time}",
+    "held": "Approuvé. La modification attend une revue.",
+    "failed": "La décision n'a pas abouti.",
+    "types": {
+      "app": "App",
+      "connector": "Connecteur",
+      "secret": "Secret",
+      "permission": "Permission",
+      "folder": "Dossier",
+      "agent": "Agent",
+      "skill": "Skill",
+      "command": "Commande",
+      "extension": "Extension",
+      "tool": "Outil",
+      "role": "Rôle"
+    },
+    "levels": {
+      "read": "lecture",
+      "write": "écriture",
+      "manage": "gestion"
+    },
+    "request": {
+      "button": "Demander l'accès",
+      "reason": "Raison (facultatif)",
+      "sent": "Demandé — une personne qui peut l'accorder décide",
+      "failed": "La demande n'a pas abouti."
     }
   }
 }

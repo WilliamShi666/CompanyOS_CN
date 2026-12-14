@@ -46,6 +46,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ConnectingScreen } from '@/components/dashboard/connecting-screen';
 import { AccessHelp } from '@/components/iam/access-help';
 import { WorkspaceAccessRequests } from '@/components/iam/workspace-access-requests';
+import { GrantRequestsSection } from '@kortix/ui/access';
 import { WorkspaceAccessSection } from '@/features/workspace/settings/workspace-access-section';
 import { AddGitHubAccountDialog } from '@kortix/ui/access/iam/add-github-account-dialog';
 import { WorkspaceKeysSection } from '@kortix/ui/customize/settings/tabs/workspace-keys';
@@ -458,6 +459,15 @@ export function AccountHubContent({
               />
             ) : (
               <>
+              {workspaceId ? (
+                <GrantRequestsSection
+                  className="mb-8"
+                  workspaceId={workspaceId}
+                  currentUserId={user.id}
+                  personEmail={(userId) => members.find((member) => member.user_id === userId)?.email}
+                  highlightId={pageSearchParams?.get('request')}
+                />
+              ) : null}
               {workspaceId && account.project_count <= 1 ? (
                 <div className="mb-8">
                   <WorkspaceAccessRequests

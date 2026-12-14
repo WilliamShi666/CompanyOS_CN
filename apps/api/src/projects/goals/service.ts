@@ -28,9 +28,11 @@ import {
 import type { ProjectGoalCriterion, ProjectGoalVerification } from '@kortix/db';
 import type { z } from 'zod';
 import { ensurePersonalFolder, ensureProjectDrive, getDrive, type DriveRow } from '../../drives/service';
+import { callerFileScope } from '../../drives/own-file-defaults';
 import { accountMemberRow } from '../../iam/membership-read';
 import { logger } from '../../lib/logger';
 import { volumeOps } from '../../memory/volume-ops';
+import { resolveFeatureFlag } from '../../feature-flags/registry';
 import type { ProjectRow } from '../lib/serializers';
 import { resolveUserIdentities } from '../lib/user-identity';
 import {
@@ -56,6 +58,7 @@ import {
   heartbeatSeconds,
   isGoalCreator,
   isGoalManager,
+  goalFileScopeFolder,
   isBoundGoal,
   isOpenState,
   sessionRoles,
@@ -199,13 +202,50 @@ function ownerMetadata(goal: GoalRow, role: 'owner' | 'verifier'): Record<string
   return { unattended: 'true', goal_id: goal.goalId, goal: goal.boxFolder, goal_role: role };
 }
 
-async function pickFolder(drive: DriveRow, personal: string, title: string, taken: (folder: string) => Promise<boolean>): Promise<{ slug: string; folder: string }> {
+/**
+ * `setup.file_scope_from`: the chat that made the goal (flag `path_access`).
+ * The goal's first owner session sees at most that chat's part of its
+ * person's files, also when the reconciler creates it later
+ * (`CreateSessionCommand.fileScopeFromSessionId`).
+ */
+const FILE_SCOPE_FROM = 'file_scope_from';
+const fileScopeSourceOf = (goal: GoalRow): string | null =>
+  typeof goal.setup[FILE_SCOPE_FROM] === 'string' ? (goal.setup[FILE_SCOPE_FROM] as string) : null;
+/** The session a goal operation runs from, or null for a person. */
+const callingSession = (actor: GoalActor): string | null => (actor.kind === 'session' ? actor.sessionId : null);
+
+/**
+ * AD25 clarification (PR7f round 8): a goal's sessions reach its folder
+ * `Goals/<slug>` whatever their file scope (`withGoalFolder`), and the slug
+ * comes from a title the caller writes. So a goal a session with a file scope
+ * starts (`path_access` on) gets only a folder it makes itself: any folder
+ * already at `Goals/<slug>` counts as taken, and the next free slug is made
+ * exclusively. A goal a person or a whole-folder session starts takes an
+ * existing folder no goal made, as before. Reads nothing with the flag off
+ * (`scopeFrom` is null then).
+ */
+async function goalMakesItsFolder(scopeFrom: string | null): Promise<boolean> {
+  return scopeFrom !== null && (await callerFileScope(scopeFrom)) !== null;
+}
+
+async function pickFolder(
+  drive: DriveRow,
+  personal: string,
+  title: string,
+  taken: (folder: string) => Promise<boolean>,
+  /** `goalMakesItsFolder`: make the folder exclusively; of two creates at once, the loser tries the next slug. */
+  makeNew: boolean,
+): Promise<{ slug: string; folder: string }> {
   const base = goalSlug(title);
   for (let n = 1; n <= 50; n++) {
     const slug = n === 1 ? base : `${base}-${n}`;
     const folder = `${personal}/Goals/${slug}`;
     if (await taken(folder)) continue;
     const ops = volumeOps();
+    if (makeNew) {
+      if (await ops.createFolder(drive, folder)) return { slug, folder };
+      continue;
+    }
     if (ops.available() && (await ops.stat(drive, `${folder}/GOAL.md`).catch(() => null))) continue;
     return { slug, folder };
   }
@@ -258,9 +298,11 @@ export async function createGoal(
   // Session ids nobody can predict: a derived id would let another session create it first and be adopted.
   // In goal mode the owner is the calling chat: its session exists and its person is talking to it.
   const ownerId = here && actor.kind === 'session' ? actor.sessionId : randomUUID();
+  const scopeFrom = resolveFeatureFlag(project.metadata, 'path_access') ? callingSession(actor) : null;
+  const makeNew = await goalMakesItsFolder(scopeFrom);
   const now = ctx.now ?? new Date();
   for (let attempt = 0; attempt < 3; attempt++) {
-    const { slug, folder } = await pickFolder(drive, personal, title, (f) => goalFolderTaken(project.projectId, drive.driveId, f));
+    const { slug, folder } = await pickFolder(drive, personal, title, (f) => goalFolderTaken(project.projectId, drive.driveId, f), makeNew);
     const criteria = input.criteria?.length ? freshCriteria(input.criteria) : [];
     const row = await insertGoal(
       {
@@ -283,7 +325,7 @@ export async function createGoal(
         criteriaRevision: criteria.length ? 1 : 0,
         criteria,
         // A bound goal skips the owner session and the first prompt: the chat is both.
-        setup: here ? { bound: true, session: true, prompt: true } : {},
+        setup: here ? { bound: true, session: true, prompt: true } : scopeFrom ? { [FILE_SCOPE_FROM]: scopeFrom } : {},
       },
       ev(actor, 'created', here ? `Goal created in its chat: ${title}` : `Goal created: ${title}`),
       here ? ownerId : undefined,
@@ -315,6 +357,8 @@ export async function finishGoalSetup(project: ProjectRow, goal: GoalRow): Promi
           agent: goal.agent ?? 'default',
           name: goal.title,
           metadata: ownerMetadata(goal, 'owner'),
+          fileScopeFromSessionId: fileScopeSourceOf(goal),
+          goalFolder: goalFileScopeFolder(goal),
         });
         if ('error' in made) {
           logger.warn('[goals] owner session not created', { goal_id: goal.goalId, status: made.status, error: made.error });
@@ -553,6 +597,8 @@ export async function requestVerification(ctx: GoalContext, goalId: string, req:
       agent: goal.agent ?? 'default',
       name: `Verify: ${goal.title}`,
       metadata: ownerMetadata(goal, 'verifier'),
+      fileScopeFromSessionId: callingSession(ctx.actor),
+      goalFolder: goalFileScopeFolder(goal),
     });
     if ('error' in made) invalid(`The verifier session could not start: ${made.error}`);
   }
@@ -729,7 +775,8 @@ export async function handoverGoal(ctx: GoalContext, goalId: string, req: z.infe
   return reread(result.row);
 }
 
-async function ensureOwnerSession(project: ProjectRow, goal: GoalRow, sessionId: string, parent: string | null): Promise<void> {
+/** A new owner session: the child of `parent` (a handover), else one `scopeFrom` asked for (a restart). */
+async function ensureOwnerSession(project: ProjectRow, goal: GoalRow, sessionId: string, parent: string | null, scopeFrom: string | null = null): Promise<void> {
   if (await sessionExists(sessionId)) return;
   const made = await goalEffects().createSession({
     project,
@@ -739,6 +786,8 @@ async function ensureOwnerSession(project: ProjectRow, goal: GoalRow, sessionId:
     name: goal.title,
     metadata: ownerMetadata(goal, 'owner'),
     parentSessionId: parent,
+    fileScopeFromSessionId: scopeFrom,
+    goalFolder: goalFileScopeFolder(goal),
   });
   if ('error' in made) invalid(`The new owner session could not start: ${made.error}`);
 }
@@ -865,7 +914,7 @@ export async function restartGoal(ctx: GoalContext, goalId: string, req: GoalCon
   if (!owner || (await sessionHealth(owner)) !== 'ok') {
     if (current.sessions.length >= current.maxSessions) await blockSessionCap(current, ctx);
     owner = randomUUID();
-    await ensureOwnerSession(ctx.project, current, owner, null);
+    await ensureOwnerSession(ctx.project, current, owner, null, callingSession(ctx.actor));
   }
   const newOwner = owner;
   const result = await writeGoal(ctx.project.projectId, goalId, (goal, now) => {

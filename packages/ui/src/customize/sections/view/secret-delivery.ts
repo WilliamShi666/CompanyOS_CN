@@ -11,10 +11,15 @@ import type {
 } from '@kortix/sdk';
 
 import {
-  LLM_PROVIDERS,
-  type LlmProviderEntry,
-  getLlmProviderCatalogRevision,
-} from '../../../internal/lib/llm-providers';
+  CATALOG_PROVIDER_ENV,
+  PROVIDER_LABELS,
+  providerAuthRequirement,
+} from '@kortix/llm-catalog/lite';
+import {
+  getLiveProviderHostEntries,
+  getProviderApiHost,
+  getProviderHostsRevision,
+} from '../../../internal/lib/provider-api-hosts';
 
 export type ConnectorBindingOption = {
   slug: string;
@@ -418,15 +423,35 @@ function looksLikeSigningCredential(value: string): boolean {
  * revision-keyed cache, for the same reason: the live catalog fetch replaces
  * `LLM_PROVIDERS` in place.
  */
+interface SlimProviderHostEntry {
+  id: string;
+  label: string;
+  apiHost: string | null;
+}
+
 let cachedCatalogRevision = -1;
-let cachedProviderByEnvVar = new Map<string, LlmProviderEntry>();
-function providerByEnvVar(): Map<string, LlmProviderEntry> {
-  const revision = getLlmProviderCatalogRevision();
+let cachedProviderByEnvVar = new Map<string, SlimProviderHostEntry>();
+function providerByEnvVar(): Map<string, SlimProviderHostEntry> {
+  const revision = getProviderHostsRevision();
   if (revision === cachedCatalogRevision) return cachedProviderByEnvVar;
-  const map = new Map<string, LlmProviderEntry>();
-  for (const entry of LLM_PROVIDERS) {
-    for (const method of entry.authRequirement.methods) {
-      for (const envVar of method.envVars) if (!map.has(envVar)) map.set(envVar, entry);
+  const map = new Map<string, SlimProviderHostEntry>();
+  const live = getLiveProviderHostEntries();
+  if (live) {
+    for (const entry of live) {
+      const slim: SlimProviderHostEntry = { id: entry.id, label: entry.label, apiHost: entry.apiHost };
+      for (const envVar of entry.envVars) if (!map.has(envVar)) map.set(envVar, slim);
+    }
+  } else {
+    for (const entry of CATALOG_PROVIDER_ENV) {
+      const auth = providerAuthRequirement({ id: entry.id, env: entry.env });
+      const slim: SlimProviderHostEntry = {
+        id: entry.id,
+        label: PROVIDER_LABELS[entry.id] ?? entry.id,
+        apiHost: getProviderApiHost(entry.id),
+      };
+      for (const method of auth.methods) {
+        for (const envVar of method.envVars) if (!map.has(envVar)) map.set(envVar, slim);
+      }
     }
   }
   cachedProviderByEnvVar = map;
@@ -449,7 +474,7 @@ const WELL_KNOWN_API_HOSTS: Readonly<Record<string, string>> = {
 };
 
 /** The catalog host, or the curated fallback for an SDK-hardcoded provider. */
-function providerApiHost(provider: LlmProviderEntry | null): string | null {
+function providerApiHost(provider: SlimProviderHostEntry | null): string | null {
   if (!provider) return null;
   return provider.apiHost ?? WELL_KNOWN_API_HOSTS[provider.id] ?? null;
 }

@@ -31,6 +31,10 @@
  *   with the flag on and stays with it off (G2). The new agent's service
  *   account first loses every config grant it still holds (T16), and AD19
  *   runs for it as for a new agent; AD27 does not.
+ * - The folders of Files shared with an agent follow its name too, with the
+ *   flag on (drives/agent-shares.ts): a deleted agent's shares end, a new
+ *   agent starts with none, and a renamed one keeps them when its writer is
+ *   an owner or admin, who may share every folder (AD18).
  * - A stored general access row (A2.12, AD40: everyone in the workspace, or
  *   a role's holders) stands on its path as a grant does, and goes when and
  *   as a grant there goes: on a removed path with the flag on, on a path the
@@ -103,6 +107,8 @@ export interface ConfigGrantUpkeepInput {
    * itself saved the change, and every grant moves.
    */
   mayShare: ((trees: readonly string[]) => Promise<ReadonlySet<string>>) | null;
+  /** Whether the writer shares every Files folder (an owner or admin, AD18): a renamed agent then keeps its folders. Null: Kortix itself. */
+  sharesAllFiles: (() => Promise<boolean>) | null;
 }
 
 const sourceOf = (g: { source: string }): 'manual' | 'system' | 'seed' => (g.source === 'seed' || g.source === 'system' ? g.source : 'manual');
@@ -249,6 +255,17 @@ export async function keepConfigGrantsInLine(input: ConfigGrantUpkeepInput): Pro
         await set(row.path, { type: 'agent', id: f.serviceAccountId }, row.level, 'seed');
       }
     }
+  });
+  // The same for the folders of Files shared with these agents (T16). Flag off: they stay with the name, as before.
+  if (!input.on) return;
+  const cleared = [...goneAccounts, ...fresh.flatMap((f) => (f.created && !f.renamedTo && f.serviceAccountId ? [f.serviceAccountId] : []))];
+  if (cleared.length === 0 && !renamed) return;
+  // Loaded on use: the config store modules must not load with the drive service.
+  const { followAgentNames } = await import('../../drives/agent-shares');
+  await followAgentNames({
+    projectId: project.projectId,
+    cleared,
+    renamed: renamed ? { ...renamed, moves: input.sharesAllFiles ? await input.sharesAllFiles() : true } : null,
   });
 }
 

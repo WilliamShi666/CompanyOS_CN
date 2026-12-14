@@ -1,4 +1,5 @@
-import type { PromptAttachment, PromptAttachmentItem } from '@kortix/sdk';
+import type { PromptAttachment, PromptAttachmentItem, SessionPromptPart } from '@kortix/sdk';
+import { PROMPT_ATTACHMENT_TTL_MS } from '@kortix/shared';
 
 import type { AttachedFile } from '../types';
 import type { StoredUpload } from './composer-draft';
@@ -39,6 +40,30 @@ export function finishedDraftUploads(
       },
     ];
   });
+}
+
+/**
+ * The handle of an upload that finished after a send took it. A submitted upload
+ * leaves the tray's list, so only its `whenReady` part names it. The server starts
+ * the handle's lifetime when the upload completes, just before the part arrives,
+ * so the current time plus that lifetime is at most a round trip late.
+ */
+export function sentDraftUpload(
+  file: AttachedFile,
+  part: SessionPromptPart | undefined,
+): StoredUpload | undefined {
+  if (file.kind === 'remote' || !part?.attachment_id) return undefined;
+  const { name, type, size } =
+    file.kind === 'local' ? file.file : { name: file.filename, type: file.mime, size: file.size };
+  return {
+    attachment_id: part.attachment_id,
+    filename: part.filename ?? name,
+    mime: part.mime ?? type,
+    size,
+    expires_at: new Date(Date.now() + PROMPT_ATTACHMENT_TTL_MS).toISOString(),
+    isImage: file.isImage,
+    ...(file.drivePath ? { drivePath: file.drivePath } : {}),
+  };
 }
 
 /**

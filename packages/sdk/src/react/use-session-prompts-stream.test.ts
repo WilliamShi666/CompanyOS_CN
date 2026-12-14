@@ -213,6 +213,23 @@ test('while connected, the last queue frame keeps the inbox observation fresh', 
   expect(later.atMs).toBeGreaterThan(first.atMs + 2_500);
 });
 
+test('while connected, an empty drained inbox with drainedAtMs still re-notes to keep drainFloorHolds fresh', async () => {
+  await mount(20);
+  await act(async () => connections[0]!.push(hello));
+  await act(async () => connections[0]!.push(queueFrame(1, [row('a')], '2026-10-06T11:00:00.000Z')));
+  await wait(20);
+  await act(async () => connections[0]!.push(queueFrame(2, [], '2026-10-06T11:00:05.000Z')));
+  await wait(20);
+  const drained = useSessionWorkingStore.getState().inbox.s1!;
+  expect(drained.pending).toBe(0);
+  expect(drained.drainedAtMs).toBeDefined();
+  await wait(3_300);
+  const later = useSessionWorkingStore.getState().inbox.s1!;
+  expect(later.pending).toBe(0);
+  expect(later.drainedAtMs).toBe(drained.drainedAtMs);
+  expect(later.atMs).toBeGreaterThan(drained.atMs + 2_500);
+});
+
 test('sent: the list read and the queue frame carry the accepted prompts the log lacks; an older snapshot cannot replace a newer one', async () => {
   listedSent = [sentPrompt('msg_initial')];
   const queue = await mount(60_000);

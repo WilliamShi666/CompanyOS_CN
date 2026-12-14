@@ -1,9 +1,9 @@
 'use client';
 
 import { Button } from '@kortix/ui/button';
+import Hint from '@kortix/ui/hint';
 import { Popover, PopoverContent, PopoverTrigger } from '@kortix/ui/popover';
 import { errorToast } from '@kortix/ui/toast';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@kortix/ui/tooltip';
 import { useDismissDriveConflict, useDriveConflicts } from '@kortix/ui/files';
 import { useFormatter, useNow, useTranslations } from '@/i18n/use-translations';
 import { FolderOpenIcon, XIcon } from '@phosphor-icons/react';
@@ -31,22 +31,19 @@ function RowAction({
   children: ReactNode;
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="text-muted-foreground"
-          aria-label={label}
-          disabled={disabled}
-          onClick={onClick}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+    <Hint label={label}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        className="text-muted-foreground"
+        aria-label={label}
+        disabled={disabled}
+        onClick={onClick}
+      >
+        {children}
+      </Button>
+    </Hint>
   );
 }
 
@@ -128,7 +125,7 @@ export function DriveConflictsBar({
                         onOpenFolder(parentDrivePath(conflict.path));
                       }}
                     >
-                      <FolderOpenIcon className="size-3.5" />
+                      <FolderOpenIcon />
                     </RowAction>
                     <RowAction
                       label={t('conflictDismiss')}
@@ -140,7 +137,7 @@ export function DriveConflictsBar({
                         )
                       }
                     >
-                      <XIcon className="size-3.5" />
+                      <XIcon />
                     </RowAction>
                   </div>
                 </li>

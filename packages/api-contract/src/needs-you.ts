@@ -31,13 +31,14 @@ export const NEEDS_YOU_LIMITS = {
  * - `permission`: an agent asks to run a tool or command.
  * - `approval`: a connector action waits for approval.
  * - `access`: a colleague-access ask.
+ * - `grant`: a person or an agent asks for standing access to one resource.
  * - `review`: a review item (an output or a decision).
  * - `change_request`: a config change waits for review.
  * - `goal`: a goal waits on a person.
  * - `task_ready`: one of the caller's Bot tasks is ready for review (Bot tasks, `bots.ts`).
  *   A task with an open ask is listed through that ask instead.
  */
-export const NeedsYouKindSchema = z.enum(['question', 'permission', 'approval', 'access', 'review', 'change_request', 'goal', 'task_ready']);
+export const NeedsYouKindSchema = z.enum(['question', 'permission', 'approval', 'access', 'grant', 'review', 'change_request', 'goal', 'task_ready']);
 export type NeedsYouKind = z.infer<typeof NeedsYouKindSchema>;
 
 export const NeedsYouItemSchema = z.object({

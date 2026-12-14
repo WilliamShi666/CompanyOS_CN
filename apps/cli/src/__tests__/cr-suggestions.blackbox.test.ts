@@ -176,6 +176,45 @@ async function runCli(args: string[]) {
   return { stdout, stderr, code };
 }
 
+/**
+ * The real `kortix` process in a pseudo-terminal (stdin and stdout are a
+ * TTY), answering `answer` to the first `[y/N]` question. The terminal joins
+ * stdout and stderr.
+ */
+async function runCliTty(args: string[], answer: string) {
+  let output = '';
+  let answered = false;
+  const proc = Bun.spawn({
+    cmd: [process.execPath, CLI_ENTRY, ...args],
+    cwd: tmp,
+    env: {
+      ...process.env,
+      NO_COLOR: '1',
+      FORCE_COLOR: '0',
+      KORTIX_NO_UPDATE_CHECK: '1',
+      KORTIX_DISABLE_SANDBOX_ENV_FILE: '1',
+      KORTIX_CONFIG_FILE: join(tmp, 'cli-config.json'),
+      KORTIX_API_URL: `http://127.0.0.1:${server!.port}`,
+      KORTIX_TOKEN: TOKEN,
+      KORTIX_PROJECT_ID: PROJECT_ID,
+    },
+    terminal: {
+      cols: 160,
+      rows: 40,
+      data(term, data) {
+        output += new TextDecoder().decode(data);
+        if (!answered && output.includes('[y/N]')) {
+          answered = true;
+          term.write(`${answer}\r`);
+        }
+      },
+    },
+  });
+  const code = await proc.exited;
+  proc.terminal?.close();
+  return { output: output.replace(/\r/g, ''), code, answered };
+}
+
 /** The CLI's error lines: stderr without the host notice an env token prints first. */
 const errors = (stderr: string) => stderr.split('\n').filter((line) => line.includes('✗')).map((line) => line.trim()).join('\n');
 
@@ -382,8 +421,8 @@ describe('kortix cr merge of a suggestion', () => {
     [
       'skill_not_readable',
       403,
-      { action: 'project.file.read', error: 'Accepting this suggestion needs read on /Skills/vault; the merging person has none there. It adds that skill to an agent.' },
-      'You may not accept #12: it adds a skill you do not read to an agent. Accepting this suggestion needs read on /Skills/vault; the merging person has none there. It adds that skill to an agent.',
+      { action: 'project.file.read', error: 'Accepting this suggestion needs read on /Skills/vault. You have no access there. It adds that skill to an agent.' },
+      'You may not accept #12: it gives an agent a skill or a file you do not read. Accepting this suggestion needs read on /Skills/vault. You have no access there. It adds that skill to an agent.',
     ],
     ['suggestion_changed', 409, { revision: 3, error: 'Change request #12 changed since revision 2.' }, '#12 changed since you read it (now revision 3): review it again with kortix cr diff 12, then merge it with the revision it prints.'],
     ['CR_HELD_NEEDS_PERSON', 403, { error: "Change request #12 holds a person's suggestion. A person accepts it." }, 'Only a person accepts #12: a session, a service account or a key never does.'],
@@ -397,4 +436,80 @@ describe('kortix cr merge of a suggestion', () => {
       expect(run.stdout).not.toContain('Merged');
     });
   }
+});
+
+describe('kortix review act cr:<id> approve of a suggestion (Drive-style Access Plan A6.10)', () => {
+  const ID = `cr:${PERSON_CR}`;
+  const REFUSED = '✗  Merge #12 with the revision you reviewed: review it with kortix cr diff 12, which prints the revision, then run kortix cr merge 12 --revision <revision>.';
+
+  test('path_access off: one merge with no revision, as before; exit 0', async () => {
+    const run = await runCli(['review', 'act', ID, 'approve']);
+    expect([run.code, run.stdout.trim()]).toEqual([0, `✓  Shipped ${ID} (fast-forward)  vc_0000`]);
+    expect(merges).toEqual([{ crId: PERSON_CR, body: {} }]);
+  });
+
+  test('path_access on, no terminal, no --revision: the merge is refused (400), one sentence, exit 2, nothing merged', async () => {
+    pathAccess = true;
+    const run = await runCli(['review', 'act', ID, 'approve']);
+    expect([run.code, errors(run.stderr), run.stdout]).toEqual([2, REFUSED, '']);
+    expect(merges).toEqual([{ crId: PERSON_CR, body: {} }]);
+  });
+
+  test('path_access on, --json at a terminal: never asks; exit 2, the same sentence, nothing merged', async () => {
+    pathAccess = true;
+    const run = await runCliTty(['review', 'act', ID, 'approve', '--json'], 'y');
+    expect([run.code, run.answered]).toEqual([2, false]);
+    expect(run.output).toContain('Merge #12 with the revision you reviewed');
+    expect(merges).toEqual([{ crId: PERSON_CR, body: {} }]);
+  });
+
+  test('--revision 2, the revision the reviewer read: sent as expected_revision; shipped, exit 0', async () => {
+    pathAccess = true;
+    const run = await runCli(['review', 'act', ID, 'approve', '--revision', '2']);
+    expect([run.code, run.stdout.trim()]).toEqual([0, `✓  Shipped ${ID} (fast-forward)  vc_0000`]);
+    expect(merges).toEqual([{ crId: PERSON_CR, body: { expected_revision: 2 } }]);
+  });
+
+  test('--revision 1, older than the suggestion: suggestion_changed, one sentence, exit 1, nothing merged', async () => {
+    pathAccess = true;
+    const run = await runCli(['review', 'act', ID, 'approve', '--revision', '1']);
+    expect([run.code, errors(run.stderr)]).toEqual([1, '✗  #12 changed since you read it (now revision 2): review it again with kortix cr diff 12, then merge it with the revision it prints.']);
+    expect(merges).toEqual([{ crId: PERSON_CR, body: { expected_revision: 1 } }]);
+  });
+
+  test('--revision that is no number, on a change request with no revision, or with another verdict: exit 2, no merge', async () => {
+    const bad = await runCli(['review', 'act', ID, 'approve', '--revision', 'two']);
+    expect([bad.code, errors(bad.stderr)]).toEqual([2, '✗  --revision takes the revision number kortix cr diff prints.']);
+    const git = await runCli(['review', 'act', `cr:${GIT_CR}`, 'approve', '--revision', '1']);
+    expect([git.code, errors(git.stderr)]).toEqual([2, '✗  #10 has no revision: approve it without --revision.']);
+    const reject = await runCli(['review', 'act', ID, 'reject', '--revision', '2']);
+    expect([reject.code, errors(reject.stderr)]).toEqual([2, '✗  --revision accepts a suggestion: use it with cr:<id> approve.']);
+    expect(merges).toEqual([]);
+  });
+
+  test('path_access on, at a terminal: shows the title, the revision and the files, asks; y merges that revision', async () => {
+    pathAccess = true;
+    const run = await runCliTty(['review', 'act', ID, 'approve'], 'y');
+    expect([run.code, run.answered]).toEqual([0, true]);
+    const shown = run.output.split('\n').map((line) => line.trimEnd());
+    expect(shown).toContain("  #12  Edit scout's prompt");
+    expect(shown).toContain('  A suggestion at revision 2');
+    expect(shown.some((line) => /^ {2}~ {2}agents\/scout\.yaml +\+1 -1$/.test(line))).toBe(true);
+    expect(shown).toContain('  1 file. The whole change: kortix cr diff 12');
+    expect(run.output).toContain('Accept revision 2 of #12? [y/N]');
+    expect(run.output).toContain(`Shipped ${ID}`);
+    expect(merges).toEqual([
+      { crId: PERSON_CR, body: {} },
+      { crId: PERSON_CR, body: { expected_revision: 2 } },
+    ]);
+  });
+
+  test('path_access on, at a terminal: n merges nothing; exit 0, the suggestion stays open', async () => {
+    pathAccess = true;
+    const run = await runCliTty(['review', 'act', ID, 'approve'], 'n');
+    expect([run.code, run.answered]).toEqual([0, true]);
+    expect(run.output).toContain('Cancelled. #12 stays open.');
+    expect(run.output).not.toContain('Shipped');
+    expect(merges).toEqual([{ crId: PERSON_CR, body: {} }]);
+  });
 });

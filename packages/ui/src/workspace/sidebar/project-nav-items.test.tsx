@@ -329,7 +329,7 @@ test('kortix_bot on: the Bots block lists each live Bot under its heading, My Ko
   // The heading (its name and its All Bots grid), then one row per live Bot (an archived one is not drawn).
   expect(hrefs).toEqual(['/workspaces/p1/bot', '/workspaces/p1/bot', '/workspaces/p1/bot/kortix', '/workspaces/p1/bot/scout']);
   expect(host.querySelector('a[href="/workspaces/p1/bot/scout"]')?.textContent).toContain('Scout');
-  expect(host.querySelector('button[aria-label="New agent"]')).not.toBeNull();
+  expect(host.querySelector('button[aria-label="New Bot"]')).not.toBeNull();
   expect(host.querySelector('[aria-busy]')).toBeNull();
 });
 

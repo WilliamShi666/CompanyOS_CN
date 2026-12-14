@@ -18,9 +18,10 @@ registerAuthorizationMatrix('apps-drive-upload', {
     await openVolumeFor(drive);
     const volume = platinum.volumes.get(drive.platinumVolumeName);
     if (!volume) throw new Error('Missing local Drive volume');
-    const path = `${folder}/synthetic-${crypto.randomUUID()}.txt`;
+    const path = `${folder}/synthetic-${crypto.randomUUID()}.gz`;
     const original = Buffer.from('Original synthetic Drive content');
-    const replacement = Buffer.from('Replacement synthetic bytes\u0000\u00e9');
+    // Not text: the bytes must land as they were sent.
+    const replacement = Buffer.concat([Buffer.from([0x1f, 0x8b, 0x08]), Buffer.from('Replacement synthetic bytes\u0000\u00e9')]);
     putFakeFile(drive.platinumVolumeName, path, original);
     const state = async () => ({
       held: await db.select().from(connectorHeldCalls).where(eq(connectorHeldCalls.projectId, cell.projectId)),

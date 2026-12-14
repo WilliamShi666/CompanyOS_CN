@@ -65,6 +65,7 @@ function run(env: Record<string, string> = {}) {
       CACHE_ROLE: 'arn:aws:iam::123456789012:role/stub-role',
       CACHE_REGISTRY: REGISTRY,
       CACHE_PREFIX: 'docker-hub',
+      BUILD_CACHE_PREFIX: 'kortix-buildcache',
       ...env,
     },
   });
@@ -85,11 +86,12 @@ const visible = (stdout: string) =>
     .join('\n');
 
 describe('docker-hub-cache login.sh', () => {
-  it('logs Docker in to the cache and exports its registry path', () => {
+  it('logs Docker in to ECR and exports the base image and layer cache paths', () => {
     const r = run();
 
     expect(r.status, r.stderr).toBe(0);
-    expect(r.githubEnv).toBe(`DOCKER_HUB=${REGISTRY}/docker-hub\n`);
+    // One ECR login serves the pull-through cache and the layer cache.
+    expect(r.githubEnv).toBe(`DOCKER_HUB=${REGISTRY}/docker-hub\nBUILD_CACHE=${REGISTRY}/kortix-buildcache\n`);
     // The role session lives as long as a build: an ECR token dies with it.
     const sts = r.calls.find((c) => c.startsWith('aws sts assume-role-with-web-identity'));
     expect(sts).toContain('--region eu-central-1');
@@ -106,14 +108,36 @@ describe('docker-hub-cache login.sh', () => {
     }
   });
 
-  it.each(['curl', 'sts', 'ecr', 'docker'])('falls back to docker.io with a warning when %s refuses', (step) => {
+  it.each(['curl', 'sts', 'ecr', 'docker'])('falls back to docker.io and no layer cache with a warning when %s refuses', (step) => {
     const r = run({ STUB_FAIL: step });
 
     expect(r.status, r.stderr).toBe(0);
-    expect(r.githubEnv).toBe('DOCKER_HUB=docker.io\n');
+    // An empty BUILD_CACHE makes the build run without a cache: no login, no ECR ref.
+    expect(r.githubEnv).toBe('DOCKER_HUB=docker.io\nBUILD_CACHE=\n');
     expect(r.stdout).toMatch(/^::warning title=Docker Hub cache not used::/m);
     if (step !== 'docker') expect(r.calls.some((c) => c.startsWith('docker '))).toBe(false);
     expect(visible(r.stdout)).not.toContain(PASSWORD);
+  });
+
+  // A job that pushes or reads a dev image in ECR (deploy-dev.yml build,
+  // promote and copy jobs) has no Docker Hub fallback: docker.io would push
+  // the image where nothing reads it, or hit the 429 the move removed.
+  it.each(['curl', 'sts', 'ecr', 'docker'])('fails with require-login when %s refuses, and exports nothing', (step) => {
+    const r = run({ STUB_FAIL: step, REQUIRE_LOGIN: 'true' });
+
+    expect(r.status).toBe(1);
+    expect(r.stdout).toMatch(/^::error title=ECR login failed::/m);
+    expect(r.stdout).toContain('has no Docker Hub fallback');
+    expect(r.stdout).not.toContain('::warning');
+    expect(r.githubEnv).toBe('');
+    expect(visible(r.stdout)).not.toContain(PASSWORD);
+  });
+
+  it('with require-login, a working login exports the same paths', () => {
+    const r = run({ REQUIRE_LOGIN: 'true' });
+
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.githubEnv).toBe(`DOCKER_HUB=${REGISTRY}/docker-hub\nBUILD_CACHE=${REGISTRY}/kortix-buildcache\n`);
   });
 
   it('fails a job that cannot mint an OIDC token: a workflow bug, not an outage', () => {

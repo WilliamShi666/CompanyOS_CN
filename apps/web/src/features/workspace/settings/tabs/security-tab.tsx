@@ -103,7 +103,7 @@ export function FactorRow({
         {/* A verified factor is the normal case and needs no label; only an
             unfinished one is called out. */}
         {factor.status === 'verified' ? null : (
-          <Badge variant="outline" size="xs">
+          <Badge variant="outline">
             {factor.status === 'unverified' ? copy.unverified : factor.status}
           </Badge>
         )}
@@ -121,6 +121,8 @@ export function FactorRow({
 }
 
 const CODE_LENGTH = 6;
+/** QR codes must stay dark-on-white in both themes so camera scanners can read them. */
+const QR_SURFACE_CLASS = 'bg-white';
 
 /** Groups a TOTP secret in fours, the way authenticator apps print it,
  *  four groups to a line so a 32-character key splits into two even rows. */
@@ -170,7 +172,10 @@ function EnrollDialog({
               <img
                 src={totpQrSrc(enrolling.qr)}
                 alt={copy.qrAlt}
-                className="aspect-square w-full max-w-64 self-center rounded-xl bg-white p-3 sm:max-w-none"
+                className={cn(
+                  'aspect-square w-full max-w-64 self-center rounded-xl p-3 sm:max-w-none',
+                  QR_SURFACE_CLASS,
+                )}
               />
             </div>
 
@@ -614,7 +619,7 @@ export function DevicesSection({
                   </div>
                 </div>
                 {device.current ? (
-                  <Badge variant="success" size="xs">
+                  <Badge variant="success">
                     {copy.currentDevice}
                   </Badge>
                 ) : (
@@ -677,8 +682,8 @@ export function DevicesSection({
 export function SecurityTab() {
   const t = useTranslations('settings.security');
   const locale = useLocale();
-  const copy = localizedCopy(DEFAULT_SECURITY_TAB_COPY, t);
-  const supabase = createClient();
+  const copy = useMemo(() => localizedCopy(DEFAULT_SECURITY_TAB_COPY, t), [t]);
+  const supabase = useMemo(() => createClient(), []);
   const mfa = useMfa();
 
   const queryClient = useQueryClient();
@@ -698,22 +703,26 @@ export function SecurityTab() {
     () => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
     [locale],
   );
-  const devices: DeviceRow[] = (deviceQuery.data ?? []).map((device) => {
-    const { browser, os, mobile, brand } = describeUserAgent(device.user_agent);
-    const label = deviceLabel({ browser, os }, t);
-    const when = device.current
-      ? t('deviceSignedInAt', { date: dateFormat.format(new Date(device.signed_in_at)) })
-      : t('deviceLastActive', { date: dateTimeFormat.format(new Date(device.last_active_at)) });
-    return {
-      id: device.session_id,
-      label,
-      detail: when,
-      ip: device.ip,
-      mobile,
-      brand,
-      current: device.current,
-    };
-  });
+  const devices: DeviceRow[] = useMemo(
+    () =>
+      (deviceQuery.data ?? []).map((device) => {
+        const { browser, os, mobile, brand } = describeUserAgent(device.user_agent);
+        const label = deviceLabel({ browser, os }, t);
+        const when = device.current
+          ? t('deviceSignedInAt', { date: dateFormat.format(new Date(device.signed_in_at)) })
+          : t('deviceLastActive', { date: dateTimeFormat.format(new Date(device.last_active_at)) });
+        return {
+          id: device.session_id,
+          label,
+          detail: when,
+          ip: device.ip,
+          mobile,
+          brand,
+          current: device.current,
+        };
+      }),
+    [deviceQuery.data, t, dateFormat, dateTimeFormat],
+  );
   const refreshDevices = () =>
     queryClient.invalidateQueries({ queryKey: ['auth-signed-in-devices'] });
 

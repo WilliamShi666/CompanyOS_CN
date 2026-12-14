@@ -1180,6 +1180,11 @@ export function failingFirst(
   platforms: readonly ChannelPlatform[],
   health: readonly ChannelDeliveryHealth[] | undefined,
 ): ChannelPlatform[] {
-  const failing = platforms.filter((pf) => platformFailure(health, pf));
-  return [...failing, ...platforms.filter((pf) => !failing.includes(pf))];
+  const failing: ChannelPlatform[] = [];
+  const rest: ChannelPlatform[] = [];
+  for (const pf of platforms) {
+    if (platformFailure(health, pf)) failing.push(pf);
+    else rest.push(pf);
+  }
+  return [...failing, ...rest];
 }

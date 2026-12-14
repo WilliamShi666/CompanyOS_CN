@@ -93,8 +93,8 @@ function MessageAge({ at, align }: { at: string; align: 'start' | 'end' }) {
 /**
  * The hover actions of one chat message, beside its bubble: shown on hover,
  * on keyboard focus and while the More menu is open; transparent, not
- * unmounted, so Tab reaches them. Reply and Copy on every message, Reply
- * nearest the bubble: a reply copies as plain text, a person's message as
+ * unmounted, so Tab reaches them. Copy and Reply on every message, in one order:
+ * a reply copies as plain text, a person's message as
  * typed. A reply adds the More menu: Copy as Markdown and Remind me (three
  * preset times, a reminder on the chat session). Copying confirms in place,
  * the icon turns into a check; no toast.
@@ -133,12 +133,12 @@ export function BotMessageActions({
     <Hint key="copy" label={label} side="top">
       <Button
         variant="ghost"
-        size="icon"
+        size="icon-xs"
         className={ACTION}
         aria-label={label}
         onClick={() => void copy(reply ? markdownToPlainText(text) : text)}
       >
-        <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+        <span className="relative inline-flex size-3.5 shrink-0 items-center justify-center">
           <AnimatedCopyIcon copied={copied}>{copied ? <SolidCheckIcon /> : <Copy />}</AnimatedCopyIcon>
         </span>
       </Button>
@@ -146,7 +146,7 @@ export function BotMessageActions({
   );
   const replyButton = onReply ? (
     <Hint key="reply" label={t('chat.reply')} side="top">
-      <Button variant="ghost" size="icon" className={ACTION} aria-label={t('chat.reply')} onClick={onReply}>
+      <Button variant="ghost" size="icon-xs" className={ACTION} aria-label={t('chat.reply')} onClick={onReply}>
         <ArrowBendUpLeftIcon />
       </Button>
     </Hint>
@@ -155,7 +155,7 @@ export function BotMessageActions({
     <DropdownMenu key="more">
       <Hint label={t('chat.moreActions')} side="top">
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" className={ACTION} aria-label={t('chat.moreActions')}>
+          <Button variant="ghost" size="icon-xs" className={ACTION} aria-label={t('chat.moreActions')}>
             <DotsThreeIcon />
           </Button>
         </DropdownMenuTrigger>
@@ -182,9 +182,8 @@ export function BotMessageActions({
       </DropdownMenuContent>
     </DropdownMenu>
   );
-  // Read outward from the bubble: Copy, Reply, More. A Bot reply's actions sit
-  // right of its bubble, a person's left of theirs, so the person's run mirrors.
-  // A person's message has no More menu: Copy and Reply only.
+  // One order on both sides, so the eye finds the same control in the same place:
+  // Copy, Reply, More. A person's message has no More menu.
   const actions = reply ? [copyButton, replyButton, moreMenu] : [copyButton, replyButton];
   return (
     <div
@@ -197,7 +196,7 @@ export function BotMessageActions({
         'has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100',
       )}
     >
-      <div className="flex items-center gap-0.5">{reply ? actions : [...actions].reverse()}</div>
+      <div className="flex items-center">{actions}</div>
       {at ? <MessageAge at={at} align={side} /> : null}
       {/* Announces the copy to a screen reader: the check is visual only. */}
       <span role="status" aria-live="polite" className="sr-only">
@@ -226,13 +225,33 @@ function RemindMeMenu({ text }: { text: string }) {
 /** The longest message excerpt a "Remind me" reminder carries (characters). */
 const REMIND_EXCERPT_MAX = 280;
 
+const remindTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+function getRemindTimeFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = remindTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' });
+    remindTimeFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+const remindDayTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+function getRemindDayTimeFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = remindDayTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    remindDayTimeFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 function RemindMeSub({ projectId, sessionId, text }: { projectId: string; sessionId: string; text: string }) {
   const t = useTranslations('botPage.chat');
   const locale = useLocale();
   const create = useCreateSessionReminder(projectId, sessionId);
   const [now, setNow] = useState(() => new Date());
-  const time = (at: Date) => new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(at);
-  const dayTime = (at: Date) => new Intl.DateTimeFormat(locale, { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(at);
+  const time = (at: Date) => getRemindTimeFormat(locale).format(at);
+  const dayTime = (at: Date) => getRemindDayTimeFormat(locale).format(at);
   const labels: Record<RemindPreset['id'], string> = { hour: t('remindIn1Hour'), later: t('remindLaterToday'), tomorrow: t('remindTomorrow') };
   const set = (at: Date, shown: string) => {
     const input = { prompt: t('remindPrompt', { text: replyExcerpt(markdownToPlainText(text), REMIND_EXCERPT_MAX) }), at: at.toISOString() };

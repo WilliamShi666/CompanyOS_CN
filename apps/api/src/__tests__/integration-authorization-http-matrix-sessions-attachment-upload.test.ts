@@ -20,7 +20,7 @@ registerAuthorizationMatrix('session-attachment-approval', {
         branchName: sessionId, createdBy: cell.userId, agentName: 'mykortix', status: 'stopped', visibility: 'project' });
     }
     const attachmentId = crypto.randomUUID();
-    const bytes = 'Synthetic attachment bytes\u0000\u00e9';
+    const bytes = 'Synthetic attachment bytes \u00e9';
     const form = new FormData();
     form.set('attachment_id', attachmentId);
     form.set('file', new File([bytes], 'synthetic.txt', { type: 'text/plain' }));

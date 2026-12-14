@@ -144,7 +144,9 @@ export function remember(artifactId: string, text: string, loaded = false) {
  */
 export function forget(artifactId: string, texts: string[]) {
   const list = ownTexts.get(artifactId);
-  if (list) ownTexts.set(artifactId, list.filter((t) => !texts.includes(t)));
+  if (!list) return;
+  const forgetSet = new Set(texts);
+  ownTexts.set(artifactId, list.filter((t) => !forgetSet.has(t)));
 }
 
 /** Where a text sits in this tab's history of the doc (newest last); -1 when this tab never had it. */

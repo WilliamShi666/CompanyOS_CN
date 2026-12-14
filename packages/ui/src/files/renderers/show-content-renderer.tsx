@@ -41,6 +41,7 @@ import Loading from '../../primitives/loading';
 import { TextShimmer } from '../../primitives/text-shimmer';
 import { framePolicy } from '../viewer/preview-policy';
 import { useBinaryBlob } from '../runtime/hooks/use-binary-blob';
+import { useMediaStream, useStoredMediaStream } from '../runtime/hooks/use-media-stream';
 import { useSharedImage } from '../runtime/hooks/use-shared-image';
 import { sessionDriveMountPath } from '../../internal/files/session-drive-files';
 import { useFileContent } from '../runtime/hooks/use-file-content';
@@ -463,14 +464,24 @@ export function ShowContentRenderer({
   // Every other image draws from the page's shared image store (R38): by its
   // sha256 when another surface already loaded those bytes, else read once.
   const sharedImage = useSharedImage(isImage && !isHeic ? blobFilePath : null, isImage && !isHeic ? sha256 : null, { owner: blobOwner });
-  const binaryPath = isImage && !isHeic ? null : blobFilePath;
+  // A saved copy always wins: its stream and its Blob fallback both read
+  // private storage, never the stopped computer. Live media keeps its daemon stream.
+  const storedStream = useStoredMediaStream(isVideo || isAudio ? storedCopy : null);
+  const liveStream = useMediaStream((isVideo || isAudio) && !storedCopy && !owner ? sandboxPath : null);
+  const mediaStream = storedCopy ? storedStream : liveStream;
+  const binaryPath = mediaStream.active || (isImage && !isHeic) ? null : blobFilePath;
   const activeBinary = useBinaryBlob(blobOwner ? null : binaryPath);
   const ownedBinary = ownerSource.useBinaryBlob(blobOwner ? binaryPath : null);
   const binary = blobOwner ? ownedBinary : activeBinary;
   const { blob: rawBlob } = binary;
-  const blobUrl = isImage && !isHeic ? sharedImage.url : binary.blobUrl;
-  const blobLoading = isImage && !isHeic ? sharedImage.loading : binary.isLoading;
-  const blobError = isImage && !isHeic ? sharedImage.error : binary.error;
+  const onMediaError = mediaStream.active ? mediaStream.onError : undefined;
+  const blobUrl = mediaStream.active ? mediaStream.url : isImage && !isHeic ? sharedImage.url : binary.blobUrl;
+  const blobLoading = mediaStream.active
+    ? !mediaStream.url
+    : isImage && !isHeic
+      ? sharedImage.loading
+      : binary.isLoading;
+  const blobError = mediaStream.active ? null : isImage && !isHeic ? sharedImage.error : binary.error;
 
   const { url: heicImageUrl, isConverting: heicConverting } = useHeicBlob(
     isHeic ? rawBlob : null,
@@ -715,7 +726,7 @@ export function ShowContentRenderer({
     if (blobUrl) {
       return framed(
         <div className={mediaH}>
-          <VideoRenderer url={blobUrl} />
+          <VideoRenderer url={blobUrl} onError={onMediaError} />
         </div>,
       );
     }
@@ -742,7 +753,7 @@ export function ShowContentRenderer({
           {(title || fileName) && (
             <p className="text-muted-foreground text-xs">{title || fileName}</p>
           )}
-          <audio controls src={blobUrl} className="w-full max-w-sm" preload="metadata" />
+          <audio controls src={blobUrl} className="w-full max-w-sm" preload="metadata" onError={onMediaError} />
         </div>
       );
     }

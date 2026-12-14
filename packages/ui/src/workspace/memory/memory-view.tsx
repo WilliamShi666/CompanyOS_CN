@@ -2,7 +2,7 @@
 
 import { useProjectMemoryLayer, useProjectMemoryPage, useProjectMemoryPages } from '@kortix/sdk/react';
 import { SunDimIcon } from '@phosphor-icons/react';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useTranslations } from '../../i18n';
 import { cn } from '../../lib/utils';
@@ -13,10 +13,15 @@ import { SplitSheet, SplitSheetMain } from '../../primitives/split-sheet';
 import { useUiPathname, useUiRouter, useUiSearchParams } from '../../providers/ui-provider';
 import { MemoryEmpty } from './memory-empty';
 import { MemoryAll, MemoryAllSkeleton } from './memory-all';
-import { MemoryHistory } from './memory-history';
 import { MemoryPageList, sortMemoryPages } from './memory-page-list';
 import { MemoryReader, MemoryReaderSkeleton } from './memory-reader';
 import { RememberPopover } from './remember-popover';
+
+const MemoryHistory = lazy(() =>
+  import('./memory-history').then((m) => ({ default: m.MemoryHistory })),
+);
+
+const SKELETON_PAGE_WIDTHS = ['w-3/5', 'w-4/5', 'w-1/2', 'w-2/3', 'w-2/5', 'w-3/4'] as const;
 
 /** The open page, in the URL so a page can be linked (the thread's "Saved to memory · View" uses it). */
 export const MEMORY_PAGE_PARAM = 'page';
@@ -74,23 +79,53 @@ export function MemoryView({ projectId, layerKey, place }: MemoryViewProps) {
     return sortMemoryPages(gone && gone.list === list.data ? all.filter((page) => page.page_id !== gone.pageId) : all);
   }, [list.data, gone]);
   const requested = searchParams.get(MEMORY_PAGE_PARAM);
-  const explicit = pages.find((page) => page.page_id === requested);
+  const explicit = useMemo(
+    () => (requested ? pages.find((page) => page.page_id === requested) : undefined),
+    [pages, requested],
+  );
   // No page in the URL (or one that is gone): the All view.
   const selected = explicit;
-  const page = useProjectMemoryPage(projectId, selected?.page_id);
+  const selectedPageId = selected?.page_id;
+  const page = useProjectMemoryPage(projectId, selectedPageId);
 
-  const setPage = (pageId: string | null) => {
-    setEditing(false);
-    if (pageId !== selected?.page_id) setHistory(null);
-    const params = new URLSearchParams(searchParams.toString());
-    if (pageId) params.set(MEMORY_PAGE_PARAM, pageId);
-    else params.delete(MEMORY_PAGE_PARAM);
-    params.delete(MEMORY_HISTORY_PARAM);
-    const query = params.toString();
-    router.replace(query ? `${pathname}?${query}` : pathname, {
-      scroll: false,
-    });
-  };
+  const setPage = useCallback(
+    (pageId: string | null) => {
+      setEditing(false);
+      if (pageId !== selectedPageId) setHistory(null);
+      const params = new URLSearchParams(searchParams.toString());
+      if (pageId) params.set(MEMORY_PAGE_PARAM, pageId);
+      else params.delete(MEMORY_PAGE_PARAM);
+      params.delete(MEMORY_HISTORY_PARAM);
+      const query = params.toString();
+      router.replace(query ? `${pathname}?${query}` : pathname, {
+        scroll: false,
+      });
+    },
+    [selectedPageId, searchParams, pathname, router],
+  );
+  const handleBack = useCallback(() => setPage(null), [setPage]);
+  const handleEdit = useCallback(() => setEditing(true), []);
+  const handleEditDone = useCallback(() => setEditing(false), []);
+  const handleHistoryOpen = useCallback(
+    () => setHistory((open) => ({ versionId: open?.versionId ?? null, mode: 'sheet' })),
+    [],
+  );
+  const handleHistoryOpenChange = useCallback((open: boolean) => {
+    if (!open) setHistory(null);
+  }, []);
+  const handlePreviewEnd = useCallback(
+    () =>
+      setHistory((open) =>
+        open?.mode === 'preview' ? { ...open, mode: 'closed' } : open && { versionId: null, mode: 'sheet' },
+      ),
+    [],
+  );
+  const handleHistoryPreview = useCallback((versionId: string | null, covered?: boolean) => {
+    setHistory({ versionId, mode: covered && versionId ? 'preview' : 'sheet' });
+  }, []);
+  const handleHistoryRestored = useCallback(() => {
+    setHistory({ versionId: null, mode: 'sheet' });
+  }, []);
 
   const focusRemember = searchParams.get(MEMORY_REMEMBER_PARAM) === '1';
   const loaded = !!layer.data && !!list.data;
@@ -147,8 +182,8 @@ export function MemoryView({ projectId, layerKey, place }: MemoryViewProps) {
               <Skeleton className="size-3.5 rounded-md py-0" />
             </div>
           </div>
-          {['w-3/5', 'w-4/5', 'w-1/2', 'w-2/3', 'w-2/5', 'w-3/4'].map((width, index) => (
-            <div key={index} className="flex h-8 shrink-0 items-center px-2 text-sm">
+          {SKELETON_PAGE_WIDTHS.map((width) => (
+            <div key={width} className="flex h-8 shrink-0 items-center px-2 text-sm">
               <Skeleton className={cn('inline-block h-3 rounded-md py-0', width)} />
             </div>
           ))}
@@ -215,7 +250,7 @@ export function MemoryView({ projectId, layerKey, place }: MemoryViewProps) {
         <SplitSheet
           size="lg"
           open={history?.mode === 'sheet' && !!page.data}
-          onOpenChange={(open) => !open && setHistory(null)}
+          onOpenChange={handleHistoryOpenChange}
           className={cn('min-w-0 flex-1', !explicit && '@max-md/memory:hidden')}
         >
           <SplitSheetMain className="flex flex-col">
@@ -229,10 +264,10 @@ export function MemoryView({ projectId, layerKey, place }: MemoryViewProps) {
               editorRun={editorRun}
               onRetry={() => void page.refetch()}
               onSelectPage={setPage}
-              onBack={() => setPage(null)}
-              onEdit={() => setEditing(true)}
-              onHistory={() => setHistory((open) => ({ versionId: open?.versionId ?? null, mode: 'sheet' }))}
-              onEditDone={() => setEditing(false)}
+              onBack={handleBack}
+              onEdit={handleEdit}
+              onHistory={handleHistoryOpen}
+              onEditDone={handleEditDone}
               onReload={() => void page.refetch().then(() => setEditorRun((run) => run + 1))}
               onRemoved={() => {
                 setGone({ pageId: selected.page_id, list: list.data });
@@ -240,23 +275,19 @@ export function MemoryView({ projectId, layerKey, place }: MemoryViewProps) {
               }}
               previewId={history && history.mode !== 'closed' ? history.versionId : null}
               previewFocus={history?.mode === 'preview'}
-              onPreviewEnd={() =>
-                setHistory((open) =>
-                  open?.mode === 'preview' ? { ...open, mode: 'closed' } : open && { versionId: null, mode: 'sheet' },
-                )
-              }
+              onPreviewEnd={handlePreviewEnd}
             />
           </SplitSheetMain>
           {history?.mode === 'sheet' && page.data ? (
-            <MemoryHistory
-              projectId={projectId}
-              page={page.data}
-              previewId={history.versionId}
-              onPreview={(versionId, covered) =>
-                setHistory({ versionId, mode: covered && versionId ? 'preview' : 'sheet' })
-              }
-              onRestored={() => setHistory({ versionId: null, mode: 'sheet' })}
-            />
+            <Suspense fallback={null}>
+              <MemoryHistory
+                projectId={projectId}
+                page={page.data}
+                previewId={history.versionId}
+                onPreview={handleHistoryPreview}
+                onRestored={handleHistoryRestored}
+              />
+            </Suspense>
           ) : null}
         </SplitSheet>
       ) : (

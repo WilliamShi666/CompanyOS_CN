@@ -5,13 +5,15 @@ import type {
 } from '@kortix/sdk';
 
 /**
- * Every step, in order. Four are conditional: `model` is left out once a
- * model can run, `chat` exists only when `/signup` was told the team works in
- * Slack or Teams, `connect` exists only once the person picked apps on
- * `apps`, and `invite` exists only for a person who may invite members and
- * did not tell `/signup` they work alone. The last step opens the workspace.
+ * Every step, in order. Two are conditional: `chat` exists only when `/signup`
+ * was told the team works in Slack or Teams, and `invite` exists only for a
+ * person who may invite members and did not tell `/signup` they work alone.
+ * `connect` always counts, so the step bar holds still; with no app picked on
+ * `apps`, the way forward passes over it. The last step opens the workspace.
+ * No step asks for a model: Kortix models run without one, and the workspace
+ * home offers the ChatGPT and Claude subscriptions.
  */
-export const ONBOARDING_STEPS = ['profile', 'model', 'chat', 'apps', 'connect', 'invite'] as const;
+export const ONBOARDING_STEPS = ['profile', 'chat', 'apps', 'connect', 'invite'] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
 /** Where `/signup` heard the team works: its first question. */
@@ -64,26 +66,33 @@ export function readOnboardingChat(): OnboardingChat | null {
 }
 
 /**
- * The steps this workspace shows. The step on screen always stays, so a model
- * that turns ready on the model step does not pull the step away.
+ * The steps this workspace shows. The step on screen always stays, so an
+ * answer that settles late does not pull it away.
  */
 export function visibleOnboardingSteps(input: {
   current: OnboardingStep;
-  modelReady: boolean;
   chat: OnboardingChat | null;
-  /** The person picked at least one app to connect. */
-  connect: boolean;
   /** The person may invite members and did not say they work alone. */
   invite: boolean;
 }): OnboardingStep[] {
   return ONBOARDING_STEPS.filter((name) => {
     if (name === input.current) return true;
-    if (name === 'model') return !input.modelReady;
     if (name === 'chat') return input.chat !== null;
-    if (name === 'connect') return input.connect;
     if (name === 'invite') return input.invite;
     return true;
   });
+}
+
+/**
+ * The one question the host asks before the workspace exists
+ * (`signup-questions.tsx`). A setup that ends on a checkout always started with
+ * it; any other one did where the browser's draft says so.
+ */
+export const ASKED_BEFORE = 1;
+
+/** How many steps the wizard will count, before it is on screen. */
+export function onboardingStepCount(): number {
+  return visibleOnboardingSteps({ current: 'profile', chat: readOnboardingChat(), invite: !readSignupSolo() }).length;
 }
 
 /** Every use case the API keeps (`ONBOARDING_USE_CASES` in project-settings.ts), in display order. */
@@ -136,12 +145,31 @@ export function hasSavedProfile(profile: OnboardingProfile): boolean {
   return Boolean(profile.use_case || profile.use_case_note || profile.company_size || profile.company_domain);
 }
 
+/** The step after the profile: the team chat `/signup` heard about, else the apps. */
+export const stepAfterProfile = (chat: OnboardingChat | null): OnboardingStep => (chat ? 'chat' : 'apps');
+
 /**
- * Where the wizard opens: the profile until it holds an answer, else the
- * model. Saved answers live on the workspace, so this resumes on any device.
+ * Where the wizard opens: the profile until it holds an answer, else the step
+ * after it. Saved answers live on the workspace, so this resumes on any device.
  */
-export function firstOnboardingStep(profile: OnboardingProfile): OnboardingStep {
-  return hasSavedProfile(profile) ? 'model' : 'profile';
+export function firstOnboardingStep(profile: OnboardingProfile, chat: OnboardingChat | null): OnboardingStep {
+  return hasSavedProfile(profile) ? stepAfterProfile(chat) : 'profile';
+}
+
+/**
+ * The step a person comes back to: the one this browser last showed, else the
+ * first one unanswered. The apps picked are not kept, so `connect` resumes on
+ * the pick.
+ */
+export function resumedOnboardingStep(
+  remembered: string | undefined,
+  profile: OnboardingProfile,
+  chat: OnboardingChat | null,
+): OnboardingStep {
+  const step = ONBOARDING_STEPS.find((name) => name === remembered);
+  if (step === 'connect') return 'apps';
+  // On the profile, the workspace's own answer decides: another device may have saved it.
+  return !step || step === 'profile' ? firstOnboardingStep(profile, chat) : step;
 }
 
 /** `https://www.Acme.com/about` → `acme.com`. Not a validator: the API keeps any non-empty text. */

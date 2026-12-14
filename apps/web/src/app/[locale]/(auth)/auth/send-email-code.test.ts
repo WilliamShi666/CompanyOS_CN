@@ -1,4 +1,5 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
+import { encodeSignupSource } from '@kortix/shared/signup-source';
 import { createTranslator } from 'next-intl';
 import messages from '../../../../../translations/en.json';
 
@@ -73,6 +74,15 @@ test('keeps the PKCE fallback and normalized referral, terms and invite destinat
     emailRedirectTo: 'http://localhost:13000/auth/callback?returnUrl=%2Finvites%2Fsynthetic&terms_accepted=true',
     shouldCreateUser: true, data: { referral_code: 'SYNTHETIC' },
   } });
+});
+test('a new person starts with where they came from', async () => {
+  const cameFrom = { referrer: 'www.google.com', landing_path: '/' };
+  const data = form();
+  data.set('signup_source', encodeSignupSource(cameFrom));
+  await sendEmailCode(null, data);
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({
+    options: expect.objectContaining({ data: { referral_code: 'SYNTHETIC', signup_source: cameFrom } }),
+  }));
 });
 for (const error of [
   { code: 'email_address_invalid', message: 'Invalid email address', status: 400 },

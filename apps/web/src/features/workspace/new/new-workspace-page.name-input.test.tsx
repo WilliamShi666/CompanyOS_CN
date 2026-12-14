@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, forwardRef, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 
@@ -166,7 +167,11 @@ function errorText(renderer: ReactTestRenderer): string | null {
 async function renderPage(): Promise<ReactTestRenderer> {
   let renderer: ReactTestRenderer | undefined;
   await act(async () => {
-    renderer = create(createElement(NewWorkspacePage));
+    renderer = create(
+      <QueryClientProvider client={new QueryClient()}>
+        <NewWorkspacePage />
+      </QueryClientProvider>,
+    );
   });
   if (!renderer) throw new Error('page did not render');
   return renderer;

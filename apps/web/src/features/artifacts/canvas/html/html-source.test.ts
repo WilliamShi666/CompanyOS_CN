@@ -7,6 +7,7 @@ import {
   elements,
   insert,
   kindOf,
+  mergeSources,
   move,
   moveTo,
   parseSource,
@@ -49,6 +50,21 @@ describe('the source', () => {
     expect(out).toContain(':root { --accent: #2f6fdf; --radius: 12px; }');
     expect(out).toContain('<script>document.body.dataset.ready = "1"</script>');
     expect(out).toContain('<main style="padding: 64px"><h1>Your cart</h1>');
+  });
+
+  test('saving the same page again changes nothing (no line is added each time)', () => {
+    const once = serializeSource(parseSource(PAGE));
+    expect(serializeSource(parseSource(once))).toBe(once);
+    const commented = serializeSource(parseSource(`${PAGE.trim()}\n<!-- a -->\n<!-- b -->\n`));
+    expect(serializeSource(parseSource(commented))).toBe(commented);
+  });
+
+  test('a Cloudflare bot check saved into the file is dropped, the page\'s own scripts kept', () => {
+    const edge = `<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a1',t:'MTc='};";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');document.body.appendChild(a);c()}})();</script>`;
+    const saved = PAGE.replace('</body>', `${edge}${edge.replace("r:'a1'", "r:'b2'")}</body>`);
+    const out = serializeSource(parseSource(saved));
+    expect(out).not.toContain('__CF$cv$params');
+    expect(out).toBe(serializeSource(parseSource(PAGE)));
   });
 
   test('a comment written after </html> stays in the file', () => {
@@ -174,5 +190,52 @@ describe('edits', () => {
     } finally {
       for (const holder of holders) delete holder.innerHTML;
     }
+  });
+});
+
+describe('two writers (an agent wrote while this editor had changes)', () => {
+  const edited = (html: string, change: (src: ReturnType<typeof parseSource>) => void) => {
+    const src = parseSource(html);
+    change(src);
+    return serializeSource(src);
+  };
+  const retype = (selector: string, words: string) => (src: ReturnType<typeof parseSource>) => setText(src, tidOf(src.doc, src.doc.querySelector(selector)!), words);
+  const restyle = (selector: string, prop: string, value: string) => (src: ReturnType<typeof parseSource>) => setStyle(src, tidOf(src.doc, src.doc.querySelector(selector)!), prop, value);
+
+  test('changes to different tags on the same line are both kept', () => {
+    const ours = edited(PAGE, retype('h1', 'Your bag'));
+    const theirs = edited(PAGE, restyle('p', 'color', 'red'));
+    const merged = mergeSources(PAGE, ours, theirs)!;
+    expect(merged).toContain('<h1>Your bag</h1><p style="color: red">Two items</p>');
+  });
+
+  test('an element the agent added and a person\'s restyle are both kept', () => {
+    const ours = edited(PAGE, restyle('b', 'color', 'green'));
+    const theirs = PAGE.replace('</main>', '<footer>Checkout</footer></main>');
+    const merged = mergeSources(PAGE, ours, theirs)!;
+    expect(merged).toContain('<b style="color: green">$240</b></div><footer>Checkout</footer></main>');
+  });
+
+  test('both changing the same words is a conflict', () => {
+    expect(mergeSources(PAGE, edited(PAGE, retype('h1', 'Bag')), edited(PAGE, retype('h1', 'Basket')))).toBeNull();
+  });
+
+  test('both inserting at the same place is a conflict; the same change twice is not', () => {
+    expect(mergeSources(PAGE, PAGE.replace('</main>', '<i>a</i></main>'), PAGE.replace('</main>', '<i>b</i></main>'))).toBeNull();
+    const same = edited(PAGE, retype('h1', 'Bag'));
+    expect(mergeSources(PAGE, same, same)).toBe(same);
+  });
+
+  test('nothing changed on one side gives the other side', () => {
+    const theirs = edited(PAGE, restyle('main', 'padding', '8px'));
+    expect(mergeSources(PAGE, PAGE, theirs)).toBe(theirs);
+    expect(mergeSources(PAGE, theirs, PAGE)).toBe(theirs);
+  });
+
+  test('a file written by hand (unquoted attributes) merges against its parsed form', () => {
+    const base = '<!doctype html><html><body><p class=a>One</p>\n<p class=b>Two</p></body></html>';
+    const ours = edited(base, retype('.a', 'Uno'));
+    const theirs = base.replace('Two', 'Dos');
+    expect(mergeSources(base, ours, theirs)).toContain('<p class="a">Uno</p>\n<p class="b">Dos</p>');
   });
 });

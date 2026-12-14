@@ -9,6 +9,7 @@ import { logger } from '../lib/logger';
 import { type DriveRow, readDriveVolume, writeDriveVolume } from '../drives/service';
 import {
   commitVolume,
+  createVolumeFolder,
   DriveStorageError,
   driveStorageAvailable,
   isKortixInternalPath,
@@ -50,6 +51,8 @@ export interface VolumeOps {
   /** `overwrite: false` on an existing file, or a stale `ifMatch`, throws a 409 `DriveStorageError`. */
   write(drive: DriveRow, path: string, text: string, opts: { overwrite: boolean; ifMatch?: string }): Promise<void>;
   remove(drive: DriveRow, path: string): Promise<void>;
+  /** A new empty folder: true when this call made it, false when something is at `path` already (of two calls at once, one gets true). */
+  createFolder(drive: DriveRow, path: string): Promise<boolean>;
   /** The drive's newest commits, newest first. */
   commits(drive: DriveRow, limit: number): Promise<VolumeCommit[]>;
 }
@@ -100,6 +103,15 @@ const driveOps: VolumeOps = {
       await commitSave(volume);
     });
     noteDriveWrite(drive.driveId);
+  },
+  createFolder: async (drive, path) => {
+    const made = await writeDriveVolume(drive, async (volume) => {
+      const created = await createVolumeFolder(volume, path);
+      if (created) await commitSave(volume);
+      return created;
+    });
+    if (made) noteDriveWrite(drive.driveId);
+    return made;
   },
   commits: (drive, limit) => readDriveVolume(drive, (volume) => listVolumeCommits(volume, limit), () => []),
 };
