@@ -1355,12 +1355,12 @@ jobs:
       # is also the complete rollback.
       #
       # KORTIX_CONFIG_ARCHIVE_S3_* points the API's ONE object store
-      # (apps/api/src/object-store/s3.ts) at the SAME bucket for config release
+      # (apps/api/src/object-store/s3.ts) at the bucket for config release
       # archives, under the `config-releases/` prefix
-      # (KORTIX_CONFIG_ARCHIVE_S3_PREFIX, default). Own keys, not the snapshot
-      # ones, so naming a config bucket never starts the snapshot producer.
-      # Credentials: the task role, which already holds PutObject/GetObject on
-      # the objects and ListBucket on the bucket.
+      # (KORTIX_CONFIG_ARCHIVE_S3_PREFIX, default). Bucket and region are not
+      # pinned here: a deploy keeps the running task's values, and an operator
+      # moves the archive to another store through the environment's secret.
+      # A bucket without an endpoint and key pair uses the task role.
       # KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT=0 hands retention to the
       # bucket's lifecycle rule (expiration_days = 30 in
       # infra/terraform/modules/project-snapshots-bucket): that role has NO
@@ -1379,7 +1379,7 @@ jobs:
       # kortix.com, and every project gets the `chrome` flag by default.
       # Rollback: remove the key and redeploy; every /v1/chrome route answers 404
       # again and the flag is unavailable.
-      KORTIX_ECS_ENV_OVERRIDES: '{"KORTIX_PREVIEW_BASE_DOMAIN":"p.kortix.com","KORTIX_CAPTURE_S3_BUCKET":"kortix-prod-euc1-capture-store","KORTIX_CAPTURE_S3_REGION":"eu-central-1","KORTIX_CAPTURE_SQS_QUEUE_URL":"https://sqs.eu-central-1.amazonaws.com/935064898258/kortix-prod-euc1-capture-store-manifests","KORTIX_CAPTURE_STS_ROLE_ARN":"arn:aws:iam::935064898258:role/kortix-prod-euc1-capture-store-device","AUDIT_ARCHIVE_BUCKET":"kortix-prod-euc1-audit-archive","AUDIT_ARCHIVE_REGION":"eu-central-1","AUDIT_ARCHIVE_ENABLED":"true","KORTIX_CONFIG_ARCHIVE_S3_BUCKET":"kortix-prod-euc1-project-snapshots","KORTIX_CONFIG_ARCHIVE_S3_REGION":"eu-central-1","KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT":"0","KORTIX_WORKSPACE_VOLUMES":"on","KORTIX_SHARED_DRIVES":"true","KORTIX_CHROME_ENABLED":"true"}'
+      KORTIX_ECS_ENV_OVERRIDES: '{"KORTIX_PREVIEW_BASE_DOMAIN":"p.kortix.com","KORTIX_CAPTURE_S3_BUCKET":"kortix-prod-euc1-capture-store","KORTIX_CAPTURE_S3_REGION":"eu-central-1","KORTIX_CAPTURE_SQS_QUEUE_URL":"https://sqs.eu-central-1.amazonaws.com/935064898258/kortix-prod-euc1-capture-store-manifests","KORTIX_CAPTURE_STS_ROLE_ARN":"arn:aws:iam::935064898258:role/kortix-prod-euc1-capture-store-device","AUDIT_ARCHIVE_BUCKET":"kortix-prod-euc1-audit-archive","AUDIT_ARCHIVE_REGION":"eu-central-1","AUDIT_ARCHIVE_ENABLED":"true","KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT":"0","KORTIX_WORKSPACE_VOLUMES":"on","KORTIX_SHARED_DRIVES":"true","KORTIX_CHROME_ENABLED":"true"}'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Configure AWS credentials (OIDC)

@@ -971,6 +971,12 @@ const envSchema = z.object({
   KORTIX_CAPTURE_S3_CREATE_BUCKET: optBoolFalse,
   KORTIX_CAPTURE_S3_ACCESS_KEY_ID: optStr,
   KORTIX_CAPTURE_S3_SECRET_ACCESS_KEY: optStr,
+  // Managed Capture on Platinum. The server uses the S3 pair. Only the API
+  // mints short-lived device credentials with the volume-scoped API key.
+  KORTIX_CAPTURE_PLATINUM_VOLUME_ID: optStr,
+  KORTIX_CAPTURE_PLATINUM_API_KEY: optStr,
+  KORTIX_CAPTURE_PLATINUM_ACCESS_KEY_ID: optStr,
+  KORTIX_CAPTURE_PLATINUM_SECRET_ACCESS_KEY: optStr,
   // Credential issuer: STS AssumeRole with an inline session policy that
   // narrows the role to one device's prefix. AWS: the Terraform device role
   // (trusts the API task role). MinIO: any ARN; MinIO enforces the session
@@ -1403,6 +1409,23 @@ function validateEnv(): z.infer<typeof envSchema> {
   // endpoint, or silently resume writing to the old bucket during a rollout.
   if (result.success) {
     const settings = result.data;
+    const capture = [
+      settings.KORTIX_CAPTURE_PLATINUM_VOLUME_ID,
+      settings.KORTIX_CAPTURE_PLATINUM_API_KEY,
+      settings.KORTIX_CAPTURE_PLATINUM_ACCESS_KEY_ID,
+      settings.KORTIX_CAPTURE_PLATINUM_SECRET_ACCESS_KEY,
+    ].map((value) => value.trim());
+    if (capture.some(Boolean) && (
+      !capture.every(Boolean) || !/^vol_[A-Z0-9]{26}$/.test(capture[0]!) ||
+      settings.KORTIX_CAPTURE_S3_CREATE_BUCKET || settings.KORTIX_CAPTURE_S3_PROXY_TARGET ||
+      settings.KORTIX_CAPTURE_INDEX_POLL_SECONDS < 1
+    )) {
+      issues.push({
+        var: 'KORTIX_CAPTURE_PLATINUM_VOLUME_ID',
+        message: 'Set the Capture volume ID, volume-scoped API key and S3 pair together. Enable index polling and disable bucket creation and proxying.',
+        level: 'error',
+      });
+    }
     const target = [
       settings.KORTIX_PROJECT_SNAPSHOT_PLATINUM_BUCKET,
       settings.KORTIX_PROJECT_SNAPSHOT_PLATINUM_ENDPOINT,
@@ -1906,6 +1929,10 @@ export const config = {
   KORTIX_CAPTURE_S3_CREATE_BUCKET: env.KORTIX_CAPTURE_S3_CREATE_BUCKET,
   KORTIX_CAPTURE_S3_ACCESS_KEY_ID: env.KORTIX_CAPTURE_S3_ACCESS_KEY_ID,
   KORTIX_CAPTURE_S3_SECRET_ACCESS_KEY: env.KORTIX_CAPTURE_S3_SECRET_ACCESS_KEY,
+  KORTIX_CAPTURE_PLATINUM_VOLUME_ID: env.KORTIX_CAPTURE_PLATINUM_VOLUME_ID,
+  KORTIX_CAPTURE_PLATINUM_API_KEY: env.KORTIX_CAPTURE_PLATINUM_API_KEY,
+  KORTIX_CAPTURE_PLATINUM_ACCESS_KEY_ID: env.KORTIX_CAPTURE_PLATINUM_ACCESS_KEY_ID,
+  KORTIX_CAPTURE_PLATINUM_SECRET_ACCESS_KEY: env.KORTIX_CAPTURE_PLATINUM_SECRET_ACCESS_KEY,
   KORTIX_CAPTURE_STS_ROLE_ARN: env.KORTIX_CAPTURE_STS_ROLE_ARN,
   KORTIX_CAPTURE_STS_ENDPOINT: env.KORTIX_CAPTURE_STS_ENDPOINT,
   KORTIX_CAPTURE_SQS_QUEUE_URL: env.KORTIX_CAPTURE_SQS_QUEUE_URL,

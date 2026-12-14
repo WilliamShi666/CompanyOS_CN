@@ -369,6 +369,7 @@ storeFlow(
       "GET /v1/workspaces/:projectId/sessions/:sessionId/attachments/:attachmentId",
       "POST /v1/workspaces/:projectId/sessions/:sessionId/prompts",
       "DELETE /v1/workspaces/:projectId/sessions/:sessionId",
+      "POST /v1/workspaces/:projectId/sessions/:sessionId/restore",
       // `kortix sessions attachments` logs in, locates the session, reads its
       // saved transcript as the index, then fetches the bytes.
       "GET /v1/me",
@@ -616,22 +617,19 @@ storeFlow(
           )
         ).status(200);
         (await owner.get(download, { params })).status(404);
-        const db = new Client({ connectionString: ctx.env.databaseUrl!, ssl: dbSsl(ctx.env.databaseUrl) });
-        // A dropped connection must fail the next query, not crash the runner.
-        db.on("error", () => {});
-        await db.connect();
-        try {
-          const result = await db.query(
-            "SELECT count(*)::int AS count FROM storage.objects WHERE bucket_id='session-attachments' AND name=$1",
-            [`${project.id}/${sessionId}/${attachmentId}`],
-          );
-          // KRTX-1734: the session is restorable for 30 days, so its file is
-          // kept. The purge deletes it 30 days after the delete (SESS-51).
-          if (result.rows[0].count !== 1)
-            throw new Error(`a deleted session's file should stay until the purge, found ${result.rows[0].count}`);
-        } finally {
-          await db.end();
-        }
+        // KRTX-1734: the session is restorable for 30 days, so its file is
+        // kept. The purge deletes it 30 days after the delete (SESS-51). Read
+        // it back through a restore: the bucket can be on either store.
+        (
+          await owner.request(
+            "POST",
+            "/v1/workspaces/:projectId/sessions/:sessionId/restore",
+            { params },
+          )
+        ).status(200);
+        const kept = (await owner.get(download, { params })).status(200);
+        if (kept.text() !== contents)
+          throw new Error("a deleted session's file should stay until the purge");
       },
     );
   },

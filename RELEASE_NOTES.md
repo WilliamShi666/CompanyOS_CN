@@ -1,4 +1,5 @@
-Snapshots can move to a second object store
+Capture and config archives can use an S3-compatible store
 
-- New project snapshots can be saved to a second S3-compatible object store. Older snapshots stay readable from the original store.
-- The new store stays off until an operator configures it, so nothing changes by default.
+- Capture can keep its files on an S3-compatible store that issues its own one-hour device keys. Each key reaches only that device's folder, and policy files stay read-only.
+- Config archives can move to another store through settings, without a code change.
+- Both stay off until an operator configures them.
