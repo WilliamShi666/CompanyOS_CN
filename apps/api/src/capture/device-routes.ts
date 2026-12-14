@@ -283,7 +283,7 @@ function registerDeviceIssuerRoutes(app: OpenAPIHono<AppEnv>) {
             access_key_id: z.string(),
             secret_access_key: z.string(),
             // Omitted for a bring-your-own static-key store (no STS session token).
-            session_token: z.string().optional(),
+            session_token: z.string().nullish(),
             expires_at_ms: z.number(),
             path_style: z.boolean(),
           }),

@@ -31,6 +31,8 @@ mock.module('../capture/store', () => ({
       [...objects].filter(([key]) => key.startsWith(prefix)).map(([key, body]) => ({ key, bytes: body.byteLength, lastModified: new Date(0) })),
   },
   captureStoreConfigured: () => true,
+  PLATINUM_CAPTURE_ENDPOINT: 'https://store.test',
+  usesPlatinumCapture: () => false,
   captureRegion: () => 'us-east-1',
   deviceEndpoint: () => 'https://store.test',
 }));
