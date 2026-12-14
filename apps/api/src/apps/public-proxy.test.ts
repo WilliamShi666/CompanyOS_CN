@@ -526,6 +526,38 @@ describe('Apps public edge', () => {
     expect(result.get('content-security-policy-report-only')).toBe("img-src 'self'");
   });
 
+  test('strips a gateway-injected bare Content-Disposition attachment when the provider requires it', () => {
+    const bare = new Headers({
+      'content-disposition': 'attachment',
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+    });
+
+    const stripped = appPublicResponseHeaders(bare, { stripAttachmentDisposition: true });
+    expect(stripped.get('content-disposition')).toBeNull();
+    expect(stripped.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(stripped.get('content-security-policy')).toBe(
+      `default-src 'self'; ${appFrameAncestors()}`,
+    );
+
+    // A trailing semicolon is still the gateway's bare marker, not a download.
+    expect(appPublicResponseHeaders(new Headers({ 'content-disposition': 'attachment;' }), {
+      stripAttachmentDisposition: true,
+    }).get('content-disposition')).toBeNull();
+
+    // Platinum and other providers leave the upstream header untouched.
+    expect(appPublicResponseHeaders(bare, { stripAttachmentDisposition: false }).get('content-disposition'))
+      .toBe('attachment');
+    expect(appPublicResponseHeaders(bare).get('content-disposition')).toBe('attachment');
+
+    // An explicit filename is the App asking for a download; never strip it.
+    const download = new Headers({
+      'content-disposition': 'attachment; filename="report.pdf"',
+    });
+    expect(appPublicResponseHeaders(download, { stripAttachmentDisposition: true }).get('content-disposition'))
+      .toBe('attachment; filename="report.pdf"');
+  });
+
   test("on the owner's own domain, the App's framing policy stands and Kortix adds no framer", () => {
     const own = appPublicResponseHeaders(new Headers({
       'x-frame-options': 'DENY',

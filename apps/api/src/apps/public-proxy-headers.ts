@@ -103,7 +103,16 @@ export function ownDomainHost(publicHost: string): boolean {
  * App's framing policy stands, and an App that sets none (a static App cannot)
  * can be framed by its own origin only.
  */
-export function appPublicResponseHeaders(upstreamHeaders: Headers, options: { ownDomain?: boolean } = {}): Headers {
+export interface AppPublicResponseHeadersOptions {
+  ownDomain?: boolean;
+  /** Strip a bare gateway-injected `Content-Disposition: attachment`. */
+  stripAttachmentDisposition?: boolean;
+}
+
+export function appPublicResponseHeaders(
+  upstreamHeaders: Headers,
+  options: AppPublicResponseHeadersOptions = {},
+): Headers {
   const headers = new Headers(upstreamHeaders);
   // An App's own headers never mark a response shareable at the edge.
   headers.delete(APP_EDGE_CACHEABLE_HEADER);
@@ -111,6 +120,17 @@ export function appPublicResponseHeaders(upstreamHeaders: Headers, options: { ow
   // cache on the API host and path, not the App host. Only the apps-router
   // Worker decides edge caching, keyed on the App host.
   headers.set('cloudflare-cdn-cache-control', 'no-store');
+  // Some provider HTTP gateways stamp a bare `attachment` disposition on every
+  // proxied response. A browser then downloads the App's HTML instead of
+  // rendering it, leaving live previews on about:blank. Strip only the bare
+  // gateway value: an explicit filename is the App asking for a download.
+  // Mirrors `clientResponseHeaders` in sandbox-proxy/preview-response.ts.
+  if (options.stripAttachmentDisposition) {
+    const disposition = headers.get('content-disposition');
+    if (disposition && /^\s*attachment\s*;?\s*$/i.test(disposition)) {
+      headers.delete('content-disposition');
+    }
+  }
 
   if (options.ownDomain) {
     const csp = headers.get('content-security-policy')?.trim().replace(/;$/, '') ?? '';

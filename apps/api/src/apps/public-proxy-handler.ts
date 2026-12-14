@@ -4,6 +4,7 @@ import { markComputeSessionAlive } from '../billing/services/compute-metering';
 import { type SandboxProviderName } from '../config';
 import { db } from '../shared/db';
 import { ingressTargetUrl } from '../platform/providers/ingress-url';
+import { providerCapabilities } from '../platform/providers';
 import { AppAccountUnfundedError, AppLimitError } from './limits';
 import { AppHostingProvider } from './hosting';
 import { enqueueCurrentAppRuntime } from './deployment-worker';
@@ -319,7 +320,12 @@ async function respondFromUpstream(
     return ownDomain ? kortixPageOnOwnDomain(coldStartResponse) : coldStartResponse;
   }
 
-  const responseHeaders = appPublicResponseHeaders(upstream.headers, { ownDomain });
+  const responseHeaders = appPublicResponseHeaders(upstream.headers, {
+    ownDomain,
+    stripAttachmentDisposition: Boolean(
+      providerCapabilities(runtime.provider)?.stripAttachmentDisposition,
+    ),
+  });
   for (const name of ['connection', 'keep-alive', 'transfer-encoding', 'upgrade']) {
     responseHeaders.delete(name);
   }
