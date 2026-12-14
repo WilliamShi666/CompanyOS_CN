@@ -255,17 +255,27 @@ export class AliyunSandboxOpenApiClient {
   }
 
   private async dataPlaneRequest<T>(
-    method: 'GET' | 'DELETE',
+    method: 'GET' | 'POST' | 'DELETE',
     path: string,
-    timeoutMs = 15_000,
+    opts: {
+      body?: unknown;
+      timeoutMs?: number;
+      redactSecrets?: string[];
+      allowNotFound?: boolean;
+    } = {},
   ): Promise<{ status: number; data: T | null; text: string }> {
     if (!this.isDataPlaneConfigured()) {
       throw new Error('[cn-e2b-openapi] CN_SANDBOX_API_KEY and CN_SANDBOX_API_URL are required');
     }
+    const rawBody = opts.body !== undefined ? JSON.stringify(opts.body) : '';
     const res = await this.fetchFn(`${this.dataPlaneApiUrl}${path}`, {
       method,
-      headers: { 'X-API-Key': this.dataPlaneApiKey },
-      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        'X-API-Key': this.dataPlaneApiKey,
+        ...(rawBody ? { 'content-type': 'application/json' } : {}),
+      },
+      ...(rawBody ? { body: rawBody } : {}),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
     });
     const text = await res.text().catch(() => '');
     let data: T | null = null;
@@ -275,6 +285,17 @@ export class AliyunSandboxOpenApiClient {
       } catch {
         data = null;
       }
+    }
+    if (res.status >= 400 && !(opts.allowNotFound && res.status === 404)) {
+      const errObj = (data ?? {}) as { code?: unknown; message?: unknown };
+      const message = String(
+        errObj.message ?? (text || `cn-e2b data plane ${method} ${path} failed (${res.status})`),
+      );
+      throw new AliyunOpenApiError(
+        res.status,
+        String(errObj.code ?? `HTTP_${res.status}`),
+        `[cn-e2b] ${method} ${path} failed (${res.status}): ${this.redact(message, opts.redactSecrets)}`,
+      );
     }
     return { status: res.status, data, text };
   }
@@ -406,10 +427,7 @@ export class AliyunSandboxOpenApiClient {
     if (this.isDataPlaneConfigured()) {
       const res = await this.dataPlaneRequest<
         Array<Record<string, unknown>> | { templates?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>> }
-      >('GET', '/templates', 15_000);
-      if (res.status === 401 || res.status === 403) {
-        throw new AliyunOpenApiError(res.status, 'UNAUTHORIZED', `[cn-e2b] template list auth failed (${res.status})`);
-      }
+      >('GET', '/templates', { timeoutMs: 15_000 });
       if (res.status < 200 || res.status >= 300 || !res.data) {
         throw new Error(`[cn-e2b] GET /templates failed (${res.status})`);
       }
@@ -420,6 +438,81 @@ export class AliyunSandboxOpenApiClient {
     }
 
     return [];
+  }
+
+  /**
+   * Build a template from a registry image through the E2B-compatible data
+   * plane. App deployments already build and push their image with Docker;
+   * this path needs only CN_SANDBOX_API_KEY, not Aliyun OpenAPI AccessKeys.
+   */
+  async createTemplateFromImageBuild(input: {
+    name: string;
+    image: string;
+    cpu: number;
+    memoryMb: number;
+    registryCredentials?: { username: string; password: string };
+  }): Promise<{ templateId: string; buildId: string }> {
+    const create = await this.dataPlaneRequest<{
+      templateID?: string;
+      buildID?: string;
+    }>('POST', '/v3/templates', {
+      body: {
+        name: input.name,
+        alias: input.name,
+        cpuCount: input.cpu,
+        memoryMB: input.memoryMb,
+      },
+      timeoutMs: 30_000,
+    });
+    const templateId = (create.data?.templateID ?? '').trim();
+    const buildId = (create.data?.buildID ?? '').trim();
+    if (!templateId || !buildId) {
+      throw new Error('[cn-e2b] POST /v3/templates response missing templateID or buildID');
+    }
+
+    const redactSecrets = input.registryCredentials ? [input.registryCredentials.password] : [];
+    await this.dataPlaneRequest(
+      'POST',
+      `/v2/templates/${encodeURIComponent(templateId)}/builds/${encodeURIComponent(buildId)}`,
+      {
+        body: {
+          fromImage: input.image,
+          ...(input.registryCredentials
+            ? {
+                fromImageRegistry: {
+                  type: 'registry',
+                  username: input.registryCredentials.username,
+                  password: input.registryCredentials.password,
+                },
+              }
+            : {}),
+        },
+        timeoutMs: 30_000,
+        redactSecrets,
+      },
+    );
+
+    return { templateId, buildId };
+  }
+
+  async getTemplateBuildStatus(
+    templateId: string,
+    buildId: string,
+  ): Promise<{ status: string; reason?: string }> {
+    const res = await this.dataPlaneRequest<{
+      status?: string;
+      reason?: string | { message?: string };
+    }>(
+      'GET',
+      `/templates/${encodeURIComponent(templateId)}/builds/${encodeURIComponent(buildId)}/status`,
+      { timeoutMs: 15_000 },
+    );
+    const reason =
+      typeof res.data?.reason === 'string' ? res.data.reason : res.data?.reason?.message;
+    return {
+      status: String(res.data?.status ?? 'unknown'),
+      reason,
+    };
   }
 
   async deleteTemplate(templateIdOrName: string): Promise<void> {
@@ -448,15 +541,19 @@ export class AliyunSandboxOpenApiClient {
     }
 
     if (this.isDataPlaneConfigured()) {
-      const res = await this.dataPlaneRequest<unknown>(
-        'DELETE',
-        `/templates/${encodeURIComponent(templateIdOrName)}`,
-        15_000,
+      const remove = (id: string) =>
+        this.dataPlaneRequest<unknown>('DELETE', `/templates/${encodeURIComponent(id)}`, {
+          timeoutMs: 15_000,
+          allowNotFound: true,
+        });
+      const res = await remove(templateIdOrName);
+      if (res.status !== 404) return;
+
+      const byName = (await this.listTemplates()).find((t) =>
+        matchesTemplateIdentifier(t, templateIdOrName),
       );
-      if (res.status === 404) return;
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(`[cn-e2b] DELETE /templates/${templateIdOrName} failed (${res.status})`);
-      }
+      if (!byName) return;
+      await remove(byName.templateId);
     }
   }
 }

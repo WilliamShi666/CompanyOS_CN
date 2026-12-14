@@ -26,6 +26,35 @@ export const CN_E2B_GEN2_READY_CMD =
 const BUILD_POLL_DEADLINE_MS = 10 * 60_000;
 const BUILD_POLL_INTERVAL_MS = 4_000;
 
+export function dockerBuildxPushArgs(opts: {
+  contextDir: string;
+  dockerfilePath: string;
+  imageUri: string;
+  dockerMirror: string;
+}): string[] {
+  return [
+    'buildx',
+    'build',
+    '--platform',
+    'linux/amd64',
+    // ACR Personal rejects buildx provenance/SBOM attestation manifests
+    // ("unknown manifest class for application/vnd.oci.empty.v1+json").
+    // The template build needs one plain linux/amd64 image manifest.
+    '--provenance=false',
+    '--sbom=false',
+    '--build-arg',
+    'CN_MIRROR=1',
+    '--build-arg',
+    `DOCKER_MIRROR=${opts.dockerMirror}`,
+    '-f',
+    opts.dockerfilePath,
+    '-t',
+    opts.imageUri,
+    '--push',
+    opts.contextDir,
+  ];
+}
+
 export interface CnE2bSnapshotAdapterDeps {
   openApiClient?: AliyunSandboxOpenApiClient;
   stageBuildContext?: typeof stageRuntimeBuildContext;
@@ -83,22 +112,7 @@ async function defaultRunContainerBuildAndPush(opts: {
   if (opts.username && opts.password) {
     await runCmd(['login', opts.registry, '--username', opts.username, '--password-stdin'], `${opts.password}\n`);
   }
-  await runCmd([
-    'buildx',
-    'build',
-    '--platform',
-    'linux/amd64',
-    '--build-arg',
-    'CN_MIRROR=1',
-    '--build-arg',
-    `DOCKER_MIRROR=${opts.dockerMirror}`,
-    '-f',
-    opts.dockerfilePath,
-    '-t',
-    opts.imageUri,
-    '--push',
-    opts.contextDir,
-  ]);
+  await runCmd(dockerBuildxPushArgs(opts));
 }
 
 export class CnE2bSnapshotAdapter implements SandboxProviderAdapter {
@@ -111,6 +125,10 @@ export class CnE2bSnapshotAdapter implements SandboxProviderAdapter {
 
   private client(): AliyunSandboxOpenApiClient {
     return this.deps.openApiClient ?? new AliyunSandboxOpenApiClient();
+  }
+
+  private isDataPlaneConfigured(client: AliyunSandboxOpenApiClient): boolean {
+    return typeof client.isDataPlaneConfigured === 'function' && client.isDataPlaneConfigured();
   }
 
   isConfigured(): boolean {
@@ -175,9 +193,21 @@ export class CnE2bSnapshotAdapter implements SandboxProviderAdapter {
       }
     }
 
-    if (!client.isConfigured()) {
+    const openApiConfigured = client.isConfigured();
+    const dataPlaneConfigured = this.isDataPlaneConfigured(client);
+    const useDataPlaneAppBuild = dataPlaneConfigured && input.runtimeProfile === 'app';
+    if (!openApiConfigured && !dataPlaneConfigured) {
       throw new Error(
         '[cn-e2b] Cannot build custom snapshot: configure CN_SANDBOX_ALIYUN_ACCESS_KEY_ID, ' +
+          'CN_SANDBOX_ALIYUN_ACCESS_KEY_SECRET, and CN_SANDBOX_ALIYUN_TEAM_ID, or configure ' +
+          'CN_SANDBOX_API_KEY with CN_SANDBOX_ACR_REGISTRY, CN_SANDBOX_ACR_NAMESPACE, and ' +
+          'CN_SANDBOX_ACR_USERNAME / CN_SANDBOX_ACR_PASSWORD for App builds, or set a ready ' +
+          'CN_SANDBOX_TEMPLATE / CN_SANDBOX_MYKORTIX_TEMPLATE.',
+      );
+    }
+    if (!openApiConfigured && !useDataPlaneAppBuild) {
+      throw new Error(
+        '[cn-e2b] Non-App snapshot builds require CN_SANDBOX_ALIYUN_ACCESS_KEY_ID, ' +
           'CN_SANDBOX_ALIYUN_ACCESS_KEY_SECRET, and CN_SANDBOX_ALIYUN_TEAM_ID, or set a ready ' +
           'CN_SANDBOX_TEMPLATE / CN_SANDBOX_MYKORTIX_TEMPLATE.',
       );
@@ -227,6 +257,38 @@ export class CnE2bSnapshotAdapter implements SandboxProviderAdapter {
       const diskSizeMb = Math.max(input.spec.diskGb ?? DEFAULT_DISK_GB, cfg.defaultDiskGb) * 1024;
       const username = (config.CN_SANDBOX_ACR_USERNAME ?? '').trim();
       const password = (config.CN_SANDBOX_ACR_PASSWORD ?? '').trim();
+      const deadline = Date.now() + (this.deps.buildDeadlineMs ?? BUILD_POLL_DEADLINE_MS);
+      const pollMs = this.deps.pollIntervalMs ?? BUILD_POLL_INTERVAL_MS;
+
+      if (useDataPlaneAppBuild) {
+        // Apps start through kortix-appd via envd, so the data-plane template
+        // build does not need startCmd/readyCmd (which it rejects).
+        const build = await client.createTemplateFromImageBuild({
+          name: input.snapshotName,
+          image: imageUri,
+          cpu,
+          memoryMb,
+          ...(username && password ? { registryCredentials: { username, password } } : {}),
+        });
+        let lastState: ProviderState = 'building';
+        while (Date.now() < deadline) {
+          await tap?.heartbeat?.();
+          const status = await client.getTemplateBuildStatus(build.templateId, build.buildId);
+          lastState = normalizeExistingProviderState(status.status);
+          if (lastState === 'active') {
+            return { externalTemplateId: build.templateId };
+          }
+          if (lastState === 'build_failed') {
+            throw new Error(
+              `[cn-e2b] template ${input.snapshotName} (${build.templateId}) build failed: ${status.reason ?? 'unknown'}`,
+            );
+          }
+          await new Promise((r) => setTimeout(r, pollMs));
+        }
+        throw new Error(
+          `[cn-e2b] template ${input.snapshotName} (${build.templateId}) did not become ready (last state: ${lastState})`,
+        );
+      }
 
       const created = await client.createTemplate({
         name: input.snapshotName,
@@ -243,8 +305,6 @@ export class CnE2bSnapshotAdapter implements SandboxProviderAdapter {
         return { externalTemplateId: created.templateId };
       }
 
-      const deadline = Date.now() + (this.deps.buildDeadlineMs ?? BUILD_POLL_DEADLINE_MS);
-      const pollMs = this.deps.pollIntervalMs ?? BUILD_POLL_INTERVAL_MS;
       let lastState: ProviderState = 'building';
       while (Date.now() < deadline) {
         await tap?.heartbeat?.();
@@ -273,13 +333,15 @@ export class CnE2bSnapshotAdapter implements SandboxProviderAdapter {
 
   async deleteSnapshot(snapshotName: string): Promise<void> {
     const client = this.client();
-    if (!this.isConfigured() && !client.isConfigured()) return;
+    if (!this.isConfigured() && !client.isConfigured() && !this.isDataPlaneConfigured(client))
+      return;
     await client.deleteTemplate(snapshotName);
   }
 
   async listSnapshots(): Promise<Array<{ name: string }>> {
     const client = this.client();
-    if (!this.isConfigured() && !client.isConfigured()) return [];
+    if (!this.isConfigured() && !client.isConfigured() && !this.isDataPlaneConfigured(client))
+      return [];
     const list = await client.listTemplates();
     return list.map((item) => ({ name: item.name }));
   }
