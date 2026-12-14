@@ -1,5 +1,6 @@
-Audit archives can continue in a second locked bucket
+Email sign-ups are counted correctly
 
-- Later audit archive weeks can be kept in a second locked bucket. Exports read both and fail clearly if either one is unavailable.
-- Audit exports now check every archived week against its manifest.
-- The second bucket stays off until an operator configures it.
+### Fixed
+- An email sign-up now counts as a sign-up when the link is opened more than a minute after it was sent. It used to count as a sign-in.
+- A sign-up is still counted when the page reloads right after signing in.
+- Your answer to the advertising cookie question is kept with your account's analytics record, and changing it takes effect at once.

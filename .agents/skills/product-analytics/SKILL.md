@@ -189,7 +189,7 @@ Every client event carries `platform`: `web`, `desktop`, `ios` or `android`.
 | `demo_requested` | web | the demo form was stored (`/api/demo-request` 2xx) | `source`, `qualified`, `location` |
 | `demo_booked` | web | a call was booked in the form's calendar | `source`, `location` |
 | `story_progress` | web | a scroll story (`/stories/<slug>`) passed 25, 50 or 75 % of the way to its last frame, or its last frame shows (100); once each per page view | `story` (slug), `percent` |
-| `auth_completed` | web | the browser lands after sign-up or sign-in | `kind` (`signup`/`login`), `method` |
+| `auth_completed` | web | the browser lands after sign-up or sign-in. `signup`: the account is under 60 s old, or this is its first sign-in (no `terms_accepted_at` yet) within 7 days. `auth_event` stays in the URL until PostHog has the event (`auth-event-tracker.tsx`) | `kind` (`signup`/`login`), `method` |
 | `screen_ready` | web | an app screen (signed-in and token pages; Speed Insights covers the rest) shows its data, once per navigation (`lib/analytics/screen-timing.ts`): the React Query reads behind it settled (no request for 0.5 s), or, on the session screen, the saved conversation is visible. A new session, a fully cached screen, a hidden tab and anything over 60 s send nothing | `screen` (route template, `/workspaces/:id`), `duration_ms`, `navigation` (`load`: from the browser's navigation start; `route`: from the in-app route change), `fetches` (React Query fetches it took) |
 | `setup_prompt_copied` | web | a Loopmaxxing copy button (or its C key) put the setup prompt on the clipboard | `template` (the one the prompt names, else `none`), `method` (`button`/`key`), `location` |
 | `agent_setup_cta_clicked` | web | "Set up with your coding agent" on the homepage opened its dialog (`features/marketing/agent-setup/agent-setup-cta.tsx`); once per click | `source` (`homepage`), `page_path`, `prompt_version` |
@@ -353,13 +353,20 @@ no tagging beyond their own auto-tagging.
 
 ### Google Ads conversions
 
-Google Ads counts two conversions, uploaded from PostHog by the destination
-"Google Ads Conversions" (template `template-google-ads`, import from clicks):
+Google Ads counts these conversions, uploaded from PostHog by the destination
+"Google Ads Conversions" (template `template-google-ads`, import from clicks).
+A person cannot use the app before the card is in, so the card is the goal the
+campaigns bid on (decision 2026-12-14); the sign-up is only observed.
 
-| Google Ads conversion action | PostHog event |
-|---|---|
-| Sign-up (PostHog) | `auth_completed` with `kind: signup` |
-| Call booked (PostHog) | `demo_booked` |
+| Google Ads conversion action | PostHog event | Consent read from | Role |
+|---|---|---|---|
+| Card connected (PostHog) | `subscription_activated` (a signup trial or a paid plan; the API sends it from the Stripe webhook) | `person.properties.ad_consent` | primary |
+| Sign-up (PostHog) | `auth_completed` with `kind: signup` | `event.properties.ad_consent` | secondary |
+| Call booked (PostHog) | `demo_booked` | `event.properties.ad_consent` | primary |
+
+Status 2026-12-14: the card row is not in the destination yet. It needs the
+conversion action in Google Ads and a production release that writes
+`person.properties.ad_consent`. Until then the sign-up stays primary.
 
 The upload matches the ad click by its click ID. The destination reads
 `event.properties.gclid` first, then the person's `gclid` and `$initial_gclid`
@@ -374,6 +381,10 @@ destination drops internal and test users (the project's test-account filter).
 Both send only events with `ad_consent: granted` (decision 2026-12-11). Every
 web event carries `ad_consent` (`granted`, `denied`, `unknown`), read from the
 CookieYes `advertisement` category (`readAdConsent` in `posthog-config.ts`).
+A server event cannot read the banner cookie, so the web also writes the answer
+to the person (`adConsentPersonProperty`: at sign-in, on every page load of a
+signed-in person, and when they change it). `unknown` is never written: a
+second browser that was never asked keeps the earlier answer.
 A visitor who rejected or never answered the advertising category is never
 sent to Google. The sign-up is the web event, not `user_signed_up`: the API
 cannot read the banner cookie. GTM cannot fire these conversions because it

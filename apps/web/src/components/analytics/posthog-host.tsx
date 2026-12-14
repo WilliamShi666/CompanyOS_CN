@@ -8,6 +8,7 @@
  */
 
 import { setReplayUser, startPostHog, syncPostHogPage } from '@/lib/analytics/posthog-client';
+import { adConsentPersonProperty } from '@/lib/analytics/posthog-config';
 import { getBrowserSession, onBrowserAuthChange } from '@/lib/auth/browser-session';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -59,7 +60,7 @@ export function PostHogHost() {
         if (identified === user.id) return;
         identified = user.id;
         // The user id only: no email or name goes to PostHog (data minimization).
-        posthog.identify(user.id, undefined, { signed_up_at: user.created_at });
+        posthog.identify(user.id, adConsentPersonProperty(document.cookie), { signed_up_at: user.created_at });
         setReplayUser(posthog, { id: user.id, createdAt: user.created_at });
       } else if (event === 'SIGNED_OUT') {
         identified = null;
