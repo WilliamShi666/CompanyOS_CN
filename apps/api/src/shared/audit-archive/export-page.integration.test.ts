@@ -7,9 +7,10 @@ import { PgClient } from '../../__tests__/helpers/pg-client';
 import { type AuditFilterInput, buildFilters } from '../../accounts/audit-filters';
 import { type AuditEventRow, parseAuditCursor } from '../audit-query';
 import { db } from '../db';
-import { type ArchiveStore, runArchivePass } from './archive';
+import { runArchivePass } from './archive';
 import { readExportPage } from './export-page';
 import { weekStartOf } from './format';
+import { type ArchiveBucket, archiveOver } from './stores';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const A = 'b9300000-0000-4000-a000-000000000001';
@@ -20,8 +21,9 @@ const daysAgo = (n: number) => new Date(Date.now() - n * DAY).toISOString();
 
 function fakeStore() {
   const objects = new Map<string, Buffer>();
-  const store: ArchiveStore & { objects: Map<string, Buffer>; list(prefix: string): Promise<Array<{ key: string }>>; getBytes(key: string): Promise<Uint8Array | null> } = {
+  const store: ArchiveBucket & { objects: Map<string, Buffer> } = {
     objects,
+    lockMode: async () => 'COMPLIANCE',
     async putLocked(input) {
       if (objects.has(input.key)) return 'exists';
       objects.set(input.key, input.body);
@@ -54,7 +56,7 @@ async function pgIds(filters: Partial<AuditFilterInput>): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-async function allPages(store: ReturnType<typeof fakeStore> | null, filters: Partial<AuditFilterInput>, limit: number): Promise<string[]> {
+async function allPages(store: ArchiveBucket | null, filters: Partial<AuditFilterInput>, limit: number): Promise<string[]> {
   const ids: string[] = [];
   let cursor: ReturnType<typeof parseAuditCursor> = null;
   for (let page = 0; page < 100; page += 1) {
@@ -74,7 +76,7 @@ const visible = {
 };
 
 /** Every page of the export with `visible`, oldest first. */
-async function visiblePages(store: ReturnType<typeof fakeStore>, limit: number): Promise<string[][]> {
+async function visiblePages(store: ArchiveBucket, limit: number): Promise<string[][]> {
   const pages: string[][] = [];
   let cursor: ReturnType<typeof parseAuditCursor> = null;
   for (let page = 0; page < 100; page += 1) {
@@ -90,7 +92,10 @@ describe.skipIf(!databaseUrl)('export across the archive and PostgreSQL — real
   const wOld1 = weekStartOf(new Date(Date.now() - 130 * DAY));
   const wOld2 = weekStartOf(new Date(Date.now() - 110 * DAY));
   const wKept = weekStartOf(new Date(Date.now() - 7 * DAY));
-  const store = fakeStore();
+  // The weeks are split between two buckets, so every case below reads across that boundary too.
+  const first = fakeStore();
+  const second = fakeStore();
+  const store = archiveOver(first, { bucket: second, fromWeek: wOld2, untilWeek: null });
   const FILTERS: Array<[string, Partial<AuditFilterInput>]> = [
     ['no filter', {}],
     ['action prefix', { actionPrefix: 'iam.group' }],
@@ -147,7 +152,7 @@ describe.skipIf(!databaseUrl)('export across the archive and PostgreSQL — real
     // removal, or while the legacy table exists): its object must NOT be served, PostgreSQL is.
     await q(`INSERT INTO kortix.audit_archive_chunks(week_start, status) VALUES ($1, 'archived')`, [wKept]);
     const bogus = Buffer.from(`${JSON.stringify({ event_id: '00000000-0000-4000-8000-00000000bad1', account_id: A, action: 'kept.bogus', resource_type: 'test', occurred_at: `${wKept}T01:00:00.000000Z` })}\n`);
-    store.objects.set(`audit/${A}/${wKept.slice(0, 4)}/${wKept}.000.jsonl.gz`, gzipSync(bogus));
+    second.objects.set(`audit/${A}/${wKept.slice(0, 4)}/${wKept}.000.jsonl.gz`, gzipSync(bogus));
   });
 
   afterAll(async () => {
@@ -192,6 +197,18 @@ describe.skipIf(!databaseUrl)('export across the archive and PostgreSQL — real
       expect({ limit, empty: pages.filter((page) => page.length === 0).length }).toEqual({ limit, empty: 0 });
       expect(pages.flat()).toEqual(shown);
     }
+  });
+
+  test('both buckets hold weeks, and one bucket with all of them exports the same rows', async () => {
+    expect([first, second].map((bucket) => [...bucket.objects.keys()].some((k) => k.startsWith(`audit/${A}/`)))).toEqual([true, true]);
+    const whole = fakeStore();
+    for (const [key, body] of [...first.objects, ...second.objects]) whole.objects.set(key, body);
+    expect(await allPages(archiveOver(whole, null), {}, 1000)).toEqual(expected.get('no filter')!);
+  });
+
+  test('a boundary that does not match where the weeks are stops the export, instead of leaving rows out', async () => {
+    await expect(allPages(archiveOver(first, null), {}, 1000)).rejects.toThrow('missing from');
+    await expect(allPages(archiveOver(first, { bucket: second, fromWeek: wOld1, untilWeek: null }), {}, 1000)).rejects.toThrow('missing from');
   });
 
   test('without a store the export is PostgreSQL only', async () => {

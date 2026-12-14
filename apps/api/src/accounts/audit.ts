@@ -549,7 +549,7 @@ auditRouter.openapi(
     // Ascending, across the archive (weeks older than HOT_DAYS, S3) and PostgreSQL. A bucket that is
     // not configured means PostgreSQL only.
     const page = await readExportPage(
-      { db, store: auditArchiveStore().configured ? auditArchiveStore() : null },
+      { db, store: auditArchiveStore() },
       {
         accountId,
         cursor: parsedCursor,
