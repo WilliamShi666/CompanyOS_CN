@@ -590,11 +590,18 @@ export class CnE2bProvider implements SandboxProvider {
           }
         : {}),
       ...(cfg.privateTraffic ? { network: { allowPublicTraffic: false } } : {}),
-      // The gateway reads top-level `autoPause` and `autoResume: { enabled }`
-      // (the e2b SDK wire shape). A nested `lifecycle` object returns 201 but
-      // is ignored: a paused box then answers 500 and never resumes.
-      autoPause: true,
-      autoResume: { enabled: cfg.autoResume },
+      // App templates are built without snapshot support, so `autoPause: true`
+      // returns 400. Apps wake through ensureRunning(); E2B defaults both
+      // fields to false when omitted.
+      ...(workloadType === 'app'
+        ? {}
+        : {
+            // The gateway reads top-level `autoPause` and `autoResume: { enabled }`
+            // (the e2b SDK wire shape). A nested `lifecycle` object returns 201 but
+            // is ignored: a paused box then answers 500 and never resumes.
+            autoPause: true,
+            autoResume: { enabled: cfg.autoResume },
+          }),
     };
 
     const res = await this.requestJson<E2bSandboxRecord>(cfg, '/sandboxes', {

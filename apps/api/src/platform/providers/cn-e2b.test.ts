@@ -114,6 +114,41 @@ describe('CnE2bProvider', () => {
     expect(endpoint.headers.Authorization).toBe('Bearer svc_key_1');
   });
 
+  test('create() omits autoPause and autoResume for App workloads', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      ownershipMarker: async () => 'v2-owner-hash',
+      fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({
+            sandboxID: 'sbx-app-1',
+            templateID: 'kortix-appimg-test-1',
+            envdAccessToken: 'envd_app_tok',
+          }),
+          { status: 201 },
+        );
+      }) as typeof fetch,
+    });
+
+    const result = await provider.create({
+      accountId: 'acct-1',
+      userId: 'user-1',
+      name: 'app-hello-v1',
+      snapshot: 'kortix-appimg-test-1',
+      workloadType: 'app',
+      envVars: { KORTIX_APPD_TOKEN: 'appd_tok' },
+    });
+
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]?.templateID).toBe('kortix-appimg-test-1');
+    expect(bodies[0]?.metadata).toMatchObject({ 'kortix.workload': 'app' });
+    expect('autoPause' in (bodies[0] ?? {})).toBe(false);
+    expect('autoResume' in (bodies[0] ?? {})).toBe(false);
+    expect(result.baseUrl).toContain('/v1/p/sbx-app-1/8080');
+  });
+
   test('create() respects privateTraffic:false and maps 404/409 building errors while redacting secrets', async () => {
     const providerPublic = new CnE2bProvider({
       resolveConfig: () => makeConfig({ privateTraffic: false, autoResume: false }),
