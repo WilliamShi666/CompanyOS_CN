@@ -1,3 +1,4 @@
+import { nextArchiveProblem } from './shared/audit-archive/stores';
 import { storageBackendProblem } from './shared/storage-public-base';
 import { hydrateEnvironmentSecret } from '@kortix/shared';
 import { z } from '@hono/zod-openapi';
@@ -883,6 +884,17 @@ const envSchema = z.object({
   AUDIT_ARCHIVE_FORCE_PATH_STYLE: optBoolFalse,
   AUDIT_ARCHIVE_ACCESS_KEY_ID: optStr,
   AUDIT_ARCHIVE_SECRET_ACCESS_KEY: optStr,
+  // A second locked bucket for whole weeks (Monday 00:00 UTC, the audit partitions): those from
+  // NEXT_FROM_WEEK on, and before NEXT_UNTIL_WEEK when it is set. Every other week stays in the
+  // bucket above, and the export reads both. FROM must be a week that is not exported yet. Once a
+  // week is in this bucket keep these settings until it expires: to go back, set NEXT_UNTIL_WEEK.
+  AUDIT_ARCHIVE_NEXT_FROM_WEEK: optStr,
+  AUDIT_ARCHIVE_NEXT_UNTIL_WEEK: optStr,
+  AUDIT_ARCHIVE_NEXT_BUCKET: optStr,
+  AUDIT_ARCHIVE_NEXT_REGION: optStr,
+  AUDIT_ARCHIVE_NEXT_ENDPOINT: optUrl(''),
+  AUDIT_ARCHIVE_NEXT_ACCESS_KEY_ID: optStr,
+  AUDIT_ARCHIVE_NEXT_SECRET_ACCESS_KEY: optStr,
   /** Read rate cap (rows per second) for the export and the legacy-table tally: the job must not compete with ingest for IO. */
   AUDIT_ARCHIVE_ROWS_PER_SECOND: optInt(5_000),
 
@@ -1409,6 +1421,8 @@ function validateEnv(): z.infer<typeof envSchema> {
   // endpoint, or silently resume writing to the old bucket during a rollout.
   if (result.success) {
     const settings = result.data;
+    const archiveProblem = nextArchiveProblem(settings);
+    if (archiveProblem) issues.push({ var: 'AUDIT_ARCHIVE_NEXT_FROM_WEEK', message: archiveProblem, level: 'error' });
     const capture = [
       settings.KORTIX_CAPTURE_PLATINUM_VOLUME_ID,
       settings.KORTIX_CAPTURE_PLATINUM_API_KEY,
@@ -1919,6 +1933,13 @@ export const config = {
   AUDIT_ARCHIVE_FORCE_PATH_STYLE: env.AUDIT_ARCHIVE_FORCE_PATH_STYLE,
   AUDIT_ARCHIVE_ACCESS_KEY_ID: env.AUDIT_ARCHIVE_ACCESS_KEY_ID,
   AUDIT_ARCHIVE_SECRET_ACCESS_KEY: env.AUDIT_ARCHIVE_SECRET_ACCESS_KEY,
+  AUDIT_ARCHIVE_NEXT_FROM_WEEK: env.AUDIT_ARCHIVE_NEXT_FROM_WEEK,
+  AUDIT_ARCHIVE_NEXT_UNTIL_WEEK: env.AUDIT_ARCHIVE_NEXT_UNTIL_WEEK,
+  AUDIT_ARCHIVE_NEXT_BUCKET: env.AUDIT_ARCHIVE_NEXT_BUCKET,
+  AUDIT_ARCHIVE_NEXT_REGION: env.AUDIT_ARCHIVE_NEXT_REGION,
+  AUDIT_ARCHIVE_NEXT_ENDPOINT: env.AUDIT_ARCHIVE_NEXT_ENDPOINT,
+  AUDIT_ARCHIVE_NEXT_ACCESS_KEY_ID: env.AUDIT_ARCHIVE_NEXT_ACCESS_KEY_ID,
+  AUDIT_ARCHIVE_NEXT_SECRET_ACCESS_KEY: env.AUDIT_ARCHIVE_NEXT_SECRET_ACCESS_KEY,
   AUDIT_ARCHIVE_ROWS_PER_SECOND: env.AUDIT_ARCHIVE_ROWS_PER_SECOND,
   KORTIX_CAPTURE_S3_BUCKET: env.KORTIX_CAPTURE_S3_BUCKET,
   KORTIX_CAPTURE_S3_REGION: env.KORTIX_CAPTURE_S3_REGION,
