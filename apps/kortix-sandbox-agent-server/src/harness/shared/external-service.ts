@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { COMPILED_AGENT_CONFIG_ENV } from '@kortix/api-contract/compiled-agent-config-env'
 import type { HarnessId, SubagentIsolation } from '@kortix/api-contract/harness-registry'
-import { KORTIX_RUNTIME_SCHEMA, RUNTIME_STABLE_MESSAGE_ID_CAPABILITY, type CompiledAgentSet, type RuntimeCapability } from '@kortix/api-contract/runtime-relay'
+import { KORTIX_RUNTIME_SCHEMA, RUNTIME_STABLE_MESSAGE_ID_CAPABILITY, type CompiledAgentSet, type RuntimeCapability, type RuntimePending } from '@kortix/api-contract/runtime-relay'
 import { HARNESS_RUNTIME_CAPABILITIES, toV1 } from '@kortix/api-contract/session-log'
+import { toRuntimeThreadStatus } from '@kortix/api-contract/wire-values'
 import type { Config } from '@/lib/config/config'
 import { resolveKortixRuntimeStateDirectory } from '@/lib/config/runtime-state-dir'
 import { readRepoInfo, refreshRepo } from '@/lib/git/git'
@@ -894,12 +895,17 @@ export function createExternalTurnService(
     async pending() {
       const rt = runtime()
       if (!rt) return notStarted()
-      const status = rt.sessionLog.getThreadStatus(rt.rootId)
-      return answer(200, {
-        statuses: { [rt.rootId]: { type: status } },
-        permissions: rt.asks.listPermissions(),
-        questions: rt.asks.listQuestions(),
-      })
+      const threadIds = [...new Set([rt.rootId, ...rt.sessionLog.listThreads().map((thread) => thread.thread_id)])]
+      const statuses: RuntimePending['statuses'] = {}
+      for (const threadId of threadIds) {
+        statuses[threadId] = toRuntimeThreadStatus(rt.sessionLog.getThreadStatus(threadId))
+      }
+      const pending: RuntimePending = {
+        statuses,
+        permissions: rt.asks.permissionRecords(),
+        questions: rt.asks.questionRecords(),
+      }
+      return answer(200, pending)
     },
     async readLog(query) {
       const rt = runtime()

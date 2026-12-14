@@ -5,6 +5,7 @@ import type {
   RuntimeQuestion,
   RuntimeQuestionRequest,
 } from '@kortix/api-contract/transcript'
+import type { RuntimePendingRecord } from '@kortix/api-contract/runtime-relay'
 import { relayPermission, relayQuestion } from './turn-relay'
 import { INTERACTIVE_TOOL_TIMEOUT_MS, ToolTimeoutError, withToolHardTimeout } from './tool-timeout'
 
@@ -12,12 +13,14 @@ interface PendingPermissionEntry {
   request: RuntimePermissionRequest
   resolve: (result: ExternalPermissionOutcome) => void
   settled: boolean
+  askedAt: string
 }
 
 interface PendingQuestionEntry {
   request: RuntimeQuestionRequest
   resolve: (answers: string[][] | null) => void
   settled: boolean
+  askedAt: string
 }
 
 /**
@@ -81,6 +84,33 @@ export class ExternalAskBroker {
 
   listQuestions(): RuntimeQuestionRequest[] {
     return [...this.questions.values()].map((e) => e.request)
+  }
+
+  /** The open permissions, as the runtime's `pending.permissions` records. */
+  permissionRecords(): RuntimePendingRecord[] {
+    return [...this.permissions.values()].map(({ request, askedAt }) => ({
+      id: request.id,
+      thread_id: request.sessionID,
+      ...(request.tool?.callID ? { call_id: request.tool.callID } : {}),
+      payload: {
+        permission: request.permission,
+        patterns: request.patterns,
+        always: request.always,
+        metadata: request.metadata,
+      },
+      asked_at: askedAt,
+    }))
+  }
+
+  /** The open questions, as the runtime's `pending.questions` records. */
+  questionRecords(): RuntimePendingRecord[] {
+    return [...this.questions.values()].map(({ request, askedAt }) => ({
+      id: request.id,
+      thread_id: request.sessionID,
+      ...(request.tool?.callID ? { call_id: request.tool.callID } : {}),
+      payload: { questions: request.questions },
+      asked_at: askedAt,
+    }))
   }
 
   replyPermission(requestId: string, reply: RuntimePermissionReply): boolean {
@@ -188,7 +218,12 @@ export class ExternalAskBroker {
     }
 
     const replyPromise = new Promise<ExternalPermissionOutcome>((resolve) => {
-      this.permissions.set(request.id, { request, resolve, settled: false })
+      this.permissions.set(request.id, {
+        request,
+        resolve,
+        settled: false,
+        askedAt: new Date().toISOString(),
+      })
     })
     input.onStateChanged?.()
 
@@ -242,7 +277,12 @@ export class ExternalAskBroker {
       ...(input.callID && input.messageID ? { tool: { messageID: input.messageID, callID: input.callID } } : {}),
     }
     const answerPromise = new Promise<string[][] | null>((resolve) => {
-      this.questions.set(request.id, { request, resolve, settled: false })
+      this.questions.set(request.id, {
+        request,
+        resolve,
+        settled: false,
+        askedAt: new Date().toISOString(),
+      })
     })
     input.onStateChanged?.()
 
