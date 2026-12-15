@@ -208,6 +208,58 @@ describe('writeAgentEnvFile', () => {
     expect(body).not.toContain('internal-llm-key')
   })
 
+  test('sessionCreds overrides keep external harness shells on the loopback control proxy', () => {
+    const store = createProjectEnvStore({
+      KORTIX_PROJECT_SECRET_NAMES: 'API_KEY',
+      API_KEY: 'secret',
+    } as NodeJS.ProcessEnv)
+    const sh = shPath()
+
+    writeAgentEnvFile(store, {
+      sh,
+      includeKortixToken: false,
+      bootEnv: {
+        KORTIX_PROJECT_SECRET_NAMES: 'API_KEY',
+        KORTIX_TOKEN: 'real-session-token',
+        KORTIX_PROJECT_ID: 'proj_1',
+        KORTIX_API_URL: 'https://api.example.test/v1',
+      } as NodeJS.ProcessEnv,
+      sessionCreds: {
+        KORTIX_API_URL: 'http://127.0.0.1:4322/v1',
+        KORTIX_CONTROL_PROXY_TOKEN: 'kortix-control-proxy-placeholder',
+      },
+    })
+
+    const body = readFileSync(sh, 'utf8')
+    expect(body).toContain("export KORTIX_API_URL='http://127.0.0.1:4322/v1'")
+    expect(body).toContain("export KORTIX_CONTROL_PROXY_TOKEN='kortix-control-proxy-placeholder'")
+    expect(body).not.toContain("export KORTIX_API_URL='https://api.example.test/v1'")
+    expect(body).not.toContain('real-session-token')
+  })
+
+  test('an explicit undefined sessionCred suppresses the bootEnv canonical API URL', () => {
+    const store = createProjectEnvStore({ KORTIX_PROJECT_SECRET_NAMES: '' } as NodeJS.ProcessEnv)
+    const sh = shPath()
+
+    writeAgentEnvFile(store, {
+      sh,
+      includeKortixToken: false,
+      bootEnv: {
+        KORTIX_PROJECT_SECRET_NAMES: '',
+        KORTIX_TOKEN: 'real-session-token',
+        KORTIX_PROJECT_ID: 'proj_1',
+        KORTIX_API_URL: 'https://api.example.test/v1',
+      } as NodeJS.ProcessEnv,
+      sessionCreds: { KORTIX_API_URL: undefined },
+    })
+
+    const body = readFileSync(sh, 'utf8')
+    expect(body).toContain("export KORTIX_PROJECT_ID='proj_1'")
+    expect(body).not.toContain('KORTIX_API_URL')
+    expect(body).not.toContain('KORTIX_CONTROL_PROXY_TOKEN')
+    expect(body).not.toContain('real-session-token')
+  })
+
   test('shredAgentEnvFile removes the file', () => {
     const store = createProjectEnvStore({
       KORTIX_PROJECT_SECRET_NAMES: 'API_KEY',

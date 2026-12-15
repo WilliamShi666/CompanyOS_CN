@@ -23,6 +23,7 @@ import { createRuntimeAuditRelay, type AuditRelay } from './audit-relay'
 import { relayBootTimelineToApi } from './boot-timeline-relay'
 import { bootExternalConfigRelease } from './external-config-release'
 import { pinEgressFamilies } from './egress-pin-relay'
+import { externalHarnessShellCreds } from './external-env'
 import type { ExternalAskBroker } from './external-asks'
 import { parseExternalCompiledConfig, resolveExternalAgentName } from './external-prompt'
 import {
@@ -223,7 +224,16 @@ export async function runExternalHarnessBoot<S extends HarnessService>(
     logger.error('[boot] /dev/shm is not tmpfs — agent secret file would persist to disk')
   }
   await startEgressShim()
-  if (!writeAgentEnvFile(projectEnv, { includeKortixToken: false })) {
+  const shellCreds = externalHarnessShellCreds(
+    cfg.apiUrl ?? process.env.KORTIX_API_URL,
+    process.env.KORTIX_CONTROL_PROXY_URL,
+  )
+  if (
+    !writeAgentEnvFile(projectEnv, {
+      includeKortixToken: false,
+      sessionCreds: shellCreds ?? { KORTIX_API_URL: undefined },
+    })
+  ) {
     logger.error('[boot] failed writing agent env file')
   }
 

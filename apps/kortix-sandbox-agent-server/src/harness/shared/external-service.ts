@@ -28,6 +28,7 @@ import type { ExternalAskBroker } from './external-asks'
 import { createExternalBlobStore, type ExternalBlobStore } from './external-blob-store'
 import type { ExternalBootState } from './external-boot'
 import { listExternalCommands, resolveExternalCommandPrompt } from './external-commands'
+import { externalHarnessShellCreds } from './external-env'
 import { buildExternalSystemPrompt, parseExternalCompiledConfig } from './external-prompt'
 import type { ExternalSessionLogAdapter } from './external-session-log'
 import {
@@ -339,7 +340,15 @@ export function createExternalControlService(runtime: () => ExternalRuntimeHandl
             logger.error('[env] egress shim sync failed', err)
             return { outcome: 'failed' as const, hosts: [] as readonly string[] }
           })
-          const agentEnvWritten = writeAgentEnvFile(projectEnv, { sh: agentEnvFile, includeKortixToken: false })
+          const shellCreds = externalHarnessShellCreds(
+            cfg.apiUrl ?? process.env.KORTIX_API_URL,
+            process.env.KORTIX_CONTROL_PROXY_URL,
+          )
+          const agentEnvWritten = writeAgentEnvFile(projectEnv, {
+            sh: agentEnvFile,
+            includeKortixToken: false,
+            sessionCreds: shellCreds ?? { KORTIX_API_URL: undefined },
+          })
           if (!agentEnvWritten) throw new Error('failed to write live agent env file')
 
           let reload: 'restarted' | 'kept-old' | null = null

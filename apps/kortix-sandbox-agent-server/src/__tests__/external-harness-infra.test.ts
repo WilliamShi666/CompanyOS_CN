@@ -11,6 +11,7 @@ import { resolveExternalBridgeBootConfig } from '@/harness/shared/external-boot'
 import {
   buildExternalHarnessEnv,
   CLAUDE_GATEWAY_PLACEHOLDER_TOKEN,
+  externalHarnessShellCreds,
   normalizeExternalModelId,
   resolvePromptModelId,
 } from '@/harness/shared/external-env'
@@ -222,6 +223,87 @@ describe('buildExternalHarnessEnv', () => {
         project_tools: { custom_tool: 'tools/custom.ts' },
       },
     })
+  })
+
+  test('external harness shell creds keep login shells on the loopback control proxy', () => {
+    const creds = externalHarnessShellCreds('https://api.cn.test/v1', 'http://127.0.0.1:4322')
+    expect(creds).toEqual({
+      KORTIX_API_URL: 'http://127.0.0.1:4322/v1',
+      KORTIX_CONTROL_PROXY_TOKEN: CONTROL_PROXY_PLACEHOLDER_TOKEN,
+    })
+    expect(externalHarnessShellCreds('https://api.cn.test/v1', undefined)).toBeNull()
+    expect(externalHarnessShellCreds('https://api.cn.test', 'http://127.0.0.1:4322')).toBeNull()
+  })
+
+  test('agent-env.sh carries the loopback CLI credential, not the canonical URL or real token', () => {
+    const dir = makeTempDir('ext-shell-creds-')
+    const sh = join(dir, 'agent-env.sh')
+    const store = createProjectEnvStore({ KORTIX_PROJECT_SECRET_NAMES: '' } as NodeJS.ProcessEnv)
+    const creds = externalHarnessShellCreds('https://api.cn.test/v1', 'http://127.0.0.1:4322')
+    expect(
+      writeAgentEnvFile(store, {
+        sh,
+        includeKortixToken: false,
+        bootEnv: {
+          KORTIX_PROJECT_SECRET_NAMES: '',
+          KORTIX_TOKEN: 'kortix_sb_real_secret',
+          KORTIX_API_URL: 'https://api.cn.test/v1',
+          KORTIX_PROJECT_ID: 'proj-1',
+          KORTIX_DEFAULT_BRANCH: 'main',
+        } as NodeJS.ProcessEnv,
+        sessionCreds: creds ?? { KORTIX_API_URL: undefined },
+      }),
+    ).toBe(true)
+
+    const body = readFileSync(sh, 'utf8')
+    expect(body).toContain("export KORTIX_API_URL='http://127.0.0.1:4322/v1'")
+    expect(body).toContain(`export KORTIX_CONTROL_PROXY_TOKEN='${CONTROL_PROXY_PLACEHOLDER_TOKEN}'`)
+    expect(body).not.toContain("export KORTIX_API_URL='https://api.cn.test/v1'")
+    expect(body).not.toContain('kortix_sb_real_secret')
+
+    // A login shell that sources the baked hook keeps the loopback URL that
+    // buildExternalHarnessEnv gave the harness process.
+    const sourced = Bun.spawnSync(
+      ['bash', '-c', 'source "$1"; printf "%s\\n%s\\n" "$KORTIX_API_URL" "$KORTIX_CONTROL_PROXY_TOKEN"', '_', sh],
+      {
+        env: {
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          KORTIX_API_URL: 'http://127.0.0.1:4322/v1',
+          KORTIX_CONTROL_PROXY_TOKEN: CONTROL_PROXY_PLACEHOLDER_TOKEN,
+        },
+      },
+    )
+    expect(sourced.exitCode).toBe(0)
+    expect(sourced.stdout.toString().trim().split('\n')).toEqual([
+      'http://127.0.0.1:4322/v1',
+      CONTROL_PROXY_PLACEHOLDER_TOKEN,
+    ])
+  })
+
+  test('agent-env.sh omits the canonical API URL when the control proxy is unavailable', () => {
+    const dir = makeTempDir('ext-shell-creds-down-')
+    const sh = join(dir, 'agent-env.sh')
+    const store = createProjectEnvStore({ KORTIX_PROJECT_SECRET_NAMES: '' } as NodeJS.ProcessEnv)
+    const creds = externalHarnessShellCreds('https://api.cn.test/v1', undefined)
+    expect(creds).toBeNull()
+    expect(
+      writeAgentEnvFile(store, {
+        sh,
+        includeKortixToken: false,
+        bootEnv: {
+          KORTIX_PROJECT_SECRET_NAMES: '',
+          KORTIX_TOKEN: 'kortix_sb_real_secret',
+          KORTIX_API_URL: 'https://api.cn.test/v1',
+          KORTIX_PROJECT_ID: 'proj-1',
+        } as NodeJS.ProcessEnv,
+        sessionCreds: creds ?? { KORTIX_API_URL: undefined },
+      }),
+    ).toBe(true)
+
+    const body = readFileSync(sh, 'utf8')
+    expect(body).not.toContain('KORTIX_API_URL')
+    expect(body).not.toContain('KORTIX_CONTROL_PROXY_TOKEN')
+    expect(body).not.toContain('kortix_sb_real_secret')
   })
 })
 

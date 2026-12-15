@@ -225,3 +225,30 @@ export function buildExternalHarnessEnv(input: BuildExternalHarnessEnvInput): Re
 
   return env
 }
+
+/**
+ * The shell-visible CLI credential for an external harness. Every sandbox
+ * shell sources `/dev/shm/kortix/agent-env.sh` (BASH_ENV + /etc/profile.d +
+ * /etc/bash.bashrc), so that file must carry the loopback control-proxy URL
+ * and its fixed placeholder instead of the daemon's canonical `KORTIX_API_URL`.
+ * Otherwise a login shell overwrites the harness's loopback value and the CLI
+ * loses auth (`sandboxCliToken()` refuses the placeholder for non-loopback).
+ *
+ * Returns null when the control proxy is unavailable: the caller suppresses
+ * `KORTIX_API_URL` rather than writing the canonical URL with no usable token.
+ */
+export function externalHarnessShellCreds(
+  canonicalApiUrl: string | undefined,
+  controlProxyUrl: string | undefined,
+): { KORTIX_API_URL: string; KORTIX_CONTROL_PROXY_TOKEN: string } | null {
+  const controlProxy = resolveControlProxyGitConfig(
+    canonicalApiUrl,
+    controlProxyUrl,
+    CONTROL_PROXY_PLACEHOLDER_TOKEN,
+  )
+  if (!controlProxy) return null
+  return {
+    KORTIX_API_URL: `${controlProxy.loopbackOrigin}/v1`,
+    KORTIX_CONTROL_PROXY_TOKEN: CONTROL_PROXY_PLACEHOLDER_TOKEN,
+  }
+}

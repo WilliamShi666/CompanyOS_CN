@@ -50,6 +50,7 @@ const SHELL_SESSION_CREDS = [
   'KORTIX_API_URL',
   'KORTIX_FRONTEND_URL',
   'KORTIX_DEFAULT_BRANCH',
+  'KORTIX_CONTROL_PROXY_TOKEN',
 ] as const
 
 function isUnsafeName(name: string): boolean {
@@ -150,7 +151,15 @@ function renderShellEnv(
 
 export function writeAgentEnvFile(
   store: ProjectEnvStore,
-  opts: { sh?: string; bootEnv?: NodeJS.ProcessEnv; includeKortixToken?: boolean } = {},
+  opts: {
+    sh?: string
+    bootEnv?: NodeJS.ProcessEnv
+    includeKortixToken?: boolean
+    /** Overrides for the per-session shell creds, keyed by env name. An explicit
+     *  `undefined` suppresses the bootEnv value (external harness shells fail
+     *  closed when the control proxy is unavailable). */
+    sessionCreds?: Record<string, string | undefined>
+  } = {},
 ): boolean {
   const snapshot = store.snapshot()
   const bootEnv = opts.bootEnv ?? process.env
@@ -163,8 +172,11 @@ export function writeAgentEnvFile(
   const sessionCreds: Record<string, string> = {}
   for (const name of SHELL_SESSION_CREDS) {
     if (name === 'KORTIX_TOKEN' && opts.includeKortixToken === false) continue
-    const v = bootEnv[name]
-    if (typeof v === 'string' && v.length > 0) sessionCreds[name] = v
+    const value =
+      opts.sessionCreds && Object.prototype.hasOwnProperty.call(opts.sessionCreds, name)
+        ? opts.sessionCreds[name]
+        : bootEnv[name]
+    if (typeof value === 'string' && value.length > 0) sessionCreds[name] = value
   }
   return atomicWrite(opts.sh ?? AGENT_ENV_SH, renderShellEnv(snapshot.env, managedNames, sessionCreds))
 }
