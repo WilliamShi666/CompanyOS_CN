@@ -141,12 +141,14 @@ export function registerTurnStreamRoutes(): void {
 
       let authenticatedSandboxMetadata: unknown = null;
       let authenticatedSandboxExternalId: string | null = null;
+      let authenticatedSandboxProvider: string | null = null;
       if (authenticatedSandboxId) {
         const [ownedSession] = await db
           .select({
             sessionId: sessionSandboxes.sessionId,
             metadata: sessionSandboxes.metadata,
             externalId: sessionSandboxes.externalId,
+            provider: sessionSandboxes.provider,
           })
           .from(sessionSandboxes)
           .where(
@@ -161,6 +163,7 @@ export function registerTurnStreamRoutes(): void {
           return c.json({ error: 'sandbox token is not scoped to this session' }, 403);
         authenticatedSandboxMetadata = ownedSession.metadata;
         authenticatedSandboxExternalId = ownedSession.externalId ?? null;
+        authenticatedSandboxProvider = ownedSession.provider ?? null;
       }
 
       // session_id is caller-supplied — scope it back to :projectId so a caller
@@ -221,6 +224,7 @@ export function registerTurnStreamRoutes(): void {
               accountId: turnStreamSession.accountId,
               agentName: turnStreamSession.agentName ?? null,
               promptBody: body.prompt_body === true,
+              sandboxProvider: authenticatedSandboxProvider,
             },
             authenticatedSandboxExternalId,
           );

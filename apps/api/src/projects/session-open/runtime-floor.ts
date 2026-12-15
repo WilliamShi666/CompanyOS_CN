@@ -16,6 +16,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { logger } from '../../lib/logger';
 import { getProvider, type ProviderName } from '../../platform/providers';
 import { db } from '../../shared/db';
+import { trackDetached } from '../../shared/drain';
 import { sandboxRuntimeEndpoint } from '../runtime-session-mapping';
 import { sessionRuntimeFetch } from '../session-lifecycle/runtime-fetch';
 import { RUNNING_SANDBOX_STATUSES, storedSandboxTurns } from '../session-turn-ledger';
@@ -29,6 +30,7 @@ import {
   readRuntimeFloorRecord,
   RUNTIME_FLOOR_METADATA_KEY,
   RUNTIME_FLOOR_RESTART_METADATA_KEY,
+  RUNTIME_FLOOR_STAGE_BUDGET_MS,
   RUNTIME_FLOOR_STAMP_VERSION,
   runtimeFloorRestartCommand,
   runtimeFloorRestartCutoff,
@@ -41,6 +43,8 @@ import { serializeSandboxRow, sessionRuntimeUrlPath } from './stopped-wake-resul
 
 const HEALTH_TIMEOUT_MS = 8_000;
 const RESTART_EXEC_TIMEOUT_MS = 20_000;
+const INITIAL_TURN_FLOOR_POLL_MS = 5_000;
+const INITIAL_TURN_FLOOR_WATCH_MAX_MS = RUNTIME_FLOOR_STAGE_BUDGET_MS;
 
 /**
  * Answers `null` when the open continues: the box serves the floor, its health
@@ -258,11 +262,13 @@ function providerCanExec(provider: string): boolean {
  * `/kortix/health?turn=1` `turn_in_flight` still vetoes a restart under a
  * running turn.
  */
-function sessionHoldsAcceptedTurn(row: OpenSessionRow): boolean {
+function sessionHoldsAcceptedTurn(row: { status: string; metadata: unknown }): boolean {
   if (!RUNNING_SANDBOX_STATUSES.has(row.status)) return false;
-  return storedSandboxTurns(row.metadata as Record<string, unknown> | null).some(
-    (turn) => turn.state === 'active',
-  );
+  return metadataHoldsAcceptedTurn(row.metadata as Record<string, unknown> | null);
+}
+
+function metadataHoldsAcceptedTurn(metadata: Record<string, unknown> | null | undefined): boolean {
+  return storedSandboxTurns(metadata).some((turn) => turn.state === 'active');
 }
 
 async function stampServing(sandboxId: string, record: RuntimeFloorRecord, externalId: string): Promise<void> {
@@ -312,6 +318,11 @@ export async function stampIfBoxServesRuntimeFloor(
  * an earlier capability list: a cached template daemon lists `runtime.log.v1`
  * but cannot authenticate an external harness's first turn.
  *
+ * A held first turn has no client open to retry the floor check. When the
+ * daemon is already staged, this stops it now. When it is still downloading
+ * the current build, a bounded detached watch stops it as soon as it stages.
+ * The supervisor starts the current daemon, which claims the turn again.
+ *
  * Returns false only when the readable health is below the floor. The caller
  * then answers `initial_turn: null` without releasing a boot hold or consuming
  * an inbox row. An unreadable health stays fail-open, matching an open's
@@ -322,6 +333,11 @@ export async function allowInitialTurnAtRuntimeFloor(input: {
   externalId: string;
   metadata: Record<string, unknown> | null;
   nowMs?: number;
+  /** The box's restart target. Omitted only by callers that judge the gate without recovery. */
+  restart?: { sessionId: string; provider: string };
+  /** Test seams for the detached watch. */
+  watch?: InitialTurnFloorWatchOptions;
+  scheduleWatch?: (work: Promise<void>) => void;
 }): Promise<boolean> {
   const health = await readHealth(input.externalId, undefined);
   if (!health) {
@@ -338,6 +354,14 @@ export async function allowInitialTurnAtRuntimeFloor(input: {
   }
   const nowMs = input.nowMs ?? Date.now();
   const spell = currentBelowSpell(record, input.externalId, nowMs);
+  const canExec = input.restart ? providerCanExec(input.restart.provider) : false;
+  const decision = decideRuntimeFloor({
+    health,
+    spell,
+    turnHeld: metadataHoldsAcceptedTurn(input.metadata),
+    canExec,
+    nowMs,
+  });
   await writeRecord(input.sandboxId, { below: storedSpell(spell) }).catch((err) =>
     logger.warn('[runtime-floor] could not store the first-turn hold', {
       sandbox_id: input.sandboxId,
@@ -345,12 +369,183 @@ export async function allowInitialTurnAtRuntimeFloor(input: {
       err: err instanceof Error ? err.message : String(err),
     }),
   );
+  if (input.restart && decision.action === 'restart') {
+    logger.info('[runtime-floor] box below the runtime floor', {
+      session_id: input.restart.sessionId,
+      sandbox_id: input.sandboxId,
+      external_id: input.externalId,
+      decision: decision.action,
+      why: null,
+      below_since: spell.since,
+    });
+    if (await claimRestart(input.sandboxId, input.externalId, nowMs)) {
+      await stopOldDaemon(
+        { sandboxId: input.sandboxId, sessionId: input.restart.sessionId, provider: input.restart.provider },
+        input.externalId,
+      );
+    }
+  } else if (input.restart && decision.action === 'wait' && decision.why === 'staging') {
+    const schedule = input.scheduleWatch ?? trackDetached;
+    schedule(
+      watchInitialTurnRuntimeFloor({
+        sandboxId: input.sandboxId,
+        externalId: input.externalId,
+        below: storedSpell(spell),
+        ...(input.watch ? { watch: input.watch } : {}),
+      }),
+    );
+  }
   logger.info('[runtime-floor] holding the first turn: box below the runtime floor', {
     sandbox_id: input.sandboxId,
     external_id: input.externalId,
     below_since: spell.since,
+    decision: decision.action,
+    why: 'why' in decision ? decision.why : null,
   });
   return false;
+}
+
+export interface InitialTurnFloorWatchOptions {
+  /** Test seam: how often to re-read the box's health while it stages. */
+  pollIntervalMs?: number;
+  /** Test seam: total watch lifetime. */
+  maxMs?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+interface InitialTurnFloorWatchRow {
+  sandboxId: string;
+  sessionId: string;
+  provider: string;
+  externalId: string | null;
+  status: string;
+  metadata: unknown;
+}
+
+const initialTurnFloorWatches = new Map<string, Promise<void>>();
+
+/**
+ * Follow a first-turn box that was below the floor before it staged the current
+ * daemon. A no-client session (subagent, CLI, trigger, channel) never calls
+ * `/start`, and the old daemon claims only once. Without this watch, the held
+ * first turn waits for the daemon's own uptime-gated self-swap.
+ *
+ * The watch stops on the floor, on a refusal, or when the sandbox changes. The
+ * restart claim is a cross-replica CAS, so a concurrent open cannot stop the
+ * same daemon twice.
+ */
+export async function watchInitialTurnRuntimeFloor(input: {
+  sandboxId: string;
+  externalId: string;
+  below?: RuntimeFloorBelow;
+  watch?: InitialTurnFloorWatchOptions;
+}): Promise<void> {
+  const key = `${input.sandboxId}:${input.externalId}`;
+  const inFlight = initialTurnFloorWatches.get(key);
+  if (inFlight) return inFlight;
+
+  const now = input.watch?.now ?? Date.now;
+  const sleep = input.watch?.sleep ?? ((ms: number) => Bun.sleep(ms));
+  const pollMs = Math.max(1, input.watch?.pollIntervalMs ?? INITIAL_TURN_FLOOR_POLL_MS);
+  const maxMs = Math.max(pollMs, input.watch?.maxMs ?? INITIAL_TURN_FLOOR_WATCH_MAX_MS);
+  const deadline = now() + maxMs;
+
+  const work = (async () => {
+    for (;;) {
+      const remaining = deadline - now();
+      if (remaining <= 0) break;
+      await sleep(Math.min(pollMs, remaining));
+      const nowMs = now();
+      if (nowMs >= deadline) break;
+
+      let row: InitialTurnFloorWatchRow | null;
+      try {
+        const [read] = await db
+          .select({
+            sandboxId: sessionSandboxes.sandboxId,
+            sessionId: sessionSandboxes.sessionId,
+            provider: sessionSandboxes.provider,
+            externalId: sessionSandboxes.externalId,
+            status: sessionSandboxes.status,
+            metadata: sessionSandboxes.metadata,
+          })
+          .from(sessionSandboxes)
+          .where(eq(sessionSandboxes.sandboxId, input.sandboxId))
+          .limit(1);
+        row = read ?? null;
+      } catch (err) {
+        logger.warn('[runtime-floor] could not read the box during the first-turn floor watch', {
+          sandbox_id: input.sandboxId,
+          external_id: input.externalId,
+          err: err instanceof Error ? err.message : String(err),
+        });
+        continue;
+      }
+      if (!row || !RUNNING_SANDBOX_STATUSES.has(row.status) || row.externalId !== input.externalId) {
+        return;
+      }
+      if (sessionHoldsAcceptedTurn(row)) return;
+
+      const health = await readHealth(input.externalId, undefined);
+      if (!health) continue;
+      const record = readRuntimeFloorRecord(row.metadata as Record<string, unknown> | null);
+      if (healthServesRuntimeFloor(health)) {
+        await stampServing(row.sandboxId, record, input.externalId);
+        return;
+      }
+      if (input.below && record.below?.externalId !== input.externalId) {
+        record.below = input.below;
+      }
+      const spell = currentBelowSpell(record, input.externalId, nowMs);
+      const decision = decideRuntimeFloor({
+        health,
+        spell,
+        turnHeld: false,
+        canExec: providerCanExec(row.provider),
+        nowMs,
+      });
+      if (decision.action === 'refuse') {
+        logger.warn('[runtime-floor] the first turn cannot reach the runtime floor', {
+          session_id: row.sessionId,
+          sandbox_id: row.sandboxId,
+          external_id: input.externalId,
+          why: decision.why,
+        });
+        return;
+      }
+      if (decision.action === 'restart') {
+        const watchRow = row;
+        logger.info('[runtime-floor] box below the runtime floor', {
+          session_id: watchRow.sessionId,
+          sandbox_id: watchRow.sandboxId,
+          external_id: input.externalId,
+          decision: decision.action,
+          why: null,
+          below_since: spell.since,
+        });
+        await writeRecord(watchRow.sandboxId, { below: storedSpell(spell) }).catch((err) =>
+          logger.warn('[runtime-floor] could not store the first-turn hold', {
+            sandbox_id: watchRow.sandboxId,
+            external_id: input.externalId,
+            err: err instanceof Error ? err.message : String(err),
+          }),
+        );
+        if (await claimRestart(watchRow.sandboxId, input.externalId, nowMs)) {
+          await stopOldDaemon(watchRow, input.externalId);
+        }
+        return;
+      }
+    }
+    logger.warn('[runtime-floor] the first-turn floor watch expired', {
+      sandbox_id: input.sandboxId,
+      external_id: input.externalId,
+    });
+  })().finally(() => {
+    initialTurnFloorWatches.delete(key);
+  });
+  initialTurnFloorWatches.set(key, work);
+  return work;
 }
 
 /** The `current` stamp for a box that just proved every floor capability. */
@@ -400,7 +595,13 @@ async function claimRestart(sandboxId: string, externalId: string, nowMs: number
   return Boolean(won);
 }
 
-async function stopOldDaemon(row: OpenSessionRow, externalId: string): Promise<void> {
+interface RuntimeFloorStopTarget {
+  sessionId: string;
+  sandboxId: string;
+  provider: string;
+}
+
+async function stopOldDaemon(row: RuntimeFloorStopTarget, externalId: string): Promise<void> {
   try {
     const provider = getProvider(row.provider as ProviderName);
     if (!provider.exec) throw new Error(`provider ${row.provider} has no exec channel`);

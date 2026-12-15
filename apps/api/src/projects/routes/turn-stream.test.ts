@@ -631,6 +631,40 @@ describe('POST /v1/projects/:projectId/turn-stream — initial_turn_claim', () =
     expect(turnLedgerWrites).toHaveLength(1);
   });
 
+  test('passes the sandbox provider so a staged first-turn box can restart', async () => {
+    initialTurnFloorAllowed = false;
+    const metadata = {
+      activeTurns: {
+        'turn-token-1': { state: 'delivering', messageId: 'msg_1' },
+      },
+    };
+    sessionRow = session({ initial_prompt: 'build it' });
+    sandboxRow = { sandboxId: SANDBOX_ID, sessionId: SESSION_ID };
+    ownedRow = {
+      sessionId: SESSION_ID,
+      externalId: 'ext-1',
+      provider: 'cn-e2b',
+      metadata,
+    };
+
+    const response = await post({ session_id: SESSION_ID, kind: 'initial_turn_claim' }, sandboxCtx);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      initial_turn: null,
+      runtime_session_id: null,
+    });
+    expect(initialTurnFloorChecks).toEqual([
+      {
+        sandboxId: SANDBOX_ID,
+        externalId: 'ext-1',
+        metadata,
+        restart: { sessionId: SESSION_ID, provider: 'cn-e2b' },
+      },
+    ]);
+  });
+
   test('waits for the provider external id before judging the runtime floor', async () => {
     const metadata = {
       activeTurns: {

@@ -218,7 +218,14 @@ export async function claimInitialTurn(
   authenticatedSandboxMetadata: unknown,
   turnStreamMetadata: Record<string, unknown>,
   runtimeSessionId: string | null,
-  boot: { sessionId: string; projectId: string; accountId: string; agentName: string | null; promptBody: boolean },
+  boot: {
+    sessionId: string;
+    projectId: string;
+    accountId: string;
+    agentName: string | null;
+    promptBody: boolean;
+    sandboxProvider?: string | null;
+  },
   authenticatedSandboxExternalId: string | null = null,
   options: ClaimInitialTurnOptions = {},
 ): Promise<Response> {
@@ -264,6 +271,9 @@ export async function claimInitialTurn(
       sandboxId: authenticatedSandboxId!,
       externalId: binding.externalId,
       metadata: sandboxMetadata,
+      ...(boot.sandboxProvider
+        ? { restart: { sessionId: boot.sessionId, provider: boot.sandboxProvider } }
+        : {}),
     });
     return allowed ? null : c.json({ ok: true, initial_turn: null, ...pin });
   };
