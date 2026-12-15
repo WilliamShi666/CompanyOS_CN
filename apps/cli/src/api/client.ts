@@ -72,9 +72,16 @@ function heldOr<T>(data: T): T {
   return data;
 }
 
+export interface ApiReadOptions {
+  /** Per-attempt deadline for this GET, covering headers and the response
+   *  body. Defaults to `KORTIX_CLI_READ_TIMEOUT_MS` (30s). Bulk file and diff
+   *  reads pass {@link CLI_LONG_READ_TIMEOUT_MS}. */
+  timeoutMs?: number;
+}
+
 export interface ApiClient {
   apiBase: string;
-  get<T>(path: string): Promise<T>;
+  get<T>(path: string, options?: ApiReadOptions): Promise<T>;
   post<T>(path: string, body?: unknown): Promise<T>;
   put<T>(path: string, body?: unknown): Promise<T>;
   patch<T>(path: string, body?: unknown): Promise<T>;
@@ -131,10 +138,27 @@ function withAccountId(endpoint: string, accountId?: string): string {
 }
 
 /** The CLI's calls are interactive and some are genuinely long (provision, a
- *  session create that waits on a snapshot). The SDK's own default is 30s,
- *  which the CLI never had — keep the generous ceiling so nothing that worked
- *  before starts aborting mid-flight. */
+ *  session create that waits on a snapshot). The SDK's own default is 120s,
+ *  which the CLI never had — keep the generous ceiling for writes so nothing
+ *  that worked before starts aborting mid-flight. */
 const CLI_REQUEST_TIMEOUT_MS = 600_000;
+
+/** A normal GET is a short control-plane read; it never long-polls like
+ *  `provision` or a session create. Give each attempt a 30s ceiling
+ *  (`KORTIX_CLI_READ_TIMEOUT_MS`) for headers and the response body: a
+ *  stalled transport is then replayed by the SDK's existing three attempts,
+ *  and a body that stalls after the headers returns TIMEOUT instead of
+ *  staying pending forever. */
+const DEFAULT_CLI_READ_TIMEOUT_MS = 30_000;
+function cliReadTimeoutMs(): number {
+  const raw = Number(process.env.KORTIX_CLI_READ_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_CLI_READ_TIMEOUT_MS;
+}
+
+/** Bulk reads (`files cat`, commit/CR/config diffs) keep the CLI's historical
+ *  600s ceiling: their response body can be tens of MB and legitimately take
+ *  longer than the control-plane read budget. */
+export const CLI_LONG_READ_TIMEOUT_MS = CLI_REQUEST_TIMEOUT_MS;
 
 /** A DELETE (`sessions rm`, `projects rm`, …) is a short, bounded control-plane
  *  op — it never long-polls like `provision`/`create`. The 600s ceiling above
@@ -274,7 +298,7 @@ async function request<T>(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body: unknown,
-  opts: { auth: Auth; accountId?: string; signal?: AbortSignal },
+  opts: { auth: Auth; accountId?: string; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<T> {
   try {
     return await requestOnce<T>(method, path, body, opts);
@@ -291,11 +315,19 @@ async function requestOnce<T>(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body: unknown,
-  opts: { auth: Auth; accountId?: string; signal?: AbortSignal },
+  opts: { auth: Auth; accountId?: string; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<T> {
   try {
     const endpoint = withAccountId(toEndpoint(path), opts.accountId);
-    const options = { showErrors: false as const, timeout: CLI_REQUEST_TIMEOUT_MS, signal: opts.signal, deadlineCoversBody: Boolean(opts.signal) };
+    const options = {
+      showErrors: false as const,
+      timeout: method === 'GET' ? (opts.timeoutMs ?? cliReadTimeoutMs()) : CLI_REQUEST_TIMEOUT_MS,
+      signal: opts.signal,
+      // Every CLI request has an explicit ceiling. The SDK default ends the
+      // deadline at headers so large web bodies are never cut off; the CLI
+      // must also bound a body that stalls after the headers.
+      deadlineCoversBody: true,
+    };
     return await withKortixScope(opts.auth, async () => {
       switch (method) {
         case 'GET': {
@@ -348,7 +380,8 @@ export function createApiClient(opts: ClientOptions): ApiClient {
   const base = { auth, accountId, signal: opts.signal };
   return {
     apiBase,
-    get: <T>(path: string) => request<T>('GET', path, undefined, base),
+    get: <T>(path: string, options?: ApiReadOptions) =>
+      request<T>('GET', path, undefined, { ...base, timeoutMs: options?.timeoutMs }),
     post: <T>(path: string, body?: unknown) => request<T>('POST', path, body ?? {}, base),
     put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body ?? {}, base),
     patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body ?? {}, base),

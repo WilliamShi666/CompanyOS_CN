@@ -95,56 +95,88 @@ async function executeRequest<T>(
   controller: AbortController,
   state: RequestState,
 ): Promise<ApiResponse<T>> {
+  const retryableRead = isIdempotentMethod(fetchOptions.method);
+  // A GET/HEAD whose deadline covers the body is a bounded, idempotent read.
+  // If headers arrive and the body then stalls, replaying it is safe; the
+  // transport retry loop above never sees a stall after the headers.
+  const maxBodyAttempts = deadlineCoversBody && retryableRead ? TRANSIENT_READ_RETRIES + 1 : 1;
   try {
     if (fetchOptions.signal?.aborted) throw createAbortError();
-    state.timeoutId = setTimeout(() => {
-      if (!state.isAborted && !controller.signal.aborted) {
-        state.isAborted = true;
-        state.didTimeout = true;
-        controller.abort();
-      }
-    }, timeout);
     const headers: Record<string, string> = {
       ...(fetchOptions.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(fetchOptions.headers as Record<string, string>),
     };
 
-    const response = await retryRequest(
-      url,
-      fetchOptions,
-      headers,
-      timeout,
-      deadlineCoversBody,
-      controller,
-      state,
-    );
-    if (response instanceof AuthError) return { error: response, success: false };
-    if (!response.ok) {
-      return await handleErrorResponse(
-        response,
-        state.activeController.signal,
-        showErrors,
-        errorContext,
-        fetchOptions.method,
+    for (let bodyAttempt = 0; bodyAttempt < maxBodyAttempts; bodyAttempt++) {
+      if (bodyAttempt > 0) {
+        await abortableDelay(250 * 2 ** (bodyAttempt - 1), fetchOptions.signal ?? undefined);
+        state.activeController = new AbortController();
+        state.isAborted = false;
+        state.didTimeout = false;
+        if (fetchOptions.signal?.aborted) state.activeController.abort();
+      }
+      const attemptController = state.activeController;
+      if (!state.timeoutId) {
+        state.timeoutId = setTimeout(() => {
+          if (!state.isAborted && !attemptController.signal.aborted) {
+            state.isAborted = true;
+            state.didTimeout = true;
+            attemptController.abort();
+          }
+        }, timeout);
+      }
+
+      const response = await retryRequest(
+        url,
+        fetchOptions,
+        headers,
+        timeout,
+        deadlineCoversBody,
+        attemptController,
+        state,
       );
+      if (response instanceof AuthError) return { error: response, success: false };
+      if (!response.ok) {
+        return await handleErrorResponse(
+          response,
+          state.activeController.signal,
+          showErrors,
+          errorContext,
+          fetchOptions.method,
+        );
+      }
+
+      try {
+        let data: T;
+        const contentType = response.headers.get('content-type');
+
+        if (contentType?.includes('application/json')) {
+          data = await abortable(response.json(), state.activeController.signal);
+        } else if (contentType?.includes('text/')) {
+          data = (await abortable(response.text(), state.activeController.signal)) as T;
+        } else {
+          data = (await abortable(response.blob(), state.activeController.signal)) as T;
+        }
+
+        return {
+          data,
+          success: true,
+          headers: response.headers,
+        };
+      } catch (error) {
+        const selfTimedOut =
+          state.didTimeout && isAbortError(error) && !fetchOptions.signal?.aborted;
+        if (!selfTimedOut || bodyAttempt === maxBodyAttempts - 1) throw error;
+        try {
+          void response.body?.cancel().catch(() => {});
+        } catch {}
+        clearDeadline(state);
+        state.didTimeout = false;
+        state.isAborted = false;
+      }
     }
 
-    let data: T;
-    const contentType = response.headers.get('content-type');
-
-    if (contentType?.includes('application/json')) {
-      data = await abortable(response.json(), state.activeController.signal);
-    } else if (contentType?.includes('text/')) {
-      data = (await abortable(response.text(), state.activeController.signal)) as T;
-    } else {
-      data = (await abortable(response.blob(), state.activeController.signal)) as T;
-    }
-
-    return {
-      data,
-      success: true,
-      headers: response.headers,
-    };
+    throw new Error('request retry loop exited without a result');
   } catch (error) {
     return handleRequestFailure(
       error,

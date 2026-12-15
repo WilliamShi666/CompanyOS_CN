@@ -127,6 +127,59 @@ test('deadlineCoversBody bounds a stalled body by the request deadline', async (
   expect(observed).toMatchObject({ success: false, error: { code: 'TIMEOUT' } });
 });
 
+test('deadlineCoversBody retries a stalled GET body and succeeds', async () => {
+  let requests = 0;
+  configureKortix({
+    backendUrl: 'https://api.test',
+    getToken: async () => 'token',
+    fetch: async () => {
+      requests++;
+      if (requests === 1) {
+        const response = Response.json({});
+        response.json = () => new Promise(() => {});
+        return response;
+      }
+      return Response.json({ ok: true });
+    },
+  });
+  expect(await backendApi.get('/read', { timeout: 10, deadlineCoversBody: true })).toMatchObject({
+    success: true,
+    data: { ok: true },
+  });
+  expect(requests).toBe(2);
+});
+
+test('caller abort during a retryable GET body read does not replay the request', async () => {
+  let requests = 0;
+  let reading!: () => void;
+  const started = new Promise<void>((resolve) => {
+    reading = resolve;
+  });
+  configureKortix({
+    backendUrl: 'https://api.test',
+    getToken: async () => 'token',
+    fetch: async () => {
+      requests++;
+      const response = Response.json({});
+      response.json = () => {
+        reading();
+        return new Promise(() => {});
+      };
+      return response;
+    },
+  });
+  const abort = new AbortController();
+  const pending = backendApi.get('/read', {
+    signal: abort.signal,
+    timeout: 10_000,
+    deadlineCoversBody: true,
+  });
+  await started;
+  abort.abort();
+  expect(await pending).toMatchObject({ success: false, error: { code: 'ABORTED' } });
+  expect(requests).toBe(1);
+});
+
 test('stalled retryable read response body times out before another attempt', async () => {
   let requests = 0;
   const abort = new AbortController();

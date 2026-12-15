@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { Auth } from '../api/auth.ts';
-import type { ApiClient } from '../api/client.ts';
+import { CLI_LONG_READ_TIMEOUT_MS, type ApiClient } from '../api/client.ts';
 import { kortixFromAuth, withKortixScope } from '../api/sdk.ts';
 import { splitHelp } from '../command-argv.ts';
 import {
@@ -229,6 +229,7 @@ async function filesCat(
   const qs = [`path=${encodeURIComponent(p)}`, refQ].filter(Boolean).join('&');
   const resp = await client.get<{ path: string; ref: string; content: string }>(
     `${base}/files/content?${qs}`,
+    { timeoutMs: CLI_LONG_READ_TIMEOUT_MS },
   );
   if (json) {
     emitJson(resp);
@@ -384,7 +385,9 @@ async function filesShow(
   json: boolean,
 ): Promise<number> {
   if (!sha) return missing('a commit sha');
-  const c = await client.get<CommitDetail>(`${base}/commits/${encodeURIComponent(sha)}`);
+  const c = await client.get<CommitDetail>(`${base}/commits/${encodeURIComponent(sha)}`, {
+    timeoutMs: CLI_LONG_READ_TIMEOUT_MS,
+  });
   if (json) {
     emitJson(c);
     return 0;
@@ -421,6 +424,7 @@ async function filesDiff(
   const qs = path ? `?path=${encodeURIComponent(path)}` : '';
   const resp = await client.get<{ patch: string }>(
     `${base}/commits/${encodeURIComponent(sha)}/diff${qs}`,
+    { timeoutMs: CLI_LONG_READ_TIMEOUT_MS },
   );
   if (json) {
     emitJson({ sha, path: path ?? null, patch: resp.patch });

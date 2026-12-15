@@ -1,7 +1,7 @@
 import { changeRequestReviewPath } from '@kortix/shared/change-request-links';
 import { listHosts } from '../api/config.ts';
 import { sameApiBase } from '../api/auth.ts';
-import type { ApiClient } from '../api/client.ts';
+import { CLI_LONG_READ_TIMEOUT_MS, type ApiClient } from '../api/client.ts';
 import type {
   ChangeRequest,
   ChangeRequestDetailResponse,
@@ -209,6 +209,7 @@ export async function crDiff(argv: string[], opts: CtxOpts, json = false): Promi
   try {
     diff = await ctx.client.get<ChangeRequestDiffResponse>(
       `/workspaces/${ctx.projectId}/change-requests/${cr.cr_id}/diff`,
+      { timeoutMs: CLI_LONG_READ_TIMEOUT_MS },
     );
   } catch (err) {
     return surfaceApiError(err);

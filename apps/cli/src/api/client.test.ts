@@ -165,6 +165,104 @@ describe('createApiClient transport', () => {
   });
 });
 
+describe('createApiClient read deadlines', () => {
+  beforeEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    delete process.env.KORTIX_CLI_READ_TIMEOUT_MS;
+  });
+
+  test('a GET whose response body stalls is retried and succeeds', async () => {
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      const response = Response.json({ connectors: [] });
+      if (calls === 1) response.json = () => new Promise(() => {});
+      return response;
+    }) as unknown as typeof fetch;
+
+    const client = createApiClient({ apiBase: 'https://api.kortix.com', token: 't' });
+    expect(
+      await client.get<{ connectors: never[] }>('/connectors/workspaces/p/connectors', {
+        timeoutMs: 50,
+      }),
+    ).toEqual({ connectors: [] });
+    expect(calls).toBe(2);
+  });
+
+  test('a persistently stalled GET body times out instead of hanging', async () => {
+    process.env.KORTIX_CLI_READ_TIMEOUT_MS = '10';
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      const response = Response.json({ connectors: [] });
+      response.json = () => new Promise(() => {});
+      return response;
+    }) as unknown as typeof fetch;
+
+    const client = createApiClient({ apiBase: 'https://api.kortix.com', token: 't' });
+    const observed = await Promise.race([
+      client.get('/connectors/workspaces/p/connectors').catch((err: unknown) => err),
+      new Promise<'still-pending'>((resolve) => setTimeout(() => resolve('still-pending'), 2000)),
+    ]);
+    expect(observed).not.toBe('still-pending');
+    expect(observed).toBeInstanceOf(ApiError);
+    expect((observed as ApiError).message).toContain('timed out');
+    expect(calls).toBe(3);
+  });
+
+  test('a per-call deadline lets a bulk GET outlast the control-plane default', async () => {
+    process.env.KORTIX_CLI_READ_TIMEOUT_MS = '10';
+    globalThis.fetch = (async () => {
+      const response = Response.json({ patch: 'large' });
+      const body = response.json.bind(response);
+      response.json = () => new Promise((resolve) => setTimeout(() => resolve(body()), 40));
+      return response;
+    }) as unknown as typeof fetch;
+
+    const client = createApiClient({ apiBase: 'https://api.kortix.com', token: 't' });
+    expect(
+      await client.get<{ patch: string }>('/workspaces/p/commits/sha/diff', { timeoutMs: 1000 }),
+    ).toEqual({
+      patch: 'large',
+    });
+  });
+
+  test('a GET whose transport stalls is retried and succeeds', async () => {
+    let calls = 0;
+    globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              const error = new Error('aborted');
+              error.name = 'AbortError';
+              reject(error);
+            },
+            { once: true },
+          );
+        });
+      }
+      return Promise.resolve(Response.json({ connectors: [] }));
+    }) as unknown as typeof fetch;
+
+    const client = createApiClient({ apiBase: 'https://api.kortix.com', token: 't' });
+    expect(
+      await client.get<{ connectors: never[] }>('/connectors/workspaces/p/connectors', {
+        timeoutMs: 50,
+      }),
+    ).toEqual({
+      connectors: [],
+    });
+    expect(calls).toBe(2);
+  });
+});
+
 describe('ApiError is the SDK ApiError', () => {
   test('a CLI ApiError is an instance of the SDK ApiError and keeps status and body', () => {
     const err = new ApiError(409, 'conflict', { code: 'x' });

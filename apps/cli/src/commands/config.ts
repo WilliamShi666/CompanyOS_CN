@@ -19,7 +19,7 @@
  */
 import { existsSync, readdirSync } from 'node:fs';
 import { fetchWorkspaceFileRaw } from '@kortix/sdk';
-import { ApiError, type ApiClient } from '../api/client.ts';
+import { ApiError, CLI_LONG_READ_TIMEOUT_MS, type ApiClient } from '../api/client.ts';
 import { withKortixScope } from '../api/sdk.ts';
 import type { Auth } from '../api/auth.ts';
 import { splitHelp } from '../command-argv.ts';
@@ -176,7 +176,10 @@ async function headFiles(ctx: Ctx): Promise<{ head: string; files: ConfigFileEnt
     if (isVolumeOff(err)) return null;
     throw err;
   }
-  const detail = await ctx.client.get<VersionDetail>(`${configBase(ctx)}/versions/${encodeURIComponent(list.head)}`);
+  const detail = await ctx.client.get<VersionDetail>(
+    `${configBase(ctx)}/versions/${encodeURIComponent(list.head)}`,
+    { timeoutMs: CLI_LONG_READ_TIMEOUT_MS },
+  );
   if (detail.files_truncated) throw new Error('The config holds more than 1,000 files: kortix config reads at most 1,000.');
   return { head: list.head, files: detail.files };
 }
@@ -353,7 +356,10 @@ async function volumeLog(ctx: Ctx, count: number, json: boolean): Promise<number
 }
 
 async function volumeDiff(ctx: Ctx, version: string, json: boolean): Promise<number> {
-  const detail = await ctx.client.get<VersionDetail>(`${configBase(ctx)}/versions/${encodeURIComponent(version)}`);
+  const detail = await ctx.client.get<VersionDetail>(
+    `${configBase(ctx)}/versions/${encodeURIComponent(version)}`,
+    { timeoutMs: CLI_LONG_READ_TIMEOUT_MS },
+  );
   if (json) {
     emitJson(detail);
     return 0;
