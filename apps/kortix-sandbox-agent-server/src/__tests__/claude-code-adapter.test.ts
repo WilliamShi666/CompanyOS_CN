@@ -218,7 +218,7 @@ describe('claude-code adapter', () => {
       expect(capturedOptions).toBeDefined()
       expect(capturedOptions?.tools).toEqual({ type: 'preset', preset: 'claude_code' })
       expect(capturedOptions?.disallowedTools).toEqual(['Agent', 'Task'])
-      expect(capturedOptions?.settingSources).toEqual(['project', 'local'])
+      expect(capturedOptions?.settingSources).toEqual(['user', 'project', 'local'])
       expect(capturedOptions?.permissionMode).toBe('acceptEdits')
       expect(capturedOptions?.maxTurns).toBe(12)
       expect(capturedOptions?.thinking).toEqual({ type: 'enabled', budgetTokens: 4096 })

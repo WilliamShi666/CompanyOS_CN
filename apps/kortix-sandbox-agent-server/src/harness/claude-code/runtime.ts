@@ -546,7 +546,7 @@ export class ClaudeCodeRuntime implements ExternalRuntimeHandle {
       tools: { type: 'preset', preset: 'claude_code' },
       ...(disallowLocalSubagents ? { disallowedTools: ['Agent', 'Task'] } : {}),
       ...(this.projectedSkills.length > 0 ? { additionalDirectories: [this.projectedSkillsDir()] } : {}),
-      settingSources: ['project', 'local'],
+      settingSources: ['user', 'project', 'local'],
       includePartialMessages: true,
       systemPrompt: {
         type: 'preset',

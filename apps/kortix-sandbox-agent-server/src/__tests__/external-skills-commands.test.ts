@@ -262,7 +262,7 @@ describe('external-skills', () => {
     }
 
     // 1. Claude Code
-    const ccPrompts: Array<{ append?: string; additionalDirs?: string[] }> = []
+    const ccPrompts: Array<{ append?: string; additionalDirs?: string[]; settingSources?: string[] }> = []
     const cc = new ClaudeCodeRuntime({
       cfg: loadHostConfig({ ...baseEnv, KORTIX_HARNESS: 'claude-code' }),
       sessionId: 'sess-cc-skills',
@@ -274,6 +274,7 @@ describe('external-skills', () => {
           ccPrompts.push({
             append: (options?.systemPrompt as { append?: string })?.append,
             additionalDirs: options?.additionalDirectories,
+            settingSources: options?.settingSources,
           })
           async function* stream(): AsyncGenerator<SDKMessage> {
             yield {
@@ -303,6 +304,7 @@ describe('external-skills', () => {
     expect(ccPrompts[0]?.append).toContain('kortix-cli')
     expect(ccPrompts[0]?.append).not.toContain('coder-only')
     expect(ccPrompts[0]?.additionalDirs).toEqual([cc.projectedSkillsDir()])
+    expect(ccPrompts[0]?.settingSources).toEqual(['user', 'project', 'local'])
 
     // 2. Codex
     let codexNotif: ((n: JsonRpcNotification) => void) | null = null
