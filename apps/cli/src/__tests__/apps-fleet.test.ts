@@ -55,6 +55,20 @@ function startServer(): string {
       if (path === `${appBase}/scale`) return Response.json({ scale: (body as { count: Record<string, number> }).count, machines: [machine] }, { status: 202 });
       if (path === `${appBase}/exec`) {
         const command = (body as { command: string[] }).command;
+        if (command[0] === 'approval') {
+          return Response.json(
+            {
+              ok: false,
+              status: 'pending_approval',
+              operation: 'apps.exec',
+              reason: 'require_approval',
+              execution_id: 'exec-synthetic-1',
+              approval_url: 'https://app.example.test/approvals/exec-synthetic-1',
+              runs_on_approval: true,
+            },
+            { status: 202 },
+          );
+        }
         return Response.json({ machine_id: MACHINE, exit_code: command[0] === 'false' ? 1 : 0, stdout: `ran ${command.join(' ')}`, stderr: '', truncated: false });
       }
       if (path === `${appBase}/volumes` && req.method === 'GET') return Response.json({ volumes: [volume] });
@@ -139,6 +153,25 @@ describe('kortix apps machines | scale | exec | volumes | labels', () => {
     const missing = await runCli(['apps', 'exec', 'db', '--project', PROJECT], config);
     expect(missing.code).not.toBe(0);
     expect(missing.stderr).toContain('exec needs a command after --');
+  });
+
+  test('exec reports a 202 pending approval without crashing on a missing exit code', async () => {
+    const config = writeConfig(startServer());
+    const human = await runCli(['apps', 'exec', 'db', '--project', PROJECT, '--', 'approval'], config);
+    expect(human.code).toBe(3);
+    expect(human.stderr).toContain("Held for a person's approval");
+    expect(human.stderr).toContain('apps.exec');
+    expect(human.stderr).not.toContain('out of range');
+    expect(human.stderr).not.toContain('NaN');
+
+    const json = await runCli(['apps', 'exec', 'db', '--project', PROJECT, '--json', '--', 'approval'], config);
+    expect(json.code).toBe(3);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      status: 'pending_approval',
+      operation: 'apps.exec',
+      execution_id: 'exec-synthetic-1',
+      runs_on_approval: true,
+    });
   });
 
   test('volumes: ls, create, snapshots, restore, fork; destroy needs --yes and sends confirm=<name>', async () => {

@@ -2,13 +2,26 @@
 // releases are immutable, machines are replaceable, volumes persist.
 
 import type { App, AppDeployment, AppMachine, AppVolume } from '@kortix/sdk';
-import { emitJson, fail, takeFlagBool, takeFlagValue } from '../command-helpers.ts';
+import { PendingApprovalError } from '../api/client.ts';
+import { emitJson, fail, surfaceApiError, takeFlagBool, takeFlagValue } from '../command-helpers.ts';
 import { C, pad, status } from '../style.ts';
 import { type ContextOptions, context, positiveInteger, resolveApp, scoped } from './apps-deploy.ts';
 
 const positionals = (rest: string[]) => rest.filter((value) => !value.startsWith('-'));
 const row = (cells: Array<[string, number]>) => `  ${cells.map(([text, width]) => pad(text, width)).join('')}\n`;
 const dim = (text: string) => `${C.dim}${text}${C.reset}`;
+
+interface PendingApprovalResult {
+  status: 'pending_approval';
+  execution_id?: unknown;
+  approval_url?: unknown;
+  operation?: unknown;
+}
+
+function pendingApproval(value: unknown): PendingApprovalResult | null {
+  if (!value || typeof value !== 'object') return null;
+  return (value as { status?: unknown }).status === 'pending_approval' ? (value as PendingApprovalResult) : null;
+}
 
 /** `kortix apps releases <app>`: every release, newest first, the live one marked. */
 export async function releasesCommand(rest: string[], options: ContextOptions, json: boolean): Promise<number> {
@@ -124,6 +137,11 @@ export async function execCommand(rest: string[], command: string[], options: Co
     const machineId = machineArg ? pickMachine(await ctx.apps.machines.list(app.app_id), machineArg).machine_id : undefined;
     return ctx.apps.exec(app.app_id, { command, ...(machineId ? { machine_id: machineId } : {}), ...(timeout ? { timeout_s: timeout } : {}) });
   });
+  const pending = pendingApproval(result);
+  if (pending) {
+    if (json) emitJson(pending);
+    return surfaceApiError(new PendingApprovalError(pending));
+  }
   if (json) {
     emitJson(result);
     return result.exit_code === 0 ? 0 : 1;
