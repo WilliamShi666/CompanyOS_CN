@@ -109,6 +109,22 @@ export interface AppdStatus {
   checks?: Array<{ name: string; type: string; port: number; path?: string; status: string; output?: string; checked_at?: string }>;
 }
 
+/** The durable App environment for a provider that needs it again after restart. */
+export interface RestoredAppRuntimeEnv {
+  runtimeId: string;
+  controlTokenHash: string;
+  envVars: Record<string, string>;
+}
+
+export class AppPauseUnsupportedError extends Error {
+  constructor(provider: SandboxProviderName) {
+    super(
+      `The ${provider} provider cannot pause App sandboxes (pauseSession is not enabled). Restart the machine instead.`,
+    );
+    this.name = 'AppPauseUnsupportedError';
+  }
+}
+
 interface HostingDependencies {
   snapshotProvider: (provider: SandboxProviderName) => SandboxProviderAdapter;
   runtimeProvider: (provider: SandboxProviderName) => SandboxProvider;
@@ -124,12 +140,19 @@ interface HostingDependencies {
     request: SandboxIngressRequest,
   ) => Promise<ResolvedSandboxIngress>;
   forgetIngress: (externalId: string, port: number) => Promise<void>;
+  /** Rebuild a live App machine's env from the deployment and machine identity. */
+  restoreAppEnv: (
+    provider: SandboxProviderName,
+    externalId: string,
+  ) => Promise<RestoredAppRuntimeEnv | null>;
 }
 
 // Loaded on first use: sandbox-proxy/backend brings the session proxy's whole
 // import graph, and every module that imports hosting.ts would load it, test
 // files with narrow module stubs included.
 const previewLinks = () => import('../sandbox-proxy/backend');
+// Loaded on first use: machines.ts imports this module at top level.
+const appMachines = () => import('./machines');
 
 function defaultDependencies(): HostingDependencies {
   return {
@@ -142,6 +165,7 @@ function defaultDependencies(): HostingDependencies {
     stopSettleTimeoutMs: APP_PROVIDER_STOP_SETTLE_TIMEOUT_MS,
     cachedIngress: async (sandbox, request) => (await previewLinks()).resolveSandboxIngress(sandbox, request),
     forgetIngress: async (externalId, port) => (await previewLinks()).invalidatePreviewLink(externalId, port),
+    restoreAppEnv: async (provider, externalId) => (await appMachines()).restoreAppRuntimeEnv(provider, externalId),
   };
 }
 
@@ -191,6 +215,7 @@ export class AppHostingProvider {
   async createRuntime(input: StartAppRuntimeInput): Promise<AppRuntimeHandle> {
     const token = appControlToken(input.runtimeId, this.dependencies.controlSecret);
     const provider = this.dependencies.runtimeProvider(input.provider);
+    const envVars = { ...input.envVars, KORTIX_APPD_TOKEN: token };
     const result = await provider.create({
       accountId: input.accountId,
       userId: input.userId,
@@ -199,14 +224,14 @@ export class AppHostingProvider {
       workloadType: 'app',
       resourceSpec: input.machine,
       publishedPorts: [APP_CONTROL_PORT, APP_INGRESS_PORT],
-      envVars: { ...input.envVars, KORTIX_APPD_TOKEN: token },
+      envVars,
       ...(input.volumes && Object.keys(input.volumes).length > 0 ? { volumes: input.volumes, volumesRequired: true } : {}),
       // On-demand Apps keep the provider's idle backstop. An always-on App opts
       // out of it: on Platinum 0 means persistent.
       ...(input.alwaysOn ? { autoStopInterval: 0 } : {}),
     });
     try {
-      await provider.ensureAppRuntimeStarted(result.externalId);
+      await this.launchAppSupervisor(input.provider, result.externalId, envVars);
     } catch (error) {
       await provider.remove(result.externalId).catch(() => {});
       throw error;
@@ -230,7 +255,7 @@ export class AppHostingProvider {
       if (status !== 'running') throw error;
     }
     await this.waitForProviderRunning(runtimeProvider, externalId);
-    await runtimeProvider.ensureAppRuntimeStarted(externalId);
+    await this.launchAppSupervisor(provider, externalId);
   }
 
   /**
@@ -239,7 +264,7 @@ export class AppHostingProvider {
    * gate (entitlement, concurrency, billing) in `ensureAppRuntimeRunning`.
    */
   async startSupervisor(provider: SandboxProviderName, externalId: string): Promise<void> {
-    await this.dependencies.runtimeProvider(provider).ensureAppRuntimeStarted(externalId);
+    await this.launchAppSupervisor(provider, externalId);
   }
 
   /** The provider's own answer. The database row can be wrong about it. */
@@ -247,11 +272,159 @@ export class AppHostingProvider {
     return this.dependencies.runtimeProvider(provider).getStatus(externalId);
   }
 
+  /** Whether the provider can pause an App sandbox for a later resume. */
+  canPause(provider: SandboxProviderName): boolean {
+    const runtimeProvider = this.resolveRuntimeProvider(provider);
+    return runtimeProvider?.capabilities?.appPauseSupported !== false;
+  }
+
   async ensureRunning(provider: SandboxProviderName, externalId: string): Promise<void> {
     const runtimeProvider = this.dependencies.runtimeProvider(provider);
     await runtimeProvider.ensureRunning(externalId);
     await this.waitForProviderRunning(runtimeProvider, externalId);
-    await runtimeProvider.ensureAppRuntimeStarted(externalId);
+    await this.launchAppSupervisor(provider, externalId);
+  }
+
+  /**
+   * Restart `kortix-appd` inside a running box without pausing the sandbox.
+   * The new supervisor receives the durable App environment.
+   */
+  async restartSupervisor(
+    provider: SandboxProviderName,
+    externalId: string,
+    runtimeId: string,
+    timeoutMs = 120_000,
+  ): Promise<AppdStatus> {
+    const runtimeProvider = this.dependencies.runtimeProvider(provider);
+    if (!runtimeProvider.exec) {
+      throw new Error(
+        `The ${provider} provider cannot pause the sandbox or run a command inside it to restart the App supervisor.`,
+      );
+    }
+    await runtimeProvider.ensureRunning(externalId);
+    await this.waitForProviderRunning(runtimeProvider, externalId);
+    await this.stopAppSupervisor(provider, externalId);
+    await this.launchAppSupervisor(provider, externalId);
+    return this.waitUntilReady(provider, externalId, runtimeId, timeoutMs);
+  }
+
+  private controlTokenFor(runtimeId: string, controlTokenHash: string): string {
+    for (const secret of [this.dependencies.controlSecret, ...this.dependencies.previousControlSecrets]) {
+      const token = appControlToken(runtimeId, secret);
+      if (appControlTokenHash(token) === controlTokenHash) return token;
+    }
+    return appControlToken(runtimeId, this.dependencies.controlSecret);
+  }
+
+  private async appSupervisorEnv(
+    provider: SandboxProviderName,
+    externalId: string,
+  ): Promise<Record<string, string> | undefined> {
+    const runtimeProvider = this.dependencies.runtimeProvider(provider);
+    if (!runtimeProvider.capabilities?.appEnvOnRestart) return undefined;
+    const restored = await this.dependencies.restoreAppEnv(provider, externalId);
+    if (!restored) {
+      logger.warn('[apps] App runtime environment was not found for supervisor restart', {
+        provider,
+        externalId,
+      });
+      return undefined;
+    }
+    return {
+      ...restored.envVars,
+      KORTIX_APPD_TOKEN: this.controlTokenFor(restored.runtimeId, restored.controlTokenHash),
+    };
+  }
+
+  private async launchAppSupervisor(
+    provider: SandboxProviderName,
+    externalId: string,
+    knownEnv?: Record<string, string>,
+  ): Promise<void> {
+    const envVars = knownEnv ?? (await this.appSupervisorEnv(provider, externalId));
+    await this.dependencies.runtimeProvider(provider).ensureAppRuntimeStarted(
+      externalId,
+      envVars ? { envVars } : undefined,
+    );
+  }
+
+  private async stopAppSupervisor(provider: SandboxProviderName, externalId: string): Promise<void> {
+    const script = [
+      'pids=""',
+      'if [ -f /tmp/kortix-appd.pid ]; then',
+      '  pid="$(cat /tmp/kortix-appd.pid 2>/dev/null || true)"',
+      '  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then',
+      '    comm="$(cat "/proc/$pid/comm" 2>/dev/null || true)"',
+      '    case "$comm" in',
+      '      *kortix-appd*) pids="$pids $pid" ;;',
+      '    esac',
+      '  fi',
+      'fi',
+      'for commfile in /proc/[0-9]*/comm; do',
+      '  [ -r "$commfile" ] || continue',
+      '  comm="$(cat "$commfile" 2>/dev/null || true)"',
+      '  case "$comm" in',
+      '    *kortix-appd*)',
+      '      pid="${commfile#/proc/}"',
+      '      pid="${pid%/comm}"',
+      '      case " $pids " in',
+      '        *" $pid "*) ;;',
+      '        *) pids="$pids $pid" ;;',
+      '      esac',
+      '      ;;',
+      '  esac',
+      'done',
+      'for pid in $pids; do kill -TERM "$pid" 2>/dev/null || true; done',
+      'n=0',
+      'while [ "$n" -lt 60 ]; do',
+      '  alive=0',
+      '  for pid in $pids; do',
+      '    if kill -0 "$pid" 2>/dev/null; then alive=1; fi',
+      '  done',
+      '  [ "$alive" -eq 0 ] && break',
+      '  sleep 0.2',
+      '  n=$((n + 1))',
+      'done',
+      'children=""',
+      'if [ "$alive" -ne 0 ]; then',
+      '  for statusfile in /proc/[0-9]*/status; do',
+      '    [ -r "$statusfile" ] || continue',
+      '    ppid="$(awk \'/^PPid:/ { print $2; exit }\' "$statusfile" 2>/dev/null || true)"',
+      '    case " $pids " in',
+      '      *" $ppid "*) ;;',
+      '      *) continue ;;',
+      '    esac',
+      '    pid="${statusfile#/proc/}"',
+      '    pid="${pid%/status}"',
+      '    children="$children $pid"',
+      '  done',
+      '  for child in $children; do kill -KILL "$child" 2>/dev/null || true; done',
+      '  for pid in $pids; do kill -KILL "$pid" 2>/dev/null || true; done',
+      '  n=0',
+      '  while [ "$n" -lt 10 ]; do',
+      '    alive=0',
+      '    for pid in $pids; do',
+      '      if kill -0 "$pid" 2>/dev/null; then alive=1; fi',
+      '    done',
+      '    [ "$alive" -eq 0 ] && break',
+      '    sleep 0.2',
+      '    n=$((n + 1))',
+      '  done',
+      'fi',
+      'if [ "$alive" -ne 0 ]; then',
+      '  echo "kortix-appd did not exit" >&2',
+      '  exit 1',
+      'fi',
+      'rm -f /tmp/kortix-appd.pid',
+      'exit 0',
+    ].join('\n');
+    const result = await this.exec(provider, externalId, ['/bin/sh', '-c', script], 20_000);
+    if (result.exitCode !== 0) {
+      const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+      throw new Error(
+        `Stopping kortix-appd failed (exit ${result.exitCode}${output ? `: ${output.slice(0, 300)}` : ''})`,
+      );
+    }
   }
 
   private async waitForProviderRunning(
@@ -300,9 +473,22 @@ export class AppHostingProvider {
   async stop(provider: SandboxProviderName, externalId: string): Promise<void> {
     const runtimeProvider = this.resolveRuntimeProvider(provider);
     if (!runtimeProvider) return;
+    if (runtimeProvider.capabilities?.appPauseSupported === false) {
+      throw new AppPauseUnsupportedError(provider);
+    }
     try {
       await runtimeProvider.stop(externalId);
     } catch (error) {
+      const httpStatus = (error as { status?: unknown }).status;
+      if (
+        typeof httpStatus === 'number' &&
+        httpStatus >= 400 &&
+        httpStatus < 500 &&
+        httpStatus !== 404 &&
+        httpStatus !== 409
+      ) {
+        throw error;
+      }
       // Provider stop endpoints are not consistently idempotent (Daytona, since
       // removed, rejected a second stop after it archived the sandbox).
       // Confirm provider truth before deciding whether the operation failed.
@@ -418,6 +604,8 @@ export class AppHostingProvider {
     let lastError = 'runtime did not answer';
     let lastRestartError: string | null = null;
     let nextRestartAt = 0;
+    let supervisorEnv: Record<string, string> | undefined;
+    let supervisorEnvResolved = false;
     while (Date.now() < deadline) {
       try {
         const status = await this.status(provider, externalId, runtimeId);
@@ -433,7 +621,14 @@ export class AppHostingProvider {
         if (!unauthorized && Date.now() >= nextRestartAt) {
           nextRestartAt = Date.now() + APPD_RESTART_INTERVAL_MS;
           try {
-            await this.dependencies.runtimeProvider(provider).ensureAppRuntimeStarted(externalId);
+            if (!supervisorEnvResolved) {
+              supervisorEnv = await this.appSupervisorEnv(provider, externalId);
+              supervisorEnvResolved = true;
+            }
+            await this.dependencies.runtimeProvider(provider).ensureAppRuntimeStarted(
+              externalId,
+              supervisorEnv ? { envVars: supervisorEnv } : undefined,
+            );
             lastRestartError = null;
           } catch (restartError) {
             // Kept apart: the next status poll overwrites lastError within 500 ms.

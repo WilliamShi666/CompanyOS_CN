@@ -32,7 +32,12 @@ import { logger } from '../lib/logger';
 import { db } from '../shared/db';
 import { qualifiedColumn } from '../shared/sql-qualified-column';
 import { resolveAppRuntimeEnvironment } from './environment';
-import { AppHostingProvider, type AppMachineSpec, type StartAppRuntimeInput } from './hosting';
+import {
+  AppHostingProvider,
+  type AppMachineSpec,
+  type RestoredAppRuntimeEnv,
+  type StartAppRuntimeInput,
+} from './hosting';
 import { teardownAppRuntimes } from './images';
 import { retryOnDeadlock } from '../shared/error-cause';
 import { groupAlwaysOn, groupScale, releaseConfigOf } from './release-config';
@@ -121,6 +126,59 @@ export async function releaseEnvironment(app: AppRow, deployment: DeploymentRow)
     },
     secretIdentifiers: resolved.secretIdentifiers,
     environmentKeys: Object.keys(resolved.env).sort(),
+  };
+}
+
+function instanceEnvVars(
+  env: ReleaseEnvironment,
+  instance: { runtimeId: string; machineId: string | null; processGroup: string },
+  spec: Record<string, unknown> | null,
+): Record<string, string> {
+  return {
+    ...env.env,
+    KORTIX_MACHINE_ID: machineIdOf(instance),
+    KORTIX_PROCESS_GROUP: instance.processGroup,
+    ...(spec ? { KORTIX_APP_SPEC: JSON.stringify(spec) } : {}),
+  };
+}
+
+/**
+ * Rebuild the environment of a live App machine from the deployment and its
+ * machine identity. A provider that starts `kortix-appd` in a fresh process
+ * environment after an API restart or cold wake uses this instead of relying
+ * on process memory.
+ */
+export async function restoreAppRuntimeEnv(
+  provider: SandboxProviderName,
+  externalId: string,
+): Promise<RestoredAppRuntimeEnv | null> {
+  const [row] = await db.select({
+    instance: appRuntimes,
+    deployment: appDeployments,
+    app: apps,
+  })
+    .from(appRuntimes)
+    .innerJoin(appDeployments, eq(appDeployments.deploymentId, appRuntimes.deploymentId))
+    .innerJoin(apps, eq(apps.appId, appDeployments.appId))
+    .where(and(
+      eq(appRuntimes.provider, provider),
+      eq(appRuntimes.externalId, externalId),
+      ne(appRuntimes.status, 'deleted'),
+    ))
+    .orderBy(desc(appRuntimes.updatedAt))
+    .limit(1);
+  if (!row || row.instance.processGroup === RELEASE_COMMAND_GROUP) return null;
+  const config = releaseConfigOf(row.deployment, row.app);
+  const spec = machineAppSpec(
+    config,
+    row.instance.processGroup,
+    (row.deployment.runtimeSpec ?? {}) as Record<string, unknown>,
+  );
+  const env = await releaseEnvironment(row.app, row.deployment);
+  return {
+    runtimeId: row.instance.runtimeId,
+    controlTokenHash: row.instance.controlTokenHash,
+    envVars: instanceEnvVars(env, row.instance, spec),
   };
 }
 
@@ -241,12 +299,11 @@ export async function createInstance(input: {
       snapshotName: deployment.providerBuildId,
       machine,
       alwaysOn: groupAlwaysOn(app, config, group),
-      envVars: {
-        ...env.env,
-        KORTIX_MACHINE_ID: machineId,
-        KORTIX_PROCESS_GROUP: group,
-        ...(spec ? { KORTIX_APP_SPEC: JSON.stringify(spec) } : {}),
-      },
+      envVars: instanceEnvVars(
+        env,
+        { runtimeId, machineId, processGroup: group },
+        spec,
+      ),
       ...(volume && mount ? { volumes: { [mount.destination]: { volume: volume.externalId } } } : {}),
     }, () => {
       const now = new Date();
@@ -283,7 +340,12 @@ export async function waitInstanceReady(hosting: AppHostingProvider, instance: I
     try {
       await hosting.waitUntilReady(provider, instance.externalId, instance.runtimeId);
     } catch (error) {
-      if (!(error instanceof Error && error.message.includes('mount_missing'))) throw error;
+      if (
+        !(error instanceof Error && error.message.includes('mount_missing')) ||
+        !hosting.canPause(provider)
+      ) {
+        throw error;
+      }
       await event(instance.deploymentId, 'machine_remount', 'A volume was not mounted in the machine; restarting it', {}, instance.runtimeId, 'warn');
       await hosting.stop(provider, instance.externalId);
       await hosting.start(provider, instance.externalId);
@@ -375,7 +437,7 @@ export async function destroyInstance(
   instance: InstanceRow,
   mountPath: string | null,
 ): Promise<void> {
-  if (instance.volumeId) {
+  if (instance.volumeId && hosting.canPause(instance.provider as SandboxProviderName)) {
     await stopInstance(hosting, instance);
     if (mountPath) await detachVolume(instance, mountPath);
   }

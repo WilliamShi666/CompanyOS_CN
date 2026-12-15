@@ -16,9 +16,13 @@ process.env.KORTIX_APPS_WORKER_ENABLED = 'false';
 
 /** Runs inside the fake provider stop: a concurrent writer's commit. */
 let duringStop: (() => Promise<void>) | null = null;
+let pausable = true;
 
 mock.module('./hosting', () => ({
   AppHostingProvider: class {
+    canPause() {
+      return pausable;
+    }
     async stop() {
       await duringStop?.();
     }
@@ -88,6 +92,7 @@ const statusOf = async () =>
 withDb('App runtime status transitions', () => {
   beforeEach(async () => {
     duringStop = null;
+    pausable = true;
     paused.length = 0;
     await cleanup();
   });
@@ -113,6 +118,17 @@ withDb('App runtime status transitions', () => {
     expect(result.stopped).toBe(1);
     expect(await statusOf()).toBe('stopped');
     expect(paused).toEqual([RUNTIME_ID]);
+  });
+
+  test('an idle runtime whose provider cannot pause stays running and keeps its meter', async () => {
+    await seed('running', new Date(Date.now() - 60_000));
+    pausable = false;
+    const result = await runAppIdleReaper();
+    expect(result.candidates).toBe(1);
+    expect(result.stopped).toBe(0);
+    expect(result.errors).toBe(0);
+    expect(await statusOf()).toBe('running');
+    expect(paused).toEqual([]);
   });
 
   test('a deleted runtime is never marked running or stopped again', async () => {

@@ -27,6 +27,7 @@ let unfundedAccounts = new Set<string>();
 
 mock.module('./hosting', () => ({
   AppHostingProvider: class {
+    canPause() { return true; }
     async stop(_provider: string, externalId: string) { stops.push(externalId); }
     async providerStatus(_provider: string, externalId: string) { return providerStatus[externalId] ?? 'running'; }
     async status(_provider: string, externalId: string) {

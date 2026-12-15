@@ -5,7 +5,7 @@ import { pauseComputeSession, startComputeSession } from '../billing/services/co
 import { config, type SandboxProviderName } from '../config';
 import { db } from '../shared/db';
 import { assertAppComputeAllowed } from './limits';
-import { AppHostingProvider, instanceMachine } from './hosting';
+import { AppHostingProvider, AppPauseUnsupportedError, instanceMachine } from './hosting';
 import { appWakeSupersededResponse } from './public-proxy-status';
 import { logger } from '../lib/logger';
 import { releaseConfigOf, servingGroups } from './release-config';
@@ -249,7 +249,13 @@ async function publishWake(app: App, loaded: LoadedApp, leased: Runtime, owner: 
   const [currentApp] = await db.select({ desiredState: apps.desiredState, deletedAt: apps.deletedAt })
     .from(apps).where(eq(apps.appId, app.appId)).limit(1);
   if (!currentApp || currentApp.deletedAt || currentApp.desiredState !== 'running') {
-    await hosting.stop(provider, leased.externalId);
+    try {
+      await hosting.stop(provider, leased.externalId);
+    } catch (error) {
+      const appDeleted = !currentApp || Boolean(currentApp.deletedAt);
+      if (!(error instanceof AppPauseUnsupportedError) || !appDeleted) throw error;
+      await hosting.remove(provider, leased.externalId);
+    }
     const stoppedAt = await stopWakingRuntime(leased.runtimeId, owner);
     await pauseComputeSession(leased.runtimeId, stoppedAt);
     throw appWakeSupersededResponse();

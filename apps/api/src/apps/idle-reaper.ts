@@ -68,6 +68,7 @@ export async function runAppIdleReaper(now = new Date()): Promise<{ candidates: 
           ));
           if (runningCount <= min) continue;
         }
+        if (!hosting.canPause(runtime.provider as SandboxProviderName)) continue;
         const claimed = await transitionAppRuntime(
           'claimIdleStop',
           and(
@@ -268,6 +269,13 @@ async function stopUnaffordableRuntimes(hosting: AppHostingProvider) {
       try {
         const unfundedReason = await unfunded(app.accountId);
         if (!unfundedReason) return;
+        if (!hosting.canPause(runtime.provider as SandboxProviderName)) {
+          logger.warn('[apps] unfunded App cannot be stopped: the provider cannot pause App sandboxes', {
+            appId: app.appId,
+            provider: runtime.provider,
+          });
+          return;
+        }
         await stopForCost(hosting, runtime, 'app_stopped_unfunded', `Stopped: ${unfundedReason}`);
         unfundedStopped += 1;
         logger.warn('[apps] App stopped: its account cannot pay for compute', { appId: app.appId });

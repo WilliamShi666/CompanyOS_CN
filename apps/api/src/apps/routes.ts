@@ -1268,14 +1268,24 @@ export function registerAppsRoutes(): void {
             code: 'static_app_no_runtime',
           }, 409);
         }
-        const [row] = await db.update(apps).set({ desiredState: action === 'start' ? 'running' : 'stopped', updatedAt: new Date() }).where(eq(apps.appId, appId)).returning();
+        const hosting = new AppHostingProvider();
+        let runtime: typeof appRuntimes.$inferSelect | undefined;
         if (action === 'stop') {
-          const [runtime] = await db.select().from(appRuntimes).where(and(
+          [runtime] = await db.select().from(appRuntimes).where(and(
             eq(appRuntimes.deploymentId, app.activeDeploymentId),
             inArray(appRuntimes.status, ['starting', 'running']),
           )).orderBy(desc(appRuntimes.createdAt)).limit(1);
+          if (runtime && !hosting.canPause(runtime.provider as SandboxProviderName)) {
+            return c.json({
+              error: 'This App provider cannot pause machines. Restart or destroy its machines instead.',
+              code: 'pause_not_supported',
+            }, 409);
+          }
+        }
+        const [row] = await db.update(apps).set({ desiredState: action === 'start' ? 'running' : 'stopped', updatedAt: new Date() }).where(eq(apps.appId, appId)).returning();
+        if (action === 'stop') {
           if (runtime) {
-            await new AppHostingProvider().stop(runtime.provider as SandboxProviderName, runtime.externalId);
+            await hosting.stop(runtime.provider as SandboxProviderName, runtime.externalId);
             const now = new Date();
             await transitionAppRuntime('stop', eq(appRuntimes.runtimeId, runtime.runtimeId), {
               stoppedAt: now,
@@ -1293,7 +1303,7 @@ export function registerAppsRoutes(): void {
           const loaded = await loadPublicApp(app.routeKey);
           if (!loaded) return c.json({ error: 'Active deployment has no runtime' }, 409);
           try {
-            await ensureAppRuntimeRunning(loaded, new AppHostingProvider());
+            await ensureAppRuntimeRunning(loaded, hosting);
           } catch (error) {
             await db.update(apps).set({ desiredState: app.desiredState, updatedAt: new Date() })
               .where(eq(apps.appId, appId));

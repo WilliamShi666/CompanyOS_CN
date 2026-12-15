@@ -112,13 +112,30 @@ export async function startMachine(app: AppRow, machineId: string, hosting = new
 export async function stopMachine(app: AppRow, machineId: string, hosting = new AppHostingProvider()): Promise<void> {
   const { instance } = await machineInstance(app, machineId);
   if (instance.status === 'stopped') return;
+  if (!hosting.canPause(instance.provider as SandboxProviderName)) {
+    throw new AppFleetError(
+      409,
+      'pause_not_supported',
+      'This App provider cannot pause a machine. Restart the machine instead.',
+    );
+  }
   await stopInstance(hosting, instance);
 }
 
 export async function restartMachine(app: AppRow, machineId: string, hosting = new AppHostingProvider()): Promise<void> {
-  await stopMachine(app, machineId, hosting);
   const { instance, release } = await machineInstance(app, machineId);
-  await ensureAppRuntimeRunning({ app, deployment: release, runtime: instance }, hosting);
+  const provider = instance.provider as SandboxProviderName;
+  if (!hosting.canPause(provider)) {
+    if (instance.status === 'stopped') {
+      await ensureAppRuntimeRunning({ app, deployment: release, runtime: instance }, hosting);
+      return;
+    }
+    await hosting.restartSupervisor(provider, instance.externalId, instance.runtimeId);
+    return;
+  }
+  await stopMachine(app, machineId, hosting);
+  const stopped = await machineInstance(app, machineId);
+  await ensureAppRuntimeRunning({ app, deployment: stopped.release, runtime: stopped.instance }, hosting);
 }
 
 /** Destroy a machine: its box goes, its volume stays, and its group runs one machine fewer. */

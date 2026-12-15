@@ -22,6 +22,7 @@ let failReadyFor = new Set<string>();
 let meterFailures = 0;
 let createFails = false;
 let execFails = false;
+let pausable = true;
 const runtimeInputs: StartAppRuntimeInput[] = [];
 
 const realHosting = await import('./hosting');
@@ -53,6 +54,11 @@ mock.module('./hosting', () => ({
     }
     override async stop(_provider: string, externalId: string) { calls.push(`stop ${externalId}`); }
     override async start(_provider: string, externalId: string) { calls.push(`start ${externalId}`); }
+    override canPause() { return pausable; }
+    override async restartSupervisor(_provider: string, externalId: string): Promise<AppdStatus> {
+      calls.push(`restartSupervisor ${externalId}`);
+      return { status: 'running', ready: true };
+    }
   },
 }));
 const realProviders = await import('../platform/providers');
@@ -179,6 +185,7 @@ withDb('machines and volumes — real PostgreSQL', () => {
     meterFailures = 0;
     createFails = false;
     execFails = false;
+    pausable = true;
     runtimeInputs.length = 0;
     await cleanup();
   });
@@ -200,6 +207,22 @@ withDb('machines and volumes — real PostgreSQL', () => {
     const lastReady = Math.max(calls.indexOf('ready? box-3'), calls.indexOf('ready? box-4'));
     expect(lastReady).toBeLessThan(calls.indexOf('remove box-1'));
     expect(lastReady).toBeLessThan(calls.indexOf('remove box-2'));
+  });
+
+  test('a non-pausable provider restarts the supervisor in place and refuses a machine stop', async () => {
+    await seedApp();
+    const v1 = await deploy(stateless, 1);
+    const [instance] = await liveInstances(v1.deploymentId);
+    const app = await appRow();
+    calls.length = 0;
+    pausable = false;
+
+    await fleet.restartMachine(app, machines.machineIdOf(instance!), new AppHostingProvider());
+    expect(calls).toEqual([`restartSupervisor ${instance!.externalId}`]);
+
+    await expect(fleet.stopMachine(app, machines.machineIdOf(instance!), new AppHostingProvider()))
+      .rejects.toMatchObject({ status: 409, code: 'pause_not_supported' });
+    expect(calls).toEqual([`restartSupervisor ${instance!.externalId}`]);
   });
 
   test('rolling with a volume: the old instance stops and detaches BEFORE the new one mounts the same volume (single writer); the machine keeps its id and volume', async () => {

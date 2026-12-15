@@ -15,6 +15,7 @@ function dependencies() {
   const builds: any[] = [];
   const creates: any[] = [];
   const appRuntimeStarts: string[] = [];
+  const appRuntimeStartOptions: Array<{ envVars?: Record<string, string> } | undefined> = [];
   const ingressCalls: any[] = [];
   const fetchCalls: any[] = [];
   const snapshot = {
@@ -36,7 +37,13 @@ function dependencies() {
     start: async () => {},
     ensureRunning: async () => {},
     getStatus: async () => 'running',
-    ensureAppRuntimeStarted: async (externalId: string) => { appRuntimeStarts.push(externalId); },
+    ensureAppRuntimeStarted: async (
+      externalId: string,
+      opts?: { envVars?: Record<string, string> },
+    ) => {
+      appRuntimeStarts.push(externalId);
+      appRuntimeStartOptions.push(opts);
+    },
     stop: async () => {},
     remove: async () => {},
   } as unknown as SandboxProvider;
@@ -55,7 +62,7 @@ function dependencies() {
     fetch: fetch as typeof globalThis.fetch,
     sleep: async () => {},
   });
-  return { hosting, builds, creates, appRuntimeStarts, ingressCalls, fetchCalls };
+  return { hosting, builds, creates, appRuntimeStarts, appRuntimeStartOptions, ingressCalls, fetchCalls };
 }
 
 describe('AppHostingProvider', () => {
@@ -112,7 +119,7 @@ describe('AppHostingProvider', () => {
   });
 
   test('creates an App workload with only the derived appd token', async () => {
-    const { hosting, creates, appRuntimeStarts } = dependencies();
+    const { hosting, creates, appRuntimeStarts, appRuntimeStartOptions } = dependencies();
     const result = await hosting.createRuntime({
       provider: 'platinum',
       runtimeId: 'runtime-1',
@@ -138,6 +145,9 @@ describe('AppHostingProvider', () => {
       appControlTokenHash(appControlToken('runtime-1', secret)),
     );
     expect(appRuntimeStarts).toEqual(['box-1']);
+    expect(appRuntimeStartOptions[0]?.envVars).toEqual({
+      KORTIX_APPD_TOKEN: appControlToken('runtime-1', secret),
+    });
   });
 
   test('an always-on App is persistent; an on-demand App keeps the provider backstop', async () => {
@@ -338,6 +348,52 @@ describe('AppHostingProvider', () => {
     expect(resolveCalls).toBe(1);
   });
 
+  test('rejects a stop immediately when the provider cannot pause App sandboxes', async () => {
+    let stopCalls = 0;
+    let sleepCalls = 0;
+    const runtime = {
+      capabilities: { appPauseSupported: false },
+      stop: async () => { stopCalls += 1; },
+      getStatus: async () => 'running' as const,
+    } as unknown as SandboxProvider;
+    const hosting = new AppHostingProvider({
+      runtimeProvider: () => runtime,
+      sleep: async () => { sleepCalls += 1; },
+    });
+
+    await expect(hosting.stop('cn-e2b', 'box-1')).rejects.toThrow('cannot pause App sandboxes');
+    expect(hosting.canPause('cn-e2b')).toBe(false);
+    expect(stopCalls).toBe(0);
+    expect(sleepCalls).toBe(0);
+  });
+
+  test('assumes App pause support when the provider omits the capability', async () => {
+    const { hosting } = dependencies();
+    expect(hosting.canPause('platinum')).toBe(true);
+  });
+
+  test('rejects a terminal provider stop error without polling', async () => {
+    let statusCalls = 0;
+    let sleepCalls = 0;
+    const runtime = {
+      stop: async () => {
+        throw Object.assign(new Error('pauseSession is not enabled'), { status: 400 });
+      },
+      getStatus: async () => {
+        statusCalls += 1;
+        return 'running' as const;
+      },
+    } as unknown as SandboxProvider;
+    const hosting = new AppHostingProvider({
+      runtimeProvider: () => runtime,
+      sleep: async () => { sleepCalls += 1; },
+    });
+
+    await expect(hosting.stop('platinum', 'box-1')).rejects.toThrow('pauseSession is not enabled');
+    expect(statusCalls).toBe(0);
+    expect(sleepCalls).toBe(0);
+  });
+
   test('remove is a no-op when the runtime provider can no longer be constructed', async () => {
     const hosting = new AppHostingProvider({
       runtimeProvider: () => {
@@ -425,5 +481,201 @@ describe('AppHostingProvider', () => {
     await hosting.waitUntilReady('platinum', 'box-1', 'runtime-1', 1_000);
 
     expect(events).toEqual(['bootstrap']);
+  });
+
+  test('restarts appd in place with the restored env when the provider cannot pause', async () => {
+    const events: string[] = [];
+    const execCommands: string[][] = [];
+    const startOptions: Array<{ envVars?: Record<string, string> } | undefined> = [];
+    const runtime = {
+      capabilities: { appEnvOnRestart: true, appPauseSupported: false },
+      ensureRunning: async (externalId: string) => { events.push(`ensureRunning:${externalId}`); },
+      getStatus: async () => {
+        events.push('status');
+        return 'running' as const;
+      },
+      exec: async (externalId: string, command: string[]) => {
+        events.push(`exec:${externalId}`);
+        execCommands.push(command);
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+      ensureAppRuntimeStarted: async (
+        externalId: string,
+        opts?: { envVars?: Record<string, string> },
+      ) => {
+        events.push(`appd:${externalId}`);
+        startOptions.push(opts);
+      },
+      resolveIngress: async () => {
+        events.push('ingress');
+        return { url: 'https://control.test', headers: {}, effectivePort: APP_CONTROL_PORT };
+      },
+      stop: async () => { events.push('stop'); },
+    } as unknown as SandboxProvider;
+    const hosting = new AppHostingProvider({
+      runtimeProvider: () => runtime,
+      controlSecret: secret,
+      restoreAppEnv: async () => ({
+        runtimeId: 'runtime-9',
+        controlTokenHash: appControlTokenHash(appControlToken('runtime-9', secret)),
+        envVars: {
+          KORTIX_APP_SPEC: '{"target_port":3000}',
+          DATABASE_URL: 'postgres://synthetic',
+        },
+      }),
+      fetch: (async () => Response.json({ status: 'running', ready: true })) as unknown as typeof globalThis.fetch,
+    });
+
+    const status = await hosting.restartSupervisor('cn-e2b', 'box-9', 'runtime-9');
+
+    expect(status).toEqual({ status: 'running', ready: true });
+    expect(events).toEqual([
+      'ensureRunning:box-9',
+      'status',
+      'exec:box-9',
+      'appd:box-9',
+      'ingress',
+    ]);
+    expect(execCommands).toHaveLength(1);
+    expect(execCommands[0]?.slice(0, 2)).toEqual(['/bin/sh', '-c']);
+    expect(startOptions).toEqual([{
+      envVars: {
+        KORTIX_APP_SPEC: '{"target_port":3000}',
+        DATABASE_URL: 'postgres://synthetic',
+        KORTIX_APPD_TOKEN: appControlToken('runtime-9', secret),
+      },
+    }]);
+  });
+
+  test('does not launch a second appd when the old supervisor fails to stop', async () => {
+    let launches = 0;
+    const runtime = {
+      capabilities: { appEnvOnRestart: true, appPauseSupported: false },
+      ensureRunning: async () => {},
+      getStatus: async () => 'running' as const,
+      exec: async () => ({ exitCode: 1, stdout: '', stderr: 'kortix-appd did not exit' }),
+      ensureAppRuntimeStarted: async () => { launches += 1; },
+    } as unknown as SandboxProvider;
+    const hosting = new AppHostingProvider({
+      runtimeProvider: () => runtime,
+      restoreAppEnv: async () => null,
+    });
+
+    await expect(hosting.restartSupervisor('cn-e2b', 'box-9', 'runtime-9'))
+      .rejects.toThrow('Stopping kortix-appd failed (exit 1: kortix-appd did not exit)');
+    expect(launches).toBe(0);
+  });
+
+  test('rebuilds the supervisor env from durable state when a provider needs it after restart', async () => {
+    const oldSecret = 'previous-test-secret-at-least-sixteen';
+    const calls: Array<{ externalId: string; opts?: { envVars?: Record<string, string> } }> = [];
+    const runtime = {
+      capabilities: { appEnvOnRestart: true },
+      start: async () => {},
+      getStatus: async () => 'running',
+      ensureAppRuntimeStarted: async (
+        externalId: string,
+        opts?: { envVars?: Record<string, string> },
+      ) => {
+        calls.push({ externalId, opts });
+      },
+    } as unknown as SandboxProvider;
+    const hosting = new AppHostingProvider({
+      runtimeProvider: () => runtime,
+      controlSecret: secret,
+      previousControlSecrets: [oldSecret],
+      restoreAppEnv: async () => ({
+        runtimeId: 'runtime-9',
+        controlTokenHash: appControlTokenHash(appControlToken('runtime-9', oldSecret)),
+        envVars: {
+          KORTIX_APP_SPEC: '{"target_port":3000}',
+          DATABASE_URL: 'postgres://synthetic',
+        },
+      }),
+    });
+
+    await hosting.start('cn-e2b', 'box-9');
+
+    expect(calls).toEqual([{
+      externalId: 'box-9',
+      opts: {
+        envVars: {
+          KORTIX_APP_SPEC: '{"target_port":3000}',
+          DATABASE_URL: 'postgres://synthetic',
+          KORTIX_APPD_TOKEN: appControlToken('runtime-9', oldSecret),
+        },
+      },
+    }]);
+  });
+
+  test('does not rebuild the supervisor env for a provider that keeps it across restarts', async () => {
+    let restoreCalls = 0;
+    const calls: Array<{ envVars?: Record<string, string> } | undefined> = [];
+    const runtime = {
+      capabilities: {},
+      start: async () => {},
+      getStatus: async () => 'running',
+      ensureAppRuntimeStarted: async (
+        _externalId: string,
+        opts?: { envVars?: Record<string, string> },
+      ) => {
+        calls.push(opts);
+      },
+    } as unknown as SandboxProvider;
+    const hosting = new AppHostingProvider({
+      runtimeProvider: () => runtime,
+      restoreAppEnv: async () => {
+        restoreCalls += 1;
+        return null;
+      },
+    });
+
+    await hosting.start('platinum', 'box-1');
+
+    expect(restoreCalls).toBe(0);
+    expect(calls).toEqual([undefined]);
+  });
+
+  test('passes the rebuilt env when waitUntilReady restarts a dead supervisor', async () => {
+    const calls: Array<{ envVars?: Record<string, string> } | undefined> = [];
+    let restoreCalls = 0;
+    const runtime = {
+      capabilities: { appEnvOnRestart: true },
+      resolveIngress: async () => ({ url: 'https://control.test', headers: {}, effectivePort: 7331 }),
+      ensureAppRuntimeStarted: async (
+        _externalId: string,
+        opts?: { envVars?: Record<string, string> },
+      ) => {
+        calls.push(opts);
+      },
+    } as unknown as SandboxProvider;
+    const responses = [
+      new Response('upstream unreachable', { status: 502 }),
+      Response.json({ status: 'running', ready: true }),
+    ];
+    const hosting = new AppHostingProvider({
+      runtimeProvider: () => runtime,
+      controlSecret: secret,
+      fetch: (async () => responses.shift()!) as unknown as typeof globalThis.fetch,
+      restoreAppEnv: async () => {
+        restoreCalls += 1;
+        return {
+          runtimeId: 'runtime-1',
+          controlTokenHash: appControlTokenHash(appControlToken('runtime-1', secret)),
+          envVars: { KORTIX_APP_SPEC: '{"target_port":3000}' },
+        };
+      },
+      sleep: async () => {},
+    });
+
+    await hosting.waitUntilReady('cn-e2b', 'box-1', 'runtime-1', 1_000);
+
+    expect(restoreCalls).toBe(1);
+    expect(calls).toEqual([{
+      envVars: {
+        KORTIX_APP_SPEC: '{"target_port":3000}',
+        KORTIX_APPD_TOKEN: appControlToken('runtime-1', secret),
+      },
+    }]);
   });
 });
