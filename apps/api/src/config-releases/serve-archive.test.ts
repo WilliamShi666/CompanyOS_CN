@@ -139,6 +139,30 @@ describe('serveConfigArchive', () => {
     expect(m.calls.forced).toBe(0);
   });
 
+  test('a stored archive answers without touching the mirror', async () => {
+    const store = new MemoryConfigArchiveStore();
+    const archive = await buildConfigArchive(repo, tree);
+    await store.putIfAbsent(configArchiveKey(project.projectId, tree), archive);
+    const calls = { warm: 0, forced: 0 };
+    const mirror = async (): Promise<string> => {
+      calls.warm += 1;
+      throw new Error('mirror must not run when the store holds the archive');
+    };
+    const forcedMirror = async (): Promise<string> => {
+      calls.forced += 1;
+      throw new Error('forced mirror must not run when the store holds the archive');
+    };
+    const response = await serveConfigArchive(project, tree, mirror, forcedMirror, {
+      store,
+      ...PRIVATE,
+      fetch: async () => new Response(new Uint8Array(archive)),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-kortix-config-archive-source')).toBe('store');
+    expect(Buffer.from(await response.arrayBuffer()).equals(archive)).toBe(true);
+    expect(calls).toEqual({ warm: 0, forced: 0 });
+  });
+
   test('private storage, missing object: streams a mirror build and stores it', async () => {
     const store = new MemoryConfigArchiveStore();
     const m = mirrors();
@@ -160,6 +184,7 @@ describe('serveConfigArchive', () => {
     const response = await serveConfigArchive(project, tree, m.mirror, m.forced, { store, ...PUBLIC });
     expect(response.status).toBe(302);
     expect(response.headers.get('location')).toBe(signed);
+    expect(m.calls).toEqual({ warm: 0, forced: 0 });
   });
 
   test('the public override rewrites the signed URL origin', async () => {
@@ -202,9 +227,9 @@ describe('serveConfigArchive', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('x-kortix-config-archive-source')).toBe('store');
     expect(Buffer.from(await response.arrayBuffer()).equals(archive)).toBe(true);
-    // Both the warm and the forced mirror were consulted and missed, exactly
-    // like the plain-404 case, before the store fallback ran.
-    expect(m.calls.forced).toBe(1);
+    // The project-scoped store key is proof on its own: a mirror fetch that
+    // cannot reproduce the old tree must not delay the stored archive.
+    expect(m.calls).toEqual({ warm: 0, forced: 0 });
   });
 
   test('CFG-7: a tree neither the mirror nor the store has is still 404', async () => {

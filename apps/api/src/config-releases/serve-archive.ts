@@ -1,19 +1,20 @@
 /**
  * Serve one config archive.
  *
- * 1. The tree ID must name a tree object in the project's mirror; a warm miss
- *    gets one forced fetch, then a fetch of that tree by its ID. The mirror is
- *    a partial store: it holds only the trees a read asked for. A build
- *    downloads the tree's files first (`release-tree.ts`).
- * 2. Still not in the mirror (e.g. a repository replacement moved the origin
- *    to unrelated history, CFG-7): the store is tried directly by its
- *    project-scoped key. A hit is served exactly like step 3 below. On a miss,
- *    the tree may be the composed release tree of the `commit` the path names
- *    (an agent variant's plugin selection, see `composeReleaseTree`): it is rebuilt
- *    from that commit and served like step 4. Anything else is 404.
- * 3. In the mirror: the store presigns a download URL. Public host: `302` to
+ * 1. The store is tried first by its project-scoped, content-addressed key.
+ *    `buildConfigRelease` stores every archive it hands to a session, so a hit
+ *    needs no git call. The store presigns a download URL: public host: `302` to
  *    it. Loopback or private host: stream the stored bytes. A cloud sandbox
  *    reaches neither local Supabase at 127.0.0.1 nor a self-host `capture-store`.
+ * 2. On a store miss, the tree ID must name a tree object in the project's
+ *    mirror; a warm miss gets one forced fetch, then a fetch of that tree by
+ *    its ID. The mirror is a partial store: it holds only the trees a read
+ *    asked for. A build downloads the tree's files first (`release-tree.ts`).
+ * 3. Still not in the mirror (e.g. a repository replacement moved the origin
+ *    to unrelated history, CFG-7): the tree may be the composed release tree
+ *    of the `commit` the path names (an agent variant's plugin selection, see
+ *    `composeReleaseTree`): it is rebuilt from that commit and served like
+ *    step 4. Anything else is 404.
  * 4. In the mirror, but store failure or missing object: build from the
  *    mirror, stream it, and `putIfAbsent` it.
  *
@@ -24,7 +25,7 @@
 
 import { config } from '../config';
 import { logger } from '../lib/logger';
-import { ensureStoreObjects, runGitCapture } from '../projects/git/mirror';
+import { ensureStoreObjects, refFetchTimeoutMs, runGitCapture } from '../projects/git/mirror';
 import type { GitBackedProject } from '../projects/git/types';
 import { rewriteStorageOrigin } from '../shared/storage-url';
 import { classifyIpHost, sanitizeUrlForLog } from '../snapshots/providers/upload-url-guard';
@@ -166,16 +167,13 @@ async function tryServeFromStore(
  * `forcedMirror()` fetches first. A tree the warm mirror lacks gets one forced
  * fetch: another API replica may have built the descriptor from a newer tip.
  *
- * A repository replacement can make the tree genuinely UNREACHABLE from the mirror forever: the
- * project's origin now serves a second repository with unrelated history, so
- * no fetch of that origin ever re-creates the old tree object. The mirror
- * check alone would 404 a legitimate former archive whenever the request
- * lands on a replica whose local mirror clone post-dates the replacement
- * (staging/prod: `apps/api/src/projects/git/mirror.ts` keeps the bare mirror
- * on per-task ephemeral disk, not shared across ECS tasks). The store key is
- * scoped to this project (`configArchiveKey`), so an object found there is
- * proof enough on its own — the caller already passed the project's
- * repository-access / `PROJECT_FILE_READ` check before reaching this route.
+ * The store is consulted BEFORE either mirror callback. The caller already
+ * passed the project's repository-access / `PROJECT_FILE_READ` check, and the
+ * key is scoped to this project (`configArchiveKey`): an object found there is
+ * proof enough on its own. Serving it first keeps a slow or unreachable
+ * upstream off the request path; it also covers a repository replacement that
+ * made the tree unreachable from the mirror (CFG-7), because no fetch of the
+ * new origin can re-create the old tree object.
  */
 export async function serveConfigArchive(
   project: GitBackedProject,
@@ -194,6 +192,13 @@ export async function serveConfigArchive(
     deps.publicOverride === undefined ? config.KORTIX_CONFIG_ARCHIVE_PUBLIC_URL : deps.publicOverride;
   const fetchImpl = deps.fetch ?? ((input: string) => fetch(input));
 
+  try {
+    const served = await tryServeFromStore(store, key, treeId, publicOverride, fetchImpl);
+    if (served) return served;
+  } catch (error) {
+    console.warn(`[config-releases] store read ${key} failed; falling back to the mirror: ${(error as Error).message}`);
+  }
+
   let repo = await mirror();
   let inMirror = await isTreeObject(repo, treeId);
   if (!inMirror) {
@@ -201,7 +206,7 @@ export async function serveConfigArchive(
     // A partial store holds the trees of the commits a read asked for. An older
     // release's tree is fetched by its ID; an ID the upstream does not know
     // stays a miss.
-    await ensureStoreObjects(repo, [treeId]).catch(() => 0);
+    await ensureStoreObjects(repo, [treeId], { timeoutMs: refFetchTimeoutMs() }).catch(() => 0);
     inMirror = await isTreeObject(repo, treeId);
   }
 
@@ -210,12 +215,6 @@ export async function serveConfigArchive(
   // it is rebuilt from its commit.
   let build: () => Promise<Buffer> = () => treeJobs.run(project.projectId, 'archive', { mirror: repo, treeId, limit: deps.archiveLimit });
   if (!inMirror) {
-    try {
-      const served = await tryServeFromStore(store, key, treeId, publicOverride, fetchImpl);
-      if (served) return served;
-    } catch (error) {
-      console.warn(`[config-releases] store read ${key} failed for a mirror-less tree: ${(error as Error).message}`);
-    }
     let composed: Awaited<ReturnType<typeof composedArchiveBuilder>>;
     try {
       composed = await composedArchiveBuilder(repo, project, treeId, composedFrom, variant);
@@ -225,13 +224,6 @@ export async function serveConfigArchive(
     }
     if (!composed) return json(404, { error: 'Not found' });
     build = composed;
-  } else {
-    try {
-      const served = await tryServeFromStore(store, key, treeId, publicOverride, fetchImpl);
-      if (served) return served;
-    } catch (error) {
-      console.warn(`[config-releases] store read ${key} failed; streaming from the mirror: ${(error as Error).message}`);
-    }
   }
 
   let archive: Buffer;

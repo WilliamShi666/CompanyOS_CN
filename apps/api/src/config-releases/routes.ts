@@ -22,7 +22,7 @@ import type { Context } from 'hono';
 import { PROJECT_ACTIONS } from '../iam';
 import { isSessionSandboxCredential } from '../middleware/session-sandbox-credential';
 import { auth, errors, json } from '../openapi';
-import { refreshMirror } from '../projects/git/mirror';
+import { allowStaleMirrorReads, refFetchTimeoutMs, refreshMirror } from '../projects/git/mirror';
 import type { GitBackedProject } from '../projects/git/types';
 import {
   assertProjectCapability,
@@ -397,11 +397,20 @@ export function registerConfigReleaseRoutes(): void {
 
       const repo = gitProject(project);
       if (fromVolume) return serveVolumeArchive(repo, configTreeId, version!, archiveQueryVariant(c.req.query('agent'), c.req.query('scope')));
+      // A store miss falls back to the mirror. Keep a slow upstream from
+      // holding the request past the 25 s deadline: read the warm mirror when a
+      // bounded refresh fails, and bound a forced refresh to one attempt.
+      allowStaleMirrorReads();
+      const boundedRefresh = {
+        fullFetchTimeoutMs: refFetchTimeoutMs(),
+        fullFetchMaxAttempts: 1,
+        skipEnsureTrees: true,
+      };
       return serveConfigArchive(
         repo,
         configTreeId,
-        () => refreshMirror(repo),
-        () => refreshMirror(repo, true),
+        () => refreshMirror(repo, false, boundedRefresh),
+        () => refreshMirror(repo, true, boundedRefresh),
         {},
         c.req.query('commit') ?? null,
         archiveQueryVariant(c.req.query('agent'), c.req.query('scope')),
