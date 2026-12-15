@@ -440,6 +440,17 @@ interface ParsedInlineAgent {
   secrets: string[]
 }
 
+function normalizeModelRef(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed) return undefined
+  const normalized = trimmed.toLowerCase()
+  if (normalized === 'none' || normalized === 'null' || normalized === 'undefined' || normalized === 'default') {
+    return undefined
+  }
+  return trimmed
+}
+
 function parseStringArrayField(value: unknown, field: string): { ok: true; values: string[] } | { ok: false; message: string } {
   if (value === undefined || value === null) return { ok: true, values: [] }
   if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !item.trim())) {
@@ -464,7 +475,7 @@ function parseInlineAgentSpec(raw: unknown): { ok: true; spec: ParsedInlineAgent
     }
   }
   const description = typeof record.description === 'string' && record.description.trim() ? record.description.trim() : undefined
-  const model = typeof record.model === 'string' && record.model.trim() ? record.model.trim() : undefined
+  const model = normalizeModelRef(record.model)
   let tools: string[] | undefined
   if (record.tools !== undefined) {
     const parsedTools = parseStringArrayField(record.tools, 'agent.tools')
@@ -505,7 +516,7 @@ export async function executeCloudAgent(
   const requestedSession = params.session === 'same' ? 'same' : params.session === 'separate' ? 'separate' : undefined
   const taskId = typeof params.task_id === 'string' ? params.task_id.trim() : undefined
   const fork = params.fork === true
-  const model = typeof params.model === 'string' && params.model.trim() ? params.model.trim() : undefined
+  const model = normalizeModelRef(params.model)
   const subagentType = typeof params.subagent_type === 'string' && params.subagent_type.trim() ? params.subagent_type.trim() : undefined
   const requestedHarnessRaw = typeof params.harness === 'string' && params.harness.trim() ? params.harness.trim() : undefined
   const hasInlineAgentParam = params.agent !== undefined && params.agent !== null

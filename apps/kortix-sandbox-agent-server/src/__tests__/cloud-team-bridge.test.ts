@@ -70,6 +70,119 @@ describe('ADR-9 cloud-team-bridge', () => {
     expect(reqBody.runtime_context['kortix.parent_model']).toBe('anthropic/claude-opus-4-5')
   })
 
+  test('drops placeholder model values and inherits the parent model', async () => {
+    const createBodies: Array<Record<string, unknown>> = []
+    let childSequence = 0
+    const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+
+      if (method === 'GET' && url.includes('/sessions?parent=')) {
+        return new Response(JSON.stringify([]), { status: 200 })
+      }
+      if (method === 'POST' && url.endsWith('/sessions')) {
+        createBodies.push(body as Record<string, unknown>)
+        childSequence += 1
+        return new Response(JSON.stringify({ session_id: `child-model-${childSequence}` }), { status: 201 })
+      }
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+
+    const tools = createCloudTeamBridgeTools({
+      apiUrl: 'https://api.example.test',
+      projectId: 'proj-1',
+      token: 'tok-parent',
+      sessionId: 'lead-1',
+      parentModel: 'provider/parent-model',
+      maxLive: 10,
+      fetchImpl: fakeFetch,
+    })
+    const agentTool = tools.find((t) => t.name === 'kortix_agent')!
+
+    const placeholderInputs: Array<Record<string, unknown>> = [
+      { description: 'Inspect API', prompt: 'Audit API', model: 'none', run_in_background: true },
+      { description: 'Inspect API', prompt: 'Audit API', model: ' NONE ', run_in_background: true },
+      { description: 'Inspect API', prompt: 'Audit API', model: 'null', run_in_background: true },
+      { description: 'Inspect API', prompt: 'Audit API', model: 'undefined', run_in_background: true },
+      { description: 'Inspect API', prompt: 'Audit API', model: 'default', run_in_background: true },
+      {
+        description: 'Inspect API',
+        prompt: 'Audit API',
+        agent: { instructions: 'Audit API', model: 'None' },
+        run_in_background: true,
+      },
+    ]
+
+    for (const params of placeholderInputs) {
+      const result = await agentTool.execute(params)
+      expect(result.ok).toBe(true)
+    }
+
+    expect(createBodies).toHaveLength(placeholderInputs.length)
+    for (const body of createBodies) {
+      expect(body).not.toHaveProperty('model')
+      expect((body.runtime_context as Record<string, unknown>)['kortix.parent_model']).toBe('provider/parent-model')
+    }
+  })
+
+  test('forwards explicit model overrides without parent-model inheritance', async () => {
+    const createBodies: Array<Record<string, unknown>> = []
+    let childSequence = 0
+    const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+
+      if (method === 'GET' && url.includes('/sessions?parent=')) {
+        return new Response(JSON.stringify([]), { status: 200 })
+      }
+      if (method === 'POST' && url.endsWith('/sessions')) {
+        createBodies.push(body as Record<string, unknown>)
+        childSequence += 1
+        return new Response(JSON.stringify({ session_id: `child-explicit-${childSequence}` }), { status: 201 })
+      }
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+
+    const tools = createCloudTeamBridgeTools({
+      apiUrl: 'https://api.example.test',
+      projectId: 'proj-1',
+      token: 'tok-parent',
+      sessionId: 'lead-1',
+      parentModel: 'provider/parent-model',
+      fetchImpl: fakeFetch,
+    })
+    const agentTool = tools.find((t) => t.name === 'kortix_agent')!
+
+    const explicitInputs: Array<Record<string, unknown>> = [
+      {
+        description: 'Inspect API',
+        prompt: 'Audit API',
+        model: ' provider/explicit-model ',
+        run_in_background: true,
+      },
+      {
+        description: 'Inspect API',
+        prompt: 'Audit API',
+        agent: { instructions: 'Audit API', model: 'provider/inline-model' },
+        run_in_background: true,
+      },
+    ]
+
+    for (const params of explicitInputs) {
+      const result = await agentTool.execute(params)
+      expect(result.ok).toBe(true)
+    }
+
+    expect(createBodies).toHaveLength(2)
+    expect(createBodies[0]?.model).toBe('provider/explicit-model')
+    expect(createBodies[1]?.model).toBe('provider/inline-model')
+    for (const body of createBodies) {
+      expect((body.runtime_context as Record<string, unknown>)['kortix.parent_model']).toBeUndefined()
+    }
+  })
+
   test('uses idempotencyKey as client_message_id when resuming a child session', async () => {
     const promptBodies: Array<Record<string, unknown>> = []
     const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
