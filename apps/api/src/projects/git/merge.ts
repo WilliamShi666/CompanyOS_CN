@@ -18,6 +18,7 @@ import {
   isRemotePushPolicyRejection,
   isTransientGitMirrorError,
   normalizeTreePath,
+  refFetchTimeoutMs,
   refreshMirror,
   runGit,
   runGitBuffer,
@@ -158,8 +159,23 @@ export async function resolveLiveBranchTips(
   baseRef: string,
   headRef: string,
 ): Promise<{ baseSha: string; headSha: string }> {
-  const headSha = await resolveBranchTip(project, headRef, true);
-  const baseSha = await resolveBranchTip(project, baseRef, 'tip-proof');
+  validateRef(baseRef);
+  validateRef(headRef);
+  // One bounded, ref-scoped fetch for both tips. If it cannot reach the
+  // remote, read the refs the warm mirror already holds instead of waiting
+  // past the request deadline for a full-mirror fetch.
+  const refsToFetch = isBranchTipProven(project.projectId, baseRef) ? [headRef] : [headRef, baseRef];
+  const repoPath = await refreshMirror(project, true, {
+    freshRefs: refsToFetch,
+    branchOnly: true,
+    fetchTimeoutMs: refFetchTimeoutMs(),
+    throwOnPermanentRefFetchError: true,
+    skipEnsureTrees: true,
+  });
+  const [headSha, baseSha] = await Promise.all([
+    resolveCommitShaAt(repoPath, `refs/heads/${headRef}`),
+    resolveCommitShaAt(repoPath, `refs/heads/${baseRef}`),
+  ]);
   return { baseSha, headSha };
 }
 
@@ -180,7 +196,10 @@ export async function resolveBranchAheadState(
   const resolve = async (): Promise<BranchAheadState> => {
     const { baseSha, headSha } = await resolveLiveBranchTips(project, baseRef, headRef);
     if (baseSha === headSha) return { ahead: false, baseSha, headSha };
-    const mergeBase = await getMergeBase(project, baseRef, headRef);
+    const repoPath = existingProjectMirrorPath(project);
+    const mergeBase = repoPath
+      ? await mergeBaseAt(repoPath, baseRef, headRef)
+      : await getMergeBase(project, baseRef, headRef);
     return { ahead: mergeBase !== headSha, baseSha, headSha };
   };
   let cached: BranchAheadState;
@@ -192,11 +211,23 @@ export async function resolveBranchAheadState(
     // remote, which leaves the warm mirror without the new ref. Re-fetch once
     // after the first lookup fails. Persistent missing refs and auth failures
     // still fail on the second lookup.
-    await refreshMirror(project, true);
+    await refreshMirror(project, true, {
+      freshRefs: [baseRef, headRef],
+      branchOnly: true,
+      fetchTimeoutMs: refFetchTimeoutMs(),
+      throwOnPermanentRefFetchError: true,
+      skipEnsureTrees: true,
+    });
     return resolve();
   }
   if (cached.ahead) return cached;
-  await refreshMirror(project, true);
+  await refreshMirror(project, true, {
+    freshRefs: [baseRef, headRef],
+    branchOnly: true,
+    fetchTimeoutMs: refFetchTimeoutMs(),
+    throwOnPermanentRefFetchError: true,
+    skipEnsureTrees: true,
+  });
   return resolve();
 }
 
@@ -222,7 +253,13 @@ async function computeDiffByRange(
         : [baseBranch, headBranch]
       : null;
   const repoPath = diffRefsToFetch
-    ? await refreshMirror(project, true, { freshRefs: diffRefsToFetch, skipEnsureTrees: true })
+    ? await refreshMirror(project, true, {
+        freshRefs: diffRefsToFetch,
+        branchOnly: true,
+        fetchTimeoutMs: refFetchTimeoutMs(),
+        throwOnPermanentRefFetchError: true,
+        skipEnsureTrees: true,
+      })
     : await refreshMirror(project, true, { skipEnsureTrees: true });
 
   // Resolve the input revs so we can also surface the SHAs and merge base.
@@ -666,7 +703,13 @@ export async function previewMerge(
   // fetch headRef alone when baseRef is already tip-proven, or both in ONE
   // ref-scoped fetch otherwise.
   const refsToFetch = isBranchTipProven(project.projectId, baseRef) ? [headRef] : [headRef, baseRef];
-  const repoPath = await refreshMirror(project, true, { freshRefs: refsToFetch, skipEnsureTrees: true });
+  const repoPath = await refreshMirror(project, true, {
+    freshRefs: refsToFetch,
+    branchOnly: true,
+    fetchTimeoutMs: refFetchTimeoutMs(),
+    throwOnPermanentRefFetchError: true,
+    skipEnsureTrees: true,
+  });
 
   const [baseSha, headSha, mergeBase] = await Promise.all([
     resolveCommitShaAt(repoPath, `refs/heads/${baseRef}`),
@@ -960,7 +1003,13 @@ export async function mergeBranches(
   const canSkipRefresh = Boolean(options.alreadyRefreshed && options.expectedBaseSha && options.expectedHeadSha);
   let repoPath = canSkipRefresh ? existingProjectMirrorPath(project) : null;
   if (!repoPath) {
-    repoPath = await refreshMirror(project, true, { freshRefs: [baseRef, headRef], skipEnsureTrees: true });
+    repoPath = await refreshMirror(project, true, {
+      freshRefs: [baseRef, headRef],
+      branchOnly: true,
+      fetchTimeoutMs: refFetchTimeoutMs(),
+      throwOnPermanentRefFetchError: true,
+      skipEnsureTrees: true,
+    });
   }
 
   const [baseShaBefore, headSha] = canSkipRefresh
@@ -1078,7 +1127,13 @@ export async function updateBranchFromBase(
   validateRef(headRef);
   if (baseRef === headRef) throw new Error('Refusing to update a branch from itself');
 
-  const repoPath = await refreshMirror(project, true, { freshRefs: [baseRef, headRef], skipEnsureTrees: true });
+  const repoPath = await refreshMirror(project, true, {
+    freshRefs: [baseRef, headRef],
+    branchOnly: true,
+    fetchTimeoutMs: refFetchTimeoutMs(),
+    throwOnPermanentRefFetchError: true,
+    skipEnsureTrees: true,
+  });
   const [baseSha, headSha] = await Promise.all([
     resolveCommitShaAt(repoPath, `refs/heads/${baseRef}`),
     resolveCommitShaAt(repoPath, `refs/heads/${headRef}`),

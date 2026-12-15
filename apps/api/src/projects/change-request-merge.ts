@@ -71,6 +71,7 @@ import {
   GIT_MIRROR_UNAVAILABLE_CODE,
   isGitOperationError,
   isTransientGitMirrorError,
+  refFetchTimeoutMs,
   refreshMirror,
   runGit,
 } from './git/mirror';
@@ -809,7 +810,13 @@ async function landedPendingMerge(
   try {
     // One refresh for both branches: the base says whether a move landed,
     // the head which head the caller merges now (`callerHead`).
-    const repoPath = await refreshMirror(projectForGit, true);
+    const repoPath = await refreshMirror(projectForGit, true, {
+      freshRefs: [cr.baseRef, cr.headRef],
+      branchOnly: true,
+      fetchTimeoutMs: refFetchTimeoutMs(),
+      throwOnPermanentRefFetchError: true,
+      skipEnsureTrees: true,
+    });
     const tipSha = (await runGit(['rev-parse', '--verify', `refs/heads/${cr.baseRef}^{commit}`], repoPath, false)).stdout.trim();
     for (const move of moves) {
       if (await commitOnTip(repoPath, move.commit_sha, tipSha)) {

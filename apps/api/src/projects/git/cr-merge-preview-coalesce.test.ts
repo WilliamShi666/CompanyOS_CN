@@ -21,6 +21,7 @@ const exec = promisify(execFile);
 const REAL_GIT = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
 const ORIGINAL_PATH = process.env.PATH ?? '';
 const ORIGINAL_CACHE_DIR = process.env.KORTIX_GIT_CACHE_DIR;
+const ORIGINAL_REF_FETCH_TIMEOUT = process.env.KORTIX_GIT_REF_FETCH_TIMEOUT_MS;
 
 const tempRoots: string[] = [];
 
@@ -28,6 +29,8 @@ afterEach(async () => {
   process.env.PATH = ORIGINAL_PATH;
   if (ORIGINAL_CACHE_DIR === undefined) delete process.env.KORTIX_GIT_CACHE_DIR;
   else process.env.KORTIX_GIT_CACHE_DIR = ORIGINAL_CACHE_DIR;
+  if (ORIGINAL_REF_FETCH_TIMEOUT === undefined) delete process.env.KORTIX_GIT_REF_FETCH_TIMEOUT_MS;
+  else process.env.KORTIX_GIT_REF_FETCH_TIMEOUT_MS = ORIGINAL_REF_FETCH_TIMEOUT;
   while (tempRoots.length > 0) {
     const dir = tempRoots.pop()!;
     await rm(dir, { recursive: true, force: true });
@@ -184,6 +187,29 @@ describe('concurrent diff + merge-preview mirror coalescing (BUG-01)', () => {
     expect(first.head_sha).not.toBe(newSha);
     expect(second.head_sha).toBe(newSha);
     expect(second.can_merge).toBe(true);
+  });
+
+  test('a hanging branch fetch falls back to warm refs without a full fetch', async () => {
+    const fx = await createRepoFixture();
+    process.env.KORTIX_GIT_REF_FETCH_TIMEOUT_MS = '50';
+    await fx.installFetchShim(1.5);
+
+    const startedAt = Date.now();
+    const [diff, preview] = await Promise.all([
+      getBranchDiff(fx.project, 'main', 'app-cr'),
+      previewMerge(fx.project, 'main', 'app-cr'),
+    ]);
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(elapsedMs).toBeLessThan(1000);
+    expect(diff.files_changed).toBe(3);
+    expect(preview.can_merge).toBe(true);
+    expect(preview.can_fast_forward).toBe(true);
+
+    const fetches = await fx.readFetchLogs();
+    expect(fetches.length).toBe(1);
+    expect(fetches[0]).toContain('refs/heads/app-cr');
+    expect(fetches[0]).not.toContain('--prune');
   });
 
   test('a forced ref-scoped previewMerge runs its own fetch if a concurrent caller fails with bad access', async () => {

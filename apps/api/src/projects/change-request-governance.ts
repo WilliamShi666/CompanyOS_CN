@@ -14,7 +14,7 @@ import { validateRef } from './git-ref';
 import { blobIdsOfChanges, DIFF_BLOB_FETCH_MAX_BYTES, parseRawDiff, type RawChange } from './git/commits';
 import { readManifestFromRepo } from './git/files';
 import { collectMergeBlobIds, resolveWouldBeMergeCommit } from './git/merge';
-import { ensureCommitTrees, ensureStoreObjects, GitOperationError, lsTreeBlobs, normalizeTreePath, refreshMirror, runGit, runGitBuffer, runGitCapture } from './git/mirror';
+import { ensureCommitTrees, ensureStoreObjects, GitOperationError, lsTreeBlobs, normalizeTreePath, refFetchTimeoutMs, refreshMirror, runGit, runGitBuffer, runGitCapture } from './git/mirror';
 import { isObjectFetchTooLargeError } from './git/object-store';
 import type { GitBackedProject } from './git/types';
 import { MAX_SECRET_FINDINGS, scanAddedLines, type SecretScan } from './secret-scan';
@@ -87,6 +87,9 @@ export async function classifyMerge(
   // so `classifyCommits` batches all trees and blobs into single requests.
   const repoPath = await refreshMirror(project, true, {
     freshRefs: [cr.headRef, cr.baseRef],
+    branchOnly: true,
+    fetchTimeoutMs: refFetchTimeoutMs(),
+    throwOnPermanentRefFetchError: true,
     skipEnsureTrees: true,
   });
   const resolve = async (ref: string) =>

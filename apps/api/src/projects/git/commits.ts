@@ -11,6 +11,7 @@ import {
   ensureStoreObjects,
   type MirrorRefresh,
   normalizeTreePath,
+  refFetchTimeoutMs,
   refreshMirror,
   repoCachePath,
   runGit,
@@ -709,7 +710,15 @@ export async function resolveBranchTip(
   freshness: MirrorRefresh = false,
 ): Promise<string> {
   validateRef(ref);
-  const repoPath = await (freshness ? refreshMirror(project, freshness, { freshRef: ref }) : refreshMirror(project));
+  const repoPath = await (freshness
+    ? refreshMirror(project, freshness, {
+        freshRef: ref,
+        branchOnly: true,
+        fetchTimeoutMs: refFetchTimeoutMs(),
+        throwOnPermanentRefFetchError: true,
+        skipEnsureTrees: true,
+      })
+    : refreshMirror(project));
   // refs/heads/<ref> stays fully qualified: a tag must never shadow a branch.
   return resolveCommitShaAt(repoPath, `refs/heads/${ref}`);
 }
