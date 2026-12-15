@@ -2,6 +2,14 @@
  * Typed provider-side image errors shared by every adapter and its callers.
  */
 
+/** Only the read of an explicitly configured template timed out, before any build. */
+export class PrebuiltTemplateLookupTimeout extends Error {
+  constructor(readonly templateId: string, cause: unknown) {
+    super('[cn-e2b] prebuilt template lookup timed out', { cause });
+    this.name = 'PrebuiltTemplateLookupTimeout';
+  }
+}
+
 /**
  * The provider refuses to delete an image because running sandboxes still use
  * it. Platinum answers `409 template_in_use` for this (its DELETE

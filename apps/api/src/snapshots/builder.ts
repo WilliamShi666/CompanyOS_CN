@@ -91,11 +91,20 @@ export interface EnsureSandboxImageResult {
   spec?: SandboxImageSpec;
 }
 
-async function resolveCnE2bExternalTemplateId(
+export async function resolveCnE2bExternalTemplateId(
   provider: Pick<SandboxProviderAdapter, 'id' | 'getSnapshotExternalId'>,
   snapshotName: string,
+  template?: Pick<ResolvedTemplate, 'adoptedTemplates'>,
 ): Promise<string | null | undefined> {
   if (provider.id !== 'cn-e2b' || !provider.getSnapshotExternalId) return undefined;
+  // A project template that adopted a prebuilt provider template (cn-e2b)
+  // records the provider alias in metadata; resolve its external id through
+  // that alias so later boots keep using the adopted template.
+  const adopted = template?.adoptedTemplates?.[provider.id];
+  if (adopted?.snapshotName === snapshotName) {
+    const adoptedId = await provider.getSnapshotExternalId(adopted.templateName).catch(() => null);
+    if (adoptedId) return adoptedId;
+  }
   return provider.getSnapshotExternalId(snapshotName).catch(() => null);
 }
 
@@ -295,6 +304,10 @@ export function bootedImageOf(value: unknown, slug: string, provider: string): E
   ) {
     return null;
   }
+  const externalTemplateId =
+    typeof artifact.externalTemplateId === 'string' && artifact.externalTemplateId.trim()
+      ? artifact.externalTemplateId.trim()
+      : undefined;
   return {
     snapshotName: artifact.providerArtifactRef,
     slug,
@@ -302,6 +315,7 @@ export function bootedImageOf(value: unknown, slug: string, provider: string): E
     built: false,
     isDefault: artifact.isPlatformDefault === true,
     runtimeProfile: artifact.runtimeProfile === 'mykortix' ? 'mykortix' : 'standard',
+    ...(externalTemplateId ? { externalTemplateId } : {}),
     spec: { cpu: spec.cpu, memoryGb: spec.memoryGb, diskGb: spec.diskGb },
   };
 }
@@ -407,7 +421,7 @@ export async function ensureSandboxImage(
     template.contentHash === identity.contentHash &&
     template.providerSnapshotName === identity.snapshotName
   ) {
-    const externalTemplateId = await resolveCnE2bExternalTemplateId(provider, identity.snapshotName);
+    const externalTemplateId = await resolveCnE2bExternalTemplateId(provider, identity.snapshotName, template);
     return {
       snapshotName: identity.snapshotName,
       slug: template.slug,
@@ -444,8 +458,9 @@ export async function ensureSandboxImage(
       builtFromCommit: identity.builtFromCommit,
       provider: buildProvider,
       swapKey: identity.swapKey,
+      adoptedTemplateName: null,
     });
-    const externalTemplateId = await resolveCnE2bExternalTemplateId(provider, identity.snapshotName);
+    const externalTemplateId = await resolveCnE2bExternalTemplateId(provider, identity.snapshotName, template);
     return {
       snapshotName: identity.snapshotName,
       slug: template.slug,
@@ -497,7 +512,7 @@ export async function ensureSandboxImage(
         `booting last ready image ${servable.snapshotName} instead of waiting for the build ` +
         `(rebuild ${state === 'building' ? 'already in flight' : 'kicked in background'})`,
       );
-      const externalTemplateId = await resolveCnE2bExternalTemplateId(provider, servable.snapshotName);
+      const externalTemplateId = await resolveCnE2bExternalTemplateId(provider, servable.snapshotName, template);
       return {
         snapshotName: servable.snapshotName,
         slug: template.slug,
@@ -527,8 +542,9 @@ export async function ensureSandboxImage(
         builtFromCommit: identity.builtFromCommit,
         provider: buildProvider,
         swapKey: identity.swapKey,
+        adoptedTemplateName: null,
       });
-      const externalTemplateId = await resolveCnE2bExternalTemplateId(provider, identity.snapshotName);
+      const externalTemplateId = await resolveCnE2bExternalTemplateId(provider, identity.snapshotName, template);
       return {
         snapshotName: identity.snapshotName,
         slug: template.slug,
@@ -744,6 +760,7 @@ async function runInlineBuild(
       builtFromCommit: identity.builtFromCommit,
       provider: opts.buildProvider,
       swapKey: identity.swapKey,
+      adoptedTemplateName: built?.adoptedTemplateName ?? null,
     });
     // One-template invariant: a successful rebuild supersedes the previous
     // snapshot. Delete it so old runtime fingerprints don't accumulate — this

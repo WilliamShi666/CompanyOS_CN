@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 
 function setTestEnv(name: string, value: string): void {
   if (!process.env[name] || process.env[name]?.startsWith('encrypted:')) {
@@ -20,6 +20,8 @@ setTestEnv('PLATINUM_API_KEY', 'pt_live_testkey');
 
 const { ensureMyKortixSandboxImage, forgetReadyMyKortixImages, myKortixSnapshotName, settleMyKortixImageBuilds } = await import('./builder');
 const { platinumProvider } = await import('./providers/platinum');
+const { config } = await import('../config');
+const { AliyunSandboxOpenApiClient, AliyunOpenApiError } = await import('./providers/cn-e2b-aliyun-openapi');
 
 const originalIsConfigured = platinumProvider.isConfigured;
 const originalGetSnapshotState = platinumProvider.getSnapshotState;
@@ -29,6 +31,39 @@ const originalFindFirstActive = platinumProvider.findFirstActiveSnapshot;
 
 /** No served images and every region resident: the pre-fallback behaviour. */
 const NO_FALLBACK = { readServed: async () => [], regionResident: async () => true };
+
+test('cn-e2b My Kortix can try its configured template after lookup timeouts without claiming a successful build', async () => {
+  const previous = {
+    CN_SANDBOX_API_KEY: config.CN_SANDBOX_API_KEY,
+    CN_SANDBOX_TEMPLATE: config.CN_SANDBOX_TEMPLATE,
+    CN_SANDBOX_MYKORTIX_TEMPLATE: config.CN_SANDBOX_MYKORTIX_TEMPLATE,
+  };
+  const lookup = spyOn(AliyunSandboxOpenApiClient.prototype, 'getTemplate');
+  const timeout = new DOMException('The operation timed out.', 'TimeoutError');
+  try {
+    Object.assign(config, { CN_SANDBOX_API_KEY: 'test-key', CN_SANDBOX_MYKORTIX_TEMPLATE: 'tpl-meta' });
+    lookup.mockRejectedValue(timeout);
+    const start = () => ensureMyKortixSandboxImage({ provider: 'cn-e2b', source: 'session-start' }, NO_FALLBACK);
+    const image = await start();
+    expect(image).toMatchObject({ externalTemplateId: 'tpl-meta', built: false, runtimeProfile: 'mykortix' });
+    expect(lookup.mock.calls.map(([id]) => id)).toEqual([image.snapshotName, image.snapshotName, 'tpl-meta']);
+    await expect(ensureMyKortixSandboxImage({ provider: 'cn-e2b', source: 'startup' }, NO_FALLBACK))
+      .rejects.toThrow('prebuilt template lookup timed out');
+
+    // An unverified template must never populate the ready cache or mask a refusal.
+    const denied = new AliyunOpenApiError(403, 'UNAUTHORIZED', 'template list denied');
+    lookup.mockRejectedValue(denied);
+    await expect(start()).rejects.toBe(denied);
+
+    // The standard template is not an explicit My Kortix pin.
+    Object.assign(config, { CN_SANDBOX_TEMPLATE: 'tpl-default', CN_SANDBOX_MYKORTIX_TEMPLATE: '' });
+    lookup.mockRejectedValue(timeout);
+    await expect(start()).rejects.toBe(timeout);
+  } finally {
+    lookup.mockRestore();
+    Object.assign(config, previous);
+  }
+}, 120_000);
 
 afterEach(async () => {
   await settleMyKortixImageBuilds();

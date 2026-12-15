@@ -226,4 +226,45 @@ describe('AliyunSandboxOpenApiClient & ACS3-HMAC-SHA256 signing', () => {
     const gotSecond = await client.getTemplate(secondaryName);
     expect(gotSecond?.templateId).toBe('tpl-syn-mykortix-002');
   });
+
+  test('data-plane listTemplates normalizes baked CPU, memory, and disk spec', async () => {
+    const client = new AliyunSandboxOpenApiClient({
+      accessKeyId: '',
+      accessKeySecret: '',
+      teamId: '',
+      dataPlaneApiUrl: 'https://api.test',
+      dataPlaneApiKey: 'e2b_key',
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(String(input)).toBe('https://api.test/templates');
+        expect(init?.method ?? 'GET').toBe('GET');
+        expect(new Headers(init?.headers).get('X-API-Key')).toBe('e2b_key');
+        return new Response(
+          JSON.stringify({
+            templates: [
+              {
+                templateID: 'tpl-with-spec',
+                name: 'kortix-synthetic-e2b',
+                aliases: ['kortix-synthetic-e2b'],
+                status: 'ready',
+                cpuCount: 4,
+                memoryMB: 8192,
+                diskSizeMB: 15360,
+              },
+              {
+                templateID: 'tpl-without-spec',
+                name: 'base',
+                status: 'ready',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }) as typeof fetch,
+    });
+
+    const templates = await client.listTemplates();
+    expect(templates).toHaveLength(2);
+    expect(templates[0]?.spec).toEqual({ cpu: 4, memoryMb: 8192, diskSizeMb: 15360 });
+    expect(templates[1]?.spec).toBeUndefined();
+  });
 });

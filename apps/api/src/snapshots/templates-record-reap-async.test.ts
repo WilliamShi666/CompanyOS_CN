@@ -7,14 +7,22 @@ import { describe, expect, mock, test } from 'bun:test';
 
 // Every awaited DB query answers from this queue, in call order.
 const answers: unknown[][] = [];
+const setCalls: Array<Record<string, unknown>> = [];
 function query(): unknown {
   const chain: unknown = new Proxy(() => {}, {
-    get: (_target, key) =>
-      key === 'then'
+    get: (_target, key) => {
+      if (key === 'set') {
+        return (value: Record<string, unknown>) => {
+          setCalls.push(value);
+          return chain;
+        };
+      }
+      return key === 'then'
         ? (resolve: (rows: unknown[]) => void) => resolve(answers.shift() ?? [])
         : key === 'catch'
           ? () => Promise.resolve(answers.shift() ?? [])
-          : () => chain,
+          : () => chain;
+    },
     apply: () => chain,
   });
   return chain;
@@ -37,7 +45,16 @@ mock.module('./providers', () => ({
   }),
 }));
 
-const { recordTemplateBuilt, settlePredecessorReapsForTests } = await import('./templates');
+const { recordTemplateBuilt, resolveDefaultTemplate, settlePredecessorReapsForTests } =
+  await import('./templates');
+
+function collectStrings(value: unknown, seen = new WeakSet<object>(), depth = 0): string[] {
+  if (typeof value === 'string') return [value];
+  if (!value || typeof value !== 'object' || depth > 8 || seen.has(value)) return [];
+  seen.add(value);
+  const children = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
+  return children.flatMap((child) => collectStrings(child, seen, depth + 1));
+}
 
 describe('recordTemplateBuilt reaps the predecessor off the caller path', () => {
   test('returns while the provider delete is still pending, then the reap completes', async () => {
@@ -83,5 +100,100 @@ describe('recordTemplateBuilt across providers', () => {
     }
     await settlePredecessorReapsForTests();
     expect(deleted).toEqual([]);
+  });
+});
+
+describe('cn-e2b adopted template metadata', () => {
+  test('stores the adopted provider alias and clears it on a real build', async () => {
+    setCalls.length = 0;
+    answers.push(
+      [{ templateId: 'tpl', providerSnapshotName: null, provider: 'cn-e2b', metadata: {} }],
+      [],
+    );
+    await recordTemplateBuilt('tpl', {
+      snapshotName: 'kortix-tpl-builders',
+      contentHash: 'h',
+      provider: 'cn-e2b',
+      adoptedTemplateName: 'kortix-synthetic-e2b',
+    });
+    const stored = collectStrings(
+      (setCalls[0]?.metadata as { queryChunks?: unknown[] } | undefined)?.queryChunks ?? [],
+    ).join('\n');
+    expect(stored).toContain('adoptedTemplates');
+    expect(stored).toContain('kortix-tpl-builders');
+    expect(stored).toContain('kortix-synthetic-e2b');
+
+    setCalls.length = 0;
+    answers.push(
+      [
+        {
+          templateId: 'tpl',
+          providerSnapshotName: null,
+          provider: 'cn-e2b',
+          metadata: {
+            adoptedTemplates: {
+              'cn-e2b': {
+                snapshotName: 'kortix-tpl-builders',
+                templateName: 'kortix-synthetic-e2b',
+              },
+            },
+          },
+        },
+      ],
+      [],
+    );
+    await recordTemplateBuilt('tpl', {
+      snapshotName: 'kortix-tpl-builders',
+      contentHash: 'h',
+      provider: 'cn-e2b',
+      adoptedTemplateName: null,
+    });
+    const cleared = collectStrings(
+      (setCalls[0]?.metadata as { queryChunks?: unknown[] } | undefined)?.queryChunks ?? [],
+    ).join('\n');
+    expect(cleared).toContain('adoptedTemplates');
+    expect(cleared).not.toContain('kortix-synthetic-e2b');
+  });
+
+  test('resolves stored adoptedTemplates when reading a template row', async () => {
+    answers.push([
+      {
+        templateId: 'tpl',
+        projectId: null,
+        slug: 'default',
+        name: 'Default',
+        isShared: true,
+        source: 'platform',
+        provider: 'cn-e2b',
+        image: null,
+        dockerfilePath: null,
+        dockerfileInline: null,
+        entrypoint: null,
+        cpu: 4,
+        memoryGb: 8,
+        diskGb: 20,
+        containerRuntime: false,
+        providerState: 'active',
+        providerSnapshotName: 'kortix-tpl-builders',
+        contentHash: 'h',
+        builtFromCommit: null,
+        swapKey: null,
+        metadata: {
+          adoptedTemplates: {
+            'cn-e2b': {
+              snapshotName: 'kortix-tpl-builders',
+              templateName: 'kortix-synthetic-e2b',
+            },
+          },
+        },
+      },
+    ]);
+    const template = await resolveDefaultTemplate();
+    expect(template.adoptedTemplates).toEqual({
+      'cn-e2b': {
+        snapshotName: 'kortix-tpl-builders',
+        templateName: 'kortix-synthetic-e2b',
+      },
+    });
   });
 });

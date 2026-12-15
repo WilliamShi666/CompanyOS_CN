@@ -25,6 +25,12 @@ export interface AliyunTemplateRecord {
   createdAt?: string;
   lastUsedAt?: string;
   reason?: string;
+  /** Template-baked VM size reported by the data plane (E2B-compatible API). */
+  spec?: {
+    cpu?: number;
+    memoryMb?: number;
+    diskSizeMb?: number;
+  };
 }
 
 export interface AliyunSandboxOpenApiClientOptions {
@@ -582,6 +588,19 @@ function normalizeTemplateItem(item: Record<string, unknown>): AliyunTemplateRec
     typeof statusObj === 'object' && statusObj?.reason?.message
       ? String(statusObj.reason.message)
       : undefined;
+  const positiveNumber = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+  const cpu = positiveNumber(item.cpuCount ?? item.cpu);
+  const memoryMb = positiveNumber(item.memoryMB ?? item.memoryMb);
+  const diskSizeMb = positiveNumber(item.diskSizeMB ?? item.diskSizeMb);
+  const spec =
+    cpu !== undefined || memoryMb !== undefined || diskSizeMb !== undefined
+      ? {
+          ...(cpu !== undefined ? { cpu } : {}),
+          ...(memoryMb !== undefined ? { memoryMb } : {}),
+          ...(diskSizeMb !== undefined ? { diskSizeMb } : {}),
+        }
+      : undefined;
   return {
     templateId: templateId || name,
     name: name || templateId,
@@ -591,5 +610,6 @@ function normalizeTemplateItem(item: Record<string, unknown>): AliyunTemplateRec
     createdAt: typeof item.createdAt === 'string' ? item.createdAt : undefined,
     lastUsedAt: typeof item.lastUsedAt === 'string' ? item.lastUsedAt : undefined,
     reason,
+    ...(spec ? { spec } : {}),
   };
 }

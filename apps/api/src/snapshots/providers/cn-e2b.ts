@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { readFile, rm, writeFile } from 'node:fs/promises';
-import { applyCnMirrorToDockerfile } from '@kortix/shared/sandbox';
+import { applyCnMirrorToDockerfile, PLATFORM_DEFAULT_USER_DOCKERFILE } from '@kortix/shared/sandbox';
 import { config } from '../../config';
 import { resolveCnE2bConfig } from '../../platform/providers/cn-e2b-presets';
 import { isProviderAuthFailure } from '../../shared/provider-auth';
@@ -17,6 +17,7 @@ import type {
   SandboxProviderAdapter,
 } from './index';
 import { normalizeExistingProviderState } from './state';
+import { PrebuiltTemplateLookupTimeout } from './errors';
 
 export const CN_E2B_GEN2_START_CMD =
   'if [ "$(id -u)" -eq 0 ]; then /usr/local/bin/kortix-entrypoint --cn-e2b-background; else sudo -n -E /usr/local/bin/kortix-entrypoint --cn-e2b-background; fi';
@@ -168,7 +169,22 @@ export class CnE2bSnapshotAdapter implements SandboxProviderAdapter {
   async getSnapshotExternalId(snapshotName: string): Promise<string | null> {
     try {
       const tpl = await this.client().getTemplate(snapshotName);
-      return tpl?.templateId ?? null;
+      if (tpl) return tpl.templateId;
+
+      // Shared and My Kortix builds may adopt a prebuilt provider template
+      // instead of creating one under the internal content-addressed name.
+      // Resolve that prebuilt template on later cache/fallback lookups too;
+      // never pass the internal name to provider.create() as a template ID.
+      const cfg = resolveCnE2bConfig();
+      const prebuilt =
+        snapshotName.startsWith('kortix-default-')
+          ? cfg.defaultTemplate
+          : snapshotName.startsWith('kortix-mykortix-')
+            ? cfg.myKortixTemplate
+            : '';
+      if (!prebuilt || prebuilt === snapshotName) return null;
+      const prebuiltTpl = await this.client().getTemplate(prebuilt);
+      return prebuiltTpl?.templateId ?? null;
     } catch {
       return null;
     }
@@ -186,16 +202,36 @@ export class CnE2bSnapshotAdapter implements SandboxProviderAdapter {
     const client = this.client();
     const override = this.resolvePrebuiltOverride(input);
     if (override) {
-      const existing = await client.getTemplate(override);
+      const existing = await client.getTemplate(override).catch((err: unknown) => {
+        if (
+          err instanceof Error && err.name === 'TimeoutError' &&
+          input.runtimeProfile === 'mykortix' && override === resolveCnE2bConfig().myKortixTemplate
+        ) {
+          throw new PrebuiltTemplateLookupTimeout(override, err);
+        }
+        throw err;
+      });
       if (existing && normalizeExistingProviderState(existing.status) === 'active') {
         tap?.onLine?.(`Adopted prebuilt cn-e2b template ${existing.templateId}`);
         return { externalTemplateId: existing.templateId };
       }
     }
 
+    const cfg = resolveCnE2bConfig();
+    const cpu = Math.max(input.spec.cpu ?? DEFAULT_CPU, cfg.defaultCpu);
+    const memoryMb = Math.max(input.spec.memoryGb ?? DEFAULT_MEMORY_GB, cfg.defaultMemoryGb) * 1024;
     const openApiConfigured = client.isConfigured();
     const dataPlaneConfigured = this.isDataPlaneConfigured(client);
     const useDataPlaneAppBuild = dataPlaneConfigured && input.runtimeProfile === 'app';
+    if (!openApiConfigured && dataPlaneConfigured && !useDataPlaneAppBuild) {
+      const adopted = await this.adoptPrebuiltDefaultForStandardBuild(
+        input,
+        client,
+        { cpu, memoryMb },
+        tap,
+      );
+      if (adopted) return adopted;
+    }
     if (!openApiConfigured && !dataPlaneConfigured) {
       throw new Error(
         '[cn-e2b] Cannot build custom snapshot: configure CN_SANDBOX_ALIYUN_ACCESS_KEY_ID, ' +
@@ -251,9 +287,6 @@ export class CnE2bSnapshotAdapter implements SandboxProviderAdapter {
         tap,
       });
 
-      const cfg = resolveCnE2bConfig();
-      const cpu = Math.max(input.spec.cpu ?? DEFAULT_CPU, cfg.defaultCpu);
-      const memoryMb = Math.max(input.spec.memoryGb ?? DEFAULT_MEMORY_GB, cfg.defaultMemoryGb) * 1024;
       const diskSizeMb = Math.max(input.spec.diskGb ?? DEFAULT_DISK_GB, cfg.defaultDiskGb) * 1024;
       const username = (config.CN_SANDBOX_ACR_USERNAME ?? '').trim();
       const password = (config.CN_SANDBOX_ACR_PASSWORD ?? '').trim();
@@ -329,6 +362,49 @@ export class CnE2bSnapshotAdapter implements SandboxProviderAdapter {
     } finally {
       await rm(ctx.contextDir, { recursive: true, force: true }).catch(() => {});
     }
+  }
+
+  /**
+   * A template with no user image, Dockerfile, entrypoint or container runtime
+   * runs the platform default image at a chosen size. Without Aliyun OpenAPI
+   * credentials a non-App template cannot be built, so reuse the ready prebuilt
+   * default template when its baked CPU/memory cover the request.
+   */
+  private async adoptPrebuiltDefaultForStandardBuild(
+    input: BuildableTemplate,
+    client: AliyunSandboxOpenApiClient,
+    requested: { cpu: number; memoryMb: number },
+    tap?: BuildLogTap,
+  ): Promise<BuildSnapshotResult | null> {
+    if (input.isShared || input.slug === 'default') return null;
+    if (input.runtimeProfile === 'app' || input.runtimeProfile === 'mykortix') return null;
+    if (input.containerRuntime || input.entrypoint?.length || input.image) return null;
+    if (
+      !input.userDockerfile ||
+      input.userDockerfile.trim() !== PLATFORM_DEFAULT_USER_DOCKERFILE.trim()
+    ) {
+      return null;
+    }
+    const templateName = resolveCnE2bConfig().defaultTemplate;
+    if (!templateName) return null;
+    const existing = await client.getTemplate(templateName);
+    if (!existing || normalizeExistingProviderState(existing.status) !== 'active') return null;
+    const spec = existing.spec;
+    if (!spec || spec.cpu === undefined || spec.memoryMb === undefined) return null;
+    if (spec.cpu < requested.cpu || spec.memoryMb < requested.memoryMb) {
+      throw new Error(
+        `[cn-e2b] Template "${input.slug}" requests ${requested.cpu} CPU / ` +
+          `${Math.round(requested.memoryMb / 1024)} GB, but the prebuilt template ` +
+          `"${templateName}" is ${spec.cpu} CPU / ${Math.round(spec.memoryMb / 1024)} GB. ` +
+          'Configure CN_SANDBOX_ALIYUN_ACCESS_KEY_ID, CN_SANDBOX_ALIYUN_ACCESS_KEY_SECRET, and ' +
+          'CN_SANDBOX_ALIYUN_TEAM_ID to build a custom template, or lower the template spec.',
+      );
+    }
+    tap?.onLine?.(
+      `Adopted prebuilt cn-e2b template ${existing.templateId} (${templateName}) for ${input.slug} ` +
+        `(${spec.cpu} CPU / ${Math.round(spec.memoryMb / 1024)} GB)`,
+    );
+    return { externalTemplateId: existing.templateId, adoptedTemplateName: templateName };
   }
 
   async deleteSnapshot(snapshotName: string): Promise<void> {

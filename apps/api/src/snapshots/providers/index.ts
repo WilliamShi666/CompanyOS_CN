@@ -90,6 +90,12 @@ export interface BuildLogTap {
  */
 export interface BuildSnapshotResult {
   externalTemplateId?: string;
+  /**
+   * Provider template alias that was adopted instead of built (cn-e2b prebuilt
+   * template). Persisted on the template row so later boots can resolve the
+   * external id without looking up the internal content-addressed name.
+   */
+  adoptedTemplateName?: string;
 }
 
 export interface SandboxProviderAdapter {

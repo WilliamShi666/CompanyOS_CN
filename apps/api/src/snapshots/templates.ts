@@ -87,6 +87,12 @@ export interface ResolvedTemplate {
    * provider must not erase another provider's fallback (dev 2026-10-24).
    */
   lastReady: Record<string, { snapshotName: string; contentHash: string | null }>;
+  /**
+   * Provider templates this row adopted instead of building (for example the
+   * cn-e2b prebuilt default), keyed by provider. The boot path resolves the
+   * external template id through this map after a rebuild-free adoption.
+   */
+  adoptedTemplates?: Record<string, { snapshotName: string; templateName: string }>;
 }
 
 /**
@@ -627,7 +633,19 @@ function mergeResidentialProxy(value: SandboxResidentialProxy | null | undefined
  */
 export async function recordTemplateBuilt(
   templateId: string | null,
-  args: { snapshotName: string; contentHash: string; builtFromCommit?: string | null; provider?: string; swapKey?: string | null },
+  args: {
+    snapshotName: string;
+    contentHash: string;
+    builtFromCommit?: string | null;
+    provider?: string;
+    swapKey?: string | null;
+    /**
+     * Provider template alias adopted instead of building. `null` clears a
+     * previous adoption for this provider after a real build; `undefined`
+     * leaves the stored map untouched.
+     */
+    adoptedTemplateName?: string | null;
+  },
 ): Promise<void> {
   if (!templateId) return;
   // Read the row first so we know which snapshot we're about to repoint AWAY
@@ -643,10 +661,20 @@ export async function recordTemplateBuilt(
       : {}),
     ...(provider ? { [provider]: { snapshotName: args.snapshotName, contentHash: args.contentHash } } : {}),
   };
+  const adoptedTemplatesSql =
+    args.adoptedTemplateName === undefined || !provider
+      ? null
+      : args.adoptedTemplateName === null
+        ? sql`coalesce(${sandboxTemplates.metadata} -> 'adoptedTemplates', '{}'::jsonb) - ${provider}::text`
+        : sql`coalesce(${sandboxTemplates.metadata} -> 'adoptedTemplates', '{}'::jsonb) || jsonb_build_object(${provider}::text, ${JSON.stringify({ snapshotName: args.snapshotName, templateName: args.adoptedTemplateName })}::jsonb)`;
+  const metadataSql =
+    adoptedTemplatesSql
+      ? sql`coalesce(${sandboxTemplates.metadata}, '{}'::jsonb) || jsonb_build_object('lastReady', coalesce(${sandboxTemplates.metadata} -> 'lastReady', '{}'::jsonb) || ${JSON.stringify(lastReady)}::jsonb, 'adoptedTemplates', ${adoptedTemplatesSql})`
+      : sql`coalesce(${sandboxTemplates.metadata}, '{}'::jsonb) || jsonb_build_object('lastReady', coalesce(${sandboxTemplates.metadata} -> 'lastReady', '{}'::jsonb) || ${JSON.stringify(lastReady)}::jsonb)`;
   await db
     .update(sandboxTemplates)
     .set({
-      metadata: sql`coalesce(${sandboxTemplates.metadata}, '{}'::jsonb) || jsonb_build_object('lastReady', coalesce(${sandboxTemplates.metadata} -> 'lastReady', '{}'::jsonb) || ${JSON.stringify(lastReady)}::jsonb)`,
+      metadata: metadataSql,
       providerSnapshotName: args.snapshotName,
       contentHash: args.contentHash,
       builtFromCommit: args.builtFromCommit ?? null,
@@ -827,7 +855,29 @@ function rowToResolved(row: DbSandboxTemplate): ResolvedTemplate {
         ? { [row.provider]: { snapshotName: row.providerSnapshotName, contentHash: row.contentHash } }
         : {}),
     },
+    adoptedTemplates: storedAdoptedTemplates(row.metadata),
   };
+}
+
+/** `metadata.adoptedTemplates`: provider → adopted snapshot + provider template alias. */
+function storedAdoptedTemplates(metadata: unknown): ResolvedTemplate['adoptedTemplates'] {
+  const raw = (metadata as { adoptedTemplates?: unknown } | null | undefined)?.adoptedTemplates;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, { snapshotName: string; templateName: string }> = {};
+  for (const [provider, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const snapshotName = (value as { snapshotName?: unknown }).snapshotName;
+    const templateName = (value as { templateName?: unknown }).templateName;
+    if (
+      typeof snapshotName === 'string' &&
+      snapshotName &&
+      typeof templateName === 'string' &&
+      templateName
+    ) {
+      out[provider] = { snapshotName, templateName };
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /**

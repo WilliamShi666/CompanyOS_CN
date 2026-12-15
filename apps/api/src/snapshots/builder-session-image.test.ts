@@ -132,4 +132,17 @@ describe('bootedImageOf', () => {
     expect(bootedImageOf({ ...artifact, spec: undefined }, 'default', 'platinum')).toBeNull();
     expect(bootedImageOf(null, 'default', 'platinum')).toBeNull();
   });
+
+  test('preserves the external provider template id for adopted images', () => {
+    expect(
+      bootedImageOf(
+        { ...artifact, provider: 'cn-e2b', externalTemplateId: 'tpl-synth-default-001' },
+        'default',
+        'cn-e2b',
+      ),
+    ).toMatchObject({
+      snapshotName: 'kortix-default-abc',
+      externalTemplateId: 'tpl-synth-default-001',
+    });
+  });
 });

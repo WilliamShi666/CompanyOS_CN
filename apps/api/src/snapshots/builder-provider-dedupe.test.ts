@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   backgroundBuildKey,
   buildLogProviderCandidates,
+  resolveCnE2bExternalTemplateId,
   shouldReconcileProviderState,
   waitForProviderBuild,
 } from './builder';
@@ -70,4 +71,54 @@ test('a provider build that never settles remains building and is never duplicat
     { timeoutMs: 0, pollMs: 0 },
   );
   expect(result).toBe('building');
+});
+
+test('cn-e2b warm boots resolve an adopted project template through its provider alias', async () => {
+  const calls: string[] = [];
+  const externalTemplateId = await resolveCnE2bExternalTemplateId(
+    {
+      id: 'cn-e2b',
+      getSnapshotExternalId: async (name) => {
+        calls.push(name);
+        return name === 'kortix-synthetic-e2b' ? 'tpl-synth-default-001' : null;
+      },
+    },
+    'kortix-tpl-builders-abc123',
+    {
+      adoptedTemplates: {
+        'cn-e2b': {
+          snapshotName: 'kortix-tpl-builders-abc123',
+          templateName: 'kortix-synthetic-e2b',
+        },
+      },
+    },
+  );
+
+  expect(externalTemplateId).toBe('tpl-synth-default-001');
+  expect(calls).toEqual(['kortix-synthetic-e2b']);
+});
+
+test('cn-e2b falls back to the internal snapshot name when an adopted alias no longer resolves', async () => {
+  const calls: string[] = [];
+  const externalTemplateId = await resolveCnE2bExternalTemplateId(
+    {
+      id: 'cn-e2b',
+      getSnapshotExternalId: async (name) => {
+        calls.push(name);
+        return name === 'kortix-tpl-builders-abc123' ? 'tpl-internal' : null;
+      },
+    },
+    'kortix-tpl-builders-abc123',
+    {
+      adoptedTemplates: {
+        'cn-e2b': {
+          snapshotName: 'kortix-tpl-builders-abc123',
+          templateName: 'kortix-synthetic-e2b',
+        },
+      },
+    },
+  );
+
+  expect(externalTemplateId).toBe('tpl-internal');
+  expect(calls).toEqual(['kortix-synthetic-e2b', 'kortix-tpl-builders-abc123']);
 });

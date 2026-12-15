@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MY_KORTIX_SANDBOX_SLUG } from '@kortix/shared';
 import { getSandboxProvider, type SandboxProviderAdapter } from './providers';
+import { PrebuiltTemplateLookupTimeout } from './providers/errors';
 import { config } from '../config';
 import { logger } from '../lib/logger';
 import { buildRuntimeArtifactFingerprint } from './runtime-fingerprint';
@@ -342,6 +343,14 @@ export async function ensureMyKortixSandboxImage(
   let result: EnsureSandboxImageResult;
   try {
     result = await image;
+  } catch (err) {
+    // Only the session may let POST /sandboxes validate the configured template.
+    // Build callers sharing this promise still fail. Never cache or reap on a timeout.
+    if (source !== 'session-start' || provider.id !== 'cn-e2b' || !(err instanceof PrebuiltTemplateLookupTimeout)) {
+      throw err;
+    }
+    logger.warn('[snapshots] meta: cn-e2b template lookup timed out; trying configured template at create', { snapshotName });
+    return myKortixImageResult(snapshotName, contentHash, false, err.templateId);
   } finally {
     if (ownsImage) myKortixImageBuilds.delete(buildKey);
   }

@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PLATFORM_DEFAULT_USER_DOCKERFILE } from '@kortix/shared/sandbox';
 import { config } from '../../config';
-import { getSandboxProvider } from './index';
+import { getSandboxProvider, type BuildableTemplate } from './index';
 import {
   CN_E2B_GEN2_READY_CMD,
   CN_E2B_GEN2_START_CMD,
@@ -19,7 +20,7 @@ describe('cnE2bProvider snapshot adapter', () => {
     expect(registered.id).toBe('cn-e2b');
   });
 
-  test('adopts active prebuilt CN_SANDBOX_TEMPLATE for shared builds without ACR build', async () => {
+  test('adopts active prebuilt CN_SANDBOX_TEMPLATE and resolves its external id by internal snapshot name', async () => {
     const prevKey = config.CN_SANDBOX_API_KEY;
     const prevTpl = config.CN_SANDBOX_TEMPLATE;
     (config as { CN_SANDBOX_API_KEY: string }).CN_SANDBOX_API_KEY = 'e2b_key';
@@ -44,9 +45,269 @@ describe('cnE2bProvider snapshot adapter', () => {
       });
       expect(res).toEqual({ externalTemplateId: 'prebuilt-tpl-id' });
       expect(await adapter.getSnapshotState('prebuilt-tpl-id')).toBe('active');
+      expect(await adapter.getSnapshotExternalId('kortix-default-hash1')).toBe('prebuilt-tpl-id');
     } finally {
       (config as { CN_SANDBOX_API_KEY: string }).CN_SANDBOX_API_KEY = prevKey;
       (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = prevTpl;
+    }
+  });
+
+  test('resolves the My Kortix prebuilt external id by internal snapshot name', async () => {
+    const prevDefaultTpl = config.CN_SANDBOX_TEMPLATE;
+    const prevMyKortixTpl = config.CN_SANDBOX_MYKORTIX_TEMPLATE;
+    (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = 'prebuilt-default-id';
+    (config as { CN_SANDBOX_MYKORTIX_TEMPLATE: string }).CN_SANDBOX_MYKORTIX_TEMPLATE = 'prebuilt-mykortix-id';
+    try {
+      const adapter = new CnE2bSnapshotAdapter({
+        openApiClient: {
+          isConfigured: () => false,
+          getTemplate: async (id: string) =>
+            id === 'prebuilt-default-id'
+              ? { templateId: 'prebuilt-default-id', name: 'default', status: 'ready' }
+              : id === 'prebuilt-mykortix-id'
+                ? { templateId: 'prebuilt-mykortix-id', name: 'mykortix', status: 'ready' }
+                : null,
+        } as unknown as AliyunSandboxOpenApiClient,
+      });
+
+      expect(await adapter.getSnapshotExternalId('kortix-mykortix-dev-hash1')).toBe('prebuilt-mykortix-id');
+    } finally {
+      (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = prevDefaultTpl;
+      (config as { CN_SANDBOX_MYKORTIX_TEMPLATE: string }).CN_SANDBOX_MYKORTIX_TEMPLATE = prevMyKortixTpl;
+    }
+  });
+
+  test('does not fall back to a prebuilt template for an unknown internal snapshot namespace', async () => {
+    const prevTpl = config.CN_SANDBOX_TEMPLATE;
+    (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = 'prebuilt-tpl-id';
+    const reads: string[] = [];
+    try {
+      const adapter = new CnE2bSnapshotAdapter({
+        openApiClient: {
+          isConfigured: () => false,
+          getTemplate: async (id: string) => {
+            reads.push(id);
+            return id === 'prebuilt-tpl-id'
+              ? { templateId: 'prebuilt-tpl-id', name: 'default', status: 'ready' }
+              : null;
+          },
+        } as unknown as AliyunSandboxOpenApiClient,
+      });
+
+      expect(await adapter.getSnapshotExternalId('kortix-tpl-custom-hash1')).toBeNull();
+      expect(reads).toEqual(['kortix-tpl-custom-hash1']);
+    } finally {
+      (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = prevTpl;
+    }
+  });
+
+  test('adopts the ready prebuilt default template for an uncustomized project template when only the data plane is configured', async () => {
+    const prevTpl = config.CN_SANDBOX_TEMPLATE;
+    const prevCpu = config.CN_SANDBOX_DEFAULT_CPU;
+    const prevMem = config.CN_SANDBOX_DEFAULT_MEMORY_GB;
+    (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = 'kortix-synthetic-e2b';
+    (config as { CN_SANDBOX_DEFAULT_CPU: number }).CN_SANDBOX_DEFAULT_CPU = 4;
+    (config as { CN_SANDBOX_DEFAULT_MEMORY_GB: number }).CN_SANDBOX_DEFAULT_MEMORY_GB = 8;
+    const calls: string[] = [];
+    const lines: string[] = [];
+    try {
+      const client = new AliyunSandboxOpenApiClient({
+        accessKeyId: '',
+        accessKeySecret: '',
+        teamId: '',
+        dataPlaneApiUrl: 'https://api.test',
+        dataPlaneApiKey: 'e2b_key',
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = init?.method ?? 'GET';
+          calls.push(`${method} ${url}`);
+          expect(new Headers(init?.headers).get('X-API-Key')).toBe('e2b_key');
+          if (method === 'GET' && url === 'https://api.test/templates') {
+            return new Response(
+              JSON.stringify([
+                {
+                  templateID: 'tpl-synth-default-001',
+                  name: 'kortix-synthetic-e2b',
+                  aliases: ['kortix-synthetic-e2b'],
+                  status: 'ready',
+                  cpuCount: 4,
+                  memoryMB: 8192,
+                  diskSizeMB: 15360,
+                },
+              ]),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          return new Response('unexpected request', { status: 500 });
+        }) as typeof fetch,
+      });
+      const adapter = new CnE2bSnapshotAdapter({
+        openApiClient: client,
+        stageBuildContext: async () => {
+          throw new Error('must not stage a build');
+        },
+        runContainerBuildAndPush: async () => {
+          throw new Error('must not build an image');
+        },
+      });
+
+      const res = await adapter.buildSnapshot(
+        {
+          snapshotName: 'kortix-tpl-builders-abc123',
+          userDockerfile: PLATFORM_DEFAULT_USER_DOCKERFILE,
+          spec: { cpu: 4, memoryGb: 8, diskGb: 20 },
+          slug: 'builders',
+        },
+        { onLine: (line) => lines.push(line) },
+      );
+
+      expect(res).toEqual({
+        externalTemplateId: 'tpl-synth-default-001',
+        adoptedTemplateName: 'kortix-synthetic-e2b',
+      });
+      expect(calls).toEqual(['GET https://api.test/templates']);
+      expect(lines.join('\n')).toContain(
+        'Adopted prebuilt cn-e2b template tpl-synth-default-001 (kortix-synthetic-e2b)',
+      );
+    } finally {
+      (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = prevTpl;
+      (config as { CN_SANDBOX_DEFAULT_CPU: number }).CN_SANDBOX_DEFAULT_CPU = prevCpu;
+      (config as { CN_SANDBOX_DEFAULT_MEMORY_GB: number }).CN_SANDBOX_DEFAULT_MEMORY_GB = prevMem;
+    }
+  });
+
+  test('rejects prebuilt-template adoption when its baked CPU or memory is below the request', async () => {
+    const prevTpl = config.CN_SANDBOX_TEMPLATE;
+    const prevCpu = config.CN_SANDBOX_DEFAULT_CPU;
+    const prevMem = config.CN_SANDBOX_DEFAULT_MEMORY_GB;
+    (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = 'kortix-synthetic-e2b';
+    (config as { CN_SANDBOX_DEFAULT_CPU: number }).CN_SANDBOX_DEFAULT_CPU = 4;
+    (config as { CN_SANDBOX_DEFAULT_MEMORY_GB: number }).CN_SANDBOX_DEFAULT_MEMORY_GB = 8;
+    let createCalls = 0;
+    try {
+      const client = new AliyunSandboxOpenApiClient({
+        accessKeyId: '',
+        accessKeySecret: '',
+        teamId: '',
+        dataPlaneApiUrl: 'https://api.test',
+        dataPlaneApiKey: 'e2b_key',
+        fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (init?.method === 'POST') createCalls += 1;
+          if (String(input) === 'https://api.test/templates') {
+            return new Response(
+              JSON.stringify([
+                {
+                  templateID: 'tpl-synth-default-001',
+                  name: 'kortix-synthetic-e2b',
+                  aliases: ['kortix-synthetic-e2b'],
+                  status: 'ready',
+                  cpuCount: 4,
+                  memoryMB: 8192,
+                  diskSizeMB: 15360,
+                },
+              ]),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          return new Response('unexpected request', { status: 500 });
+        }) as typeof fetch,
+      });
+      const adapter = new CnE2bSnapshotAdapter({
+        openApiClient: client,
+        stageBuildContext: async () => {
+          throw new Error('must not stage a build');
+        },
+        runContainerBuildAndPush: async () => {
+          throw new Error('must not build an image');
+        },
+      });
+
+      await expect(
+        adapter.buildSnapshot({
+          snapshotName: 'kortix-tpl-builders-large',
+          userDockerfile: PLATFORM_DEFAULT_USER_DOCKERFILE,
+          spec: { cpu: 8, memoryGb: 16, diskGb: 20 },
+          slug: 'builders',
+        }),
+      ).rejects.toThrow(/requests 8 CPU \/ 16 GB.*"kortix-synthetic-e2b" is 4 CPU \/ 8 GB/);
+      expect(createCalls).toBe(0);
+    } finally {
+      (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = prevTpl;
+      (config as { CN_SANDBOX_DEFAULT_CPU: number }).CN_SANDBOX_DEFAULT_CPU = prevCpu;
+      (config as { CN_SANDBOX_DEFAULT_MEMORY_GB: number }).CN_SANDBOX_DEFAULT_MEMORY_GB = prevMem;
+    }
+  });
+
+  test('does not adopt the prebuilt default template for image, Dockerfile, entrypoint, or container-runtime builds', async () => {
+    const prevTpl = config.CN_SANDBOX_TEMPLATE;
+    const prevCpu = config.CN_SANDBOX_DEFAULT_CPU;
+    const prevMem = config.CN_SANDBOX_DEFAULT_MEMORY_GB;
+    (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = 'kortix-synthetic-e2b';
+    (config as { CN_SANDBOX_DEFAULT_CPU: number }).CN_SANDBOX_DEFAULT_CPU = 4;
+    (config as { CN_SANDBOX_DEFAULT_MEMORY_GB: number }).CN_SANDBOX_DEFAULT_MEMORY_GB = 8;
+    const reads: string[] = [];
+    try {
+      const adapter = new CnE2bSnapshotAdapter({
+        openApiClient: {
+          isConfigured: () => false,
+          isDataPlaneConfigured: () => true,
+          getTemplate: async (name: string) => {
+            reads.push(name);
+            return {
+              templateId: 'tpl-synth-default-001',
+              name,
+              status: 'ready',
+              spec: { cpu: 4, memoryMb: 8192, diskSizeMb: 15360 },
+            };
+          },
+        } as unknown as AliyunSandboxOpenApiClient,
+        stageBuildContext: async () => {
+          throw new Error('must not stage a build');
+        },
+        runContainerBuildAndPush: async () => {
+          throw new Error('must not build an image');
+        },
+      });
+      const cases: BuildableTemplate[] = [
+        {
+          snapshotName: 'kortix-tpl-image',
+          image: 'node:24',
+          userDockerfile: 'FROM node:24\n',
+          spec: { cpu: 4, memoryGb: 8, diskGb: 20 },
+          slug: 'image',
+        },
+        {
+          snapshotName: 'kortix-tpl-dockerfile',
+          userDockerfile: 'FROM node:24\n',
+          spec: { cpu: 4, memoryGb: 8, diskGb: 20 },
+          slug: 'dockerfile',
+        },
+        {
+          snapshotName: 'kortix-tpl-entrypoint',
+          userDockerfile: PLATFORM_DEFAULT_USER_DOCKERFILE,
+          entrypoint: ['/bin/sh'],
+          spec: { cpu: 4, memoryGb: 8, diskGb: 20 },
+          slug: 'entrypoint',
+        },
+        {
+          snapshotName: 'kortix-tpl-containers',
+          userDockerfile: PLATFORM_DEFAULT_USER_DOCKERFILE,
+          containerRuntime: true,
+          spec: { cpu: 4, memoryGb: 8, diskGb: 20 },
+          slug: 'containers',
+        },
+      ];
+
+      for (const input of cases) {
+        await expect(adapter.buildSnapshot(input)).rejects.toThrow(
+          'Non-App snapshot builds require CN_SANDBOX_ALIYUN_ACCESS_KEY_ID',
+        );
+      }
+      expect(reads).toEqual([]);
+    } finally {
+      (config as { CN_SANDBOX_TEMPLATE: string }).CN_SANDBOX_TEMPLATE = prevTpl;
+      (config as { CN_SANDBOX_DEFAULT_CPU: number }).CN_SANDBOX_DEFAULT_CPU = prevCpu;
+      (config as { CN_SANDBOX_DEFAULT_MEMORY_GB: number }).CN_SANDBOX_DEFAULT_MEMORY_GB = prevMem;
     }
   });
 
