@@ -448,6 +448,16 @@ export const RUNTIME_ACTIONS_CAPABILITY = 'runtime.actions.v1' as const;
  */
 export const RUNTIME_LOG_CAPABILITY = 'runtime.log.v1' as const;
 
+/**
+ * The daemon ships the loopback control proxy that external harnesses
+ * (Claude Code, Codex, deepseek-harness, hermes) use for API and git auth.
+ * Every harness's health lists it: it names the daemon build, not the harness.
+ * A cached template daemon from before the proxy serves the runtime log but
+ * cannot authenticate an external harness's first turn, so the runtime floor
+ * requires this capability too.
+ */
+export const HARNESS_CONTROL_PROXY_CAPABILITY = 'harness.control-proxy.v1' as const;
+
 /** `POST /kortix/runtime/permissions/:id/reply`. `always` grants the capability for the session. */
 export const RuntimePermissionReplyBodySchema = z.object({
   reply: z.enum(['once', 'always', 'reject']),

@@ -63,6 +63,20 @@ describe('codex adapter', () => {
     expect(toml).toContain('[mcp_servers.kortix]')
     expect(toml).toContain('url = "http://127.0.0.1:51234/mcp"')
     expect(toml).toContain('bearer_token_env_var = "KORTIX_MCP_TOKEN"')
+    expect(toml).not.toContain('[sandbox_workspace_write]')
+  })
+
+  test('enables network access in the workspace-write sandbox by default and when requested', () => {
+    for (const sandboxMode of [undefined, 'workspace-write'] as const) {
+      const toml = renderCodexConfigToml({
+        llmProxyPort: 4412,
+        ...(sandboxMode ? { sandboxMode } : {}),
+      })
+
+      expect(toml).toContain('sandbox_mode = "workspace-write"')
+      expect(toml).toContain('[sandbox_workspace_write]')
+      expect(toml).toContain('network_access = true')
+    }
   })
 
   test('executes full mocked app-server JSON-RPC turn, approvals, collab agents, and OOM crash detection', async () => {

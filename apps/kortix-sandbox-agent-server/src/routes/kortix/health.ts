@@ -3,7 +3,10 @@ import { Hono } from 'hono'
 import type { HarnessDiagnosticsContext, HarnessDiagnosticsService } from '@/harness/contract/diagnostics'
 import { readHostHealth } from '@/harness/shared/host-health'
 import { COMPILED_AGENT_CONFIG_GZ_CAPABILITY } from '@kortix/api-contract/compiled-agent-config-env'
-import { MACHINE_DESKTOP_CAPABILITY } from '@kortix/api-contract/runtime-relay'
+import {
+  HARNESS_CONTROL_PROXY_CAPABILITY,
+  MACHINE_DESKTOP_CAPABILITY,
+} from '@kortix/api-contract/runtime-relay'
 import { TERMINAL_RESUME_CAPABILITY } from '@kortix/api-contract/terminal'
 
 /**
@@ -51,6 +54,10 @@ export function createHealthRouter(
         // The terminal WebSocket speaks protocol v2: byte offsets and exact resume.
         TERMINAL_RESUME_CAPABILITY,
         COMPILED_AGENT_CONFIG_GZ_CAPABILITY,
+        // The daemon ships the loopback control proxy external harnesses use for
+        // API and git auth. Every harness lists it: the runtime floor requires the
+        // daemon build, not the harness, so an old cached template cannot serve.
+        HARNESS_CONTROL_PROXY_CAPABILITY,
         ...machineCapabilities,
         ...controlCapabilities,
         ...runtimeCapabilities,

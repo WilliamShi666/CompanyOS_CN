@@ -808,7 +808,9 @@ Each read still builds the log from pi's entries and the v1 transcript.
 `{ id, version, state, ready, error, session, turn, details }`
 (`HarnessDiagnosticsService.health`; pi's model, extensions and `agentsMd`
 are in `details`), `runtimeReady` computed once from both, and
-`capabilities`: the host's `file.import`/`file.append`, the control's
+`capabilities`: the host's `file.import`/`file.append` and
+`harness.control-proxy.v1` (the loopback control proxy external harnesses use
+for API and git auth; the runtime floor requires it), the control's
 `config.release.v1`, and the session features pi serves
 (`HarnessDiagnosticsService.capabilities()`, read on each health call:
 `session.subagents`, `session.compact`, `session.commands`, `session.steer`
