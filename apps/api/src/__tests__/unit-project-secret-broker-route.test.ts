@@ -87,8 +87,8 @@ function sharedSecret(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** `null` = no pin recorded. Set `{ metadata: { egress_ip: '…' } }` to pin. */
-let sandboxRow: { metadata: Record<string, unknown> } | null = null;
+/** `null` = no pin recorded. Set `metadata.egress_ip` to pin. */
+let sandboxRow: { metadata: Record<string, unknown>; provider?: string } | null = null;
 
 const databaseMock = {
   select: () => ({
@@ -267,14 +267,14 @@ describe('POST /v1/projects/:projectId/secrets/:identifier/broker', () => {
    */
   describe('the session credential is bound to its own sandbox', () => {
     test('a request from the pinned sandbox is served', async () => {
-      sandboxRow = { metadata: { egress_ip: '198.51.100.21' } };
+      sandboxRow = { provider: 'platinum', metadata: { egress_ip: '198.51.100.21' } };
       const response = await brokerRequest('198.51.100.21');
       expect(response.status).toBe(200);
       expect(brokerCalls).toHaveLength(1);
     });
 
     test('the SAME token from anywhere else is refused before the secret is decrypted', async () => {
-      sandboxRow = { metadata: { egress_ip: '198.51.100.21' } };
+      sandboxRow = { provider: 'platinum', metadata: { egress_ip: '198.51.100.21' } };
       const response = await brokerRequest('203.0.113.9');
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ code: 'sandbox_egress_mismatch' });
@@ -293,10 +293,17 @@ describe('POST /v1/projects/:projectId/secrets/:identifier/broker', () => {
       expect(response.status).toBe(200);
     });
 
+    test('a pinned cn-e2b request is served from a rotated Aliyun NAT address', async () => {
+      sandboxRow = { provider: 'cn-e2b', metadata: { egress_ip: '198.51.100.21' } };
+      const response = await brokerRequest('203.0.113.9');
+      expect(response.status).toBe(200);
+      expect(brokerCalls).toHaveLength(1);
+    });
+
     test('a caller with no resolvable address cannot pass a pinned session', async () => {
       // Absent != matching. Treating "unknown" as a match would let anyone
       // through by simply stripping the header.
-      sandboxRow = { metadata: { egress_ip: '198.51.100.21' } };
+      sandboxRow = { provider: 'platinum', metadata: { egress_ip: '198.51.100.21' } };
       const response = await brokerRequest();
       expect(response.status).toBe(403);
       expect(brokerCalls).toHaveLength(0);

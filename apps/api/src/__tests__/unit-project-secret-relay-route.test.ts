@@ -65,7 +65,7 @@ let sessionRow: Record<string, unknown> | null = {
 let secretRows: Array<Record<string, unknown>> = [];
 let handleRows: Array<Record<string, unknown>> = [];
 const audits: Array<Record<string, unknown>> = [];
-let sandboxRow: { metadata: Record<string, unknown> } | null = null;
+let sandboxRow: { metadata: Record<string, unknown>; provider?: string } | null = null;
 
 function sharedSecret(overrides: Record<string, unknown> = {}) {
   return {
@@ -304,6 +304,28 @@ describe('the capability probe', () => {
     const response = await relay({ meta: null, headers: { [RELAY_PROBE_HEADER]: '1' } });
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ code: 'session_agent_token_required' });
+  });
+});
+
+describe('the egress pin applies only to providers with stable egress addresses', () => {
+  test('a pinned cn-e2b session is served from a rotated Aliyun NAT address', async () => {
+    sandboxRow = { provider: 'cn-e2b', metadata: { egress_ip: '198.51.100.21' } };
+    const response = await relay({
+      headers: { 'x-forwarded-for': '203.0.113.9, 172.68.1.1' },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get(RELAY_STATUS_HEADER)).not.toBeNull();
+    expect(upstreamCalls).toHaveLength(1);
+  });
+
+  test('a pinned Platinum session from another address is refused before the secret is touched', async () => {
+    sandboxRow = { provider: 'platinum', metadata: { egress_ip: '198.51.100.21' } };
+    const response = await relay({
+      headers: { 'x-forwarded-for': '203.0.113.9, 172.68.1.1' },
+    });
+    expect(response.status).toBe(403);
+    expect(response.headers.get(RELAY_ERROR_HEADER)).toBe('sandbox_egress_mismatch');
+    expect(upstreamCalls).toEqual([]);
   });
 });
 

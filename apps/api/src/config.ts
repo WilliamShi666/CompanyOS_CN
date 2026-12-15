@@ -343,6 +343,8 @@ const envSchema = z.object({
    * outside its own sandbox — but the broker route also serves
    * `kortix secrets call` and the connector MCP, so if a provider ever
    * reassigns a running sandbox's egress address the pin would 403 real work.
+   * Providers that declare no stable egress IP in their capabilities skip the
+   * pin automatically; this switch only controls providers that support it.
    * Set this to `false` to fall back to log-only while that is investigated,
    * instead of reverting a deploy. Watch for `[secret-broker] refused an
    * off-sandbox token use`.

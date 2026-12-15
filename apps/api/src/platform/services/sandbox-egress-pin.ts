@@ -50,10 +50,21 @@
  * otherwise take a working session's secrets away with a 403 nobody could
  * diagnose. The mismatch case — a pin exists and does not match — is the one
  * that blocks, and it is the one that means what it says.
+ *
+ * ## Providers without stable egress
+ *
+ * An IP pin needs a stable per-sandbox address. Platinum provides one. cn-e2b
+ * on Aliyun NAT allocates a new public egress address per connection, so no
+ * pinned address can match reliably. Providers declare `stableEgressIp` in
+ * their capabilities; `verifySandboxEgressIp` skips the pin when it is false.
+ * This is a real reduction in boundary strength on that provider: a stolen
+ * session token can be replayed there until the provider exposes a stable
+ * per-sandbox egress address.
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { sessionSandboxes } from '@kortix/db';
 import { db } from '../../shared/db';
+import { providerHasStableEgressIp } from '../providers/contract';
 
 // `requestEgressIp` (the caller's address as this deployment sees it) lives in
 // `middleware/client-ip.ts`, over `egressIpFromHeaders` in `shared/client-ip.ts`.
@@ -175,6 +186,8 @@ export function pinnedEgressIps(metadata: unknown): string[] {
 export type EgressPinVerdict =
   /** No pin recorded — allowed, see the fail-open note above. */
   | { ok: true; reason: 'unpinned' }
+  /** The provider rotates egress addresses, so an IP pin cannot identify the box. */
+  | { ok: true; reason: 'unstable_egress' }
   | { ok: true; reason: 'match'; ip: string }
   /** A pin exists and the caller is somewhere else. `pinned` lists every pinned address. */
   | { ok: false; reason: 'mismatch'; pinned: string; seen: string | null };
@@ -192,10 +205,13 @@ export async function verifySandboxEgressIp(
   seen: string | null,
 ): Promise<EgressPinVerdict> {
   const [row] = await db
-    .select({ metadata: sessionSandboxes.metadata })
+    .select({ metadata: sessionSandboxes.metadata, provider: sessionSandboxes.provider })
     .from(sessionSandboxes)
     .where(and(eq(sessionSandboxes.sessionId, sessionId)))
     .limit(1);
+  if (row && !providerHasStableEgressIp(row.provider)) {
+    return { ok: true, reason: 'unstable_egress' };
+  }
   const pinned = pinnedEgressIps(row?.metadata);
   if (pinned.length === 0) return { ok: true, reason: 'unpinned' };
   const address = seen?.trim();

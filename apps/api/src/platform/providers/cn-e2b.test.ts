@@ -61,6 +61,7 @@ describe('CnE2bProvider', () => {
       liveVolumeAttach: false,
       binaryPatchSwap: false,
       appVolumes: false,
+      stableEgressIp: false,
       wsKeepaliveMs: 25_000,
       wsMaxLifetimeMs: 58_000,
       wsProactiveRotateMs: 48_000,

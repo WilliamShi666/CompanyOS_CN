@@ -14,11 +14,12 @@ import type { Context } from 'hono';
 // proof is `src/__tests__/integration-sandbox-metadata-race.test.ts` (the
 // `db-suites` lane); this hermetic guard keeps the SHAPE in the unit run.
 const statements: Array<{ kind: 'select' | 'update'; set?: unknown; where?: unknown }> = [];
+let selectRows: Array<{ metadata?: unknown; provider?: string | null }> = [];
 mock.module('../../shared/db', () => ({
   db: {
     select: () => {
       statements.push({ kind: 'select' });
-      return { from: () => ({ where: () => ({ limit: async () => [] }) }) };
+      return { from: () => ({ where: () => ({ limit: async () => selectRows }) }) };
     },
     update: () => ({
       set: (set: unknown) => ({
@@ -30,7 +31,9 @@ mock.module('../../shared/db', () => ({
   },
 }));
 
-const { pinSandboxEgressIp, pinnedEgressIps, requestEgressIp } = await import('./sandbox-egress-pin');
+const { pinSandboxEgressIp, pinnedEgressIps, requestEgressIp, verifySandboxEgressIp } = await import(
+  './sandbox-egress-pin'
+);
 
 const ctx = (headers: Record<string, string>) =>
   ({ req: { header: (n: string) => headers[n.toLowerCase()] } }) as unknown as Context;
@@ -133,5 +136,31 @@ describe('the addresses a sandbox is pinned to', () => {
     expect(pinnedEgressIps(null)).toEqual([]);
     expect(pinnedEgressIps({ egress_ip: '' })).toEqual([]);
     expect(pinnedEgressIps({ egress_ips: ['', 7, null] })).toEqual([]);
+  });
+});
+
+describe('providers whose egress address is not stable', () => {
+  test('a pinned cn-e2b row is allowed: Aliyun NAT allocates a new IP per connection', async () => {
+    selectRows = [{ provider: 'cn-e2b', metadata: { egress_ip: '203.0.113.7' } }];
+    expect(await verifySandboxEgressIp('session-cn', '198.51.100.9')).toEqual({
+      ok: true,
+      reason: 'unstable_egress',
+    });
+  });
+
+  test('Platinum still refuses a mismatch', async () => {
+    selectRows = [{ provider: 'platinum', metadata: { egress_ip: '203.0.113.7' } }];
+    expect(await verifySandboxEgressIp('session-pt', '198.51.100.9')).toMatchObject({
+      ok: false,
+      reason: 'mismatch',
+    });
+  });
+
+  test('a row without a provider keeps the strict pin behavior', async () => {
+    selectRows = [{ metadata: { egress_ip: '203.0.113.7' } }];
+    expect(await verifySandboxEgressIp('session-legacy', '198.51.100.9')).toMatchObject({
+      ok: false,
+      reason: 'mismatch',
+    });
   });
 });

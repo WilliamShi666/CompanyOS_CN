@@ -30,6 +30,7 @@ test('ALLOWED_SANDBOX_PROVIDERS=platinum makes Platinum the active provider', as
     liveVolumeAttach: true,
     binaryPatchSwap: true,
     appVolumes: true,
+    stableEgressIp: true,
     wsKeepaliveMs: 25_000,
     stripAttachmentDisposition: false,
     autoResumeOnHttp: false,

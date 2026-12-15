@@ -20,6 +20,7 @@ import {
   type ResolvedCnE2bConfig,
 } from './cn-e2b-presets';
 import {
+  PROVIDER_STATIC_CAPABILITIES,
   SandboxTemplateNotFoundError,
   SnapshotStillBuildingError,
   assertWorkloadCredential,
@@ -355,6 +356,7 @@ export class CnE2bProvider implements SandboxProvider {
       liveVolumeAttach: false,
       binaryPatchSwap: false,
       appVolumes: false,
+      stableEgressIp: PROVIDER_STATIC_CAPABILITIES['cn-e2b'].stableEgressIp,
       wsKeepaliveMs: 25_000,
       wsMaxLifetimeMs: cfg.wsMaxLifetimeMs,
       wsProactiveRotateMs: cfg.wsProactiveRotateMs,

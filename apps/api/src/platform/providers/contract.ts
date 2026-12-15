@@ -11,6 +11,12 @@ export interface SandboxProviderCapabilities {
   liveVolumeAttach: boolean;
   binaryPatchSwap: boolean;
   appVolumes: boolean;
+  /**
+   * True when a running sandbox keeps a stable public egress address, so the
+   * secret broker can bind a session token to the sandbox by IP. False when
+   * the provider allocates a new address per connection (cn-e2b on Aliyun).
+   */
+  stableEgressIp: boolean;
   /** Interval for proxy WS PING frames on both legs. Omit for default 25_000 ms. */
   wsKeepaliveMs?: number;
   /** Observed hard max upstream WS connection lifetime (e.g. 58_000 ms on ACS Express). */
@@ -39,6 +45,28 @@ export interface SandboxProviderCapabilities {
    * it: a session with a restricted network then does not start.
    */
   outboundNetworkPolicy?: boolean;
+}
+
+/**
+ * Provider capabilities that do not depend on runtime credentials. Request
+ * paths use this table so they can check a capability without constructing a
+ * provider, which requires its API key.
+ */
+export const PROVIDER_STATIC_CAPABILITIES: Record<
+  ProviderName,
+  Pick<SandboxProviderCapabilities, 'stableEgressIp'>
+> = {
+  platinum: { stableEgressIp: true },
+  'cn-e2b': { stableEgressIp: false },
+};
+
+/**
+ * Whether a provider gives a sandbox a stable egress address that can be
+ * pinned. Unknown or absent providers keep the strict behavior.
+ */
+export function providerHasStableEgressIp(providerName: string | null | undefined): boolean {
+  if (!providerName) return true;
+  return PROVIDER_STATIC_CAPABILITIES[providerName as ProviderName]?.stableEgressIp ?? true;
 }
 
 export type ProxyResponseClassification = {

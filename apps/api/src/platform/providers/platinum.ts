@@ -52,7 +52,12 @@ import { isIP } from 'node:net';
  * off means the legacy body (no `name`, no header), unchanged from before.
  */
 
-import type { DroppedVolume, SandboxExecOptions, SandboxExecResult } from './contract';
+import {
+  PROVIDER_STATIC_CAPABILITIES,
+  type DroppedVolume,
+  type SandboxExecOptions,
+  type SandboxExecResult,
+} from './contract';
 import { isProviderNotFound } from './status';
 import { createHash } from 'node:crypto';
 import { SANDBOX_VERSION, config } from '../../config';
@@ -582,6 +587,7 @@ export class PlatinumProvider implements SandboxProvider {
     liveVolumeAttach: true,
     binaryPatchSwap: true,
     appVolumes: true,
+    stableEgressIp: PROVIDER_STATIC_CAPABILITIES.platinum.stableEgressIp,
     wsKeepaliveMs: 25_000,
     stripAttachmentDisposition: false,
     autoResumeOnHttp: false,

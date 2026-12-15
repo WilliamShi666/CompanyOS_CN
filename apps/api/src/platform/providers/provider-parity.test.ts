@@ -27,6 +27,7 @@ process.env.FRONTEND_URL = 'https://app.example.com';
 
 const { KNOWN_PROVIDERS, config } = await import('../../config');
 const { getProvider } = await import('./index');
+const { providerHasStableEgressIp } = await import('./contract');
 const { getProviderComputeRateCard } = await import('./compute-rates');
 const { getSandboxProvider } = await import('../../snapshots/providers');
 const { SANDBOX_TEMPLATE_PROVIDERS } = await import('../../snapshots/provider-coverage');
@@ -53,6 +54,7 @@ describe('sandbox provider parity across shared subsystems', () => {
     test(`${name}: runtime registry constructs a provider implementing the full contract`, () => {
       const provider = getProvider(name);
       expect(provider.name).toBe(name);
+      expect(provider.capabilities?.stableEgressIp).toBe(providerHasStableEgressIp(name));
       expect(typeof provider.create).toBe('function');
       expect(typeof provider.start).toBe('function');
       expect(typeof provider.stop).toBe('function');
