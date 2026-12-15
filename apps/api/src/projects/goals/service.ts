@@ -615,27 +615,18 @@ export async function requestVerification(ctx: GoalContext, goalId: string, req:
   if (!violations.length) violations.push(...(await evidenceFileViolations(goal)));
   if (violations.length) invalid('The goal is not ready for verification.', violations);
   if (goal.sessions.length >= goal.maxSessions) await blockSessionCap(goal, ctx);
-  const attempt = goal.verificationAttempts + 1;
   // A fresh, unpredictable id per attempt: a derived one would let the owner create the
   // "independent" verifier itself before asking for verification, and be adopted as it.
   const verifierId = randomUUID();
-  {
-    const made = await goalEffects().createSession({
-      project: ctx.project,
-      userId: goal.createdByUserId,
-      sessionId: verifierId,
-      agent: goal.agent ?? 'default',
-      harness: goal.harness,
-      harnessOptions: goal.harnessOptions,
-      name: `Verify: ${goal.title}`,
-      metadata: ownerMetadata(goal, 'verifier'),
-    });
-    if ('error' in made) invalid(`The verifier session could not start: ${made.error}`);
-  }
-  const result = await writeGoal(ctx.project.projectId, goalId, (row, now) => {
+  // Reserve the attempt under the goal row lock before creating the session. A
+  // retry or a second handler that outlives its request deadline sees
+  // `verifying` here and never creates another verifier session.
+  const reserved = await writeGoal(ctx.project.projectId, goalId, (row, now) => {
     requireOwner(row, ctx.actor);
     checkRevision(row, req.revision);
     if (row.state !== 'active') conflict(row, `Only an active goal asks for verification; this goal is ${row.state}.`);
+    if (row.sessions.length >= row.maxSessions) invalid(`The goal has used ${row.sessions.length} of its ${row.maxSessions} sessions. A person raises the cap.`);
+    const attempt = row.verificationAttempts + 1;
     const verification: ProjectGoalVerification = {
       attempt,
       verifier_session_id: verifierId,
@@ -657,8 +648,47 @@ export async function requestVerification(ctx: GoalContext, goalId: string, req:
       event: ev(ctx.actor, 'verification_requested', `Verification attempt ${attempt} started.`, { verifier_session_id: verifierId, attempt }),
     };
   }, { now: ctx.now });
-  await queueVerifierPrompt(ctx.project, result.row);
-  return reread(result.row);
+  const attempt = reserved.row.verification?.attempt ?? reserved.row.verificationAttempts;
+  const made = await goalEffects().createSession({
+    project: ctx.project,
+    userId: goal.createdByUserId,
+    sessionId: verifierId,
+    agent: goal.agent ?? 'default',
+    harness: goal.harness,
+    harnessOptions: goal.harnessOptions,
+    name: `Verify: ${goal.title}`,
+    metadata: ownerMetadata(goal, 'verifier'),
+  });
+  if ('error' in made) {
+    await writeGoal(ctx.project.projectId, goalId, (row) => {
+      if (row.state !== 'verifying' || row.verifierSessionId !== verifierId || row.verification?.attempt !== attempt) {
+        return { unchanged: true };
+      }
+      return {
+        patch: {
+          state: reserved.before.state,
+          verifierSessionId: reserved.before.verifierSessionId,
+          verification: reserved.before.verification,
+          verificationAttempts: reserved.before.verificationAttempts,
+          sessions: reserved.before.sessions,
+        },
+        event: ev({ kind: 'platform' }, 'verification_failed', `Verification attempt ${attempt} could not start: ${made.error}`.slice(0, 500), {
+          attempt,
+          error: made.error.slice(0, 500),
+        }),
+      };
+    }, { now: ctx.now }).catch((error) => {
+      logger.warn('[goals] could not roll back a failed verifier start', {
+        goal_id: goalId,
+        attempt,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    });
+    invalid(`The verifier session could not start: ${made.error}`);
+  }
+  await queueVerifierPrompt(ctx.project, reserved.row);
+  return reread(reserved.row);
 }
 
 /** Queue the verifier's first prompt for the current attempt (remembered and retried when the queue fails). */

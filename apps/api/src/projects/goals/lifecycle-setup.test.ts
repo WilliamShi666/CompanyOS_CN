@@ -31,6 +31,8 @@ const heartbeats = new Map<string, { enabled: boolean; nextFireAt: Date | null; 
 
 let nextCreateSessionError: { error: string; status?: number } | null = null;
 let failNextPrompt = false;
+let createSessionGate: Promise<void> | null = null;
+let writeGoalTail: Promise<void> = Promise.resolve();
 
 function makeProject(): ProjectRow {
   const now = new Date('2026-12-11T12:00:00.000Z');
@@ -138,27 +140,37 @@ mock.module('./store', () => ({
     decide: (row: GoalRow, now: Date) => Promise<Record<string, unknown>> | Record<string, unknown>,
     opts: { now?: Date } = {},
   ) => {
-    const row = goalsById.get(goalId);
-    if (!row) throw new realStore.GoalError(404, 'goal_not_found', 'Goal not found.');
-    const now = opts.now ?? new Date('2026-12-11T12:05:00.000Z');
-    const decision = await decide(row, now);
-    if ('unchanged' in decision) return { row, before: row, deduped: false, changed: false };
-    const event = decision.event as GoalEventInput;
-    const list = eventsByGoal.get(goalId) ?? [];
-    if (event.dedupeKey && list.some((e) => e.dedupeKey === event.dedupeKey)) {
-      return { row, before: row, deduped: true, changed: false };
+    let release!: () => void;
+    const previous = writeGoalTail;
+    writeGoalTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      const row = goalsById.get(goalId);
+      if (!row) throw new realStore.GoalError(404, 'goal_not_found', 'Goal not found.');
+      const now = opts.now ?? new Date('2026-12-11T12:05:00.000Z');
+      const decision = await decide(row, now);
+      if ('unchanged' in decision) return { row, before: row, deduped: false, changed: false };
+      const event = decision.event as GoalEventInput;
+      const list = eventsByGoal.get(goalId) ?? [];
+      if (event.dedupeKey && list.some((e) => e.dedupeKey === event.dedupeKey)) {
+        return { row, before: row, deduped: true, changed: false };
+      }
+      const patch = decision.patch as Partial<GoalRow>;
+      const updated: GoalRow = {
+        ...row,
+        ...patch,
+        revision: decision.keepRevision ? row.revision : row.revision + 1,
+        generation: decision.bumpGeneration ? row.generation + 1 : row.generation,
+        updatedAt: now,
+      };
+      goalsById.set(goalId, updated);
+      recordEvent(updated, event, row.state, updated.state);
+      return { row: updated, before: row, deduped: false, changed: true };
+    } finally {
+      release();
     }
-    const patch = decision.patch as Partial<GoalRow>;
-    const updated: GoalRow = {
-      ...row,
-      ...patch,
-      revision: decision.keepRevision ? row.revision : row.revision + 1,
-      generation: decision.bumpGeneration ? row.generation + 1 : row.generation,
-      updatedAt: now,
-    };
-    goalsById.set(goalId, updated);
-    recordEvent(updated, event, row.state, updated.state);
-    return { row: updated, before: row, deduped: false, changed: true };
   },
 }));
 
@@ -174,6 +186,7 @@ mock.module('./effects', () => ({
       parentSessionId?: string | null;
     }) {
       sessionCreates.push(input);
+      if (createSessionGate) await createSessionGate;
       if (nextCreateSessionError) {
         const err = nextCreateSessionError;
         nextCreateSessionError = null;
@@ -256,6 +269,8 @@ beforeEach(() => {
   heartbeats.clear();
   nextCreateSessionError = null;
   failNextPrompt = false;
+  createSessionGate = null;
+  writeGoalTail = Promise.resolve();
 });
 
 describe('Goal setup, Draft -> Active transition, and owner failure surfacing', () => {
@@ -361,6 +376,84 @@ describe('Goal setup, Draft -> Active transition, and owner failure surfacing', 
         harnessOptions: { approval_policy: 'accept-edits' },
       }),
     );
+  });
+
+  test('concurrent verification requests reserve the goal once and create one verifier', async () => {
+    const project = makeProject();
+    const initial = makeGoal({
+      state: 'active',
+      blockedReason: null,
+      criteriaRevision: 1,
+      criteria: [
+        {
+          id: 'c1',
+          text: 'The SLA summary exists',
+          reported_met: true,
+          evidence: 'evidence/proof.md',
+          verified: false,
+        },
+      ],
+    });
+    driveFiles.set(`${initial.folder}/evidence/proof.md`, '# Proof\n');
+    goalsById.set(initial.goalId, initial);
+    const ownerActor = { kind: 'session' as const, sessionId: initial.ownerSessionId!, userId: USER_ID };
+    let release!: () => void;
+    createSessionGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const first = requestVerification({ project, actor: ownerActor }, initial.goalId, { revision: initial.revision });
+    const second = requestVerification({ project, actor: ownerActor }, initial.goalId, { revision: initial.revision });
+    const resultsPromise = Promise.allSettled([first, second]);
+    await Bun.sleep(10);
+    release();
+    const results = await resultsPromise;
+
+    const wins = results.filter((r) => r.status === 'fulfilled');
+    const conflicts = results.filter((r) => r.status === 'rejected');
+    expect(wins).toHaveLength(1);
+    expect(conflicts).toHaveLength(1);
+    expect((conflicts[0] as PromiseRejectedResult).reason).toMatchObject({ status: 409, code: 'goal_conflict' });
+    expect(sessionCreates).toHaveLength(1);
+    const saved = goalsById.get(initial.goalId)!;
+    expect(saved.state).toBe('verifying');
+    expect(saved.verifierSessionId).toBe(sessionCreates[0]!.sessionId);
+    expect(queuedPrompts).toHaveLength(1);
+    expect(queuedPrompts[0]!.sessionId).toBe(saved.verifierSessionId!);
+  });
+
+  test('a verifier session creation failure returns the goal to active without a verifier', async () => {
+    const project = makeProject();
+    const initial = makeGoal({
+      state: 'active',
+      blockedReason: null,
+      criteriaRevision: 1,
+      criteria: [
+        {
+          id: 'c1',
+          text: 'The SLA summary exists',
+          reported_met: true,
+          evidence: 'evidence/proof.md',
+          verified: false,
+        },
+      ],
+    });
+    driveFiles.set(`${initial.folder}/evidence/proof.md`, '# Proof\n');
+    goalsById.set(initial.goalId, initial);
+    nextCreateSessionError = { error: 'quota exhausted', status: 503 };
+    const ownerActor = { kind: 'session' as const, sessionId: initial.ownerSessionId!, userId: USER_ID };
+
+    await expect(
+      requestVerification({ project, actor: ownerActor }, initial.goalId, { revision: initial.revision }),
+    ).rejects.toMatchObject({ status: 422, code: 'goal_invalid' });
+
+    const saved = goalsById.get(initial.goalId)!;
+    expect(saved.state).toBe('active');
+    expect(saved.verifierSessionId).toBeNull();
+    expect(saved.verificationAttempts).toBe(initial.verificationAttempts);
+    expect(saved.verification).toBeNull();
+    expect(saved.sessions).toEqual(initial.sessions);
+    expect(queuedPrompts).toHaveLength(0);
   });
 
   test('restartGoal starts a replacement owner on the goal harness and options', async () => {
