@@ -71,9 +71,10 @@ export async function applySessionNetworkPolicy(
     // must not open its running sandboxes (an environment change needs project.sandbox.write).
     if (!agentSpecFromLoadedAgents(row.agentName, loaded)) return 'unchanged';
     const network = networkFromLoadedAgents(row.agentName, loaded);
+    const provider = tryGetProvider(row.provider);
     let desired: SessionNetworkOption | null;
     try {
-      desired = (await resolveSessionNetwork(network, row.provider)) ?? null;
+      desired = (await resolveSessionNetwork(network, row.provider, provider?.capabilities)) ?? null;
     } catch (err) {
       // A restricted environment on a provider that cannot enforce it: it applies at the next
       // start, which refuses to boot (session-network.ts). Never reported as enforced.
@@ -83,7 +84,6 @@ export async function applySessionNetworkPolicy(
     const current = recordedSessionNetwork(row.metadata);
     if (JSON.stringify(current ?? null) === JSON.stringify(desired) && current !== undefined) return 'unchanged';
     if (current === undefined && desired === null) return 'unchanged'; // a box created before this policy existed: open, as it is
-    const provider = tryGetProvider(row.provider);
     if (!provider?.updateNetwork) return 'unsupported';
     // A residential IP stays as it was at create: it changes with the next session.
     const residentialProxy = recordedResidentialProxy(row.metadata);

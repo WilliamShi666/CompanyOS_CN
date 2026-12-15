@@ -1,20 +1,21 @@
 ---
 name: network-policy
-description: How a session sandbox's outbound network is restricted and enforced: kortix.yaml `environments.<name>.network` (allow / deny / residential_proxy), compiled by apps/api and enforced by Platinum on the host. Load before changing anything in that path (packages/shared/src/sandbox/network.ts, apps/api session-network*, the Platinum provider's network calls, the `## Network` prompt section), when a session refuses to start with `[network-policy]`, when an agent reports a blocked host, or when verifying egress enforcement.
+description: How a session sandbox's outbound network is restricted and enforced: kortix.yaml `environments.<name>.network` (allow / deny / residential_proxy), compiled by apps/api and enforced outside the guest by Platinum (host) and cn-e2b on Aliyun (sandbox network API). Load before changing anything in that path (packages/shared/src/sandbox/network.ts, apps/api session-network*, provider network calls, the `## Network` prompt section), when a session refuses to start with `[network-policy]`, when an agent reports a blocked host, or when verifying egress enforcement.
 ---
 
 # Sandbox network policy
 
 A session's outbound network is its agent environment's `network` in
-`kortix.yaml`. Kortix compiles it; **Platinum enforces it on the host**, outside
-the guest. Nothing in the sandbox can turn it off.
+`kortix.yaml`. Kortix compiles it; a provider whose
+`capabilities.outboundNetworkPolicy` is true enforces it outside the guest.
+Nothing in the sandbox can turn it off.
 
-| `network` | Platinum policy |
+| `network` | Provider policy |
 | --- | --- |
 | omitted | none (open internet) |
-| `allow: [...]` | `allow_out: [entries + Kortix hosts]`, `deny_out: ["0.0.0.0/0"]` |
-| `deny: [...]` | `deny_out: [ranges]` (each `/8` or narrower) |
-| `residential_proxy` | `residential_proxy: { bypass: [Kortix hosts], country? }` |
+| `allow: [...]` | `allowOut: [entries + Kortix hosts]`, `denyOut: ["0.0.0.0/0"]` |
+| `deny: [...]` | `denyOut: [ranges]` (each `/8` or narrower) |
+| `residential_proxy` | Platinum: `residential_proxy: { bypass: [Kortix hosts], country? }` |
 
 ## The path
 
@@ -30,18 +31,24 @@ the guest. Nothing in the sandbox can turn it off.
 3. **Create.** `platform/services/session-network.ts` → `resolveSessionNetwork`
    compiles it and adds `kortixBoxHosts()`: the API (`KORTIX_URL`, which also
    serves git and the secrets relay), the LLM gateway, and the snapshot and
-   config-archive stores. A restricted policy off Platinum throws
-   `[network-policy]` and the session never starts. Platinum gets it in
-   `POST /v1/sandboxes` (`network.allow_out/deny_out`), applied before the
-   guest's first packet. The applied policy is recorded on
+   config-archive stores. A restricted policy on a provider whose
+   `capabilities.outboundNetworkPolicy` is false throws `[network-policy]` and
+   the session never starts. Platinum gets it in `POST /v1/sandboxes`
+   (`network.allow_out/deny_out`); cn-e2b on Aliyun (`aliyun-acs`) gets it in
+   the nested `POST /sandboxes` `network` object (`allowOut`, `denyOut`,
+   beside `allowPublicTraffic: false` when private traffic is on). It applies
+   before the guest's first packet. The applied policy is recorded on
    `session_sandboxes.metadata.network_policy`.
 4. **Change.** `projects/lib/session-network-apply.ts`:
    - `notifyBaseBranchMoved` on the default branch → `scheduleProjectNetworkApply`
      (10 s debounce) → every active and stopped session box of the project.
    - Resume (`resume-stopped-sandbox.ts`) and an agent re-point re-apply.
    - A box whose recorded policy equals the desired one costs no call.
-   - `POST /v1/sandboxes/:id/network` replaces the whole policy, so the
-     recorded residential option is resent with it.
+   - `POST /v1/sandboxes/:id/network` (Platinum) or
+     `PUT /sandboxes/:id/network` (cn-e2b on Aliyun, flat `allowOut`/`denyOut`,
+     `{}` for open) replaces the whole policy, so the recorded residential
+     option is resent with it. Aliyun answers 409 while the box is paused;
+     `updateNetwork` returns `not-running` and the resume path applies it.
 5. **Tell the agent.** `CompiledAgent.network`
    (`packages/api-contract/src/runtime-relay.ts`) → pi's `networkSection`
    (`harness/pi/runtime.ts`) adds `## Network` to the system prompt. It updates
@@ -64,6 +71,21 @@ the guest. Nothing in the sandbox can turn it off.
   (Platinum #3878), so DNS carries no data out.
 - The policy of a running box changes in under a second. The Platinum repo
   documents the rest: `docs/networking.md`, `SECURITY.md`.
+
+## What cn-e2b on Aliyun enforces
+
+Verified on cn-hangzhou on 2026-12-15 with self-cleaning probe sandboxes:
+
+- `aliyun-acs` accepts create `network: { allowPublicTraffic, allowOut, denyOut }`
+  and enforces it before the first packet. The policy survives pause and resume.
+- `PUT /sandboxes/:id/network` takes the flat body (`allowOut`, `denyOut`;
+  `{}` opens). It returns 204 while the box runs, and 409
+  (`network update is only supported for running sandboxes`) while paused.
+- `allowOut: ['registry.npmjs.org']` with `denyOut: ['0.0.0.0/0']` allows the
+  registry and blocks other hosts. `allowOut: []` with `denyOut: [ip/cidr]`
+  blocks only those ranges.
+- Other cn-e2b presets keep `outboundNetworkPolicy: false` until verified.
+  A restricted environment stays refused on them.
 
 ## Verify (real Platinum)
 
@@ -91,7 +113,7 @@ production, `api.platinum.dev`): every step above passed.
 
 | Symptom | Look at |
 | --- | --- |
-| Session does not start, `[network-policy]` | The session's provider is not Platinum. Pin the workspace to Platinum or remove `network`. |
+| Session does not start, `[network-policy]` | The session's provider has `capabilities.outboundNetworkPolicy` false (Platinum and the `aliyun-acs` cn-e2b preset enforce it). Pin the workspace to an enforcing provider or remove `network`. |
 | Agent says a host is blocked | `kortix sessions network <id>`; add the host to `allow` by CR. |
 | Policy did not change on a running box | API log `[session-network]`; `session_sandboxes.metadata.network_policy`; Platinum `GET …/network` `applied_at`. |
 | Session cannot reach Kortix under `allow` | `kortixBoxHosts()` lacks a host the box calls: compare the box's `env` (`KORTIX_API_URL`, `KORTIX_LLM_BASE_URL`, download URLs) with `allow_out`. |

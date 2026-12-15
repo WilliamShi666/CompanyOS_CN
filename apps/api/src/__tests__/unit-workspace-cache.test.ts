@@ -112,6 +112,19 @@ describe('restore at session create', () => {
     await settled(1);
     expect(lines()).toEqual([`PUT /v1/volumes/kws-${sessionId}`]);
   });
+
+  test('a cn-e2b session never opens a Platinum workspace volume', async () => {
+    const sessionId = crypto.randomUUID();
+    const volume = startWorkspaceVolume({
+      sessionId,
+      provider: 'cn-e2b',
+      location: undefined,
+      cacheNamespace: NS,
+    });
+    expect(volume).toBeNull();
+    await Bun.sleep(25);
+    expect(lines()).toEqual([]);
+  });
 });
 
 describe('record and box', () => {

@@ -54,6 +54,25 @@ describe('buildCnE2bBootEnv desktop allowlist', () => {
   });
 });
 
+describe('buildCnE2bBootEnv drive sync restart', () => {
+  test('keeps the drive mount policy across the entrypoint restart', () => {
+    const env = buildCnE2bBootEnv({
+      envVars: {
+        KORTIX_TOKEN: 'tok',
+        KORTIX_DRIVE_SYNC: '1',
+        KORTIX_DRIVES: '1',
+      },
+      sandboxId: 'sbx-drives',
+    });
+    expect(env).toMatchObject({ KORTIX_DRIVE_SYNC: '1', KORTIX_DRIVES: '1' });
+
+    const script = buildInjectScript(env);
+    expect(script).toContain("KORTIX_DRIVE_SYNC='1'");
+    expect(script).toContain("KORTIX_DRIVES='1'");
+    expect(script).toContain('/usr/local/bin/kortix-entrypoint');
+  });
+});
+
 /**
  * `buildInjectScript` must restart `kortix-desktop` with the injected
  * environment so `voxl` re-reads `KORTIX_DESKTOP_ALLOWED_HOSTS` instead of

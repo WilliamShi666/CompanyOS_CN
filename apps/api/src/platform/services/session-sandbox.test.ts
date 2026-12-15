@@ -99,6 +99,8 @@ let imageResolutionQueue: Array<{
   contentHash: string;
   isDefault: boolean;
   built: boolean;
+  externalTemplateId?: string;
+  spec?: { cpu: number; memoryGb: number; diskGb: number };
 }> = [];
 let standardImageDeleteCalls: Array<{ slug?: string; provider?: string; snapshotName?: string }> = [];
 let accountTokenCreateCalls: Array<Record<string, unknown>> = [];
@@ -119,6 +121,8 @@ const testConfig = {
   LLM_GATEWAY_PROXY_PORT: undefined,
   LLM_GATEWAY_PROXY_TARGET: undefined,
   LLM_GATEWAY_BASE_URL: undefined,
+  KORTIX_DRIVE_STORAGE_BACKEND: undefined as string | undefined,
+  KORTIX_DRIVE_S3_BUCKET: undefined as string | undefined,
 };
 function compile(condition: unknown): { sql: string; params: unknown[] } {
   try {
@@ -452,6 +456,7 @@ const realSessionVolumeMounts = realDriveService.sessionVolumeMounts;
 const realSessionDriveMountEnabled = realDriveService.sessionDriveMountEnabled;
 type BootedMount = { subdir: string };
 let drivePlanForTest: Awaited<ReturnType<typeof realSessionVolumeMounts>> | null = null;
+let drivePlanInputs: Array<Parameters<typeof realSessionVolumeMounts>[0]> = [];
 let driveMountEnabledForTest: boolean | null = null;
 let bootRecords: Array<{ sessionId: string; externalId: string; subdirs: string[]; writesBefore: number; writesAfter: number }> = [];
 let keptOnRecord: ((booted: readonly BootedMount[]) => readonly BootedMount[]) | null = null;
@@ -460,7 +465,11 @@ mock.module('../../drives/service', () => ({
   ...realDriveService,
   sessionDriveMountEnabled: () =>
     driveMountEnabledForTest ?? realSessionDriveMountEnabled(),
-  sessionVolumeMounts: async (input: Parameters<typeof realSessionVolumeMounts>[0]) => drivePlanForTest ?? realSessionVolumeMounts(input),
+  sessionMountsSpaceFiles: async () => false,
+  sessionVolumeMounts: async (input: Parameters<typeof realSessionVolumeMounts>[0]) => {
+    drivePlanInputs.push(input);
+    return drivePlanForTest ?? realSessionVolumeMounts(input);
+  },
   recordBootedBox: async <T,>(
     sessionId: string,
     box: { externalId: string },
@@ -530,6 +539,7 @@ beforeEach(() => {
   accountBoundary = null;
   workspaceVolumeForTest = null;
   drivePlanForTest = null;
+  drivePlanInputs = [];
   driveMountEnabledForTest = null;
   bootRecords = [];
   keptOnRecord = null;
@@ -1024,6 +1034,41 @@ describe('provisionSessionSandbox — mid-provision delete race', () => {
     expect(computeSessionsOpened[0]).toMatchObject({ provider: 'platinum' });
   });
 
+  test('cn-e2b records and boots with the adopted external template id', async () => {
+    imageResolutionQueue.push({
+      snapshotName: 'kortix-tpl-builders-abc123',
+      slug: 'builders',
+      contentHash: 'hash-builders',
+      isDefault: false,
+      built: false,
+      externalTemplateId: 'tpl-synth-default-001',
+      spec: { cpu: 4, memoryGb: 8, diskGb: 20 },
+    });
+    const opened = waitFor((resolve) => {
+      onComputeOpened = resolve;
+    });
+
+    await provisionSessionSandbox({
+      ...baseOpts(),
+      provider: 'cn-e2b',
+      sandboxSlug: 'builders',
+    });
+    await opened;
+
+    expect(providerCreateOpts[0]?.snapshot).toBe('tpl-synth-default-001');
+    const finishCall = updateCalls.find(
+      (call) =>
+        call.table === sessionSandboxes && 'externalId' in call.updates && 'config' in call.updates,
+    );
+    expect(mergedMetadata(finishCall?.updates)).toMatchObject({
+      runtimeArtifact: {
+        artifactType: 'cn-e2b_template',
+        providerArtifactRef: 'kortix-tpl-builders-abc123',
+        externalTemplateId: 'tpl-synth-default-001',
+      },
+    });
+  });
+
   test('an explicitly selected Platinum provider never fails over to another provider', async () => {
     providerFallbackEnabled = true;
     providerCreateErrors.platinum = 'Platinum unavailable';
@@ -1386,6 +1431,161 @@ describe('provisionSessionSandbox — native drive records do not enable sync', 
     expect(mergedMetadata(activation?.updates)).not.toHaveProperty('driveSync');
     expect(providerCreateOpts[0]?.envVars).not.toHaveProperty('KORTIX_DRIVE_SYNC');
     expect(bootRecords).toMatchObject([{ subdirs: mounts.map((mount) => mount.subdir) }]);
+  });
+});
+
+describe('provisionSessionSandbox — My Kortix shared folders sync off Platinum', () => {
+  const sharedFolderPlan = {
+    volumes: {
+      '/drives/03-cs-playbooks': {
+        volume: 'kd-synthetic',
+        read_only: true,
+        subdir: '/Users/novapulse-owner/03-CS-Playbooks',
+        share: 'node' as const,
+      },
+    },
+    mounts: [{
+      driveId: 'drive-synthetic',
+      kind: 'project' as const,
+      mountPath: '/drives/03-cs-playbooks',
+      readOnly: true,
+      subdir: '/Users/novapulse-owner/03-CS-Playbooks',
+      role: 'drive' as const,
+    }],
+    slots: 8,
+    skipped: [],
+    region: null,
+  };
+
+  test('plans an agent-granted folder and injects KORTIX_DRIVE_SYNC for cn-e2b', async () => {
+    const saved = {
+      backend: testConfig.KORTIX_DRIVE_STORAGE_BACKEND,
+      bucket: testConfig.KORTIX_DRIVE_S3_BUCKET,
+    };
+    testConfig.KORTIX_DRIVE_STORAGE_BACKEND = 'object';
+    testConfig.KORTIX_DRIVE_S3_BUCKET = 'test-drives';
+    driveMountEnabledForTest = true;
+    drivePlanForTest = sharedFolderPlan;
+    try {
+      const opened = waitFor((resolve) => {
+        onComputeOpened = resolve;
+      });
+      await provisionSessionSandbox({
+        ...baseOpts(),
+        provider: 'cn-e2b',
+        agentName: 'mykortix',
+        sandboxSlug: 'mykortix',
+      });
+      await opened;
+
+      expect(providerCreateOpts[0]?.envVars).toMatchObject({
+        KORTIX_DRIVE_SYNC: '1',
+        KORTIX_DRIVES: '1',
+      });
+      // A synced box plans what the session may hold, never the person's
+      // folder. The latter would cover an agent-granted descendant here.
+      expect(drivePlanInputs[0]?.bootingUserId).toBeNull();
+      expect(mergedMetadata(updateCalls.find(
+        (c) => c.table === sessionSandboxes && 'externalId' in c.updates && 'config' in c.updates,
+      )?.updates)).toMatchObject({
+        driveMounts: sharedFolderPlan.mounts,
+        driveSync: true,
+      });
+    } finally {
+      testConfig.KORTIX_DRIVE_STORAGE_BACKEND = saved.backend;
+      testConfig.KORTIX_DRIVE_S3_BUCKET = saved.bucket;
+    }
+  });
+
+  test('does not sync a person-only plan into a cn-e2b box', async () => {
+    const saved = {
+      backend: testConfig.KORTIX_DRIVE_STORAGE_BACKEND,
+      bucket: testConfig.KORTIX_DRIVE_S3_BUCKET,
+    };
+    testConfig.KORTIX_DRIVE_STORAGE_BACKEND = 'object';
+    testConfig.KORTIX_DRIVE_S3_BUCKET = 'test-drives';
+    driveMountEnabledForTest = true;
+    drivePlanForTest = {
+      volumes: {
+        '/drives/me': {
+          volume: 'kd-synthetic',
+          read_only: false,
+          subdir: '/Users/novapulse-owner',
+          share: 'node' as const,
+        },
+      },
+      mounts: [{
+        driveId: 'drive-synthetic',
+        kind: 'project' as const,
+        mountPath: '/drives/me',
+        readOnly: false,
+        subdir: '/Users/novapulse-owner',
+        role: 'me' as const,
+      }],
+      slots: 8,
+      skipped: [],
+      region: null,
+    };
+    try {
+      const opened = waitFor((resolve) => {
+        onComputeOpened = resolve;
+      });
+
+      await provisionSessionSandbox({
+        ...baseOpts(),
+        provider: 'cn-e2b',
+        agentName: 'mykortix',
+        sandboxSlug: 'mykortix',
+      });
+      await opened;
+
+      expect(providerCreateOpts[0]?.envVars).not.toHaveProperty('KORTIX_DRIVE_SYNC');
+      expect(mergedMetadata(updateCalls.find(
+        (c) => c.table === sessionSandboxes && 'externalId' in c.updates && 'config' in c.updates,
+      )?.updates)).toMatchObject({
+        driveMounts: [],
+        driveMountsSkipped: [],
+      });
+      expect(mergedMetadata(updateCalls.find(
+        (c) => c.table === sessionSandboxes && 'externalId' in c.updates && 'config' in c.updates,
+      )?.updates)).not.toHaveProperty('driveSync');
+    } finally {
+      testConfig.KORTIX_DRIVE_STORAGE_BACKEND = saved.backend;
+      testConfig.KORTIX_DRIVE_S3_BUCKET = saved.bucket;
+    }
+  });
+
+  test('leaves Platinum My Kortix on its existing native-space policy', async () => {
+    driveMountEnabledForTest = true;
+    drivePlanForTest = sharedFolderPlan;
+    const opened = waitFor((resolve) => {
+      onComputeOpened = resolve;
+    });
+
+    await provisionSessionSandbox({
+      ...baseOpts(),
+      provider: 'platinum',
+      agentName: 'mykortix',
+      sandboxSlug: 'mykortix',
+    });
+    await opened;
+
+    const envVars = providerCreateOpts[0]?.envVars as Record<string, string>;
+    expect(envVars).not.toHaveProperty('KORTIX_DRIVE_SYNC');
+    expect(envVars).not.toHaveProperty('KORTIX_DRIVES');
+  });
+
+  test('Platinum native mounts still plan the person folder', async () => {
+    driveMountEnabledForTest = true;
+    drivePlanForTest = { volumes: {}, mounts: [], skipped: [], slots: 8, region: null };
+    const opened = waitFor((resolve) => {
+      onComputeOpened = resolve;
+    });
+
+    await provisionSessionSandbox(baseOpts());
+    await opened;
+
+    expect(drivePlanInputs[0]?.bootingUserId).toBe(USER_ID);
   });
 });
 

@@ -287,6 +287,28 @@ describe('shared Drives', () => {
     expect(mounts(null)).toEqual(['/Users/ana@/drives/me']);
   });
 
+  test("a person's root covers an agent-granted descendant; a session-scoped plan surfaces it", () => {
+    const nested: FolderGrant[] = [
+      grants[0]!,
+      { path: '/Users/ana/Playbooks', level: 'read', principalType: 'agent', principalId: 'sa-sales' },
+    ];
+    const mounts = (owner: 'ana' | null) =>
+      planFolderMounts(
+        sessionMountCandidates(nested, {
+          agentId: 'sa-sales',
+          owner,
+          groupIds: new Set(),
+          own: owner ? '/Users/ana' : null,
+          channelFolder: null,
+          privateChannelFolders: NO_PRIVATE_CHANNEL_FOLDERS,
+          projectFolderMade: false,
+        }),
+        16,
+      ).mounts.map((m) => `${m.path}@${m.mountPath}${m.readOnly ? ':ro' : ''}`);
+    expect(mounts('ana')).toEqual(['/Users/ana@/drives/me']);
+    expect(mounts(null)).toEqual(['/Users/ana/Playbooks@/drives/playbooks:ro']);
+  });
+
   test("a private channel thread mounts the agent's Drive read-only", () => {
     const CH = new Set(['/Channels/deals']);
     const plan = planFolderMounts(

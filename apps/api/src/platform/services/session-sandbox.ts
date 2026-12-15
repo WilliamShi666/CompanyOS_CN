@@ -421,7 +421,7 @@ interface SessionProvisionState {
   fallbackAttempted: boolean;
   /** The template asks for a residential IP: Platinum only, no failover. */
   residentialProxyRequested: boolean;
-  /** The environment restricts the network: Platinum only, no failover. */
+  /** The environment restricts the network: never fail over to a provider that may not enforce it. */
   networkRestricted: boolean;
   imageInfo: {
     snapshotName: string;
@@ -429,6 +429,7 @@ interface SessionProvisionState {
     contentHash: string;
     isDefault: boolean;
     runtimeProfile?: 'standard' | 'mykortix';
+    externalTemplateId?: string;
     spec?: SandboxImageSpec;
   } | null;
   activeRouting: ActiveRouting | null;
@@ -650,8 +651,13 @@ export async function provisionSessionSandbox(opts: {
     if (!opts.resolveGitProject) return opts.gitProject;
     return opts.resolveGitProject();
   };
+  // A My Kortix box does not mount the project's Files natively, but a
+  // non-Platinum box can still reach folders shared with its agent. Plan those
+  // too so it records them and starts the HTTP drive sync. Platinum My Kortix
+  // keeps its existing native-space policy; a non-Platinum plan is
+  // session-scoped, and record-time filtering remains the final guard.
   const drivesRequirePlatinum =
-    !isMyKortixSandboxSlug(slug) &&
+    (!isMyKortixSandboxSlug(slug) || providerName !== 'platinum') &&
     (await import('../../drives/service')
       .then((m) => m.sessionDriveMountEnabled())
       .catch(() => false));
@@ -934,6 +940,7 @@ async function resolveAttemptImage(
     contentHash: image.contentHash,
     isDefault: image.isDefault,
     runtimeProfile: image.runtimeProfile,
+    externalTemplateId: image.externalTemplateId ?? undefined,
     spec: image.spec,
   };
   tl.mark(image.built ? 'image-built' : 'image-cached');
@@ -976,7 +983,10 @@ async function prepareAttemptVolumes(ctx: SessionProvisionContext, state: Sessio
         accountId,
         projectId,
         sessionId: sandbox.sandboxId,
-        bootingUserId: userId,
+        // A synced non-Platinum box cannot keep a person's folder. Plan as the
+        // session, not its person, so the personal root cannot cover an
+        // agent-granted folder beneath it before the record-time filter.
+        bootingUserId: providerName === 'platinum' ? userId : null,
         agentName: opts.agentName ?? 'default',
         // The /workspace volume takes one of the box's mount slots.
         reservedSlots: state.workspaceVolume ? 1 : 0,
@@ -1396,6 +1406,9 @@ async function activateProvisionedSandbox(
           sandboxSlug: state.imageInfo!.slug,
           isPlatformDefault: state.imageInfo!.isDefault,
           runtimeProfile: state.imageInfo!.runtimeProfile ?? 'standard',
+          ...(state.imageInfo!.externalTemplateId
+            ? { externalTemplateId: state.imageInfo!.externalTemplateId }
+            : {}),
           // The machine size the image boots with. A later session start that
           // falls back to this image (`lastBootedImage`) meters compute from it.
           ...(state.imageInfo!.spec ? { spec: state.imageInfo!.spec } : {}),
@@ -1555,9 +1568,9 @@ async function runProvisionAttempt(
   if (residentialProxy) ctx.providerCreateInput.residentialProxy = residentialProxy;
   else delete ctx.providerCreateInput.residentialProxy;
   // The environment's `network` (session-network.ts). Fails closed like the residential IP:
-  // a restricted environment off Platinum throws, and the session never fails over.
+  // a restricted environment on a provider that cannot enforce it throws, and the session never fails over.
   if (opts.network?.allow !== undefined || opts.network?.deny !== undefined) state.networkRestricted = true;
-  const network = await resolveSessionNetwork(opts.network, state.providerName);
+  const network = await resolveSessionNetwork(opts.network, state.providerName, state.provider.capabilities);
   if (network) {
     state.networkRestricted = true;
     ctx.providerCreateInput.network = network;
