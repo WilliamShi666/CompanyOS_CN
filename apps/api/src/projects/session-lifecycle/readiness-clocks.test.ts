@@ -7,6 +7,7 @@ import {
   RUNTIME_PROVEN_AT_KEY,
   runtimeBootEpochMs,
   runtimeBootIsWake,
+  runtimeFailedBeforeWake,
   runtimeProvenThisBoot,
   runtimeReadyWaitPatch,
   servesThroughProbeMiss,
@@ -16,6 +17,21 @@ import {
 import { STOPPED_SANDBOX_CLEARED_KEYS } from './status-transitions';
 
 describe('readiness clocks', () => {
+  test('recognizes a parked runtime-start failure that must be replaced on wake', () => {
+    expect(runtimeFailedBeforeWake({ runtimeBootError: 'session log restore failed' })).toBe(true);
+    expect(runtimeFailedBeforeWake({ runtimeParkReason: 'runtime_boot_error' })).toBe(true);
+    expect(runtimeFailedBeforeWake({ stopReason: 'runtime_boot_failed' })).toBe(true);
+    expect(runtimeFailedBeforeWake({ stopReason: 'runtime_wake_failed' })).toBe(true);
+  });
+
+  test('does not replace the guest daemon after an ordinary stop', () => {
+    expect(runtimeFailedBeforeWake(null)).toBe(false);
+    expect(runtimeFailedBeforeWake(undefined)).toBe(false);
+    expect(runtimeFailedBeforeWake({})).toBe(false);
+    expect(runtimeFailedBeforeWake({ runtimeBootError: '' })).toBe(false);
+    expect(runtimeFailedBeforeWake({ stopReason: 'manual' })).toBe(false);
+  });
+
   test('tracks unreachable and not-ready deadlines independently across reason changes', () => {
     const metadata = {
       runtimeReadyWaitStartedAt: '2026-07-24T01:59:59.000Z',

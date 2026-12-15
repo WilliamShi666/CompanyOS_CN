@@ -41,6 +41,25 @@ export const RUNTIME_BOOT_ERROR_AT_KEY = 'runtimeBootErrorAt';
 export const RUNTIME_BOOT_ERROR_PARK_REASON = 'runtime_boot_error';
 
 /**
+ * Whether the box was parked after the runtime failed to start. Those parks
+ * request `discardMemory`; on a provider that keeps VM memory across stop and
+ * start, the same failed daemon would answer the next wake unless it is
+ * replaced before the row becomes active again.
+ */
+export function runtimeFailedBeforeWake(
+  metadata: RuntimeReadinessMetadata | null | undefined,
+): boolean {
+  if (!metadata) return false;
+  const bootError = metadata[RUNTIME_BOOT_ERROR_KEY];
+  return (
+    (typeof bootError === 'string' && bootError.length > 0) ||
+    metadata.runtimeParkReason === RUNTIME_BOOT_ERROR_PARK_REASON ||
+    metadata.stopReason === 'runtime_boot_failed' ||
+    metadata.stopReason === 'runtime_wake_failed'
+  );
+}
+
+/**
  * `failure.message` for a box parked on its daemon's failed start. The box
  * runs; the agent in it did not start. With `terminalAttempts` the retries are
  * spent and only a restart tries again.

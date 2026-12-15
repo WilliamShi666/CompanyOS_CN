@@ -40,6 +40,7 @@ import { sessionRestoreUntil } from '../session-log-purge';
 import { claimInPlaceRestart } from './runtime-restart-claim';
 import { DELETED_DURING_CREATE_KEY } from './restore-session';
 import { onRemovedProvider, retireRemovedProviderRow } from './removed-provider-row';
+import { restartGuestRuntimeAfterStart } from './guest-runtime-restart';
 import { transitionSandbox, transitionSession } from './status-transitions';
 import {
   DELETED_SESSION_CLEARED_KEYS,
@@ -663,6 +664,14 @@ async function restartProviderBox(restart: InPlaceRestart): Promise<void> {
       },
     );
   }
+  if (!(await ownsRestart(restart, 'before_guest_restart'))) return;
+  // cn-e2b pause/resume keeps VM memory: replace the guest daemon before the
+  // row becomes active again, or an old boot error answers the next /start.
+  await restartGuestRuntimeAfterStart(provider, {
+    sessionId,
+    externalId,
+    reason: 'restart',
+  });
   // A session deleted during the restart stays deleted: its row is
   // archived, and `activate` never leaves `archived`.
   const finalized = await transitionSandbox('activate', sessionId, {

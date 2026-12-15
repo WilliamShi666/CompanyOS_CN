@@ -20,6 +20,10 @@ import {
   type ResolvedCnE2bConfig,
 } from './cn-e2b-presets';
 import {
+  GUEST_DAEMON_RESTART_TIMEOUT_MS,
+  guestDaemonRestartCommand,
+} from './guest-daemon-restart';
+import {
   PROVIDER_STATIC_CAPABILITIES,
   SandboxTemplateNotFoundError,
   SnapshotStillBuildingError,
@@ -1275,6 +1279,32 @@ export class CnE2bProvider implements SandboxProvider {
       background: false,
       noSudo: workloadType === 'app',
     });
+  }
+
+  /**
+   * cn-e2b pause/resume keeps VM memory, so a daemon whose boot failed stays
+   * failed across stop/start. SIGKILL the agent and let the entrypoint
+   * supervisor relaunch it with a clean boot state.
+   */
+  async restartRuntime(externalId: string): Promise<void> {
+    const result = await this.exec(externalId, guestDaemonRestartCommand(), {
+      timeoutMs: GUEST_DAEMON_RESTART_TIMEOUT_MS,
+    });
+    if (result.exitCode === 0) return;
+    if (
+      result.exitCode === 1 &&
+      result.stdout.trim() === 'killed:' &&
+      !result.stderr.trim()
+    ) {
+      logger.info('[cn-e2b] restartRuntime found no running agent process to replace', {
+        externalId,
+      });
+      return;
+    }
+    const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+    throw new Error(
+      `[cn-e2b] restartRuntime failed (exit ${result.exitCode}${output ? `: ${output.slice(0, 300)}` : ''})`,
+    );
   }
 
   /**

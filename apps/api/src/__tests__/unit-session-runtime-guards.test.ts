@@ -86,6 +86,10 @@ let providerRecoveryCalls = 0;
 let providerRecoveryEnabled = false;
 let providerRecoveryStatus: 'running' | 'recovering' | 'unavailable' = 'unavailable';
 let providerRecoveryGate: Promise<void> | null = null;
+let providerRestartRuntimeCalls = 0;
+let providerRestartRuntimeExternalId: string | null = null;
+let providerRestartRuntimeEnabled = false;
+let providerRestartRuntimeError: Error | null = null;
 /** Every call that reaches a sandbox: provider status or ingress, runtime health, the runtime's routes. */
 let runtimeContactCalls = 0;
 let releaseProviderRecovery: (() => void) | null = null;
@@ -167,6 +171,10 @@ function resetState() {
   providerRecoveryStatus = 'unavailable';
   providerRecoveryGate = null;
   releaseProviderRecovery = null;
+  providerRestartRuntimeCalls = 0;
+  providerRestartRuntimeExternalId = null;
+  providerRestartRuntimeEnabled = false;
+  providerRestartRuntimeError = null;
   computeReopenCalls = 0;
   runtimeEnsureReason = 'unchanged';
   runtimeEndpoint = null;
@@ -525,7 +533,7 @@ mock.module('../platform/providers', () => ({
       this.name = 'WarmRuntimeUnavailableError';
     }
   },
-  getProvider: () => ({
+  getProvider: (name?: string) => ({
     resolveIngress: async () => {
       runtimeContactCalls += 1;
       return {
@@ -563,6 +571,15 @@ mock.module('../platform/providers', () => ({
             providerRecoveryCalls += 1;
             if (providerRecoveryGate) await providerRecoveryGate;
             return providerRecoveryStatus;
+          },
+        }
+      : {}),
+    ...(providerRestartRuntimeEnabled && name === 'cn-e2b'
+      ? {
+          restartRuntime: async (externalId: string) => {
+            providerRestartRuntimeCalls += 1;
+            providerRestartRuntimeExternalId = externalId;
+            if (providerRestartRuntimeError) throw providerRestartRuntimeError;
           },
         }
       : {}),
@@ -1695,6 +1712,118 @@ describe('project session runtime guards', () => {
     });
   });
 
+  test('a wake after a failed cn-e2b boot replaces the guest daemon before activating', async () => {
+    const previousProviders = config.ALLOWED_SANDBOX_PROVIDERS;
+    config.ALLOWED_SANDBOX_PROVIDERS = ['platinum', 'cn-e2b'];
+    try {
+      sessionRow = {
+        ...sessionRow!,
+        sandboxProvider: 'cn-e2b',
+        status: 'stopped',
+      };
+      sessionSandboxRows = [
+        {
+          sandboxId: SESSION_ID,
+          sessionId: SESSION_ID,
+          accountId: ACCOUNT_ID,
+          projectId: PROJECT_ID,
+          provider: 'cn-e2b',
+          externalId: 'box-cn-e2b-boot-error',
+          baseUrl: null,
+          status: 'stopped',
+          config: {},
+          metadata: {
+            initStatus: 'ready',
+            initSucceededAt: new Date(Date.now() - 60_000).toISOString(),
+            runtimeBootError: 'session log restore failed: ECONNRESET',
+            runtimeParkReason: 'runtime_boot_error',
+            stopReason: 'runtime_boot_failed',
+          },
+          lastUsedAt: null,
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+          updatedAt: new Date('2026-01-02T00:00:00Z'),
+        },
+      ];
+      providerStatus = 'stopped';
+      providerStatusAfterStart = 'running';
+      providerRestartRuntimeEnabled = true;
+
+      const won = await resumeStoppedSandbox({
+        sandboxId: SESSION_ID,
+        sessionId: SESSION_ID,
+        accountId: ACCOUNT_ID,
+        provider: 'cn-e2b',
+        externalId: 'box-cn-e2b-boot-error',
+        metadata: sessionSandboxRows[0]!.metadata as Record<string, unknown>,
+      });
+
+      expect(won).toBe(true);
+      await flushUntil(
+        () => providerRestartRuntimeCalls === 1 && sessionSandboxRows[0]?.status === 'active',
+      );
+      expect(providerRestartRuntimeCalls).toBe(1);
+      expect(providerRestartRuntimeExternalId).toBe('box-cn-e2b-boot-error');
+      expect(sessionSandboxRows[0]?.status).toBe('active');
+      expect(sessionRow).toMatchObject({ status: 'running' });
+      expect(
+        (sessionSandboxRows[0]?.metadata as Record<string, unknown>).runtimeBootError,
+      ).toBeUndefined();
+    } finally {
+      config.ALLOWED_SANDBOX_PROVIDERS = previousProviders;
+    }
+  });
+
+  test('an ordinary cn-e2b wake keeps the running guest daemon', async () => {
+    const previousProviders = config.ALLOWED_SANDBOX_PROVIDERS;
+    config.ALLOWED_SANDBOX_PROVIDERS = ['platinum', 'cn-e2b'];
+    try {
+      sessionRow = {
+        ...sessionRow!,
+        sandboxProvider: 'cn-e2b',
+        status: 'stopped',
+      };
+      sessionSandboxRows = [
+        {
+          sandboxId: SESSION_ID,
+          sessionId: SESSION_ID,
+          accountId: ACCOUNT_ID,
+          projectId: PROJECT_ID,
+          provider: 'cn-e2b',
+          externalId: 'box-cn-e2b-healthy',
+          baseUrl: null,
+          status: 'stopped',
+          config: {},
+          metadata: {
+            initStatus: 'ready',
+            initSucceededAt: new Date(Date.now() - 60_000).toISOString(),
+          },
+          lastUsedAt: null,
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+          updatedAt: new Date('2026-01-02T00:00:00Z'),
+        },
+      ];
+      providerStatus = 'stopped';
+      providerStatusAfterStart = 'running';
+      providerRestartRuntimeEnabled = true;
+
+      const won = await resumeStoppedSandbox({
+        sandboxId: SESSION_ID,
+        sessionId: SESSION_ID,
+        accountId: ACCOUNT_ID,
+        provider: 'cn-e2b',
+        externalId: 'box-cn-e2b-healthy',
+        metadata: sessionSandboxRows[0]!.metadata as Record<string, unknown>,
+      });
+
+      expect(won).toBe(true);
+      await flushUntil(() => sessionSandboxRows[0]?.status === 'active');
+      expect(providerStartCalls).toBe(1);
+      expect(providerRestartRuntimeCalls).toBe(0);
+    } finally {
+      config.ALLOWED_SANDBOX_PROVIDERS = previousProviders;
+    }
+  });
+
   test('stores provider-neutral git credentials outside runtime project secrets', async () => {
     projectRow.repoUrl = 'https://gitlab.com/acme/private-project.git';
     projectRow.metadata = {
@@ -2811,6 +2940,151 @@ describe('project session runtime guards', () => {
       externalId: 'box-restarted-status-unknown',
       status: 'active',
     });
+  });
+
+  test('restart replaces the guest daemon on cn-e2b before activating the row', async () => {
+    const previousProviders = config.ALLOWED_SANDBOX_PROVIDERS;
+    config.ALLOWED_SANDBOX_PROVIDERS = ['platinum', 'cn-e2b'];
+    try {
+      const app = createApp();
+      sessionRow = {
+        ...sessionRow!,
+        sandboxProvider: 'cn-e2b',
+        status: 'running',
+        runtimeSessionId: 'ses_root_existing',
+      };
+      sessionSandboxRows = [
+        {
+          sandboxId: SESSION_ID,
+          sessionId: SESSION_ID,
+          accountId: ACCOUNT_ID,
+          projectId: PROJECT_ID,
+          provider: 'cn-e2b',
+          externalId: 'box-cn-e2b-restart',
+          baseUrl: null,
+          status: 'active',
+          config: {},
+          metadata: {},
+          lastUsedAt: null,
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+          updatedAt: new Date('2026-01-02T00:00:00Z'),
+        },
+      ];
+      providerStatus = 'running';
+      providerRestartRuntimeEnabled = true;
+
+      const res = await app.request(`/v1/projects/${PROJECT_ID}/sessions/${SESSION_ID}/restart`, {
+        method: 'POST',
+      });
+      expect(res.status).toBe(202);
+      await flushUntil(
+        () => providerRestartRuntimeCalls === 1 && sessionRow?.status === 'running',
+      );
+
+      expect(providerStartCalls).toBe(1);
+      expect(providerRestartRuntimeCalls).toBe(1);
+      expect(providerRestartRuntimeExternalId).toBe('box-cn-e2b-restart');
+      expect(sessionRow?.status).toBe('running');
+      expect(sessionSandboxRows[0]).toMatchObject({
+        externalId: 'box-cn-e2b-restart',
+        status: 'active',
+      });
+    } finally {
+      config.ALLOWED_SANDBOX_PROVIDERS = previousProviders;
+    }
+  });
+
+  test('a failed guest runtime restart does not fail the restart', async () => {
+    const previousProviders = config.ALLOWED_SANDBOX_PROVIDERS;
+    config.ALLOWED_SANDBOX_PROVIDERS = ['platinum', 'cn-e2b'];
+    const { logger } = await import('../lib/logger');
+    const warn = spyOn(logger, 'warn');
+    try {
+      const app = createApp();
+      sessionRow = {
+        ...sessionRow!,
+        sandboxProvider: 'cn-e2b',
+        status: 'running',
+        runtimeSessionId: 'ses_root_existing',
+      };
+      sessionSandboxRows = [
+        {
+          sandboxId: SESSION_ID,
+          sessionId: SESSION_ID,
+          accountId: ACCOUNT_ID,
+          projectId: PROJECT_ID,
+          provider: 'cn-e2b',
+          externalId: 'box-cn-e2b-restart-fail',
+          baseUrl: null,
+          status: 'active',
+          config: {},
+          metadata: {},
+          lastUsedAt: null,
+          createdAt: new Date('2026-01-02T00:00:00Z'),
+          updatedAt: new Date('2026-01-02T00:00:00Z'),
+        },
+      ];
+      providerStatus = 'running';
+      providerRestartRuntimeEnabled = true;
+      providerRestartRuntimeError = new Error('envd unavailable');
+
+      const res = await app.request(`/v1/projects/${PROJECT_ID}/sessions/${SESSION_ID}/restart`, {
+        method: 'POST',
+      });
+      expect(res.status).toBe(202);
+      await flushUntil(
+        () => providerRestartRuntimeCalls === 1 && sessionRow?.status === 'running',
+      );
+
+      expect(providerRestartRuntimeCalls).toBe(1);
+      expect(sessionRow?.status).toBe('running');
+      expect(
+        warn.mock.calls.some(([message]) =>
+          String(message).includes('guest runtime restart after start failed'),
+        ),
+      ).toBe(true);
+    } finally {
+      warn.mockRestore();
+      config.ALLOWED_SANDBOX_PROVIDERS = previousProviders;
+    }
+  });
+
+  test('restart leaves a cold-booting Platinum sandbox without a guest restart call', async () => {
+    const app = createApp();
+    sessionRow = {
+      ...sessionRow!,
+      sandboxProvider: 'platinum',
+      status: 'running',
+      runtimeSessionId: 'ses_root_existing',
+    };
+    sessionSandboxRows = [
+      {
+        sandboxId: SESSION_ID,
+        sessionId: SESSION_ID,
+        accountId: ACCOUNT_ID,
+        projectId: PROJECT_ID,
+        provider: 'platinum',
+        externalId: 'box-platinum-restart',
+        baseUrl: null,
+        status: 'active',
+        config: {},
+        metadata: {},
+        lastUsedAt: null,
+        createdAt: new Date('2026-01-02T00:00:00Z'),
+        updatedAt: new Date('2026-01-02T00:00:00Z'),
+      },
+    ];
+    providerStatus = 'running';
+    providerRestartRuntimeEnabled = true;
+
+    const res = await app.request(`/v1/projects/${PROJECT_ID}/sessions/${SESSION_ID}/restart`, {
+      method: 'POST',
+    });
+    expect(res.status).toBe(202);
+    await flushUntil(() => sessionRow?.status === 'running');
+
+    expect(providerStartCalls).toBe(1);
+    expect(providerRestartRuntimeCalls).toBe(0);
   });
 
   test('a restart that loses its claim mid-flight stops and says so in a warning', async () => {

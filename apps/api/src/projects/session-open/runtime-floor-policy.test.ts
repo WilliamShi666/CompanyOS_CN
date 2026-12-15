@@ -14,8 +14,10 @@ import {
   RUNTIME_FLOOR_SPELL_GAP_MS,
   RUNTIME_FLOOR_STAGE_BUDGET_MS,
   RUNTIME_FLOOR_STAMP_VERSION,
+  runtimeFloorRestartCommand,
   type RuntimeFloorBelow,
 } from './runtime-floor-policy';
+import { guestDaemonRestartCommand } from '../../platform/providers/guest-daemon-restart';
 
 const NOW = Date.parse('2026-11-04T12:00:00.000Z');
 const iso = (offsetMs: number) => new Date(NOW + offsetMs).toISOString();
@@ -209,6 +211,20 @@ describe('capabilitiesServeRuntimeFloor', () => {
     expect(capabilitiesServeRuntimeFloor([])).toBe(false);
     expect(capabilitiesServeRuntimeFloor(null)).toBe(false);
     expect(capabilitiesServeRuntimeFloor(undefined)).toBe(false);
+  });
+});
+
+describe('runtimeFloorRestartCommand', () => {
+  test('uses the shared guest daemon restart command and never kills the supervisor', () => {
+    const argv = runtimeFloorRestartCommand();
+    expect(argv).toEqual(guestDaemonRestartCommand());
+    expect(argv.slice(0, 2)).toEqual(['bash', '-c']);
+    const script = argv[2]!;
+    expect(script).toContain('/opt/kortix/agent.current');
+    expect(script).toContain('/opt/kortix/agent.prev');
+    expect(script).toContain('/usr/local/bin/kortix-agent');
+    expect(script).toContain('kill -KILL');
+    expect(script).not.toContain('kortix-entrypoint');
   });
 });
 

@@ -21,6 +21,7 @@ import {
   RUNTIME_LOG_CAPABILITY,
 } from '@kortix/api-contract/runtime-relay';
 import { isRecord } from '@kortix/shared/guards';
+import { guestDaemonRestartCommand } from '../../platform/providers/guest-daemon-restart';
 
 /**
  * The capabilities a daemon at the runtime floor lists in `/kortix/health`.
@@ -296,12 +297,5 @@ export function decideRuntimeFloorWhileBooting(
  * path: a pattern match would also match this exec's own shell.
  */
 export function runtimeFloorRestartCommand(): string[] {
-  const script = [
-    'killed=""',
-    `for p in $(ps -eo pid=,args= | awk '$2 == "/opt/kortix/agent.current" || $2 == "/opt/kortix/agent.prev" || $2 == "/usr/local/bin/kortix-agent" {print $1}'); do kill -KILL "$p" 2>/dev/null && killed="$killed $p"; done`,
-    `for p in $(ps -eo pid=,comm= | awk '$2 == "opencode" {print $1}'); do kill -KILL "$p" 2>/dev/null; done`,
-    'echo "killed:${killed}"',
-    '[ -n "$killed" ]',
-  ].join('\n');
-  return ['bash', '-c', script];
+  return guestDaemonRestartCommand();
 }

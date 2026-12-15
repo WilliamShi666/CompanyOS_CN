@@ -625,6 +625,105 @@ describe('CnE2bProvider', () => {
     await provider.execBackground('sbx-exec', ['/kortix/bin/kortix-appd', '--daemon']);
   });
 
+  test('restartRuntime() SIGKILLs the guest daemon through envd so the supervisor relaunches it', async () => {
+    const requests: Array<{
+      url: string;
+      headers: Record<string, string>;
+      process: { cmd: string; args: string[] };
+    }> = [];
+    const frames = new Uint8Array([
+      ...encodeFrame({ event: { start: { pid: 4242 } } }),
+      ...encodeFrame({
+        event: {
+          data: {
+            stdout: Buffer.from('killed: 4242\n').toString('base64'),
+            stderr: '',
+          },
+        },
+      }),
+      ...encodeFrame({ event: { end: { exitCode: 0, exited: true } } }),
+    ]);
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      loadSandboxMetadata: async () => ({
+        cnE2bDomain: 'cn-hangzhou.sandbox.aliyuncs.com',
+        cnE2bTrafficAccessToken: 'traffic_tok',
+        cnE2bEnvdAccessToken: 'envd_tok',
+      }),
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        const bytes = init?.body as Uint8Array;
+        const payload = JSON.parse(new TextDecoder().decode(bytes.subarray(5))) as {
+          process: { cmd: string; args: string[] };
+        };
+        requests.push({
+          url: String(url),
+          headers: (init?.headers ?? {}) as Record<string, string>,
+          process: payload.process,
+        });
+        return new Response(frames, {
+          status: 200,
+          headers: { 'content-type': 'application/connect+json' },
+        });
+      }) as typeof fetch,
+    });
+
+    await provider.restartRuntime('sbx-restart');
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe(
+      'https://49983-sbx-restart.cn-hangzhou.sandbox.aliyuncs.com/process.Process/Start',
+    );
+    expect(requests[0]?.headers['X-Access-Token']).toBe('envd_tok');
+    expect(requests[0]?.process.cmd).toBe('sudo');
+    expect(requests[0]?.process.args.slice(0, 4)).toEqual(['-n', '--', 'bash', '-c']);
+    const script = requests[0]?.process.args[4] ?? '';
+    expect(script).toContain('/opt/kortix/agent.current');
+    expect(script).toContain('/usr/local/bin/kortix-agent');
+    expect(script).toContain('kill -KILL');
+    expect(script).not.toContain('kortix-entrypoint');
+  });
+
+  test('restartRuntime() tolerates an already-exited daemon and rejects a real exec failure', async () => {
+    let exitCode = 1;
+    let stdout = 'killed:\n';
+    let stderr = '';
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      loadSandboxMetadata: async () => ({
+        cnE2bDomain: 'cn-hangzhou.sandbox.aliyuncs.com',
+        cnE2bTrafficAccessToken: 'traffic_tok',
+        cnE2bEnvdAccessToken: 'envd_tok',
+      }),
+      fetch: (async (_url: string | URL | Request, _init?: RequestInit) => {
+        const frames = new Uint8Array([
+          ...encodeFrame({ event: { start: { pid: 4242 } } }),
+          ...encodeFrame({
+            event: {
+              data: {
+                stdout: Buffer.from(stdout).toString('base64'),
+                stderr: Buffer.from(stderr).toString('base64'),
+              },
+            },
+          }),
+          ...encodeFrame({ event: { end: { exitCode, exited: true } } }),
+        ]);
+        return new Response(frames, {
+          status: 200,
+          headers: { 'content-type': 'application/connect+json' },
+        });
+      }) as typeof fetch,
+    });
+
+    await expect(provider.restartRuntime('sbx-gone')).resolves.toBeUndefined();
+
+    exitCode = 1;
+    stdout = 'killed:\n';
+    stderr = 'ps: command not found\n';
+    await expect(provider.restartRuntime('sbx-broken')).rejects.toThrow(
+      /\[cn-e2b\] restartRuntime failed \(exit 1: killed:[\s\S]*ps: command not found/,
+    );
+  });
+
   test('listManagedRunningSandboxes() scopes strictly to managed marker + env + instance', async () => {
     const provider = new CnE2bProvider({
       resolveConfig: () => makeConfig(),

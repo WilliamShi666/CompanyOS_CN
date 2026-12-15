@@ -480,6 +480,13 @@ export interface SandboxProvider {
    */
   recoverInPlace?(externalId: string): Promise<InPlaceRecoveryStatus>;
   /**
+   * Restart the Kortix agent process inside a running box so its next boot
+   * starts from clean in-memory state. The box, its disk and its supervising
+   * entrypoint stay. Optional: providers whose stop discards memory already
+   * cold-boot the agent on the next start.
+   */
+  restartRuntime?(externalId: string): Promise<void>;
+  /**
    * Run one command as root inside the sandbox through the PROVIDER's own
    * channel (Platinum `/exec`) — independent of
    * the in-box kortix-agent daemon, which is exactly what a legacy-runtime

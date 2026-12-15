@@ -19,8 +19,12 @@ import { db } from '../../shared/db';
 import { scheduleSandboxRuntimeRefresh } from '../lib/sandbox-runtime-refresh';
 import { scheduleSessionConfigConvergence } from '../lib/session-config-convergence';
 import { stripMetadataKeys } from '../session-lifecycle/sandbox-metadata-sql';
-import { RUNTIME_READINESS_CLOCK_KEYS } from '../session-lifecycle/readiness-clocks';
+import {
+  RUNTIME_READINESS_CLOCK_KEYS,
+  runtimeFailedBeforeWake,
+} from '../session-lifecycle/readiness-clocks';
 import { recoverTurnsAfterRuntimeRestart } from '../session-lifecycle/runtime-restart-recovery';
+import { restartGuestRuntimeAfterStart } from '../session-lifecycle/guest-runtime-restart';
 import { transitionRuntime } from '../session-lifecycle/status-transitions';
 import type { StartCallLog } from '../session-lifecycle/start-envelope';
 import {
@@ -124,6 +128,9 @@ export async function resumeStoppedSandbox(
   // `POST /restart` the only way back for two prod sessions on 2026-08-26.
   const stampedFailure = stampedRuntimeFailureState(row.metadata, now);
   if (stampedFailure === 'cooling_down' || stampedFailure === 'terminal') return false;
+  const needsFreshGuestRuntime = runtimeFailedBeforeWake(
+    row.metadata as Record<string, unknown> | null | undefined,
+  );
 
   const externalId = row.externalId;
   const runtimeWakeId = crypto.randomUUID();
@@ -244,6 +251,13 @@ export async function resumeStoppedSandbox(
         await import('../../drives/service')
           .then(({ sweepStaleGuest }) => sweepStaleGuest({ sandboxId: row.sandboxId, externalId, provider: row.provider, metadata: row.metadata }))
           .catch((err) => logger.warn(`[projects] the guest sweep at the wake of ${row.sandboxId} did not run`, { error: err instanceof Error ? err.message : String(err) }));
+      }
+      if (needsFreshGuestRuntime) {
+        await restartGuestRuntimeAfterStart(provider, {
+          sessionId: row.sessionId,
+          externalId,
+          reason: 'wake_after_boot_error',
+        });
       }
       const confirmedAt = new Date();
       // Both rows move together, or neither does: the sandbox CAS on this
