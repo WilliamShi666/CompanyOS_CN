@@ -20,10 +20,12 @@ import {
 } from '../projects/connectors';
 import { withProjectGitAuth } from '../projects/lib/git';
 import { servedConfigVolumeHead, type ConfigWriterRef } from '../projects/surface';
+import type { Actor } from '../iam/actor';
 import { db, withDbTransaction } from '../shared/db';
 import { featureDisabledBody } from '../feature-flags/gate';
 import { resolveFeatureFlag } from '../feature-flags/registry';
 import { defaultConnectionIdForConnector, upsertCredential, upsertOAuth2Credential } from './credentials';
+import { readableSync } from './readable-sync';
 import { rematerializeCatalogAfterCredentialUpdate, syncProjectConnectors } from './sync';
 import {
   type CrudResult,
@@ -233,7 +235,7 @@ export async function upsertConnectorInManifest(
   await options.beforeSync?.();
 
   const sync = await syncProjectConnectors(projectId, accountId, { onlySlugs: new Set([draft.slug]) });
-  return { ok: true, sync };
+  return { ok: true, sync: await readableSync(sync, projectId, async () => (await options.writer?.())?.actor) };
 }
 
 async function upsertConnectorInManifestWithRetry(
@@ -339,6 +341,7 @@ export async function setConnectorCredentialShared(
   projectId: string,
   slug: string,
   input: UpdateConnectionCredentialInput,
+  caller: () => Promise<Actor | null | undefined>,
 ): Promise<CrudResult & { account?: string | null; oauth2ExpiresAt?: number }> {
   const [connector] = await db
     .select({
@@ -402,7 +405,7 @@ export async function setConnectorCredentialShared(
     : [];
   return {
     ok: true,
-    ...(sync ? { sync } : {}),
+    ...(sync ? { sync: await readableSync(sync, projectId, caller) } : {}),
     account: account?.label ?? null,
     ...(oauth2ExpiresAt !== undefined ? { oauth2ExpiresAt } : {}),
   };

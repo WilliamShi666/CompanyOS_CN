@@ -82,8 +82,9 @@ export function useOverviewFacts(
   const counts = useAgentUseCounts(projectId, agentName, config);
   const all = connectors.data?.connectors ?? [];
   const granted = block.connectors;
+  const grantedSet = Array.isArray(granted) ? new Set(granted) : null;
   const needsSignIn = all
-    .filter((c) => c.status === 'needs_auth' && (granted === 'all' || (Array.isArray(granted) && granted.includes(c.slug))))
+    .filter((c) => c.status === 'needs_auth' && (granted === 'all' || (grantedSet !== null && grantedSet.has(c.slug))))
     .map((c) => c.slug);
   const secretIds = new Set((secrets.data?.items ?? []).map((s) => s.identifier));
   return {

@@ -44,7 +44,8 @@ import {
 } from '../../../primitives/input-group';
 import { Skeleton } from '../../../primitives/skeleton';
 import { cn } from '../../../internal/lib/utils';
-import { errorToast, infoToast, successToast } from '../../../primitives/toast';
+import { errorToast, successToast } from '../../../primitives/toast';
+import { useHeldWriteToast } from '../../../internal/lib/held-write-toast';
 import { EmptyState } from '../../../primitives/empty-state';
 import { ErrorState } from '../../../primitives/error-state';
 import Hint from '../../../primitives/hint';
@@ -208,6 +209,7 @@ export function ConnectorTools({
   const t = useTranslations('connectorPages');
   const tRules = useTranslations('connectorRulesDraft');
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const heldToast = useHeldWriteToast();
   const queryClient = useQueryClient();
   const slug = connector.slug;
   // Null edits the base rules; a name edits that policy set's rules. The
@@ -392,7 +394,7 @@ export function ConnectorTools({
       const held = connectorRulesHeld(error);
       if (held) {
         setDraft(null);
-        infoToast(tRules('suggested'), { description: held.message });
+        heldToast.announce(held);
         return;
       }
       errorToast(error.message || tI18nComplete.raw('text2b52d8b009f9'));
@@ -584,7 +586,7 @@ export function ConnectorTools({
               </InputGroupSearch>
             ) : null}
             <Tabs value={filter} onValueChange={(value) => setFilter(value as typeof filter)}>
-              <TabsList aria-label={tRules('filterLabel')}>
+              <TabsList size="sm" aria-label={tRules('filterLabel')}>
                 <TabsTrigger value="all">{tRules('filterAll')}</TabsTrigger>
                 <TabsTrigger value="ask">{tRules('filterAsk', { count: summary.ask })}</TabsTrigger>
                 <TabsTrigger value="block">{tRules('filterBlock', { count: summary.block })}</TabsTrigger>

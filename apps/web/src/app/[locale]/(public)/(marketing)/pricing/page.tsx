@@ -36,6 +36,16 @@ import { useState, type ReactNode } from 'react';
 
 const START_URL = '/signup';
 
+const NUMBER_FORMATS = new Map<string, Intl.NumberFormat>();
+function getNumberFormat(locale: string): Intl.NumberFormat {
+  let formatter = NUMBER_FORMATS.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale);
+    NUMBER_FORMATS.set(locale, formatter);
+  }
+  return formatter;
+}
+
 // Keyed by MARKETING plan id (display-only — see pricing-plans.ts). Never an
 // API tier key.
 const PLAN_CTAS: Record<PricingPlanId, { cta: string; href: string }> = {
@@ -214,11 +224,12 @@ export default function PricingPage() {
   const tierCredits = monthlyCreditsForUsd(DEFAULT_TIER_USD);
   const bonusFirst = PLAN_BONUS_STEPS[PLAN_BONUS_STEPS.length - 1];
   const bonusTop = PLAN_BONUS_STEPS[0];
-  const count = (credits: number) => new Intl.NumberFormat(locale).format(credits);
+  const numberFormat = getNumberFormat(locale);
+  const count = (credits: number) => numberFormat.format(credits);
   const facts = {
-    freeCredits: new Intl.NumberFormat(locale).format(FREE_MONTHLY_CREDITS),
+    freeCredits: numberFormat.format(FREE_MONTHLY_CREDITS),
     trialDays: SIGNUP_TRIAL_TERMS.days,
-    trialCredits: new Intl.NumberFormat(locale).format(SIGNUP_TRIAL_TERMS.credits),
+    trialCredits: numberFormat.format(SIGNUP_TRIAL_TERMS.credits),
     creditsPerHour: DEFAULT_COMPUTE_CREDITS_PER_HOUR,
     rate: formatRateUsd(DEFAULT_COMPUTE_HOURLY_PRICE_USD, locale),
     credits: DEFAULT_COMPUTE_CREDITS_PER_HOUR,
@@ -227,7 +238,7 @@ export default function PricingPage() {
     spec: DEFAULT_COMPUTE_SPEC,
     fee: PLATFORM_FEE_PERCENT,
     tierUsd: formatWholeUsd(DEFAULT_TIER_USD, locale),
-    hours: new Intl.NumberFormat(locale).format(agentHoursForCredits(tierCredits)),
+    hours: numberFormat.format(agentHoursForCredits(tierCredits)),
     minUsd: formatWholeUsd(CREDITS_PLAN_MIN_USD, locale),
     minCredits: count(monthlyCreditsForUsd(CREDITS_PLAN_MIN_USD)),
     maxUsd: formatWholeUsd(CREDITS_PLAN_MAX_USD, locale),

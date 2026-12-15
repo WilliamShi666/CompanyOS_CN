@@ -5,25 +5,52 @@
  * served from its config volume, newest first. A person opens a version to
  * read who made it, why and the files it changed, and restores it, restores
  * one of its files, or reverts it. Each write is one new version: nothing in
- * the list is lost. An agent's change that waits for a person is listed above
- * with its reason and a link to Review.
+ * the list is lost.
+ *
+ * A change that waits for a person (an agent's held change, or a person's
+ * suggestion) is listed above. With `path_access` off each row links to
+ * Review, as before. With it on (Drive-style Access Plan A6.3) the row opens
+ * in place: who wrote it, what accepting it needs, its files and diff, and
+ * Accept or Reject. Accept names the revision of the diff on screen (A6.9);
+ * when a write joined it since, nothing is accepted, the diff reloads and one
+ * line says so.
+ *
+ * A file's history (A6.4): a version's file opens the versions that changed
+ * that one path, each with its author; restoring the file from one of them
+ * saves one new version.
  *
  * The rail shows the row only while the workspace's `config_volume` flag is
  * on. A workspace that keeps its config in git answers 409
  * `config_volume_off`: a deep link here says so instead of a list.
  */
 
-import { ApiError, type ChangeRequest, type ConfigVersionDiffFile, type ConfigVersionEntry } from '@kortix/sdk';
-import { useChangeRequests, useConfigVersion, useConfigVersions } from '@kortix/sdk/react';
-import { CaretRightIcon, ClockCounterClockwiseIcon } from '@phosphor-icons/react';
+import {
+  ApiError,
+  configSuggestionRefusal,
+  getWorkspaceFileHistory,
+  heldConfigChangeOf,
+  isSuggestionReviewStale,
+  type ChangeRequest,
+  type ConfigVersionDiffFile,
+  type ConfigVersionEntry,
+} from '@kortix/sdk';
+import { useChangeRequests, useConfigVersion, useConfigVersions, useFeatureFlag } from '@kortix/sdk/react';
+import { ArrowLeftIcon, CaretRightIcon, ClockCounterClockwiseIcon } from '@phosphor-icons/react';
+import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
+import { ProjectFilesProvider } from '../../../files/project/context';
+import { useCloseChangeRequest, useMergeChangeRequest } from '../../../files/project/hooks/use-change-requests';
+import { ChangeFiles } from '../../../files/project/components/change-files';
+import { SuggestionFactsLines } from '../../../files/project/components/suggestion-facts';
+
 import { useLocale, useTranslations as useI18nTranslations } from '../../../i18n';
-import { PROJECT_ACTIONS } from '../../../internal/lib/project-actions';
 import { reviewHref } from '../../../internal/lib/capability-tab-routes';
+import { PROJECT_ACTIONS } from '../../../internal/lib/project-actions';
 import { relativeTime } from '../../../internal/lib/relative-time';
 import { useProjectCans } from '../../../internal/lib/use-project-can';
 import { Badge } from '../../../primitives/badge';
+import { Alert as BannerAlert, AlertTitle as BannerAlertTitle } from '../../../primitives/alert';
 import { Button } from '../../../primitives/button';
 import { ConfirmDialog } from '../../../primitives/confirm-dialog';
 import { EmptyArt } from '../../../primitives/empty-art';
@@ -39,21 +66,6 @@ import { UiLink as Link } from '../../../providers/ui-provider';
 /** The write leaf of the config versions routes; module level, because the list is part of the probe's query key. */
 const VERSION_WRITE_ACTIONS = [PROJECT_ACTIONS.PROJECT_FILE_WRITE] as const;
 
-/**
- * A change an agent made that waits for a person (Config Volume Plan P4.4):
- * a change request whose `metadata.held_change` names why. `reason` is
- * `automerge` (the agent may not apply config on its own) or the code of the
- * check that held it, with that check's sentence in `detail`.
- */
-interface HeldRecord {
-  reason?: string;
-  detail?: string | null;
-  author?: { label?: string };
-}
-const heldRecord = (cr: ChangeRequest): HeldRecord | null => {
-  const record = (cr.metadata as { held_change?: unknown } | null | undefined)?.held_change;
-  return record && typeof record === 'object' ? (record as HeldRecord) : null;
-};
 
 const isVolumeOff = (error: unknown) => error instanceof ApiError && error.status === 409 && error.code === 'config_volume_off';
 const firstLine = (text: string) => text.split('\n')[0] ?? '';
@@ -67,15 +79,18 @@ export function ConfigVersionsView({ projectId }: { projectId: string }) {
   const held = useChangeRequests(projectId, 'open');
   const cans = useProjectCans(projectId, VERSION_WRITE_ACTIONS);
   const canWrite = cans[PROJECT_ACTIONS.PROJECT_FILE_WRITE]?.allowed === true;
+  const inPlace = useFeatureFlag(projectId, 'path_access').enabled;
+  const review = reviewHref(projectId);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [suggestionId, setSuggestionId] = useState<string | null>(null);
+  // A6.4: the versions that changed this one config path; null lists every version.
+  const [historyPath, setHistoryPath] = useState<string | null>(null);
 
   const pages = versions.data?.pages ?? [];
   const head = pages[0]?.head ?? null;
   const rows = useMemo(() => pages.flatMap((page) => page.versions), [pages]);
-  const waiting = (held.data?.change_requests ?? []).filter((cr: ChangeRequest) => heldRecord(cr) !== null);
-  const heldReason = (record: HeldRecord) =>
-    record.detail || (record.reason === 'automerge' ? t('heldAutomerge') : (record.reason ?? ''));
-  const review = reviewHref(projectId);
+  const waiting = (held.data?.change_requests ?? []).filter((cr: ChangeRequest) => heldConfigChangeOf(cr) !== null);
+  const suggestion = waiting.find((cr) => cr.cr_id === suggestionId) ?? null;
 
   if (versions.isLoading) {
     return (
@@ -124,33 +139,40 @@ export function ConfigVersionsView({ projectId }: { projectId: string }) {
     <div className="space-y-8" data-testid="config-versions">
       {waiting.length ? (
         <section className="space-y-3">
-          <SettingsSubsectionHeader title={t('heldTitle')} description={t('heldDescription')} />
+          <SettingsSubsectionHeader title={t('heldTitle')} description={t(inPlace ? 'suggestionsDescription' : 'heldDescription')} />
           <SettingsRowGroup>
-            {waiting.map((cr) => {
-              const record = heldRecord(cr)!;
-              return (
-              <div key={cr.cr_id} className="flex min-h-14 items-center gap-3 px-4 py-2">
+            {waiting.map((cr) => !inPlace ? (
+              <HeldRow key={cr.cr_id} changeRequest={cr} review={review} />
+            ) : (
+              <button
+                key={cr.cr_id}
+                type="button"
+                onClick={() => setSuggestionId(cr.cr_id)}
+                data-testid={`suggestion-${cr.number}`}
+                className="hover:bg-hover focus-visible:ring-ring flex min-h-14 w-full items-center gap-3 px-4 py-2 text-left transition-colors duration-fast outline-none focus-visible:ring-2"
+              >
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="text-foreground truncate text-sm">
                     {cr.title} <span className="text-muted-foreground tabular-nums">#{cr.number}</span>
                   </span>
-                  <span className="text-muted-foreground text-xs text-pretty">
-                    {record.author?.label ? `${record.author.label} · ` : ''}
-                    {heldReason(record)}
-                  </span>
+                  <SuggestionFactsLines changeRequest={cr} />
                 </span>
-                {review ? (
-                  <Button variant="secondary" asChild>
-                    <Link href={`${review.split('?')[0]}?id=cr:${encodeURIComponent(cr.cr_id)}`}>{t('heldReview')}</Link>
-                  </Button>
-                ) : null}
-              </div>
-              );
-            })}
+                <CaretRightIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+              </button>
+            ))}
           </SettingsRowGroup>
         </section>
       ) : null}
 
+      {historyPath ? (
+        <FileHistory
+          projectId={projectId}
+          path={historyPath}
+          head={head}
+          onOpen={setOpenId}
+          onBack={() => setHistoryPath(null)}
+        />
+      ) : (
       <section className="space-y-3">
         <SettingsSubsectionHeader title={t('historyTitle')} />
         <SettingsRowGroup>
@@ -175,6 +197,7 @@ export function ConfigVersionsView({ projectId }: { projectId: string }) {
           </Button>
         ) : null}
       </section>
+      )}
 
       {openId ? (
         <VersionModal
@@ -183,10 +206,201 @@ export function ConfigVersionsView({ projectId }: { projectId: string }) {
           current={openId === head}
           canWrite={canWrite}
           onClose={() => setOpenId(null)}
+          // A6.4 file history is part of Drive-style access: with `path_access` off the dialog reads as on dev.
+          onHistory={
+            inPlace
+              ? (path) => {
+                  setOpenId(null);
+                  setHistoryPath(path);
+                }
+              : undefined
+          }
           versions={versions}
         />
       ) : null}
+      {suggestion ? (
+        <ProjectFilesProvider value={{ projectId, ref: '', defaultBranch: '' }}>
+          <SuggestionModal
+            changeRequest={suggestion}
+            onClose={() => setSuggestionId(null)}
+            onDecided={() => {
+              setSuggestionId(null);
+              void held.refetch();
+              void versions.refetch();
+            }}
+          />
+        </ProjectFilesProvider>
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * One suggestion: who wrote it, what accepting it needs, its files and diff,
+ * then Reject or Accept. The accept names the revision of the diff on screen
+ * (`useMergeChangeRequest`). A refusal stays in the dialog as one line: a
+ * suggestion that changed since it opened reloads its diff and says so.
+ */
+function SuggestionModal({
+  changeRequest,
+  onClose,
+  onDecided,
+}: {
+  changeRequest: ChangeRequest;
+  onClose: () => void;
+  onDecided: () => void;
+}) {
+  const t = useI18nTranslations('configVersions');
+  const merge = useMergeChangeRequest();
+  const close = useCloseChangeRequest();
+  const [notice, setNotice] = useState<string | null>(null);
+  const busy = merge.isPending || close.isPending;
+  const refusal = (error: Error, fallback: string) => configSuggestionRefusal(error)?.message || error.message || fallback;
+
+  const accept = () => {
+    setNotice(null);
+    merge.mutate(changeRequest.cr_id, {
+      onSuccess: () => {
+        successToast(t('acceptedToast'));
+        onDecided();
+      },
+      onError: (error) => setNotice(isSuggestionReviewStale(error) ? t('suggestionChanged') : refusal(error, t('acceptFailed'))),
+    });
+  };
+  const reject = () => {
+    setNotice(null);
+    close.mutate(changeRequest.cr_id, {
+      onSuccess: () => {
+        infoToast(t('rejectedToast'));
+        onDecided();
+      },
+      onError: (error) => setNotice(refusal(error, t('rejectFailed'))),
+    });
+  };
+
+  return (
+    <Modal open onOpenChange={(open) => !open && !busy && onClose()}>
+      <ModalContent className="flex max-h-[85vh] flex-col overflow-hidden lg:max-w-2xl" data-testid="suggestion-modal">
+        <ModalHeader className="shrink-0">
+          <ModalTitle>
+            {changeRequest.title} <span className="text-muted-foreground tabular-nums">#{changeRequest.number}</span>
+          </ModalTitle>
+          <ModalDescription asChild>
+            <div>
+              <SuggestionFactsLines changeRequest={changeRequest} />
+            </div>
+          </ModalDescription>
+        </ModalHeader>
+        <ModalBody className="min-h-0 flex-1 space-y-4 overflow-y-auto">
+          {notice ? (
+            <BannerAlert variant="default" role="status" data-testid="suggestion-notice">
+              <BannerAlertTitle>{notice}</BannerAlertTitle>
+            </BannerAlert>
+          ) : null}
+          <ChangeFiles crId={changeRequest.cr_id} />
+        </ModalBody>
+        <ModalFooter>
+          <Button variant="outline" onClick={reject} disabled={busy}>
+            {t('rejectSuggestion')}
+          </Button>
+          <Button onClick={accept} disabled={busy}>
+            {t('acceptSuggestion')}
+          </Button>
+        </ModalFooter>
+      </ModalContent>
+    </Modal>
+  );
+}
+
+/** With `path_access` off, a held change reads as on dev: its agent and reason, and a link to Review. */
+function HeldRow({ changeRequest: cr, review }: { changeRequest: ChangeRequest; review: string | null }) {
+  const t = useI18nTranslations('configVersions');
+  const held = heldConfigChangeOf(cr);
+  if (!held) return null;
+  return (
+    <div className="flex min-h-14 items-center gap-3 px-4 py-2">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-foreground truncate text-sm">
+          {cr.title} <span className="text-muted-foreground tabular-nums">#{cr.number}</span>
+        </span>
+        <span className="text-muted-foreground text-xs text-pretty">
+          {held.author.label ? `${held.author.label} · ` : ''}
+          {held.detail || (held.reason === 'automerge' ? t('heldAutomerge') : held.reason)}
+        </span>
+      </span>
+      {review ? (
+        <Button variant="secondary" asChild>
+          <Link href={`${review.split('?')[0]}?id=cr:${encodeURIComponent(cr.cr_id)}`}>{t('heldReview')}</Link>
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** A6.4: the versions that changed one config path, newest first, each with its author. */
+function FileHistory({
+  projectId,
+  path,
+  head,
+  onOpen,
+  onBack,
+}: {
+  projectId: string;
+  path: string;
+  head: string | null;
+  onOpen: (versionId: string) => void;
+  onBack: () => void;
+}) {
+  const t = useI18nTranslations('configVersions');
+  const locale = useLocale();
+  const history = useQuery({
+    queryKey: ['config-file-history', projectId, path],
+    queryFn: () => getWorkspaceFileHistory(projectId, path, { limit: 50 }),
+  });
+  const commits = history.data?.commits ?? [];
+  return (
+    <section className="space-y-3" data-testid="config-file-history">
+      <SettingsSubsectionHeader
+        title={t('historyOf', { path })}
+        action={
+          <Button variant="outline" onClick={onBack}>
+            <ArrowLeftIcon />
+            {t('showAllVersions')}
+          </Button>
+        }
+      />
+      {history.isLoading ? (
+        <SettingsRowGroup>
+          <div className="flex min-h-14 items-center px-4 py-2">
+            <Skeleton className="h-3 w-64 py-0" />
+          </div>
+        </SettingsRowGroup>
+      ) : history.isError ? (
+        <ErrorState
+          size="sm"
+          title={t('historyErrorTitle')}
+          action={
+            <Button variant="outline" onClick={() => history.refetch()}>
+              {t('tryAgain')}
+            </Button>
+          }
+        />
+      ) : commits.length === 0 ? (
+        <EmptyState size="sm" title={t('historyEmptyTitle')} description={t('historyEmptyDescription', { path })} />
+      ) : (
+        <SettingsRowGroup>
+          {commits.map((commit) => (
+            <VersionRow
+              key={commit.hash}
+              version={{ message: commit.subject, author: { label: commit.author_name } }}
+              current={commit.hash === head}
+              time={relativeTime(commit.authored_at, locale)}
+              onOpen={() => onOpen(commit.hash)}
+            />
+          ))}
+        </SettingsRowGroup>
+      )}
+    </section>
   );
 }
 
@@ -196,7 +410,7 @@ function VersionRow({
   time,
   onOpen,
 }: {
-  version: ConfigVersionEntry;
+  version: Pick<ConfigVersionEntry, 'message'> & { author: Pick<ConfigVersionEntry['author'], 'label'> };
   current: boolean;
   time: string;
   onOpen: () => void;
@@ -224,12 +438,23 @@ function VersionRow({
   );
 }
 
+const versionDateFormatters = new Map<string, Intl.DateTimeFormat>();
+function getVersionDateFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = versionDateFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+    versionDateFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 function VersionModal({
   projectId,
   versionId,
   current,
   canWrite,
   onClose,
+  onHistory,
   versions,
 }: {
   projectId: string;
@@ -237,6 +462,8 @@ function VersionModal({
   current: boolean;
   canWrite: boolean;
   onClose: () => void;
+  /** Opens the versions that changed one file (A6.4). */
+  onHistory?: (path: string) => void;
   versions: ReturnType<typeof useConfigVersions>;
 }) {
   const t = useI18nTranslations('configVersions');
@@ -289,7 +516,7 @@ function VersionModal({
             <ModalTitle>{version ? firstLine(version.message) || t('noMessage') : t('loadingTitle')}</ModalTitle>
             <ModalDescription>
               {version
-                ? `${version.author.label} · ${new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(version.created_at))}`
+                ? `${version.author.label} · ${getVersionDateFormat(locale).format(new Date(version.created_at))}`
                 : null}
             </ModalDescription>
           </ModalHeader>
@@ -321,6 +548,7 @@ function VersionModal({
                     file={file}
                     canRestore={canWrite && !current && file.status !== 'removed'}
                     onRestore={() => setPending({ kind: 'file', path: file.path })}
+                    onHistory={onHistory ? () => onHistory(file.path) : undefined}
                   />
                 ))}
               </>
@@ -358,13 +586,28 @@ function VersionModal({
   );
 }
 
-function DiffFile({ file, canRestore, onRestore }: { file: ConfigVersionDiffFile; canRestore: boolean; onRestore: () => void }) {
+function DiffFile({
+  file,
+  canRestore,
+  onRestore,
+  onHistory,
+}: {
+  file: ConfigVersionDiffFile;
+  canRestore: boolean;
+  onRestore: () => void;
+  onHistory?: () => void;
+}) {
   const t = useI18nTranslations('configVersions');
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-3">
         <span className="text-muted-foreground w-16 shrink-0 text-xs">{t(`status.${file.status}`)}</span>
         <span className="text-foreground min-w-0 flex-1 font-mono text-xs [overflow-wrap:anywhere]">{file.path}</span>
+        {onHistory ? (
+          <Button variant="ghost" className="shrink-0" onClick={onHistory} aria-label={t('historyOf', { path: file.path })}>
+            {t('fileHistory')}
+          </Button>
+        ) : null}
         {canRestore ? (
           <Button variant="ghost" className="-mr-3.5 shrink-0" onClick={onRestore} aria-label={t('restoreFileNamed', { path: file.path })}>
             {t('restoreFile')}

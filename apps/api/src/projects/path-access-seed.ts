@@ -6,8 +6,9 @@
  * config path is its config grants only (`configAccessLevel`,
  * iam/path-access.ts): its `kortix_permissions` no longer move a path (T10).
  * The seed writes the grants that give every declared agent the level its
- * live rule gives it now, so nothing changes at the switch:
- * - `/Agents`: manage with `project.agent.write` and automerge, else read;
+ * live rule gives it now, but for the other agents' files (decision AD56):
+ * - `/Agents`: manage with `project.agent.write` and automerge, read with
+ *   `project.agent.write` alone, else no row: the agent reads its own file;
  * - `/Agents/<agent>.yaml`: read (the agent's own file, AD19);
  * - `/Skills`: write with `project.skill.write` and automerge, read with
  *   `project.file.read`, else none;
@@ -45,6 +46,11 @@
  * role that no longer exists goes with the stale grants. A dry run also
  * names each person whose stored level would differ from their live rule
  * ({@link GeneralAccessDiff}).
+ *
+ * A workspace created while `path_access` is on ({@link startPathAccess},
+ * decision AD55) starts closed instead: no general access row, so only the
+ * account's owners and admins, and its creator, reach its config until
+ * someone shares it. A workspace switched on later keeps its people's access.
  */
 import { isMyKortixAgentName } from '@kortix/shared';
 import { toLegacyAction } from '@kortix/shared/workspace-actions';
@@ -78,6 +84,7 @@ import {
   PATH_ACCESS_SEED_KEY,
   pathAccessGeneralOf,
   pathAccessSeedOf,
+  pathAccessStartedClosed,
   type PathLevel,
   pathDecidingActions,
   personRule,
@@ -91,9 +98,9 @@ import { logger } from '../lib/logger';
 import { activeAgentServiceAccountId, ensureAgentServiceAccount, serviceAccountsAmong } from '../repositories/service-accounts';
 import { groupRows } from '../iam/group-read';
 import { accountMemberJoinRows, workspaceMembersAmong } from '../iam/membership-read';
-import { metadataMerge, projectsView, updateProjectRows } from '../workspaces/rows';
+import { metadataMerge, metadataMergeSubtree, projectsView, updateProjectRows } from '../workspaces/rows';
 import { agentFilePath } from './agent-files';
-import { AgentSplitRefusedError } from './agent-split';
+import { AgentSplitRefusedError, splitAgentsForPathAccess } from './agent-split';
 import { grantsByAgent, grantsOfManifestText } from './agents/grants';
 import { loadProjectAgents } from './agents/parse';
 import { configReaderAt } from './config-source';
@@ -171,7 +178,15 @@ export async function agentSeedLevelsOf(
  * nothing written, no service account made (an agent without one is read
  * with the default ceiling, which is what binds it until a role is bound).
  */
-export async function seedPathAccess(project: ProjectRow, opts: { apply?: boolean; now?: Date } = {}): Promise<PathAccessSeedResult> {
+export async function seedPathAccess(
+  project: ProjectRow,
+  opts: {
+    apply?: boolean;
+    now?: Date;
+    /** The general access the first seed writes: today's roles (the default), or none, for a new workspace (AD55). */
+    general?: 'roles' | 'none';
+  } = {},
+): Promise<PathAccessSeedResult> {
   const apply = opts.apply !== false;
   const version = await servedConfigVolumeHead(project);
   if (!version) {
@@ -198,7 +213,9 @@ export async function seedPathAccess(project: ProjectRow, opts: { apply?: boolea
   const first = pathAccessSeedOf(project.metadata);
   const at = first?.at ?? (opts.now ?? new Date()).toISOString();
   // General access: derived once, by the first seed that finds no `general` in the marker (AD38).
-  const general = pathAccessGeneralOf(project.metadata) ? null : await deriveGeneralRows(project.accountId);
+  const general = pathAccessGeneralOf(project.metadata) ? null : opts.general === 'none' ? [] : await deriveGeneralRows(project.accountId);
+  // A workspace that starts closed stays marked so by every later seed (AD55).
+  const closed = opts.general === 'none' || pathAccessStartedClosed(project.metadata);
   const run = async (): Promise<PathAccessSeedResult> => {
     // Checked before any write: a prune that cannot check refuses the switch, and nothing is written.
     const stale = await staleConfigGrants(project, { version, root, agents: new Set(declared.keys()) });
@@ -207,7 +224,7 @@ export async function seedPathAccess(project: ProjectRow, opts: { apply?: boolea
     if (apply) {
       await removeGrants(project, stale);
       await updateProjectRows(eq(projectsView.projectId, project.projectId), {
-        metadata: metadataMerge({ [PATH_ACCESS_SEED_KEY]: { version, at, general: true } }, [PATH_ACCESS_RECONCILE_KEY]),
+        metadata: metadataMerge({ [PATH_ACCESS_SEED_KEY]: { version, at, general: true, ...(closed ? { closed } : {}) } }, [PATH_ACCESS_RECONCILE_KEY]),
       });
     }
     const generalDiffs = apply ? undefined : await generalAccessDiffs(project, root, general ?? (await listGeneralAccess(project.projectId)));
@@ -228,6 +245,36 @@ export async function seedPathAccess(project: ProjectRow, opts: { apply?: boolea
     `[path-access-seed] project ${project.projectId}${apply ? '' : ' (dry run)'}: ${result.agents} agent(s) at ${version}; ${result.inserted} grant(s) added, ${result.updated} changed, ${result.deleted} removed, ${result.kept} kept as a person set them, ${result.pruned} stale grant(s) pruned; general access ${result.general.written ? `${result.general.inserted} row(s) added, ${result.general.updated} changed, ${result.general.deleted} removed, ${result.general.kept} kept` : 'stored before, left as it is'}`,
   );
   return result;
+}
+
+/**
+ * Start Drive-style access on a workspace that was just created with
+ * `path_access` on and holds its first config version (decision AD55): each
+ * agent moves into its own file, the seed runs with no general access, and
+ * `creatorId` gets manage on each top folder, as the owner of a new Drive
+ * folder does: an owner or an admin manages it already, the holder of a
+ * custom role that creates workspaces would not. Then it stores the
+ * workspace's own `path_access` choice, so a later change of the platform
+ * default does not open a closed workspace to every member. Throws what the
+ * split and the seed throw: the caller removes the workspace.
+ */
+export async function startPathAccess(project: ProjectRow, creatorId: string): Promise<void> {
+  await splitAgentsForPathAccess(project);
+  await seedPathAccess(project, { general: 'none' });
+  await withConfigGrantLock(project.projectId, async () => {
+    for (const path of CONFIG_TREE_FOLDERS) {
+      await setConfigGrant({
+        accountId: project.accountId,
+        projectId: project.projectId,
+        path,
+        principal: { type: 'user', id: creatorId },
+        level: 'manage',
+        source: 'system',
+        grantedBy: creatorId,
+      });
+    }
+  });
+  await updateProjectRows(eq(projectsView.projectId, project.projectId), { metadata: metadataMergeSubtree('experimental', { path_access: true }) });
 }
 
 /**

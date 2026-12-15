@@ -4,18 +4,22 @@ import { framesKeepAlive, pruneFrames, reloadFrame } from '@kortix/ui/apps';
 import { prefetchArtifact, useArtifacts } from '@kortix/sdk/react';
 import type { Artifact, ArtifactDetail } from '@kortix/sdk';
 import { useQueryClient } from '@tanstack/react-query';
+import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import { isPreviewPoolSurface } from '@/features/workspace/project-layout/preview-pool-route';
 
 import { artifactFrameKey, ensureArtifactFrame } from '@kortix/ui/artifacts';
 
 /** The list is newest first; everything else loads on hover or first shown. */
-const PRELOAD_LIMIT = 12;
+const PRELOAD_LIMIT = 3;
 const PRELOAD_CONCURRENCY = 2;
 
-/** Warm artifact data and reusable frames after idle, without gating on the removed flag. */
+/** Warm artifact data and reusable frames after idle, only on `/apps` or `/artifacts` routes. */
 export function ArtifactFramePreloader({ projectId }: { projectId: string }) {
+  const pathname = usePathname();
+  const activeRoute = pathname === null || isPreviewPoolSurface(pathname);
   const queryClient = useQueryClient();
-  const list = useArtifacts(projectId, { scope: 'all', limit: 200 });
+  const list = useArtifacts(activeRoute ? projectId : null, { scope: 'all', limit: 200 });
   const [idle, setIdle] = useState(false);
   const work = useMemo(() => ({
     seen: new Set<string>(),
@@ -33,13 +37,14 @@ export function ArtifactFramePreloader({ projectId }: { projectId: string }) {
   }, [work]);
 
   useEffect(() => {
+    if (!activeRoute) return;
     // Safari has no requestIdleCallback.
     const idleCallback = 'requestIdleCallback' in window;
     const handle = idleCallback
       ? window.requestIdleCallback(() => setIdle(true), { timeout: 2000 })
       : window.setTimeout(() => setIdle(true), 1500);
     return () => (idleCallback ? window.cancelIdleCallback(handle) : window.clearTimeout(handle));
-  }, []);
+  }, [activeRoute]);
 
   useEffect(() => queryClient.getQueryCache().subscribe((event) => {
     const key = event.query.queryKey;
@@ -86,7 +91,7 @@ export function ArtifactFramePreloader({ projectId }: { projectId: string }) {
     }
     // A truncated list says nothing about missing artifacts or historical frames.
     pruneFrames(new Set(), (key) => superseded.has(key));
-    if (!idle) return;
+    if (!activeRoute || !idle) return;
     work.queue.clear();
     for (const artifact of artifacts.slice(0, PRELOAD_LIMIT)) {
       if (artifact.project_id !== projectId) continue;
@@ -112,7 +117,7 @@ export function ArtifactFramePreloader({ projectId }: { projectId: string }) {
       }
     };
     drain();
-  }, [artifacts, idle, list.isPlaceholderData, projectId, queryClient, work]);
+  }, [activeRoute, artifacts, idle, list.isPlaceholderData, projectId, queryClient, work]);
 
   return null;
 }

@@ -148,7 +148,10 @@ export function registerBrowserLoginsRoutes(): void {
         url: normalizeString(body.url) ?? null,
       });
       c.header('Cache-Control', 'no-store');
-      if (!result.ok) return c.json({ error: result.error, code: result.code }, result.status);
+      if (!result.ok) {
+        const ask = result.request_access ? { request_access: result.request_access, ask: result.ask } : {};
+        return c.json({ error: result.error, code: result.code, ...ask }, result.status);
+      }
       return c.json({ name: result.name, username: result.username, password: result.password, url: result.url });
     },
   );

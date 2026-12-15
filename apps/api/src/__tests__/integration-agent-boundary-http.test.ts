@@ -160,6 +160,30 @@ test("the sandbox proxy: the box's own token starting another agent's turn is a 
   expect(await agentCallRefusal({ ...access, sandboxAuthored: false }, { projectId, sessionId: salesSessionId, agentName: 'sales' }, null)).toBeNull();
 });
 
+test('the sandbox proxy: with a person behind the session, an Ask rule answers 403 approval_required, never a bare boundary refusal', async () => {
+  const { agentCallRefusal } = await import('../sandbox-proxy/forward/access');
+  const { accountTokens } = await import('@kortix/db');
+  const access = { kind: 'principal' as const, userId, callerSessionId: sessionId, boundCredentialSessionId: sessionId, sandboxAuthored: true };
+  const { sql } = await import('drizzle-orm');
+  const personId = crypto.randomUUID();
+  await db.execute(sql`insert into auth.users (id, email) values (${personId}::uuid, ${`${personId}@example.test`})`);
+  await db.update(accountTokens).set({ onBehalfOfUserId: personId }).where(eq(accountTokens.sessionId, sessionId));
+  try {
+    // No rule: a person is behind the call, so it runs.
+    expect(await agentCallRefusal(access, { projectId, sessionId: salesSessionId, agentName: 'sales' }, null)).toBeNull();
+    await rule('kortix.@call.sales', 'require_approval');
+    const held = await agentCallRefusal(access, { projectId, sessionId: salesSessionId, agentName: 'sales' }, null);
+    expect(held?.status).toBe(403);
+    const body = (await held?.json()) as { code?: string; error?: string; request_access?: unknown };
+    expect(body.code).toBe('approval_required');
+    expect(body.error).toContain(`/sessions/${salesSessionId}/prompts`);
+    expect(body.request_access).toBeUndefined();
+  } finally {
+    await db.update(accountTokens).set({ onBehalfOfUserId: null }).where(eq(accountTokens.sessionId, sessionId));
+    await db.execute(sql`delete from auth.users where id = ${personId}::uuid`);
+  }
+});
+
 test('with no person behind the session, a prompt into another agent\'s session is a call to that agent, whatever agent it picks', async () => {
   const named = await call('POST', `/sessions/${salesSessionId}/prompts`, { text: 'synthetic', overrides: { agent: 'worker' } });
   expect([named.status, named.body?.code]).toEqual([403, 'agent_boundary']);

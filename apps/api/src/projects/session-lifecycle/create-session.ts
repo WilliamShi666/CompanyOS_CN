@@ -40,6 +40,7 @@ import { deliverThroughQueue } from './follow-up-delivery';
 import { drainSessionLifecycleQueue } from './drain';
 import { projectsView } from '../../workspaces/rows';
 import { adoptGoalSuccessor } from '../goals/admission';
+import { scopeCreateSessionCommand } from './file-scope';
 
 /**
  * The status of the `create_session` command under this key in this project, or
@@ -69,8 +70,13 @@ function failedCreate(fields: Omit<SessionLifecycleResult, 'status'>): SessionLi
 }
 
 export async function createSession(
-  command: CreateSessionCommand,
+  requested: CreateSessionCommand,
 ): Promise<SessionLifecycleResult> {
+  // Which of its person's files the session sees: one rule for every creator,
+  // decided before the command is queued or run (file-scope.ts).
+  const scoped = await scopeCreateSessionCommand(requested);
+  if ('error' in scoped) return failedCreate({ retryable: false, error: scoped.error });
+  const { command } = scoped;
   const queuePolicy = command.queuePolicy ?? 'never';
   const backpressure =
     queuePolicy === 'never'

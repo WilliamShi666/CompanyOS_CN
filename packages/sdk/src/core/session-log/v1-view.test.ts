@@ -6,6 +6,7 @@ import { EMPTY_SESSION_LOG_STATE, applySessionLogEvent, applySessionLogPage, sel
 import { normalizeShellExits } from './shell-exit';
 import type { SessionLog, SessionLogMessage } from './types';
 import { fromV1, toV1, type V1Transcript } from './v1';
+import { rowsOfFast } from './v1-fast';
 import { sessionLogOfV1Rows, sessionLogRowsFor, sessionLogThreadWithV1Rows, type V1MessageRow } from './v1-view';
 import { sessionLogTurns } from './turns';
 
@@ -61,6 +62,40 @@ describe('sessionLogRowsFor: the v1 rows of a v2 thread', () => {
       }
     });
   }
+
+  test('a compaction whose summary sorts before its marker keeps toV1 order', () => {
+    const sid = 'ses_compact_order0000000001';
+    const base = { sessionID: sid };
+    const v1: V1Transcript = {
+      session_id: 'kses_compact_order',
+      root_id: sid,
+      rows: [
+        {
+          runtime_session_id: sid,
+          info: {
+            id: 'msg_a_summary', ...base, role: 'assistant', summary: true, parentID: 'msg_z_marker',
+            time: { created: 1_790_000_000_000, completed: 1_790_000_001_000 },
+            modelID: 'm', providerID: 'p', mode: 'compaction', agent: 'compaction', path: { cwd: '/', root: '/' },
+            cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, finish: 'stop',
+          } as never,
+          parts: [{ id: 'prt_sum', ...base, messageID: 'msg_a_summary', type: 'text', text: 'summary text' }] as never,
+        },
+        {
+          runtime_session_id: sid,
+          info: {
+            id: 'msg_z_marker', ...base, role: 'user', time: { created: 1_790_000_000_000 },
+            agent: 'build', model: { providerID: 'p', modelID: 'm' },
+          } as never,
+          parts: [{ id: 'prt_cmp', ...base, messageID: 'msg_z_marker', type: 'compaction', auto: true }] as never,
+        },
+      ],
+    };
+    const log = fromV1(v1);
+    const expected = toV1(log);
+    const msg = log.threads[0]!.messages[0]!;
+    expect(rowsOfFast(msg, sid, true)).toEqual(expected.rows);
+    expect(sessionLogRowsFor({ kses_compact_order: stateOf(log) }, sid, NONE)).toEqual(rowsOfV1(expected));
+  });
 
   test('a record fromV1 built reads back as the exact v1 rows (the converted path)', () => {
     const sid = 'ses_view0000000000000000001';
@@ -123,6 +158,16 @@ describe('sessionLogRowsFor: merged with the v1 store rows', () => {
     expect(ids.slice(-2)).toEqual(['msg_zz_live', 'msg_optimistic']);
     expect(merged.find((r) => r.info.id === v2[0]!.message_id)!.parts).not.toEqual(v1Rows[0]!.parts);
     expect(merged.slice(0, -2)).toEqual(sessionLogRowsFor({ kses_1: state }, ROOT, NONE));
+  });
+
+  test('local rows can arrive and leave between cached reads of the same log', () => {
+    const logs = { kses_1: stateOf(v1Golden) };
+    const initial = sessionLogRowsFor(logs, ROOT, NONE);
+    const stub = row('msg_pending', 4102444800000, 'pending');
+    expect(sessionLogRowsFor(logs, ROOT, [stub])).toEqual([...initial, stub]);
+    const cleared = sessionLogRowsFor(logs, ROOT, NONE);
+    expect(cleared).toEqual(initial);
+    expect(sessionLogRowsFor(logs, ROOT, NONE)).toBe(cleared);
   });
 
   test('rows keep their identity while their message is unchanged', () => {

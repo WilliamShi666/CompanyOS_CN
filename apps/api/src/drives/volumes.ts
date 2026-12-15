@@ -313,6 +313,8 @@ async function call(volume: DriveVolume | null, path: string, init: RequestInit 
   // which its caller may retry.
   const resendable = !(init.body instanceof ReadableStream);
   let res: Response;
+  const started = Date.now();
+  let attempts = 1;
   try {
     res = await platinumFetch(path, init, origin);
     // Reads are safe to replay while storage recovers. A write replays only on
@@ -330,6 +332,7 @@ async function call(volume: DriveVolume | null, path: string, init: RequestInit 
       await res.body?.cancel();
       await Bun.sleep(delay);
       init.signal?.throwIfAborted();
+      attempts++;
       res = await platinumFetch(path, init, origin);
     }
     // A write or exec Platinum refused with 429 never ran: the bytes-in-flight
@@ -346,6 +349,7 @@ async function call(volume: DriveVolume | null, path: string, init: RequestInit 
       await res.body?.cancel();
       await Bun.sleep(wait);
       init.signal?.throwIfAborted();
+      attempts++;
       res = await platinumFetch(path, init, origin);
     }
   } catch (err) {
@@ -428,6 +432,17 @@ async function call(volume: DriveVolume | null, path: string, init: RequestInit 
         code === 'transfer_limit_exceeded' ? limitDetail('transfer_bytes', refusal) : undefined,
         retryAfterSeconds(res.headers.get('retry-after')),
       );
+    case 502:
+    case 503:
+    case 504: {
+      const route = platinumRoute(method, path);
+      const { log, suppressed } = logWindowDecision(`unavailable ${res.status} ${route}`, Date.now());
+      if (log) logger.warn('[drives] Platinum storage unavailable', {
+        route, upstream_status: res.status, upstream_code: code ?? null,
+        upstream_ms: Date.now() - started, attempts, suppressed,
+      });
+      throw new DriveStorageError(503, 'Drive storage is unavailable, try again shortly', code);
+    }
     default:
       if (res.status === 401 || res.status === 500) logPlatinumRefusal(method, path, res.status, code);
       else logger.warn(`[drives] ${init.method ?? 'GET'} ${path} -> ${res.status} ${text.slice(0, 300)}`);
@@ -1143,14 +1158,24 @@ async function writeSharedFiles(
 
 /** An empty folder, with any missing parents (`POST /files/folder`); one that exists already is fine. */
 export async function makeVolumeFolder(volume: DriveVolume, path: string): Promise<void> {
+  await createVolumeFolder(volume, path);
+}
+
+/**
+ * A new empty folder, with any missing parents (`POST /files/folder`): true
+ * when this call made it, false when something is at `path` already
+ * (`path_exists`). Storage decides, so of two calls at once one gets true.
+ */
+export async function createVolumeFolder(volume: DriveVolume, path: string): Promise<boolean> {
   try {
     await call(volume, `${v(volume)}/files/folder`, {
       method: 'POST',
       body: JSON.stringify({ path }),
       signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
     });
+    return true;
   } catch (err) {
-    if (err instanceof DriveStorageError && err.code === 'path_exists') return;
+    if (err instanceof DriveStorageError && err.code === 'path_exists') return false;
     throw err;
   }
 }

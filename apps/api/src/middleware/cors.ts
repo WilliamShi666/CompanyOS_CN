@@ -88,6 +88,10 @@ export function createCorsMiddleware(options: CorsMiddlewareOptions) {
       // The retired read-only admin bypass. The API ignores it; it stays allowed
       // so an older SDK that still sends it passes its preflight.
       'X-Kortix-Admin-Bypass',
+      // A drive save sends the ETag it read back as `If-Match` (409 when the file
+      // changed since). `ETag` is exposed below, so without this the browser's
+      // preflight refuses every conditional save (KRTX-5752).
+      'If-Match',
     ],
     exposeHeaders: [
       'X-RateLimit-Limit',
@@ -123,6 +127,10 @@ export function createCorsMiddleware(options: CorsMiddlewareOptions) {
       // read could not be split from outside precisely because nothing exposed
       // this. See middleware/upstream-timing.ts.
       'Server-Timing',
+      // A streamed file preview reloads when the daemon's metadata ETag for
+      // the file changes (KRTX-5752). It is not CORS-safelisted, so the
+      // cross-origin HEAD that reads it would see null without this.
+      'ETag',
     ],
     credentials: true,
     maxAge: 600,

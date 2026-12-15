@@ -4,9 +4,10 @@
  * workspace content (plan task P6.1).
  */
 import { describe, expect, test } from 'bun:test';
-import { KORTIX_JSON_SCHEMA, readEvalSuites, resolveManifestImports } from '@kortix/manifest-schema';
+import { CONFIG_PATH_CONTROL_CHARACTER } from '@kortix/api-contract';
+import { KORTIX_JSON_SCHEMA, readEvalSuites, resolveManifestImports, validateManifest, walkRepositoryPaths } from '@kortix/manifest-schema';
 import { canonicalTreePath } from '../../shared/config-folders';
-import { configPathClass, configPathsByName, configReferences, contentDeclarations, isCanonicalPath, isConfigPath, isContentPath, levelOpensPath, manifestReferences, misspelledReferences, openedPath, type ConfigPathRules } from './config-paths';
+import { configPathClass, configPathsByName, configReferences, contentDeclarations, isCanonicalPath, isConfigPath, isContentPath, levelOpensPath, manifestReferences, misspelledReferences, namesContent, openedPath, type ConfigPathRules } from './config-paths';
 
 const classes = (paths: string[], rules?: ConfigPathRules) => Object.fromEntries(paths.map((p) => [p, configPathClass(p, rules)]));
 const notConfig = (paths: string[], rules?: ConfigPathRules) => paths.filter((p) => isConfigPath(p, rules));
@@ -232,10 +233,22 @@ describe('configReferences', () => {
       'guides/prompts/writer.md',
       'lib/lookup.ts',
       'memory/prompt.md',
+      'qa/nightly.yaml',
       'setup/team.yaml',
       'specs/crm.json',
     ]);
-    expect([...refs.folders].sort()).toEqual(['library/research']);
+    expect([...refs.folders].sort()).toEqual(['library/research', 'qa/tasks']);
+  });
+
+  test('A4.9: the extension pi sources, the eval suites and the template dockerfiles are config too; a pi source names a module file or a package folder, so it is both', () => {
+    const more = configReferences({
+      extensions: { audit: { pi: 'extensions/audit.ts' }, pkg: { pi: { source: 'extensions/pkg' } }, npm: { pi: 'npm:synthetic-ext@1.0.0' } },
+      evals: { nightly: { config: 'evals/job.yaml' }, inline: { tasks: ['evals/tasks'], datasets: [{ path: 'evals/data' }, { path: 'x', git_url: 'https://example.test/t.git' }] } },
+      sandboxes: [{ slug: 'old', dockerfile: 'docker/old.containerfile' }],
+      sandbox: { templates: [{ slug: 'older', dockerfile: 'docker/older.containerfile' }] },
+    });
+    expect([...more.files].sort()).toEqual(['docker/old.containerfile', 'docker/older.containerfile', 'evals/job.yaml', 'extensions/audit.ts', 'extensions/pkg']);
+    expect([...more.folders].sort()).toEqual(['evals/data', 'evals/tasks', 'extensions/audit.ts', 'extensions/pkg']);
   });
 
   test('a manifest that names nothing adds nothing', () => {
@@ -289,10 +302,25 @@ describe('manifestReferences: every manifest key that names a repository file or
     ]);
   });
 
-  test('configReferences classifies the sections it always did, from the same walk: its output does not move', () => {
+  test('configReferences classifies every key of the same walk (A4.9): each path the walk reads, a pi source as a file and a folder', () => {
     const refs = configReferences(everyKey, imports);
-    expect([...refs.files].sort()).toEqual(['apps/site/x.ts', 'memory/base.containerfile', 'memory/crm.json', 'memory/extra.yaml', 'memory/notes.md', 'memory/prompts/writer.md']);
-    expect([...refs.folders].sort()).toEqual(['apps', 'apps/site/skills/hidden', 'memory/skills/vault']);
+    expect([...refs.files].sort()).toEqual([
+      'apps/site/ext',
+      'apps/site/older.containerfile',
+      'apps/site/x.ts',
+      'memory/base.containerfile',
+      'memory/crm.json',
+      'memory/ext.ts',
+      'memory/extra.yaml',
+      'memory/job.yaml',
+      'memory/notes.md',
+      'memory/old.containerfile',
+      'memory/prompts/writer.md',
+    ]);
+    expect([...refs.folders].sort()).toEqual(['apps', 'apps/site/ext', 'apps/site/skills/hidden', 'apps/site/tasks', 'memory/datasets', 'memory/ext.ts', 'memory/skills/vault', 'memory/tasks']);
+    // Every path the walk reads but the legacy folder (the git import adds that one itself), and nothing else.
+    const walked = new Set(manifestReferences(everyKey, imports).map((ref) => ref.path));
+    expect([...new Set([...refs.files, ...refs.folders])].sort()).toEqual([...walked].sort());
   });
 
   test('contentDeclarations keeps each content (key, path) pair of the walk: every path the walk reads, when each is content', () => {
@@ -505,5 +533,109 @@ describe('spellings: the walk records a value as the readers open it, and names 
     expect(yes.filter((v) => !isCanonicalPath(v))).toEqual([]);
     expect(no.filter((v) => isCanonicalPath(v))).toEqual([]);
     expect([isCanonicalPath('agents/', true), isCanonicalPath('agents//', true), isCanonicalPath('/', true), isCanonicalPath('agents/', false)]).toEqual([true, false, false, false]);
+  });
+
+  test('isCanonicalPath refuses exactly the control characters a config path may not hold (CONFIG_PATH_CONTROL_CHARACTER)', () => {
+    const differ: string[] = [];
+    for (let code = 0; code <= 0x2fff; code += 1) {
+      const ch = String.fromCodePoint(code);
+      if ('/\\?#%. '.includes(ch)) continue;
+      if (isCanonicalPath(`a${ch}b`) === CONFIG_PATH_CONTROL_CHARACTER.test(ch)) differ.push(code.toString(16));
+    }
+    expect(differ).toEqual([]);
+  });
+
+  test.each([...DROPPED, ' memory/notes.md', ...NO_STORE, ...LITERAL, 'memory/notes.md\u0007'])(
+    '%j: the manifest validator reports every value misspelledReferences names (Drive-style Access Plan A7.8)',
+    (v) => {
+      const issues = validateManifest(everyKeyAt(v)).issues;
+      // The validator names a value by its issue path (`connectors[0].spec`), the walk by entry name; it checks
+      // `sandbox.templates` after its in-memory rewrite to `environments`, as every other check of that key.
+      const issuePath = new Map<string, string>([['imports', 'imports[0]']]);
+      walkRepositoryPaths(everyKeyAt(v), (key, _value, _folder, at) => issuePath.set(key, at));
+      issuePath.set('sandbox.templates.older.dockerfile', 'environments.older.dockerfile');
+      const reported = ({ key }: { key: string }) => issues.some((i) => i.path === issuePath.get(key) && (i.severity === 'error' || i.newOnly));
+      expect(misspelledReferences(everyKeyAt(v)).filter((ref) => !reported(ref))).toEqual([]);
+    },
+  );
+});
+
+describe('the text of a command the config runs is no boundary (A4.9, decision AD54)', () => {
+  /** A manifest with `command` at every command key: a program agent's `run`, each setup step and its `cwd`, `config_validator`, the entrypoints. */
+  const everyCommand = (command: string, cwd: string) => ({
+    agents: { prog: { run: command, workspace: { setup: [command, { run: command, cwd }] } } },
+    config_validator: command,
+    environments: { base: { entrypoint: command, setup: [command, { run: command, cwd }] } },
+    sandboxes: [{ slug: 'old', entrypoint: command }],
+    sandbox: { templates: [{ slug: 'older', entrypoint: command }] },
+  });
+
+  test.each([
+    ['a script under memory/', 'bash memory/run.sh'],
+    ['the Drive mount', 'cat /drives/team/plan.md'],
+    ['a quoted command string', 'bash -c "cat memory/x"'],
+    ['a variable', 'cat $PWD/memory/x'],
+  ])('%s at every command key, a cwd in content: no declaration, no reference', (_name, command) => {
+    const raw = everyCommand(command, 'apps/site');
+    expect(contentDeclarations(raw)).toEqual([]);
+    expect(manifestReferences(raw)).toEqual([]);
+    expect(configReferences(raw)).toEqual({ files: new Set(), folders: new Set() });
+  });
+
+  test('namesContent: content files and folders, a folder of content, and the Drive mount', () => {
+    expect(['memory', 'memory/x', 'apps/site', 'apps/site/x', '/drives', '/drives/a/b'].filter((p) => !namesContent(p, true))).toEqual([]);
+    expect(['apps', 'scripts', 'apps/readme.md', '/drive', 'drives/x'].filter((p) => namesContent(p, false))).toEqual([]);
+  });
+
+  /**
+   * Every string field of the manifest JSON schema the box runs as a shell
+   * command or in whose folder it runs one: named `run`, `entrypoint`, `cwd`,
+   * `config_validator`, `command` or `*_command`, or a string step of a
+   * `setup` list. As `a.*.b[*].c`.
+   */
+  function schemaCommandFields(): string[] {
+    const out = new Set<string>();
+    type Node = Record<string, any>;
+    const visit = (node: Node | undefined, at: string, depth: number) => {
+      if (!node || typeof node !== 'object' || depth > 40) return;
+      const isString = node.type === 'string' || (node.type === 'array' && node.items?.type === 'string');
+      const name = at.split('.').pop() ?? '';
+      if (isString && (/^(run|entrypoint|cwd|config_validator|command|\w+_command)$/.test(name) || /^setup\[\*\]$/.test(name))) out.add(at.slice(1));
+      for (const [key, child] of Object.entries(node.properties ?? {})) visit(child as Node, `${at}.${key}`, depth + 1);
+      for (const child of Object.values(node.patternProperties ?? {})) visit(child as Node, `${at}.*`, depth + 1);
+      if (node.additionalProperties && typeof node.additionalProperties === 'object') visit(node.additionalProperties, `${at}.*`, depth + 1);
+      if (node.items) visit(node.items, `${at}[*]`, depth + 1);
+      for (const key of ['oneOf', 'anyOf', 'allOf']) for (const child of (node[key] as Node[] | undefined) ?? []) visit(child, at, depth + 1);
+    };
+    visit(KORTIX_JSON_SCHEMA as Node, '', 0);
+    return [...out].sort();
+  }
+
+  /**
+   * Where each command field runs. AD54 holds only while each runs in a box
+   * under that box's own view, never in the API process, the worker or the
+   * compile: a new command field fails the pin below until its executor is
+   * named here.
+   */
+  const COMMAND_EXECUTORS: Record<string, string> = {
+    'agents.*.run': 'the session box: kortixd harness/pi/program.ts, `bash -c` in the agent shell',
+    'agents.*.workspace.setup[*]': 'the session box: kortixd harness/shared/workspace-setup.ts, a login shell',
+    'agents.*.workspace.setup[*].run': 'the session box: kortixd harness/shared/workspace-setup.ts, a login shell',
+    'agents.*.workspace.setup[*].cwd': 'the folder a setup step runs in, in the session box (workspace-setup.ts)',
+    config_validator: "the saving person's own session box: projects/git/workspace-validator.ts `box.exec`; the git store only, a volume save runs none",
+    'environments.*.entrypoint': "the boot command of each box made from the environment's image: snapshots/builder.ts, providers/platinum.ts",
+    'environments.*.setup[*]': 'the session box: kortixd harness/shared/workspace-setup.ts, a login shell',
+    'environments.*.setup[*].run': 'the session box: kortixd harness/shared/workspace-setup.ts, a login shell',
+    'environments.*.setup[*].cwd': 'the folder a setup step runs in, in the session box (workspace-setup.ts)',
+    'sandbox.templates[*].entrypoint': 'a deprecated spelling of environments.*.entrypoint',
+    'sandboxes[*].entrypoint': 'a deprecated spelling of environments.*.entrypoint',
+    'apps.*.command': "the App's own machine, which runs the App's source: workspace content by design",
+    'apps.*.install_command': "the App's image build, from the App's source: workspace content by design",
+    'apps.*.build_command': "the App's image build, from the App's source: workspace content by design",
+    'apps.*.deploy.release_command': "a one-off machine of the App's release: apps/machines.ts",
+  };
+
+  test('the schema-driven pin: every command field of the manifest schema names where it runs (COMMAND_EXECUTORS)', () => {
+    expect(schemaCommandFields()).toEqual(Object.keys(COMMAND_EXECUTORS).sort());
   });
 });

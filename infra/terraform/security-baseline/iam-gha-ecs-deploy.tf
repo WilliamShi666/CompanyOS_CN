@@ -31,6 +31,10 @@
 #     task-def renderer wires each blob key as a container secret)
 #   - Pulls through the ECR pull-through cache of Docker Hub, for the image
 #     build jobs (`docker-hub-cache-pull`, ecr-docker-hub-cache.tf)
+#   - Push and pull of the BuildKit layer caches of those jobs
+#     (`build-cache-push-pull`, ecr-build-cache.tf)
+#   - Push and pull of the dev images that Deploy Dev builds and rolls
+#     (`dev-images-push-pull`, ecr-dev-images.tf)
 #   Prod is the prod role's alone (kortix-gha-ecs-deploy-prod, below).
 # Reconciled with the live role on 2026-07-16 (the missing gateway PassRole
 # ARNs were added live the same day). Adopt with the import blocks below —
@@ -255,6 +259,82 @@ resource "aws_iam_role_policy" "gha_ecs_deploy_docker_hub_cache" {
           "ecr:GetDownloadUrlForLayer",
         ]
         Resource = "arn:aws:ecr:${local.docker_hub_cache_region}:${local.account_id}:repository/${local.docker_hub_cache_prefix}/*"
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "gha_ecs_deploy_build_cache" {
+  name = "build-cache-push-pull"
+  role = aws_iam_role.gha_ecs_deploy.id
+  # The image build jobs read and write their BuildKit layer cache in the ECR
+  # repositories of ecr-build-cache.tf with this role, through the login of
+  # .github/actions/docker-hub-cache. The same grant lets any ref of the repo
+  # write a cache that a dev or staging build reads, as the Docker Hub
+  # credentials in kortix-ci-env did before.
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # GetAuthorizationToken supports no resource ARN. docker-hub-cache-pull
+        # grants it too; this policy does not depend on that one.
+        Sid      = "EcrLogin"
+        Effect   = "Allow"
+        Action   = ["ecr:GetAuthorizationToken"]
+        Resource = "*"
+      },
+      {
+        Sid    = "PushPullBuildCache"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
+          "ecr:CompleteLayerUpload",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:InitiateLayerUpload",
+          "ecr:PutImage",
+          "ecr:UploadLayerPart",
+        ]
+        Resource = [for repo in aws_ecr_repository.build_cache : repo.arn]
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role_policy" "gha_ecs_deploy_dev_images" {
+  name = "dev-images-push-pull"
+  role = aws_iam_role.gha_ecs_deploy.id
+  # Deploy Dev pushes the dev images to the repositories of ecr-dev-images.tf,
+  # reads them back (release gate, scan, SBOM, the Docker Hub copy), moves
+  # `:dev` and writes cosign signatures and attestations next to them. The
+  # login is the one of .github/actions/docker-hub-cache, or
+  # `aws ecr get-login-password` in a job that already holds the role. Any ref
+  # of the repo may push here, as the Docker Hub credentials in kortix-ci-env
+  # allowed for the Docker Hub dev tags before; prod never reads these images.
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # GetAuthorizationToken supports no resource ARN. The other ECR
+        # policies grant it too; this policy does not depend on them.
+        Sid      = "EcrLogin"
+        Effect   = "Allow"
+        Action   = ["ecr:GetAuthorizationToken"]
+        Resource = "*"
+      },
+      {
+        Sid    = "PushPullDevImages"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
+          "ecr:CompleteLayerUpload",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:InitiateLayerUpload",
+          "ecr:PutImage",
+          "ecr:UploadLayerPart",
+        ]
+        Resource = [for repo in aws_ecr_repository.dev_images : repo.arn]
       },
     ]
   })

@@ -39,11 +39,38 @@ export type ConfigFolder = (typeof CONFIG_FOLDERS)[number];
  * nothing else. The one normalizer of the git store (`normalizeTreePath`,
  * projects/git/mirror.ts, which re-exports it), of the config volume's reads
  * (`volumeReadPath`, projects/config-volume/index.ts) and of the AD49 walk
- * (`openedPath`, projects/config-source/config-paths.ts). Each caller refuses
- * a leading `/` and `..` itself.
+ * and the release builder ({@link openedPath}). Each caller refuses a leading
+ * `/` and `..` itself.
  */
 export function canonicalTreePath(input: string): string {
   return input.split('/').filter((segment) => segment !== '' && segment !== '.').join('/');
+}
+
+/** A value that names no repository path: a URL, an `npm:` pin, any other `scheme:` value. */
+export const URI_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/**
+ * The repository path a file read opens for `value`, a manifest key's value:
+ * {@link canonicalTreePath}, so `memory//job.yaml`, `./memory/job.yaml`,
+ * `memory/./job.yaml` and `memory/job.yaml/` open `memory/job.yaml`. Space
+ * around it is trimmed, as `safeRepoPath` (prompt files, tools) and the
+ * Dockerfile reader (`sanitizeRelPath`) trim it. `?` and `#` are kept: no
+ * store cuts a path there. Null for a value no store opens: a URL or other
+ * `scheme:` value, a leading `/`, a `..` segment.
+ *
+ * The one resolver of a path a manifest key names (Drive-style Access Plan
+ * A4.9 round 6): the AD49 check of a config change and of the switch
+ * (projects/config-source/config-paths.ts, which re-exports it) and the
+ * release builder's package sources and skill folders
+ * (config-releases/release-tree.ts). So the builder never takes a path the
+ * check did not name: `memory#x` opens `memory#x`, never `memory/`.
+ */
+export function openedPath(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || URI_SCHEME.test(trimmed) || trimmed.startsWith('/')) return null;
+  const path = canonicalTreePath(trimmed);
+  return path && !path.split('/').includes('..') ? path : null;
 }
 
 /**

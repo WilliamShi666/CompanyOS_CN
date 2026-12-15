@@ -19,7 +19,9 @@ import type { Context } from 'hono';
 import { PROJECT_ACTIONS } from '../../iam';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { agentListAllows, getAgentGrant } from '../../iam/agent-scope';
+import { actorFor } from '../../middleware/actor';
 import { callerKortixSessionId } from '../../middleware/caller-session';
+import { adminRuleReaches } from '../../drives/caller-grants';
 import { privateChannelFoldersFor, sessionPrivateChannelFolder } from '../../drives/service';
 import { driveStorageAvailable } from '../../drives/volumes';
 import { artifactSight, canManage, getArtifact, mayWrite, type Viewer } from '../../artifacts/service';
@@ -51,10 +53,12 @@ export async function authorizeArtifactCaller(c: Context, projectId: string, mod
     privateChannelFoldersFor(projectId, loaded.userId as string, bound),
     bound ? sessionPrivateChannelFolder(bound) : Promise.resolve(null),
   ]);
+  const peopleGrants = resolveFeatureFlag(loaded.row.metadata, 'path_access');
   const viewer: Viewer = {
     userId: loaded.userId as string,
-    peopleGrants: resolveFeatureFlag(loaded.row.metadata, 'path_access'),
-    projectWrite,
+    peopleGrants,
+    // The admin rule of Files, as the Drive routes ask it: never for a session that acts as its agent (AD12).
+    projectWrite: projectWrite && adminRuleReaches({ actor: await actorFor(c, loaded.row.accountId), bound, pathAccess: peopleGrants }),
     manageAny,
     artifactWrite,
     editShares: resolveFeatureFlag(loaded.row.metadata, 'artifact_feature_flag'),

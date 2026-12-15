@@ -435,19 +435,17 @@ describe('4b. session create over HTTP: the pin is written with the session row'
 
   test('a roster read past the read deadline: 503 config_read_timeout, no session', async () => {
     const w = await workspace('on');
-    const expiries: Array<() => void> = [];
-    setConfigReadDeadlineTimer(() => {
-      let expire!: () => void;
-      const expired = new Promise<void>((resolve) => (expire = resolve));
-      expiries.push(expire);
-      return { expired, cancel: () => {} };
-    });
+    // One switch for every deadline, so a read that starts after it expires too: the pending read below can be a
+    // background one of an earlier session, with the roster read still to come.
+    let expire!: () => void;
+    const expired = new Promise<void>((resolve) => (expire = resolve));
+    setConfigReadDeadlineTimer(() => ({ expired, cancel: () => {} }));
     const held = fake.gate();
     try {
       const outcome = createIn(w);
       for (let i = 0; i < 500 && held.pending() === 0; i++) await new Promise((r) => setTimeout(r, 0));
       expect(held.pending()).toBeGreaterThan(0);
-      for (const expire of expiries) expire();
+      expire();
       const { res, body } = await outcome;
       expect({ status: res.status, body }).toMatchObject({ status: 503, body: { code: 'config_read_timeout' } });
     } finally {

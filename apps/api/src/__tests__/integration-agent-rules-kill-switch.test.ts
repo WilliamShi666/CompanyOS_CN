@@ -61,6 +61,11 @@ test('off: the rule no longer applies → 200; the list still limits → 403 age
   expect((await call('GET', '/sessions')).status).toBe(200);
   const secrets = await call('GET', '/secrets');
   expect([secrets.status, secrets.body?.code, secrets.body?.source]).toEqual([403, 'agent_scope_insufficient', 'agent_permissions']);
+  // A grant fixes it, so the refusal carries the ask.
+  const action = secrets.body?.action as string;
+  expect(secrets.body?.request_access).toEqual({ resource_type: 'permission', resource_id: action, level: 'use' });
+  expect(secrets.body?.ask).toBe(`kortix access ask permission ${action} --reason "<why>"`);
+  expect(String(secrets.body?.message)).toContain(`kortix access ask permission ${action}`);
 });
 
 test('off: a people-only operation and a HUMAN_ONLY action are refused, never held for a person', async () => {

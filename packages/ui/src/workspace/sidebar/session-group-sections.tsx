@@ -39,7 +39,7 @@ import { useTranslations } from '../../i18n';
 import { cn } from '../../internal/lib/utils';
 import { Button } from '../../primitives/button';
 import { ConfirmDialog } from '../../primitives/confirm-dialog';
-import { Disclosure, DisclosureContent, DisclosureTrigger } from '../../primitives/disclosure';
+import { DISCLOSURE_TRANSITION, Disclosure, DisclosureContent, DisclosureTrigger } from '../../primitives/disclosure';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -59,7 +59,8 @@ import {
 } from '../../session/list/session-list-chrome';
 import { CaretRightSolidIcon } from '../../icons/caret-right-solid';
 import { uiRoutes } from '../../lib/routes';
-import { UiLink, useUiPathname, useUiRouter } from '../../providers/ui-provider';
+import { UiLink, useUiRouter } from '../../providers/ui-provider';
+import { useMountAfterOpen } from '../../hooks/use-lazy-dialog';
 
 /** A dragged session row carries its id under this type. */
 const SESSION_DRAG_TYPE = 'application/x-kortix-session';
@@ -309,7 +310,7 @@ export function SpacesHeading({
       open={open}
       onOpenChange={onToggle}
       className="group/spaces space-y-px"
-      transition={{ duration: 0.15, ease: 'easeOut' }}
+      transition={DISCLOSURE_TRANSITION}
     >
       <div className={cn('group/spaces-header hover:bg-sidebar-row flex items-center gap-1 rounded-lg px-2 transition-colors', SESSION_ROW_HEIGHT_CLASS)}>
         <DisclosureTrigger>
@@ -355,6 +356,8 @@ export function SpacesHeading({
 interface SessionGroupSectionsProps {
   projectId: string;
   groups: readonly ProjectSessionGroup[];
+  /** The active space id derived from the current URL, or null when not on a space page. */
+  activeSpaceId?: string | null;
   /** The Labels facet, sent to every group's list like the main list's. */
   labels: string[] | undefined;
   collapsedSectionIds: ReadonlySet<string>;
@@ -386,6 +389,7 @@ function SessionGroupSection({
   projectId,
   group,
   groupIds,
+  activeSpaceId,
   labels,
   collapsedSectionIds,
   onToggleSection,
@@ -402,8 +406,7 @@ function SessionGroupSection({
   const open = collapsedSectionIds.has(sectionId);
   const spaceHref = uiRoutes().sessionSpace?.(projectId, group.group_id) ?? null;
   // The space whose page is open reads as the current row, as a nav row does.
-  const pathname = useUiPathname();
-  const current = !!spaceHref && !!pathname && pathname.endsWith(spaceHref);
+  const current = !!spaceHref && activeSpaceId === group.group_id;
   // Any starter and any depth, like Pinned: a session is in a group because
   // someone put it there. Loaded only while the group is open.
   const query = useProjectSessions(projectId, {
@@ -433,7 +436,7 @@ function SessionGroupSection({
         open={open}
         onOpenChange={() => onToggleSection(sectionId)}
         className="group/section space-y-1"
-        transition={{ duration: 0.15, ease: 'easeOut' }}
+        transition={DISCLOSURE_TRANSITION}
       >
         <div
           draggable
@@ -554,8 +557,8 @@ function SessionGroupMenu({
   const tGroups = useTranslations('sidebar.sessionGroups');
   const router = useUiRouter();
   const spaceHref = uiRoutes().sessionSpace?.(projectId, group.group_id) ?? null;
-  const pathname = useUiPathname();
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuMounted = useMountAfterOpen(menuOpen);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const remove = useDeleteProjectSessionGroup(projectId);
   const afterClose = (fn: () => void) => {
@@ -583,58 +586,60 @@ function SessionGroupMenu({
             <DotsThreeIcon className="size-4" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="right" className="w-44" onCloseAutoFocus={keepFocusForNewGroup}>
-          {spaceHref ? (
-            <>
-              <DropdownMenuItem className="cursor-pointer" onSelect={() => router.push(spaceHref)}>
-                <StackIcon />
-                {tGroups('openSpace')}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-            </>
-          ) : null}
-          <DropdownMenuItem
-            className="cursor-pointer"
-            onSelect={() => {
-              markNewGroupFocus();
-              afterClose(onNewGroup);
-            }}
-          >
-            <PlusIcon />
-            {tGroups('newGroup')}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem className="cursor-pointer" onSelect={() => afterClose(onRename)}>
-            <PencilSimpleIcon />
-            {tGroups('rename')}
-          </DropdownMenuItem>
-          <DropdownMenuItem className="cursor-pointer" disabled={!onMoveUp} onSelect={() => onMoveUp && onReorder(onMoveUp)}>
-            <ArrowUpIcon />
-            {tGroups('moveUp')}
-          </DropdownMenuItem>
-          <DropdownMenuItem className="cursor-pointer" disabled={!onMoveDown} onSelect={() => onMoveDown && onReorder(onMoveDown)}>
-            <ArrowDownIcon />
-            {tGroups('moveDown')}
-          </DropdownMenuItem>
-          {onCollapseOthers ? (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem className="cursor-pointer" onSelect={onCollapseOthers}>
-                <ArrowsInLineVerticalIcon />
-                {tGroups('collapseOthers')}
-              </DropdownMenuItem>
-            </>
-          ) : null}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            className="cursor-pointer"
-            variant="destructive"
-            onSelect={() => afterClose(() => setConfirmOpen(true))}
-          >
-            <TrashIcon />
-            {tGroups('delete')}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
+        {menuMounted && (
+          <DropdownMenuContent align="start" side="right" className="w-44" onCloseAutoFocus={keepFocusForNewGroup}>
+            {spaceHref ? (
+              <>
+                <DropdownMenuItem className="cursor-pointer" onSelect={() => router.push(spaceHref)}>
+                  <StackIcon />
+                  {tGroups('openSpace')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            ) : null}
+            <DropdownMenuItem
+              className="cursor-pointer"
+              onSelect={() => {
+                markNewGroupFocus();
+                afterClose(onNewGroup);
+              }}
+            >
+              <PlusIcon />
+              {tGroups('newGroup')}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="cursor-pointer" onSelect={() => afterClose(onRename)}>
+              <PencilSimpleIcon />
+              {tGroups('rename')}
+            </DropdownMenuItem>
+            <DropdownMenuItem className="cursor-pointer" disabled={!onMoveUp} onSelect={() => onMoveUp && onReorder(onMoveUp)}>
+              <ArrowUpIcon />
+              {tGroups('moveUp')}
+            </DropdownMenuItem>
+            <DropdownMenuItem className="cursor-pointer" disabled={!onMoveDown} onSelect={() => onMoveDown && onReorder(onMoveDown)}>
+              <ArrowDownIcon />
+              {tGroups('moveDown')}
+            </DropdownMenuItem>
+            {onCollapseOthers ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem className="cursor-pointer" onSelect={onCollapseOthers}>
+                  <ArrowsInLineVerticalIcon />
+                  {tGroups('collapseOthers')}
+                </DropdownMenuItem>
+              </>
+            ) : null}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              className="cursor-pointer"
+              variant="destructive"
+              onSelect={() => afterClose(() => setConfirmOpen(true))}
+            >
+              <TrashIcon />
+              {tGroups('delete')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        )}
       </DropdownMenu>
       <ConfirmDialog
         open={confirmOpen}
@@ -652,7 +657,7 @@ function SessionGroupMenu({
               successToast(tGroups('deleted'));
               // Deleting the space you are looking at leaves its page for the spaces list,
               // not a "This space does not exist" screen.
-              if (spaceHref && pathname?.endsWith(spaceHref)) {
+              if (spaceHref && typeof window !== 'undefined' && window.location.pathname.endsWith(spaceHref)) {
                 router.push(uiRoutes().sessionSpaces?.(projectId) ?? uiRoutes().project(projectId));
               }
             },

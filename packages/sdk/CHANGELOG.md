@@ -5,6 +5,65 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added (ask for access to one resource)
+- `requestAccess(workspaceId, { resourceType, resourceId, level?, reason? })`, `listGrantRequests`,
+  `decideGrantRequest` (`GrantRequest`, `GrantRequestDecision`, `GrantResourceType`, `GrantLevel`):
+  a person or an agent that lacks a resource asks for it; whoever could grant it decides, with their
+  own authority. `SessionAskKind` and `NeedsYouKind` gain `grant`; `SessionAsk.grant` carries the request.
+- `GrantResourceType` adds `skill`, `command`, `extension`, `tool` (an agent's lists) and `role` (a person
+  asks for the workspace role `manager`). A person also asks for a shared account (`connector`, its
+  connection id) and a shared `secret`.
+- `requestAccessOf(error)` (`RequestAccessInput`): the request a refused call names, ready for
+  `requestAccess`, or null when no grant fixes the refusal. Show "Request access" only when it is set.
+- React: `useGrantRequests(workspaceId)` (the open requests, plus `decide({ requestId, decision })`, which
+  refreshes the requests, the asks and Needs you) and `useRequestAccess(workspaceId)`. Query key
+  `qk.project.grantRequests(id)`.
+
+### Added (an agent calling an App is its own principal)
+- `KortixMember.agent` (`KortixMemberAgent`: `serviceAccountId`, `name`, `sessionId`, `onBehalfOf`,
+  `actsForPerson`): the agent behind a call, read from a sign-in token's `act` claim, the gate's
+  `/_kortix/viewer` answer or the signed viewer header. Absent on a person's own call. An agent's
+  `userId` is its service account; `onBehalfOf` records who asked. `actsForPerson` is true only for
+  My Kortix, a person's own assistant. A token from an older Kortix (`kind: "agent"`, no `act`)
+  reads as the agent.
+- `requireKortixMember(claims, { humanOnly: true })` refuses every agent call as `forbidden`.
+- `KortixAppViewer.agent` and `KortixGuardedViewer.agent` carry the same agent from the gate.
+- `KortixAppViewer.approval` and `KortixGuardedViewer.approval` (`KortixAppApproval`: `executionId`,
+  `approvedBy`): set on the run of an App connector action a person approved first.
+
+### Added (which of your own files a session sees; flag `path_access`)
+- `CreateProjectSessionInput.file_scope` (`string[] | null`): the paths of your own Files folder a
+  new session sees. A picked folder mounts, a picked file arrives as a copy whose saves go back to
+  Files. `[]`: none of your files; `null`: your whole folder; omitted: your saved default for the
+  agent, else your whole folder. Your `Memory` folder stays in every scope, `[]` included. The
+  session reads it back in `metadata.file_scope.paths`. With `path_access` off a list answers
+  400 `file_scope_unavailable` and `null` changes nothing.
+- `getAgentFileScope(projectId, agentName)` and `setAgentFileScope(projectId, agentName, paths)`
+  (`AgentFileScope`): your saved default per agent; `null` removes it. On the facade:
+  `kortix.project(id).agentFileScope.get(agent)` and `.set(agent, paths)`.
+- `useAgentFileScope(projectId, agentName, { enabled? })` and `useSetAgentFileScope(projectId,
+  agentName)` (`@kortix/sdk/react`): the read and the save of that default. The read sends no
+  request while `path_access` is off; a save answers the read at once
+  (`qk.project.agentFileScope`).
+
+### Added (the agent page with `path_access` on: Save or Suggest)
+- `isHeldWrite(error)`: true for a write the API held for a person (`status` 202, a suggestion,
+  nothing saved). A retry policy skips it (a second send joins the suggestion again), and an error
+  toast does not report it.
+- `agentConfigHeld(error)`: the suggestion an agent config save became (`ConfigChangeHeld`), or `null`.
+  `updateAgentConfig` now throws a held answer (HTTP 202, nothing saved) as an `ApiError` (`status`
+  202, `code` `agent_config_held`) instead of resolving it as saved. Before, a caller read it as a
+  saved block. With the flag off a held answer comes only from an agent session's save.
+- `AgentConfigResponse.access` (`AgentConfigAccess`): with `path_access` on, for a person, their level
+  on `/Agents/<name>.yaml` (`read`, `write`, `manage`) and the keys their save applies (`saves`).
+  A change of any other key at `write` is a suggestion a person with manage accepts. At `read`,
+  `saves` is empty: every change is a suggestion.
+- `AgentConfigResponse.suggestion` (`AgentConfigSuggestion`): the caller's own open suggestion that
+  holds the agent's file. `block` is then the suggestion's copy, and the next save joins it.
+- `setAgentConnectorAccess(..., { revoke: { allSlugs } })`: with `path_access` on, a save that leaves the
+  agent no account on the connector also drops the connector from its `connectors` list in the same
+  config version (`revoked: true` in the answer). Before, a removal took two saves and two versions.
+
 ### Added (an agent's rules live in its file; flag `path_access`)
 - `connectorRulesHeld(error)`: the suggestion a connector rule change became (`ConfigChangeHeld`), or
   `null`. With the config volume on, the API holds a rule change that needs a level the writer lacks
@@ -18,7 +77,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   it inline in the agent's file. The call keeps every account the caller does not see (another
   member's private account the call does not name), with its rule set and default. When such an
   account is the default and the call marks another, or the call would make it the default, the API
-  answers 409 `default_account_not_yours`.
+  answers 409 `default_account_not_yours`. With `path_access` off the call keeps those accounts too,
+  with the same 409: before, it replaced every account of the agent on the connector.
+- `AgentConnectorAccessCell.has_hidden_default` (optional `boolean`): the cell's default account is one
+  the caller is not shown (another member's private account), so `accounts` lists no default. A
+  `setAgentConnectorAccess` call that marks a default then answers 409 `default_account_not_yours`:
+  send the shown accounts without a default mark. An API older than this field omits it.
 
 ### Added (turn errors: a provider content filter)
 - `TURN_ERROR_CODES` and `TurnErrorCode` gain `content_filter`. The daemon writes it with a
@@ -95,10 +159,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added (Drive-style access A7.5: an agent's skills list at write; flag `path_access`)
 - `CONFIG_HOLD_REASON_CODES` and `CONFIG_SUGGESTION_REFUSAL_CODES` gain `skill_not_readable`: a
-  change that adds a skill to an agent's list is held when the writer does not read that skill,
-  and an accept is refused (403, `action` `project.file.read`) when the accepter does not.
-- `HeldConfigChangeRequirements.reads` (optional): the skill folders an accepter must read
-  (`/Skills/<name>`, or `/Skills` for a list that gives an agent every skill).
+  change that gives an agent a skill, a prompt file, a tool, an extension or a command is held when
+  the writer does not read its file, and an accept is refused (403, `action` `project.file.read`)
+  when the accepter does not.
+- `HeldConfigChangeRequirements.reads` (optional): the Files paths an accepter must read: a skill's
+  folder (`/Skills/<name>`, or `/Skills` for a list that gives an agent every skill), or the file of
+  a prompt, a tool, an extension or a command (`/Config/...`).
 
 ### Added (Bots v1: Bots = Agents; flag `kortix_bot`)
 - `markBotRead`, `listAllBotRuns` and `getNeedsYou`, on the client

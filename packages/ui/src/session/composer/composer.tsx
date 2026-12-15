@@ -62,9 +62,9 @@ import { useModelConnectionGate } from '../models/use-model-connection-gate';
 import { NO_AGENT_ACCESS_HINT, NO_AGENT_ACCESS_LABEL } from './composer-agent-access';
 import { resolveProgramAgent } from './agent-selector';
 import { useComposerDropZone } from './composer-drop-zone';
-import type { DraftScope, StoredDraft } from './draft/composer-draft';
-import { finishedDraftUploads, keepUnsentUploadFile, restoreDraftUploads } from './draft/draft-uploads';
-import { useComposerDraft } from './draft/use-composer-draft';
+import type { DraftScope, StoredDraft, StoredUpload } from './draft/composer-draft';
+import { finishedDraftUploads, keepUnsentUploadFile, restoreDraftUploads, sentDraftUpload } from './draft/draft-uploads';
+import { useComposerDraft, type DraftDocInput } from './draft/use-composer-draft';
 import { commandBlocker, sendBlocker, sendBlockerMessage } from './send-blockers';
 import {
   ComposerAboveCard,
@@ -131,7 +131,7 @@ import { useLatestRef } from './hooks/use-latest-ref';
 import { controlToOpenFor, hostSlashActions, localizedSlashActions, slashActionShown, type SlashAction } from './menus/slash-actions';
 import type { SlashFile } from './menus/slash-files';
 import { promptHistoryEntries, stepPromptHistory } from './prompt-history';
-import { SUGGESTION_MENU_ATTR } from './esc-to-stop';
+import { subscribeSuggestionListbox } from './menus/suggestion-aria';
 import { QuoteList } from './quote-list';
 import { createSubmitLatch } from './submit-latch';
 import type { AttachedFile, TrackedMention } from './types';
@@ -282,6 +282,10 @@ export interface SessionChatInputProps {
   selectedVariant?: string | null;
   onVariantChange?: (variant: string | null | undefined) => void;
   messages?: SessionLogMessage[];
+  /** Precomputed prompt history entries so hosts can omit raw streaming `messages`. */
+  promptHistory?: readonly string[];
+  /** Precomputed context usage snapshot so hosts can omit raw streaming `messages`. */
+  contextUsage?: ContextUsage;
   sessionId?: string;
   projectId?: string;
   /**
@@ -647,6 +651,8 @@ function ComposerImpl(props: SessionChatInputProps) {
   selectedVariant = null,
   onVariantChange,
   messages,
+  promptHistory: promptHistoryProp,
+  contextUsage: contextUsageProp,
   sessionId,
   projectId,
   draftScope = null,
@@ -840,7 +846,17 @@ function ComposerImpl(props: SessionChatInputProps) {
     () => finishedDraftUploads(attachedFiles, promptAttachmentItems),
     [attachedFiles, promptAttachmentItems],
   );
-  const draftUploads = useMemo(() => finishedUploads.map(({ upload }) => upload), [finishedUploads]);
+  /**
+   * Finished uploads a kept-on-screen send (`clearOnSend={false}`) holds until its host takes it.
+   * Submitting them hides them from the tray's list, but they are still the draft's: a reload
+   * while the host waits brings them back with the text.
+   */
+  const [sendingUploads, setSendingUploads] = useState<readonly StoredUpload[]>([]);
+  const draftUploads = useMemo(() => {
+    const listed = finishedUploads.map(({ upload }) => upload);
+    const ids = new Set(listed.map((upload) => upload.attachment_id));
+    return [...listed, ...sendingUploads.filter((upload) => !ids.has(upload.attachment_id))];
+  }, [finishedUploads, sendingUploads]);
   const finishedUploadsRef = useRef(finishedUploads);
   useEffect(() => {
     finishedUploadsRef.current = finishedUploads;
@@ -937,9 +953,12 @@ function ComposerImpl(props: SessionChatInputProps) {
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const historyIndexRef = useRef<number | null>(null);
   const applyingHistoryRef = useRef(false);
-  const historyEntries = useMemo(() => promptHistoryEntries(messages), [messages]);
+  const historyEntries = useMemo(
+    () => promptHistoryProp ?? promptHistoryEntries(messages),
+    [promptHistoryProp, messages],
+  );
   const handleEditorDocChange = useCallback(
-    (doc: JSONContent, isEmpty: boolean) => {
+    (doc: DraftDocInput, isEmpty: boolean) => {
       pasteUndoRef.current = [];
       if (!applyingHistoryRef.current && historyIndexRef.current !== null) {
         historyIndexRef.current = null;
@@ -1195,10 +1214,13 @@ function ComposerImpl(props: SessionChatInputProps) {
       })),
     [lockForQuestionRef, pickDriveFileRef, removeAttachedFileRef],
   );
-  const handleDocChangeWithDrive = useCallback(
-    (doc: JSONContent, isEmpty: boolean) => {
-      handleEditorDocChange(doc, isEmpty);
-      driveChipSync().onDoc(doc, applyingHistoryRef.current);
+  const handleDocChangeWithDriveLazy = useCallback(
+    (getDoc: () => JSONContent, isEmpty: boolean, hasDriveChip: boolean) => {
+      handleEditorDocChange(getDoc, isEmpty);
+      // Skip JSON serialization on normal typing when no drive chips exist or were tracked.
+      if (hasDriveChip || driveChipSyncRef.current !== null) {
+        driveChipSync().onDoc(getDoc(), applyingHistoryRef.current);
+      }
     },
     [driveChipSync, handleEditorDocChange],
   );
@@ -1346,79 +1368,40 @@ function ComposerImpl(props: SessionChatInputProps) {
     return () => editorElement.removeEventListener('keydown', onKeyDown);
   }, [editorElement, cycleAgent]);
 
+  // Wire aria-controls + aria-activedescendant directly from the open suggestion
+  // menu's lightweight pub-sub (`menus/suggestion-aria.ts`) while the editor has
+  // focus — zero `document.body` MutationObserver or `querySelectorAll` scans.
   useEffect(() => {
     if (!editorElement) return;
 
-    const isSuggestionListbox = (el: Element): el is HTMLElement => {
-      if (!(el instanceof HTMLElement)) return false;
-      if (el.getAttribute('role') !== 'listbox') return false;
-      return el.hasAttribute(SUGGESTION_MENU_ATTR);
-    };
+    let unsubscribe: (() => void) | null = null;
 
-    let attached: HTMLElement | null = null;
-    let attrObserver: MutationObserver | null = null;
-    let bodyObserver: MutationObserver | null = null;
-
-    const sync = () => {
-      if (!attached) return;
-      if (!attached.id) {
-        const suffix = attached.getAttribute(SUGGESTION_MENU_ATTR) === 'mention' ? 'mention' : 'slash';
-        attached.id = `composer-suggestions-${suffix}`;
-      }
-      editorElement.setAttribute('aria-controls', attached.id);
-      const activeId = attached.getAttribute('aria-activedescendant');
-      if (activeId) editorElement.setAttribute('aria-activedescendant', activeId);
-      else editorElement.removeAttribute('aria-activedescendant');
-    };
-
-    const detachListbox = () => {
-      attrObserver?.disconnect();
-      attrObserver = null;
-      attached = null;
+    const clearAria = () => {
       editorElement.removeAttribute('aria-controls');
       editorElement.removeAttribute('aria-activedescendant');
     };
 
-    const attachListbox = (el: HTMLElement) => {
-      attached = el;
-      attrObserver = new MutationObserver(sync);
-      attrObserver.observe(el, { attributes: true, attributeFilter: ['aria-activedescendant'] });
-      sync();
+    const startSync = () => {
+      if (unsubscribe) return;
+      unsubscribe = subscribeSuggestionListbox((state) => {
+        if (!state) {
+          clearAria();
+          return;
+        }
+        editorElement.setAttribute('aria-controls', state.id);
+        if (state.activeId) editorElement.setAttribute('aria-activedescendant', state.activeId);
+        else editorElement.removeAttribute('aria-activedescendant');
+      });
     };
 
-    const findListbox = (): HTMLElement | null => {
-      const candidates = document.body.querySelectorAll<HTMLElement>('[role="listbox"]');
-      for (const el of candidates) {
-        if (isSuggestionListbox(el)) return el;
-      }
-      return null;
+    const stopSync = () => {
+      unsubscribe?.();
+      unsubscribe = null;
+      clearAria();
     };
 
-    const reconcile = () => {
-      const found = findListbox();
-      if (found && found !== attached) {
-        detachListbox();
-        attachListbox(found);
-      } else if (!found && attached) {
-        detachListbox();
-      }
-    };
-
-    const startObserving = () => {
-      if (bodyObserver) return;
-      reconcile(); // initial sync — no waiting for the first future mutation
-      bodyObserver = new MutationObserver(reconcile);
-      bodyObserver.observe(document.body, { childList: true, subtree: true });
-    };
-
-    const stopObserving = () => {
-      bodyObserver?.disconnect();
-      bodyObserver = null;
-      detachListbox();
-    };
-
-    const onFocusIn = () => startObserving();
-    const onFocusOut = () => stopObserving();
+    const onFocusIn = () => startSync();
+    const onFocusOut = () => stopSync();
 
     editorElement.addEventListener('focusin', onFocusIn);
     editorElement.addEventListener('focusout', onFocusOut);
@@ -1427,13 +1410,13 @@ function ComposerImpl(props: SessionChatInputProps) {
       document.activeElement === editorElement ||
       editorElement.contains(document.activeElement)
     ) {
-      startObserving();
+      startSync();
     }
 
     return () => {
       editorElement.removeEventListener('focusin', onFocusIn);
       editorElement.removeEventListener('focusout', onFocusOut);
-      stopObserving();
+      stopSync();
     };
   }, [editorElement]);
 
@@ -1742,8 +1725,8 @@ function ComposerImpl(props: SessionChatInputProps) {
    * token would ripple through `slashActions` into the memoized editor.
    */
   const rawContextUsage = useMemo(
-    () => getContextUsage(messages, models, availableSelectedModel),
-    [messages, models, availableSelectedModel],
+    () => contextUsageProp ?? getContextUsage(messages, models, availableSelectedModel),
+    [contextUsageProp, messages, models, availableSelectedModel],
   );
   const contextUsage = useMemo<ContextUsage>(
     () => ({
@@ -2042,12 +2025,55 @@ function ComposerImpl(props: SessionChatInputProps) {
         setAttachedFiles([]);
       }
 
-      // At hand-off, BEFORE the host runs: a send with uploads posts later, and a
-      // reload in that window must not restore the sent draft. Explicit, NOT
-      // derived from `reset.clear`: a composer can hand a send off without
-      // emptying itself (`clearOnSend={false}`) and its saved draft still has
-      // to go. A refused send saves the draft again in `onFailed`.
-      clearSavedDraft();
+      // A composer that emptied itself hands the draft off now, BEFORE the host
+      // runs: a send with uploads posts later, and a reload in that window must
+      // not restore the sent draft. A refused send saves the draft again in
+      // `onFailed`. A composer that keeps the sent text on screen
+      // (`clearOnSend={false}`: a new session's first prompt) keeps it saved
+      // until the host takes the send: its host holds the prompt until the
+      // server does, so a reload or a failed upload in that window finds the
+      // draft.
+      if (reset.clear) clearSavedDraft();
+      // What the kept draft holds now. Only this snapshot is spent when the host
+      // takes the send: anything added while it waited (project home's billing
+      // check runs before it locks) is a new draft.
+      const draftSnapshot = () =>
+        JSON.stringify([
+          editorRef.current?.getDocument() ?? null,
+          quotesRef.current.map((quote) => quote.text),
+          pastesRef.current,
+          attachedFilesRef.current.map((file) => (file.kind === 'remote' ? file.url : file.uploadId)),
+        ]);
+      const sentDraft = reset.clear ? null : draftSnapshot();
+      // The kept draft's files stay saved until the host takes or refuses the send: a ready
+      // one now, one still uploading once it finishes.
+      const heldUploads: StoredUpload[] = [];
+      const hold = (uploads: StoredUpload[]) => {
+        heldUploads.push(...uploads);
+        setSendingUploads((held) => [...held, ...uploads]);
+      };
+      const sendSettled = new AbortController();
+      if (!reset.clear) {
+        const ready = finishedDraftUploads(filesNow, promptAttachments.attachments);
+        if (ready.length > 0) hold(ready.map(({ upload }) => upload));
+        for (const file of filesNow) {
+          const uploadId = attachedFileUploadId(file);
+          if (!uploadId || ready.some((entry) => entry.uploadId === uploadId)) continue;
+          promptAttachments.whenReady([uploadId], { signal: sendSettled.signal }).then(
+            ([part]) => {
+              const upload = sentDraftUpload(file, part);
+              if (upload && !sendSettled.signal.aborted) hold([upload]);
+            },
+            // A failed upload refuses the send; its draft returns with the tray.
+            () => {},
+          );
+        }
+      }
+      const releaseHeldUploads = () => {
+        sendSettled.abort();
+        if (heldUploads.length > 0)
+          setSendingUploads((held) => held.filter((upload) => !heldUploads.includes(upload)));
+      };
       // The host paints the message, then returns. A send with uploads returns
       // right after the paint (`deliverAfterPaint`), so the next Send never waits
       // behind them. The host releases the uploads after its POST; a send it keeps
@@ -2059,12 +2085,15 @@ function ComposerImpl(props: SessionChatInputProps) {
         send: () =>
           onSend(trimmed, filesToSend, mentionsToSend, attachmentSubmission, placement),
         onSent: () => {
+          if (sentDraft !== null && draftSnapshot() === sentDraft) clearSavedDraft();
+          releaseHeldUploads();
           for (const url of reset.urlsToRevoke) revokeUnsentPreview(url);
         },
         onFailed: () => {
           // The host refused the send before anything durable happened. Its uploads
           // are back in the tray, and the draft returns: a failed file shows its
           // Retry; a ready one sends again without re-upload.
+          releaseHeldUploads();
           sendRefused();
           const currentDoc = editorRef.current?.getDocument() ?? null;
           const currentIsEmpty = editorRef.current?.isEmpty() ?? true;
@@ -2100,9 +2129,8 @@ function ComposerImpl(props: SessionChatInputProps) {
           // The tray draws these files again, so the sent cache no longer owns their pictures.
           disownSentAttachmentPreviews(sentFiles);
           // The draft was cleared at hand-off; the editor holds it again, so save it. Only where
-          // Send cleared the editor — a composer that kept its draft on screen (`clearOnSend`
-          // false) never lost it, and a connector-gate Retry that sends it later must not bring
-          // it back as a saved draft.
+          // Send cleared the editor: a composer that kept its draft on screen (`clearOnSend`
+          // false) kept it saved too.
           const restoredDoc = editorRef.current?.getDocument();
           if (reset.clear && restoredDoc)
             handleDocChange(restoredDoc, editorRef.current?.isEmpty() ?? true);
@@ -2379,7 +2407,8 @@ function ComposerImpl(props: SessionChatInputProps) {
     historyPosition:
       historyIndex === null ? null : { index: historyIndex + 1, total: historyEntries.length },
     setIsEmpty,
-    handleDocChange: handleDocChangeWithDrive,
+    handleDocChangeLazy: handleDocChangeWithDriveLazy,
+    contextUsage: contextUsageProp ?? (messages !== undefined ? contextUsage : undefined),
     allSessions,
     slashActions,
     handleSelectAction,

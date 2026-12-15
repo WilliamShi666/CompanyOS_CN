@@ -1,6 +1,6 @@
 import { Suspense } from 'react';
 
-import { DesktopQuickEntry } from '@/components/desktop/desktop-quick-entry';
+import { DesktopQuickEntryHost } from '@/components/desktop/desktop-quick-entry-host';
 import { AccountHubRouter } from '@/features/accounts/hub/account-hub-router';
 import { BillingReturnWatcher } from '@/features/billing/billing-return';
 import { SignupTrialReturnWatcher } from '@/features/billing/signup-trial-return';
@@ -48,7 +48,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <ExtensionPanelIdentity />
       {/* Desktop app only: starts a session from the Quick Entry bar the global
           shortcut opens over any app. */}
-      <DesktopQuickEntry />
+      <DesktopQuickEntryHost />
       {/* Draws nothing: it routes an account hub place (`?accountId=`, or a
           pane's `openAccountPanel`) to the matching Workspace settings
           section. */}

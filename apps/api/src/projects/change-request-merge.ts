@@ -33,6 +33,7 @@ import { enqueueProjectSnapshot } from '../git-proxy/project-snapshot';
 import { rethrowDatabaseError } from '../shared/database-errors';
 import { secretMergeRefusal } from './change-request-policy';
 import type { SecretScan } from './secret-scan';
+import type { ManifestIssue } from '@kortix/manifest-schema';
 // Its own module, not the `./git` barrel: several route suites replace the
 // barrel wholesale with `mock.module`.
 import { classifyMerge, type MergeClassification } from './change-request-governance';
@@ -293,11 +294,14 @@ function denialRefusal(error: HTTPException, code: string, action: string | null
 /**
  * The would-be-merged manifest must validate; null when it does or when there
  * is none. The create checks of an agent's request (change-request-lifecycle.ts)
- * run it too.
+ * run it too. An error a file may keep but a merge may not add (`newOnly`: a
+ * reserved agent name, Drive-style Access Plan A7.8) refuses only when the
+ * manifest at `change.baseSha` does not hold it too; without a `baseSha`, or a
+ * base that does not read, it refuses.
  */
 export async function manifestRefusal(
   project: Awaited<ReturnType<typeof withProjectGitAuth>>,
-  change: Pick<MergeClassification, 'manifestRef'>,
+  change: Pick<MergeClassification, 'manifestRef'> & { baseSha?: string },
   operation: 'merge' | 'revert' = 'merge',
   /** False for a caller in view mode ({@link ChangeCheckInput.hideAt}): an issue can name any agent, skill or file. */
   names = true,
@@ -308,13 +312,12 @@ export async function manifestRefusal(
   // runs in the CLI's `kortix ship` pre-flight.
   const blocked = `Manifest validation failed — ${operation} blocked.`;
   try {
-    const { validateManifest, manifestCandidatePaths, ManifestImportError } = await import('@kortix/manifest-schema');
+    const { validateManifest, ManifestImportError, newManifestErrors } = await import('@kortix/manifest-schema');
     // `found.content` is the MERGED document when the head declares `imports:`,
     // so the gate validates what the platform will actually run. A broken
     // import (missing file, duplicate name, cycle) blocks the merge with the
     // same 422 a schema violation gets.
-    // git-only: the manifest this git merge lands (a commit sha); a served workspace refuses a merge that changes config.
-    const found = await readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), change.manifestRef).catch(
+    const found = await manifestAtCommit(project, change.manifestRef).catch(
       (err: unknown) => {
         if (err instanceof ManifestImportError) return { importError: err.message } as const;
         throw err;
@@ -330,7 +333,7 @@ export async function manifestRefusal(
     if (found && found.content.trim()) {
       // The root text carries line numbers; a merged `imports:` document has none to give.
       const verdict = validateManifest(found.imports ? found.imports.raw : found.content);
-      if (!verdict.valid) {
+      if (!verdict.valid && newManifestErrors(verdict.issues, await standingIssues(project, change, verdict.issues)).length > 0) {
         return refuse(422, 'MANIFEST_INVALID', {
           error: blocked,
           code: 'MANIFEST_INVALID',
@@ -347,6 +350,33 @@ export async function manifestRefusal(
     const source = operation === 'revert' ? 'the revert commit' : 'head branch';
     return refuse(502, 'MANIFEST_UNREADABLE', { error: names ? `Failed to read the manifest from ${source}: ${msg}` : `Failed to read the manifest from ${source}.` });
   }
+}
+
+/**
+ * The manifest of a commit of this git merge, kortix.yaml before kortix.yml:
+ * the commit it lands, or its base. git-only: a served workspace refuses a
+ * merge that changes config.
+ */
+async function manifestAtCommit(project: Awaited<ReturnType<typeof withProjectGitAuth>>, sha: string) {
+  const { manifestCandidatePaths } = await import('@kortix/manifest-schema');
+  return readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), sha);
+}
+
+/**
+ * The issues of the manifest at `change.baseSha`, read only when `issues` (the
+ * landed manifest's) hold a `newOnly` error ({@link manifestRefusal}); null
+ * when there is no base to read, or it does not read.
+ */
+async function standingIssues(
+  project: Awaited<ReturnType<typeof withProjectGitAuth>>,
+  change: { baseSha?: string },
+  issues: readonly ManifestIssue[],
+): Promise<ManifestIssue[] | null> {
+  if (!change.baseSha || !issues.some((issue) => issue.newOnly && issue.severity === 'error')) return null;
+  const { validateManifest } = await import('@kortix/manifest-schema');
+  const base = await manifestAtCommit(project, change.baseSha).catch(() => null);
+  if (!base?.content.trim()) return null;
+  return validateManifest(base.imports ? base.imports.raw : base.content).issues;
 }
 
 /**

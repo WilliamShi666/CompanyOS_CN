@@ -81,8 +81,3 @@ export async function getFileCommitDiff(
     status: status as FileCommitDiff['status'],
   };
 }
-
-// Kept for API parity with the legacy stub — not currently used.
-export async function getFileAtCommit(): Promise<string> {
-  return '';
-}

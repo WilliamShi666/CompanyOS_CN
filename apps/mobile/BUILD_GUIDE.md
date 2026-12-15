@@ -117,8 +117,11 @@ the existing `mobile-store.yml` builds on EAS, submits Android to Play productio
 and submits iOS for App Review. JS-only changes also wait for that new binary.
 A mobile task does not authorize a production promotion or a manual submission.
 
-`scripts/set-version.test.ts` fails when the copies disagree. Android uses
-Expo’s standard `medium` build worker; `large` requires a paid Expo plan.
+`scripts/set-version.test.ts` fails when the copies disagree. Android builds
+on Expo's `large` worker, which needs a paid Expo plan. The `medium` worker
+(4 vCPU, 15.6 GB) runs out of memory: on 2026-12-13 the Gradle daemon was
+killed during the native C++ builds, with 4 ABIs and with 2. Without a plan,
+EAS refuses the build ("Large resource classes only for subscribers").
 A native change
 (new native module, permission, Expo SDK, anything under `ios/` or `android/`)
 needs a new version and a store build: OTA cannot ship it.

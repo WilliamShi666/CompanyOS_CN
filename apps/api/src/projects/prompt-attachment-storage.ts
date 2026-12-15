@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { promptAttachments, promptAttachmentReferences } from '@kortix/db';
+import { isModelNativeAttachmentMime } from '@kortix/shared';
 import { eq, notExists } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import { db } from '../shared/db';
@@ -145,6 +146,14 @@ export function noReferences() {
       .where(eq(promptAttachmentReferences.attachmentId, promptAttachments.attachmentId)),
   );
 }
+/**
+ * The type an attachment is kept as: one a model reads natively, or
+ * `text/plain` (inert, never sniffed as active content; a pasted-text file is
+ * one). Anything else is bytes.
+ */
+export const storedAttachmentMime = (mime: string): string =>
+  isModelNativeAttachmentMime(mime) || mime === 'text/plain' ? mime : 'application/octet-stream';
+
 /** Storage answers a missing object with 404 or with 400 + `statusCode: '404'`. */
 export function isMissingObject(error: unknown): boolean {
   const { status, statusCode } = (error ?? {}) as { status?: number; statusCode?: string };

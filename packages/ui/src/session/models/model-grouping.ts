@@ -1,4 +1,4 @@
-import { PROVIDER_LABELS } from '@kortix/llm-catalog';
+import { PROVIDER_LABELS } from '@kortix/llm-catalog/lite';
 import type { FlatModel } from '@kortix/sdk/react';
 
 // The gateway exposes its whole catalog through a single `kortix` provider, with

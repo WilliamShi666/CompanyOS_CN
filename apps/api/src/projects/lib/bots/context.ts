@@ -8,7 +8,7 @@
  */
 import { bots } from '@kortix/db';
 import { eq } from 'drizzle-orm';
-import { findProjectDrive, listFolderGrants, personalFolderFor } from '../../../drives/service';
+import { findProjectDrive, listFolderGrants, memberPersonalFolder } from '../../../drives/service';
 import { db } from '../../../shared/db';
 import { logger } from '../../../lib/logger';
 import { AGENT_INSTRUCTIONS_CONTEXT_KEY } from '../inline-colleague';
@@ -26,7 +26,7 @@ export async function personalFolderOf(projectId: string, userId: string): Promi
   try {
     const drive = await findProjectDrive(projectId);
     if (!drive) return fallback;
-    return personalFolderFor(await listFolderGrants(drive), userId) ?? fallback;
+    return (await memberPersonalFolder(drive, await listFolderGrants(drive), userId)) ?? fallback;
   } catch (error) {
     logger.warn('[bots] personal folder read failed', { project_id: projectId, error: error instanceof Error ? error.message : String(error) });
     return fallback;

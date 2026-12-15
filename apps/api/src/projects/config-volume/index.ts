@@ -84,7 +84,7 @@ import { RepoFileNotFoundError } from '../git/files';
 import { normalizeTreePath } from '../git/mirror';
 import { authorKindOf, configAttribution, plainAttribution } from './attribution';
 import { hasVersionPaths, recordVersionPaths, versionRecords } from './paths';
-import { CONFIG_LISTING_TOO_LARGE_CODE } from './record';
+import { CONFIG_COMPILE_MAX_READ_BYTES, CONFIG_LISTING_TOO_LARGE_CODE } from './record';
 import { dropQueuedVolumeDeletion, findConfigVolumeRow, insertConfigVolumeRow, moveConfigVolumeHead, queuedVolumeDeletion, type ConfigVolumeRow } from './rows';
 
 export { authorKindOf, configAttribution } from './attribution';
@@ -661,9 +661,7 @@ export const CONFIG_LIST_MAX_PAGES = 10;
  * folder and the legacy conversion's root. 2,100,000 entries.
  */
 export const CONFIG_COMPILE_MAX_LIST_PAGES = 2 * MAX_IMPORT_FILES + 2 * CONFIG_LIST_MAX_PAGES;
-/** The most bytes of files one compile on a request path reads: the manifest, its imports, and a legacy conversion's prompt files. More than one change may write (`CONFIG_CHANGE_MAX_BYTES`). */
-export const CONFIG_COMPILE_MAX_READ_BYTES = 32 * 1024 * 1024;
-export { CONFIG_LISTING_TOO_LARGE_CODE };
+export { CONFIG_COMPILE_MAX_READ_BYTES, CONFIG_LISTING_TOO_LARGE_CODE };
 
 /** The most listing pages {@link firstConfigFiles} reads. */
 export const FIRST_FILES_MAX_PAGES = 10;

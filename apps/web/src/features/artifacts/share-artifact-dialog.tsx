@@ -85,13 +85,18 @@ export function ShareArtifactDialog({
   const lapsed =
     savedLapsed ?? (artifact as Artifact & { lapsed_edit_user_ids?: string[] }).lapsed_edit_user_ids ?? detail.data?.lapsed_edit_user_ids ?? [];
   const [regranted, setRegranted] = useState<string[]>([]);
-  const activeEditors = editors.filter((id) => !lapsed.includes(id) || regranted.includes(id));
-  const keptEditors = activeEditors.filter((id) => people.includes(id));
+  const lapsedSet = new Set(lapsed);
+  const regrantedSet = new Set(regranted);
+  const peopleSet = new Set(people);
+  const activeEditors = editors.filter((id) => !lapsedSet.has(id) || regrantedSet.has(id));
+  const activeEditorSet = new Set(activeEditors);
+  const keptEditors = activeEditors.filter((id) => peopleSet.has(id));
+  const keptEditorSet = new Set(keptEditors);
   const sameIds = (a: readonly string[], b: readonly string[]) => [...a].sort().join() === [...b].sort().join();
   const changed =
     mode !== saved.visibility ||
     !sameIds(people, saved.shared_with_user_ids) ||
-    (canGrantEdit && !sameIds(keptEditors, savedEditors.filter((id) => !lapsed.includes(id))));
+    (canGrantEdit && !sameIds(keptEditors, savedEditors.filter((id) => !lapsedSet.has(id))));
   // The project roster: the names of the people added, and who can be added.
   const roster = useQuery({
     queryKey: qk.project.access(projectId),
@@ -99,7 +104,8 @@ export function ShareArtifactDialog({
     enabled: open && mode === 'private',
     ...contract('inventory'),
   });
-  const personOf = (id: string) => roster.data?.members.find((m) => m.user_id === id);
+  const membersById = new Map((roster.data?.members ?? []).map((m) => [m.user_id, m]));
+  const personOf = (id: string) => membersById.get(id);
   const setAccess = (id: string, access: Access) => {
     const without = (now: string[]) => now.filter((x) => x !== id);
     setEditors((now) => (access === 'edit' ? [...without(now), id] : without(now)));
@@ -112,7 +118,7 @@ export function ShareArtifactDialog({
   const matches = (roster.data?.members ?? []).filter(
     (m) =>
       m.user_id !== saved.created_by.user_id &&
-      !people.includes(m.user_id) &&
+      !peopleSet.has(m.user_id) &&
       (!needle || m.name?.toLowerCase().includes(needle) || m.email?.toLowerCase().includes(needle)),
   );
   const add = (id: string) => {
@@ -164,7 +170,7 @@ export function ShareArtifactDialog({
     setPeople(next.shared_with_user_ids);
     setEditors(next.edit_user_ids ?? []);
     setSavedLapsed(
-      (result as Artifact & { lapsed_edit_user_ids?: string[] }).lapsed_edit_user_ids ?? lapsed.filter((id) => !keptEditors.includes(id)),
+      (result as Artifact & { lapsed_edit_user_ids?: string[] }).lapsed_edit_user_ids ?? lapsed.filter((id) => !keptEditorSet.has(id)),
     );
     setRegranted([]);
     successToast(t('shareSaved'));
@@ -286,7 +292,7 @@ export function ShareArtifactDialog({
                         <UserAvatar name={name} email={person?.email ?? id} avatarUrl={person?.avatar_url} colorKey={id} size="sm" />
                         <span className="text-foreground min-w-0 flex-1 truncate text-sm">{name}</span>
                         {canGrantEdit ? (
-                          <Select value={activeEditors.includes(id) ? 'edit' : 'view'} onValueChange={(v) => setAccess(id, v as Access)} disabled={update.isPending}>
+                          <Select value={activeEditorSet.has(id) ? 'edit' : 'view'} onValueChange={(v) => setAccess(id, v as Access)} disabled={update.isPending}>
                             <SelectTrigger variant="transparent" className="w-auto shrink-0" aria-label={t('accessFor', { name })}>
                               <SelectValue />
                             </SelectTrigger>

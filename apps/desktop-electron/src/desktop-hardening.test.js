@@ -83,6 +83,15 @@ describe('window state restoration', () => {
       maximized: false,
     });
   });
+
+  it('normalizes persisted zoomFactor with 0.94 default and [0.5, 3] clamp', () => {
+    expect(windowState.normalizeZoomFactor?.(undefined)).toBe(0.94);
+    expect(windowState.normalizeZoomFactor?.(0)).toBe(0.94);
+    expect(windowState.normalizeZoomFactor?.(Number.NaN)).toBe(0.94);
+    expect(windowState.normalizeZoomFactor?.(0.2)).toBe(0.5);
+    expect(windowState.normalizeZoomFactor?.(5)).toBe(3);
+    expect(windowState.normalizeZoomFactor?.(1.1)).toBe(1.1);
+  });
 });
 
 describe('popup navigation policy', () => {
@@ -330,5 +339,20 @@ describe('Electron integration wiring', () => {
     expect(mainSource).toContain(
       'if (!authInfo.isProxy && !isAppOriginChallenge(authInfo))',
     );
+  });
+
+  it('acquires the single-instance lock before loading Sentry or updater', () => {
+    const lockIdx = mainSource.indexOf('app.requestSingleInstanceLock()');
+    expect(lockIdx).toBeGreaterThan(-1);
+    expect(lockIdx).toBeLessThan(mainSource.indexOf("require('./crash-telemetry')"));
+    expect(lockIdx).toBeLessThan(mainSource.indexOf("require('./updater')"));
+  });
+
+  it('wires updater window getters synchronously before menu creation and serializes state files', () => {
+    const configureIdx = mainSource.indexOf('configureAutoUpdater(');
+    expect(configureIdx).toBeGreaterThan(-1);
+    expect(configureIdx).toBeLessThan(mainSource.indexOf('function buildMenu()'));
+    expect(mainSource).toContain('createSerializedFileWriter(statePath)');
+    expect(mainSource).toContain('createSerializedFileWriter(themePath)');
   });
 });

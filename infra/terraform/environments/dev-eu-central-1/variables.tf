@@ -47,15 +47,15 @@ variable "cloudflare_api_key" {
 }
 
 variable "api_image" {
-  description = "Container image for the API. deploy-dev.yml supplies the freshly built kortix/kortix-api:dev-<sha8> tag at apply time."
+  description = "Container image for the API. deploy-dev.yml supplies the freshly built <ECR>/kortix-dev/api:dev-<sha8> tag at apply time. Dev images live in ECR (security-baseline/ecr-dev-images.tf)."
   type        = string
-  default     = "kortix/kortix-api:dev-latest"
+  default     = "935064898258.dkr.ecr.eu-central-1.amazonaws.com/kortix-dev/api:dev-latest"
 }
 
 variable "gateway_image" {
-  description = "Container image for the gateway (LLM proxy)."
+  description = "Container image for the gateway (LLM proxy). Seeds the first task definition only; deploy-dev.yml registers every later revision."
   type        = string
-  default     = "kortix/kortix-gateway:dev-latest"
+  default     = "935064898258.dkr.ecr.eu-central-1.amazonaws.com/kortix-dev/gateway:dev-latest"
 }
 
 variable "gateway_environment" {

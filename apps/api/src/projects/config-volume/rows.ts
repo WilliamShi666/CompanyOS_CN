@@ -16,8 +16,8 @@ import { storedVersionValid } from './record';
 
 export type ConfigVolumeRow = typeof configVolumes.$inferSelect;
 
-export async function findConfigVolumeRow(projectId: string): Promise<ConfigVolumeRow | null> {
-  const [row] = await db.select().from(configVolumes).where(eq(configVolumes.projectId, projectId)).limit(1);
+export async function findConfigVolumeRow(projectId: string, executor: Pick<typeof db, 'select'> = db): Promise<ConfigVolumeRow | null> {
+  const [row] = await executor.select().from(configVolumes).where(eq(configVolumes.projectId, projectId)).limit(1);
   return row ?? null;
 }
 

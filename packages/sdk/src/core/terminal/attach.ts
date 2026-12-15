@@ -106,6 +106,12 @@ export interface TerminalAttachOptions {
   onStatus?(status: TerminalAttachStatus): void;
   /** One dim line for the person ("terminal restarted"). The host decides how to show it. */
   onNotice?(text: string): void;
+  /**
+   * End the attach when the interactive shell exits, as `ssh` does. The daemon
+   * starts a new shell in the same terminal for the next attach. Default: the
+   * attach stays and streams the new shell (a terminal panel).
+   */
+  endOnShellExit?: boolean;
   timers: TerminalAttachTimers;
   /** A random id for this window: 1 to 64 of `A-Z a-z 0-9 _ -`. Injected so the core needs no crypto global. */
   windowId: string;
@@ -621,6 +627,8 @@ export function attachTerminal(options: TerminalAttachOptions): TerminalAttachme
       } else if (message.t === 'start') {
         started(message);
       } else if (message.t === 'exit') {
+        end({ kind: 'exit', code: message.code, signal: message.signal });
+      } else if (message.t === 'restart' && options.endOnShellExit === true) {
         end({ kind: 'exit', code: message.code, signal: message.signal });
       }
       return;

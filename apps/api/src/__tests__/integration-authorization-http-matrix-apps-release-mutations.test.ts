@@ -1,11 +1,22 @@
-import { expect } from 'bun:test';
+import { afterAll, beforeAll, expect } from 'bun:test';
 import { appArtifacts, appDeployments, apps, sessionLifecycleCommands } from '@kortix/db';
 import { eq } from 'drizzle-orm';
 import { db } from '../shared/db';
 import { registerAuthorizationMatrix } from './helpers/authorization-http-matrix';
 
 // Exercise only metadata transitions: no image resolution, object upload,
-// runtime, DNS, edge configuration, or external App URL changes.
+// runtime, DNS, edge configuration, or external App URL changes. Finalize
+// reads the archive's first bytes: a synthetic store answers them.
+const realFetch = globalThis.fetch;
+beforeAll(() => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    return url.includes('/storage/v1/object/app-artifacts/local/') ? new Response(new Uint8Array([0x1f, 0x8b, 0x08, 0x00])) : realFetch(input, init);
+  }) as typeof fetch;
+});
+afterAll(() => {
+  globalThis.fetch = realFetch;
+});
 const operations = ['apps.update', 'apps.artifacts.create', 'apps.artifacts.finalize', 'apps.deployments.delete'];
 const image = 'registry.example.test/local/fixture:1';
 const bytes = Buffer.from('local archive metadata\n');

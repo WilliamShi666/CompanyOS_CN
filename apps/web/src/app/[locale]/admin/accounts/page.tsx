@@ -816,6 +816,9 @@ function FiltersPanel({
     });
   };
 
+  const selectedTiers = new Set(filters.tier);
+  const selectedPaymentStatuses = new Set(filters.paymentStatus);
+
   return (
     <div className="max-h-[70vh] overflow-y-auto">
       <div className="border-border flex items-center justify-between border-b px-4 py-3">
@@ -878,7 +881,7 @@ function FiltersPanel({
             <div key={t.value}>
               <label className="hover:bg-hover flex cursor-pointer items-center gap-2 rounded-xl px-1.5 py-1 text-sm">
                 <Checkbox
-                  checked={filters.tier.includes(t.value)}
+                  checked={selectedTiers.has(t.value)}
                   onCheckedChange={() => toggleTier(t.value)}
                 />
                 <span className="flex-1">{t.label}</span>
@@ -910,7 +913,7 @@ function FiltersPanel({
               className="hover:bg-hover flex cursor-pointer items-center gap-2 rounded-xl px-1.5 py-1 text-sm"
             >
               <Checkbox
-                checked={filters.paymentStatus.includes(p.value)}
+                checked={selectedPaymentStatuses.has(p.value)}
                 onCheckedChange={() => togglePayment(p.value)}
               />
               <span className="flex-1">{p.label}</span>

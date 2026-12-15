@@ -262,7 +262,7 @@ test('request_human: one handoff holds the agent, the panel shows why, Take over
   expect(await agent(session, 'status')).toMatchObject({ status: 'ok', output: { waiting_for_person: { reason: 'Sign in to Example' } } });
 
   // Take over: a control link within the agent’s handoff, no second handoff.
-  const held = await takeOverSessionBrowser({ ...person(session), personName: null });
+  const held = await takeOverSessionBrowser(person(session));
   // The handoff's own link, kept sealed since request_human: the only one that takes input during the handoff.
   expect(held).toMatchObject({ handoff_id: requestId, live_url: `https://live.invalid/#${browserId}-handoff-${requestId}` });
   expect(JSON.stringify(await sessionMeta(session))).not.toContain('live.invalid');
@@ -333,7 +333,7 @@ test('request_human refusals: no browser, no reason, a person already in control
   await launch(session);
   expect(JSON.stringify(await agent(session, 'request_human', { reason: '   ' }))).toContain('request_reason_required');
   // A person took control from the panel (not the agent's request): the agent waits for them instead.
-  await takeOverSessionBrowser({ ...person(session), personName: null });
+  await takeOverSessionBrowser(person(session));
   expect(JSON.stringify(await agent(session, 'request_human', { reason: 'Sign in' }))).toContain('session_browser_takeover_active');
   expect(await steersFor(session)).toHaveLength(0);
 });
@@ -370,17 +370,17 @@ test('the person drives within the agent\'s request on the handoff\'s own link; 
   const requestId = (await agent(session, 'request_human', { reason: 'Sign in to Example' })).output!.request_id as string;
   const mints = () => calls.filter((c) => c.path === `/v1/browsers/${browserId}/live-url`).length;
   const before = mints();
-  expect(await takeOverSessionBrowser({ ...person(session), personName: null })).toMatchObject({ handoff_id: requestId, live_url: `https://live.invalid/#${browserId}-handoff-${requestId}` });
+  expect(await takeOverSessionBrowser(person(session))).toMatchObject({ handoff_id: requestId, live_url: `https://live.invalid/#${browserId}-handoff-${requestId}` });
   expect(mints()).toBe(before);
   // A request saved before its link was kept: a control link that names the handoff.
   const meta = await sessionMeta(session);
   const { link: _sealed, ...older } = meta.browser_request as Record<string, unknown>;
   await db.update(projectSessions).set({ metadata: { ...meta, browser_request: older } }).where(eq(projectSessions.sessionId, session));
-  expect(await takeOverSessionBrowser({ ...person(session), personName: null })).toMatchObject({ handoff_id: requestId, live_url: `https://live.invalid/#${browserId}-control-${requestId}` });
+  expect(await takeOverSessionBrowser(person(session))).toMatchObject({ handoff_id: requestId, live_url: `https://live.invalid/#${browserId}-control-${requestId}` });
   expect(calls.filter((c) => c.path === `/v1/browsers/${browserId}/live-url`).at(-1)!.body).toEqual({ mode: 'control', ttl_seconds: expect.any(Number), handoff_id: requestId });
   // A Platinum without hand-off links refuses the field: the same control link without it.
   handoffLinkAnswer = 'unknown_key';
-  expect(await takeOverSessionBrowser({ ...person(session), personName: null })).toMatchObject({ handoff_id: requestId, live_url: `https://live.invalid/#${browserId}-control` });
+  expect(await takeOverSessionBrowser(person(session))).toMatchObject({ handoff_id: requestId, live_url: `https://live.invalid/#${browserId}-control` });
 });
 
 test('a request whose browser idle-paused while it waited: the take-over resumes it and hands the person a fresh link for the request', async () => {
@@ -392,7 +392,7 @@ test('a request whose browser idle-paused while it waited: the take-over resumes
   // Platinum after a filter generation change (#4281): a paused restricted browser wakes only on its own
   // resume, which revokes every earlier URL, the request's saved link included.
   status.set(browserId, 'paused');
-  const held = await takeOverSessionBrowser({ ...person(session), personName: null });
+  const held = await takeOverSessionBrowser(person(session));
   expect(calls.filter((c) => c.method === 'POST' && c.path === `/v1/browsers/${browserId}/resume`)).toHaveLength(1);
   expect(held).toMatchObject({ handoff_id: requestId, live_url: `https://live.invalid/#${browserId}-control-${requestId}` });
   expect(status.get(browserId)).toBe('running');

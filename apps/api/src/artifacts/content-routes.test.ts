@@ -1,5 +1,6 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
 import type { MiddlewareHandler } from 'hono';
+import { Window } from 'happy-dom';
 
 const artifactId = '10000000-0000-4000-8000-000000000001';
 const projectId = '10000000-0000-4000-8000-000000000002';
@@ -49,6 +50,58 @@ beforeEach(() => {
 });
 
 const signed = (path = 'index.html', query = '', token = 'valid', headers?: HeadersInit) => artifactContentApp.request(`http://api.example.test/s/${token}/${path}${query}`, { headers });
+
+const away = 'https://example.com/profile';
+const links = `<p id="kept">Page-owned content</p><a id="plain" href="${away}">Profile</a><a id="self" href="${away}" target="_self">Self</a>`
+  + `<a id="top" href="${away}" target="_top">Top</a><a id="blank" href="${away}" target="_blank">Blank</a><a id="named" href="${away}" target="preview">Named</a>`
+  + '<a id="fragment" href="#kept">Fragment</a><a id="inside" href="other.html">Inside</a><a id="mail" href="mailto:someone@example.com">Mail</a>';
+/** How a viewer's frame asks for the page. */
+const frame = { 'Sec-Fetch-Dest': 'iframe' };
+
+/** The served page in a DOM that runs its scripts: the target each link's click navigates, and the page text after the clicks. */
+async function clickLinks(response: Response, url: string): Promise<{ targets: Record<string, string>; text: string }> {
+  const window = new Window({ url, settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } });
+  const targets: Record<string, string> = {};
+  let clicked = '';
+  window.open = (href?: string | URL, target?: string) => {
+    targets[clicked] = `${target} ${href}`;
+    return null;
+  };
+  window.document.write(await response.text());
+  for (const anchor of Array.from(window.document.querySelectorAll('a'))) {
+    clicked = anchor.id;
+    anchor.click();
+  }
+  const text = window.document.querySelector('#kept')?.textContent ?? '';
+  await window.happyDOM.close();
+  return { targets, text };
+}
+
+test('in a frame, a link to another site opens in a new tab and the page stays; a fragment, a page of the artifact and a named target keep theirs', async () => {
+  const url = 'http://api.example.test/s/valid/';
+  const expected = {
+    plain: `_blank ${away}`, self: `_blank ${away}`, top: `_blank ${away}`, blank: `_blank ${away}`, named: `preview ${away}`,
+    fragment: `_self ${url}#kept`, inside: `_self ${url}other.html`, mail: '_self mailto:someone@example.com',
+  };
+  // A doc renders its Markdown links as plain anchors: the reported page.
+  row = { ...row, type: 'doc', entry: 'report.md' }; files.set('report.md', links);
+  expect(await clickLinks(await signed('', '', 'valid', frame), url)).toEqual({ targets: expected, text: 'Page-owned content' });
+  // An html page, and the same page on its public link.
+  row = { ...row, type: 'html', entry: 'index.html' }; files.set('index.html', `<!doctype html><html><body>${links}</body></html>`);
+  const page = await signed('', '', 'valid', frame);
+  expect(page.headers.get('Vary')).toBe('Sec-Fetch-Dest');
+  expect(await clickLinks(page, url)).toEqual({ targets: expected, text: 'Page-owned content' });
+  const pub = `http://api.example.test/p/${artifactId}/`;
+  expect((await clickLinks(await artifactContentApp.request(pub, { headers: frame }), pub)).targets.plain).toBe(`_blank ${away}`);
+});
+
+test("a script's read of a page (an editor saves what it reads) and a download get the file as written", async () => {
+  const html = `<!doctype html><html><body>${links}</body></html>`;
+  files.set('index.html', html);
+  for (const response of [await signed(), await signed('index.html', '', 'valid', { 'Sec-Fetch-Dest': 'empty' }), await signed('index.html', '?download=1', 'valid', frame)]) {
+    expect(await response.text()).toBe(html);
+  }
+});
 
 test('a page is served byte for byte with the sandbox CSP, its validators and no frame-ancestors; ?annotate=1 changes nothing', async () => {
   for (const query of ['', '?annotate=1']) {

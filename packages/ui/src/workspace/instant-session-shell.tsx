@@ -75,8 +75,8 @@ export function InstantSessionShell({
   stage: SessionStartStage;
   /** Immutable project-session agent returned by /start. */
   boundAgentName?: string | null;
-  /** Fired once the first send is durable, or kept on screen by a held send, so the
-   *  page can mount the real chat and crossfade it in. */
+  /** Fired once the first send is durable, so the page can mount the real chat
+   *  and crossfade it in. */
   onSubmit?: () => void;
   /**
    * The real chat underneath already holds the prompt in its transcript: the
@@ -136,7 +136,8 @@ export function InstantSessionShell({
     onSubmit,
     promptInbox,
   });
-  const { submitted, effectiveSubmission, extraSends, handleSend, forgetExtraSend } = send;
+  const { submitted, firstSending, effectiveSubmission, extraSends, handleSend, forgetExtraSend } =
+    send;
   // A queued prompt runs as its author: only they edit or send it, and the
   // session's managers may remove it.
   const viewerId = useUiViewerId();
@@ -258,6 +259,12 @@ export function InstantSessionShell({
       // typed mid-turn gets, rather than racing the boot.
       sessionWorking={!!submitted}
       stopDisabled={!!submitted}
+      // The first send keeps its draft here, locked, until the server holds it
+      // (its uploads finish first), as the project home does: a refusal or a
+      // failed upload leaves the draft, and a reload meanwhile finds it saved.
+      clearOnSend={!!submitted}
+      isSending={firstSending}
+      disabled={firstSending}
       // What was typed while the box boots — see `shellQueueRows`.
       aboveSlot={
         submitted ? (

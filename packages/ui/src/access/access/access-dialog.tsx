@@ -1794,7 +1794,7 @@ export interface AccessChrome {
 export const MODAL_CHROME: AccessChrome = {
   Root: Modal,
   Content: ({ children }: { children?: ReactNode }) => (
-    <ModalContent className="sm:max-w-md">{children}</ModalContent>
+    <ModalContent className="lg:max-w-md">{children}</ModalContent>
   ),
   Header: ModalHeader,
   Title: ModalTitle,

@@ -24,6 +24,16 @@ import { diagnosticsText, formatBytes, usageMinutes, versionView, type VersionSt
 import { deviceStatus } from './device-status';
 import { StatusLabel } from './device-status-label';
 
+const PERCENT_FORMATS = new Map<string, Intl.NumberFormat>();
+function getPercentFormat(locale: string): Intl.NumberFormat {
+  let formatter = PERCENT_FORMATS.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 });
+    PERCENT_FORMATS.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /** The version and, when it matters, its update state: "0.14.19 · Update failed". */
 export function VersionBadge({ device }: { device: CaptureDevice }) {
   const t = useTranslations('capture.devices');
@@ -106,7 +116,8 @@ export function DeviceDetailsModal({
   const machine = d?.machine ?? null;
   const resources = d?.resources ?? null;
   // A percentage of one core: 100 % is one core fully busy.
-  const percent = (value: number) => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(value / 100);
+  const percentFormat = getPercentFormat(locale);
+  const percent = (value: number) => percentFormat.format(value / 100);
 
   return (
     <Modal open={device !== null} onOpenChange={(open) => (open ? null : onClose())}>

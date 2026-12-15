@@ -51,6 +51,7 @@ function usePortReachability(proxyUrl: string): ReachabilityStatus {
     let cancelled = false;
 
     async function probe() {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         // no-cors gives an opaque response (status 0) but succeeds if the
         // server is listening. If the port is down, fetch throws a TypeError.
@@ -66,11 +67,21 @@ function usePortReachability(proxyUrl: string): ReachabilityStatus {
       }
     }
 
-    probe();
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) void probe();
+    };
+
+    void probe();
     const interval = setInterval(probe, 10_000);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
     return () => {
       cancelled = true;
       clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
     };
   }, [proxyUrl]);
 

@@ -37,7 +37,7 @@ import { qk } from './query-keys';
  * `['list-paged', scope, filters]`, `['list-children', parentId, q]`, and
  * `[sessionId]`. Anything longer or different is not a session.
  */
-function isSessionCacheKey(projectId: string, query: Query): boolean {
+export function isSessionCacheKey(projectId: string, query: Query): boolean {
   const prefix = qk.project.sessionsScope(projectId);
   const rest = query.queryKey.slice(prefix.length);
   if (rest[0] === 'list') return rest.length === 2;

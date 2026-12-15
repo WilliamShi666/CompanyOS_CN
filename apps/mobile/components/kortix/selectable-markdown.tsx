@@ -62,7 +62,7 @@ import { genuiVersionOf, separateGenuiClosers } from '@kortix/sdk/genui/fence';
 import { CodeBlock, fenceCode, fenceLanguage } from '@/components/markdown/code-block';
 import { InlineCode } from '@/components/markdown/inline-code';
 import { BlockMath, InlineMath } from '@/components/markdown/math';
-import { MermaidBlock } from '@/components/markdown/mermaid/MermaidBlock';
+import { OpenFenceContext, StreamingBlockContext } from '@/components/markdown/markdown-streaming-context';
 import { mathPlugin } from '@/lib/markdown/math-plugin';
 import { markdownPalette, type MarkdownPalette } from '@/components/markdown/markdown-theme';
 import { isMarkdownSeparatorBlock, splitMarkdown } from '@/lib/markdown/split-blocks';
@@ -86,7 +86,29 @@ import {
   type AstNode,
 } from '@/components/markdown/markdown-table';
 import { IOSSelectableMarkdown } from '@/components/markdown/ios-selection-fallback';
-import { GenuiMessageBlock } from '@/components/genui/genui-message-block';
+
+// Heavy optional block renderers: lazy-required only when a chat actually
+// contains a `genui`/`openui` or `mermaid` fence, so normal chats never
+// eagerly evaluate 19 GenUI components + WebView at startup.
+let cachedGenuiMessageBlock: typeof import('@/components/genui/genui-message-block').GenuiMessageBlock | null = null;
+function getGenuiMessageBlock() {
+  if (!cachedGenuiMessageBlock) {
+    cachedGenuiMessageBlock = (
+      require('@/components/genui/genui-message-block') as typeof import('@/components/genui/genui-message-block')
+    ).GenuiMessageBlock;
+  }
+  return cachedGenuiMessageBlock;
+}
+
+let cachedMermaidBlock: typeof import('@/components/markdown/mermaid/MermaidBlock').MermaidBlock | null = null;
+function getMermaidBlock() {
+  if (!cachedMermaidBlock) {
+    cachedMermaidBlock = (
+      require('@/components/markdown/mermaid/MermaidBlock') as typeof import('@/components/markdown/mermaid/MermaidBlock')
+    ).MermaidBlock;
+  }
+  return cachedMermaidBlock;
+}
 
 
 // Suppress known warning from react-native-markdown-display library
@@ -150,13 +172,6 @@ function handleLibraryLinkPress(url: string): boolean {
 
 
 /**
- * The fence at the end of the current block has no closing marker yet. Code
- * blocks read it to hold highlighting and follow the newest line.
- */
-const OpenFenceContext = createContext(false);
-
-
-/**
  * Stacks rendered constructs with CSS-style collapsed margins: the gap between
  * two siblings is the larger of the first's bottom and the second's top
  * margin, and the first sibling has none. `nodes` and `children` are the
@@ -216,6 +231,7 @@ function FencedCode({ node, isDark }: { node: AstNode; isDark: boolean }) {
   // The raw first word of the info string: `fenceLanguage` may normalize `openui-lang` away.
   const genuiVersion = routeGenui ? genuiVersionOf((node.sourceInfo ?? '').trim().split(/\s+/)[0] ?? '') : null;
   if (genuiVersion !== null) {
+    const GenuiMessageBlock = getGenuiMessageBlock();
     return (
       <GenuiMessageBlock
         code={fenceCode(node.content)}
@@ -228,6 +244,7 @@ function FencedCode({ node, isDark }: { node: AstNode; isDark: boolean }) {
   const code = fenceCode(node.content);
   const language = fenceLanguage(node.sourceInfo);
   if (isMermaidCode(language, code)) {
+    const MermaidBlock = getMermaidBlock();
     return <MermaidBlock chart={code} language={language} isDark={isDark} isStreaming={isStreaming} />;
   }
   if (isMathFenceLanguage(language)) {
@@ -560,6 +577,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
   text,
   isDark,
   openFence,
+  streaming,
   marginTop,
   animate,
 }: {
@@ -567,29 +585,37 @@ const MarkdownBlock = memo(function MarkdownBlock({
   isDark: boolean;
   /** This block ends in a fence that is still streaming. */
   openFence: boolean;
+  /** This block is the tail block of an actively streaming message. */
+  streaming: boolean;
   marginTop: number;
   animate: boolean;
 }) {
   const content = isMarkdownSeparatorBlock(text) ? (
     <MarkdownRule palette={markdownPalette(isDark)} />
   ) : (
-    <OpenFenceContext.Provider value={openFence}>
-      <MarkdownRenderer
-        style={isDark ? DARK_MARKDOWN_STYLES : LIGHT_MARKDOWN_STYLES}
-        rules={isDark ? DARK_MARKDOWN_RULES : LIGHT_MARKDOWN_RULES}
-        mergeStyle={true}
-        markdownit={MARKDOWN_IT}
-        onLinkPress={handleLibraryLinkPress}
-        topLevelMaxExceededItem={TOP_LEVEL_MAX_EXCEEDED_ITEM}
-        allowedImageHandlers={ALLOWED_IMAGE_HANDLERS}
-        defaultImageHandler={DEFAULT_IMAGE_HANDLER}
-      >
-        {text}
-      </MarkdownRenderer>
-    </OpenFenceContext.Provider>
+    <StreamingBlockContext.Provider value={streaming}>
+      <OpenFenceContext.Provider value={openFence}>
+        <MarkdownRenderer
+          style={isDark ? DARK_MARKDOWN_STYLES : LIGHT_MARKDOWN_STYLES}
+          rules={isDark ? DARK_MARKDOWN_RULES : LIGHT_MARKDOWN_RULES}
+          mergeStyle={true}
+          markdownit={MARKDOWN_IT}
+          onLinkPress={handleLibraryLinkPress}
+          topLevelMaxExceededItem={TOP_LEVEL_MAX_EXCEEDED_ITEM}
+          allowedImageHandlers={ALLOWED_IMAGE_HANDLERS}
+          defaultImageHandler={DEFAULT_IMAGE_HANDLER}
+        >
+          {text}
+        </MarkdownRenderer>
+      </OpenFenceContext.Provider>
+    </StreamingBlockContext.Provider>
   );
+  const containerStyle = marginTop ? { marginTop } : undefined;
+  if (!animate) {
+    return <View style={containerStyle}>{content}</View>;
+  }
   return (
-    <Animated.View entering={animate ? BLOCK_ENTERING : undefined} style={marginTop ? { marginTop } : undefined}>
+    <Animated.View entering={BLOCK_ENTERING} style={containerStyle}>
       {content}
     </Animated.View>
   );
@@ -645,6 +671,7 @@ function MarkdownBlocks({ text, isDark, isStreaming }: { text: string; isDark: b
             text={item.text}
             isDark={isDark}
             openFence={fenceGrowing && index === blocks.length - 1}
+            streaming={Boolean(isStreaming) && index === blocks.length - 1}
             marginTop={marginTop}
             animate={index >= (firstCount.current ?? 0)}
           />

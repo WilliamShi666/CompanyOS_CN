@@ -162,8 +162,8 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
         showMobileAppPromo: true,
       });
       await expect(heading(page, 'What will you use Kortix for?')).toBeVisible({ timeout: 60_000 });
-      // The model step counts only while no model can run, so the total is 2 or 3.
-      await expect(page.getByRole('navigation', { name: /^Step 1 of [23]$/ })).toBeVisible();
+      // The use case, the tools, their sign-in and the team: no step asks for a model.
+      await expect(page.getByRole('navigation', { name: 'Step 1 of 4', exact: true })).toBeVisible();
       // The wizard owns the screen: no redirect to the first chat, no kickoff.
       expect(new URL(page.url()).searchParams.get('chat')).toBeNull();
       await page.waitForTimeout(3_000);
@@ -177,22 +177,16 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
       );
       await page.getByRole('button', { name: 'Engineering', exact: true }).click();
       expect((await saved).status()).toBe(200);
-      const modelStep = heading(page, 'Connect a model');
-      const appsStep = heading(page, 'Connect your tools');
-      await expect(modelStep.or(appsStep)).toBeVisible({ timeout: 30_000 });
+      const appsStep = heading(page, 'Which tools does your team use?');
+      await expect(appsStep).toBeVisible({ timeout: 30_000 });
 
       // The saved answer is the server's: a reload resumes past the profile.
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await expect(modelStep.or(appsStep)).toBeVisible({ timeout: 60_000 });
+      await expect(appsStep).toBeVisible({ timeout: 60_000 });
       await expect(heading(page, 'What will you use Kortix for?')).toHaveCount(0);
-      // A runnable model skips its step; with none, the step offers the subscriptions.
-      const modelReady = !(await modelStep.isVisible());
-      if (!modelReady) {
-        await expect(page.getByRole('button', { name: /Connect ChatGPT/ })).toBeVisible({ timeout: 30_000 });
-        await expect(page.getByRole('button', { name: /Connect Claude/ })).toBeVisible();
-        await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
-      }
-      await expect(appsStep).toBeVisible();
+      // Nothing picked: there is nothing to sign in to, so the team is next.
+      await page.getByRole('button', { name: 'Continue', exact: true }).click();
+      await expect(heading(page, 'Invite your team')).toBeVisible();
       expect(writes).toEqual(['profile']);
 
       const stamp = page.waitForResponse(
@@ -203,17 +197,18 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
       await page.getByRole('button', { name: 'Open workspace', exact: true }).click();
       expect((await stamp).status()).toBe(200);
 
-      if (modelReady) {
-        // A runnable model sends the kickoff by itself: the onboarding session opens.
-        await expect(page).toHaveURL(new RegExp(`/workspaces/${user.projectId}/sessions/`), { timeout: 60_000 });
-      } else {
-        // No model: the first chat holds the kickoff, unsent, until one is connected.
+      // A runnable model sends the kickoff by itself: the onboarding session
+      // opens. With none, the first chat holds it and offers the subscriptions.
+      const session = new RegExp(`/workspaces/${user.projectId}/sessions/`);
+      const connectChatGpt = page.getByRole('button', { name: /Connect ChatGPT/ });
+      await expect
+        .poll(async () => session.test(page.url()) || (await connectChatGpt.isVisible()), { timeout: 60_000 })
+        .toBe(true);
+      if (!session.test(page.url())) {
         await expect(composerEditor(page)).toHaveText('Onboard me', { timeout: 60_000 });
         await expect(page.getByRole('heading', { level: 1, name: /I['’]m Kortix\./ })).toBeVisible();
         await expect(page.getByRole('link', { name: 'Your first chat with Kortix' })).toBeVisible();
         await expect.poll(() => new URL(page.url()).searchParams.get('chat')).toBe('first');
-        await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
-        await expect(page.getByRole('button', { name: /Connect ChatGPT/ })).toBeVisible();
         expect(new URL(page.url()).pathname).toBe(`/workspaces/${user.projectId}`);
       }
       expect(writes).toEqual(['profile', 'completed']);
@@ -237,9 +232,9 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
     }
   });
 
-  // With a usable model the wizard says so, and the first chat sends its
-  // kickoff by itself, once: it opens the onboarding session (KRTX-5732).
-  test('with a model: the wizard reads the model as ready and the kickoff opens a session once', async ({
+  // With a usable model the first chat sends its kickoff by itself, once: it
+  // opens the onboarding session (KRTX-5732).
+  test('with a model: the kickoff opens a session once', async ({
     page,
   }) => {
     test.skip(!process.env.E2E_SUPABASE_URL, 'E2E_SUPABASE_URL is required');
@@ -251,11 +246,8 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
       await installBrowserSessionDirect(page, user.session, `/workspaces/${user.projectId}`, authOptions);
       await expect(heading(page, 'What will you use Kortix for?')).toBeVisible({ timeout: 60_000 });
       await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
-      // A runnable model skips the model step and lands on the apps step.
-      const appsStep = heading(page, 'Connect your tools');
-      const connect = page.getByRole('button', { name: /Connect ChatGPT/ });
-      await expect(appsStep.or(connect)).toBeVisible({ timeout: 60_000 });
-      test.skip(!(await appsStep.isVisible()), 'This target exposes no runnable model after funding; real first-send coverage requires one.');
+      await expect(heading(page, 'Which tools does your team use?')).toBeVisible({ timeout: 60_000 });
+      await page.getByRole('button', { name: 'Continue', exact: true }).click();
       const stamp = page.waitForResponse(
         (response) =>
           isOnboardingWrite(response.url(), user.projectId) &&
@@ -264,9 +256,12 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
       );
       await page.getByRole('button', { name: 'Open workspace', exact: true }).click();
       expect((await stamp).status()).toBe(200);
-      await expect(page).toHaveURL(new RegExp(`/workspaces/${user.projectId}/sessions/`), {
-        timeout: 60_000,
-      });
+      const session = new RegExp(`/workspaces/${user.projectId}/sessions/`);
+      const connect = page.getByRole('button', { name: /Connect ChatGPT/ });
+      await expect
+        .poll(async () => session.test(page.url()) || (await connect.isVisible()), { timeout: 60_000 })
+        .toBe(true);
+      test.skip(!session.test(page.url()), 'This target exposes no runnable model after funding; real first-send coverage requires one.');
       await expect(page.getByText('Onboard me').first()).toBeVisible({ timeout: 30_000 });
 
       // Back on the first chat, nothing sends again: the kickoff ran once.
@@ -292,27 +287,27 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
       });
       await installBrowserSessionDirect(page, user.session, `/workspaces/${user.projectId}`, authOptions);
       await expect(heading(page, 'What will you use Kortix for?')).toBeVisible({ timeout: 60_000 });
-      await expect(page.getByRole('navigation', { name: /^Step 1 of [34]$/ })).toBeVisible();
+      await expect(page.getByRole('navigation', { name: 'Step 1 of 5', exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
 
       const chatStep = heading(page, 'Add Kortix to Slack');
-      const modelStep = heading(page, 'Connect a model');
-      await expect(chatStep.or(modelStep)).toBeVisible({ timeout: 60_000 });
-      if (await modelStep.isVisible()) {
-        await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
-      }
-      await expect(chatStep).toBeVisible();
+      const appsStep = heading(page, 'Which tools does your team use?');
+      await expect(chatStep).toBeVisible({ timeout: 60_000 });
       await expect(page.getByRole('link', { name: /^(Add to|Set up) Slack$/ })).toBeVisible();
       await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
-      await expect(heading(page, 'Connect your tools')).toBeVisible();
+      await expect(appsStep).toBeVisible();
 
       // An email answer is no team chat: the setup goes straight to the apps.
-      await page.evaluate(() => localStorage.setItem('kortix:signup-channel', 'email'));
+      // This browser also keeps the step it left, so that goes first.
+      await page.evaluate((projectId) => {
+        localStorage.setItem('kortix:signup-channel', 'email');
+        localStorage.removeItem(`kortix:onboarding-draft:${projectId}`);
+      }, user.projectId);
       await page.reload({ waitUntil: 'domcontentloaded' });
       await expect(heading(page, 'What will you use Kortix for?')).toBeVisible({ timeout: 60_000 });
-      await expect(page.getByRole('navigation', { name: /^Step 1 of [23]$/ })).toBeVisible();
+      await expect(page.getByRole('navigation', { name: 'Step 1 of 4', exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Skip for now', exact: true }).click();
-      await expect(modelStep.or(heading(page, 'Connect your tools'))).toBeVisible({ timeout: 60_000 });
+      await expect(appsStep).toBeVisible({ timeout: 60_000 });
       await expect(chatStep).toHaveCount(0);
     } finally {
       await cleanup(user);
@@ -337,6 +332,8 @@ test.describe('50 — a new project opens on the setup wizard, then the first ch
           accountId: user.accountId,
           userId: user.userId,
           name: `Promo eligible ${Date.now().toString(36)}`,
+          // A workspace with no agent opens on "No agents", where no promo shows.
+          repoUrl: user.repository?.repoUrl,
         })
       ).id;
       await installBrowserSessionDirect(page, user.session, `/workspaces/${secondProjectId}`, {

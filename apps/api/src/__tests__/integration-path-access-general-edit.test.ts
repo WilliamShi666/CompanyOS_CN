@@ -347,7 +347,7 @@ describe('a general row on a path the config no longer holds (T16)', () => {
     const rows = async () => (await generalRows(w)).filter((r) => r.path === '/Skills/extra').map((r) => `${r.who} ${r.level}`);
     expect(await rows()).toEqual(['workspace write']);
     expect(await change(writer.w, w, [], GONE)).toEqual({ status: 202, outcome: 'held', code: 'removal_needs_manage' });
-    expect(lastReason).toContain('needs manage on /Skills/extra; the writer has write there. The change removes what another person, team or agent holds a grant on, or what general access names');
+    expect(lastReason).toContain('needs manage on /Skills/extra. Its author has write there. The change removes what another person, team or agent holds a grant on, or what general access names');
     expect(await rows()).toEqual(['workspace write']);
     expect(await change(w, w, [], GONE)).toEqual(APPLIED);
     expect(await rows()).toEqual([]);

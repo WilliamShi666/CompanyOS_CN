@@ -893,7 +893,7 @@ describe('view mode: every change request answer names no path, agent or skill i
       agents: ['b', 'c'],
       skills: [],
       reads: [],
-      detail: 'Saving this change needs write on /Config/docs/open.md; the writer has read there.',
+      detail: 'Saving this change needs write on /Config/docs/open.md. Its author has read there.',
     });
 
     const as = reviewer.bearer;
@@ -1038,7 +1038,7 @@ describe('view mode: a held change\'s detail is null for a reader without projec
     // The sentence the level check stores for a prompt file two agents share (config-source/apply-change.ts
     // `levelRefusal`): it names a path the reader reads and quotes an agent they may not use. A session's held change
     // stores no `requires`.
-    const detail = 'Saving this change needs write on /Agents/b.yaml; the writer has read there. Agent "worker" does not hold every grant of agent "c".';
+    const detail = 'Saving this change needs write on /Agents/b.yaml. Its author has read there. Agent "worker" does not hold every grant of agent "c".';
     const [row] = await db
       .update(changeRequests)
       .set({ createdBy: reader.userId, metadata: sql`jsonb_set(${changeRequests.metadata}, '{held_change,detail}', ${JSON.stringify(detail)}::jsonb)` })

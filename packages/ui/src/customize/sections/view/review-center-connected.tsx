@@ -1,5 +1,6 @@
 'use client';
 
+import { GrantRequestsSection } from '../../../access/grant-requests/grant-requests-section';
 import { useTranslations } from '../../../i18n';
 /**
  * Review Center wired to live data: fetches the project's review items, maps the
@@ -36,7 +37,7 @@ import {
 import { clearStartStash, contract, qk, reviewItemsOf, useFeatureFlag, useSessionAsks } from '@kortix/sdk/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useUiRouter, useUiSearchParams } from '../../../providers/ui-provider';
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   invalidateReviewInbox,
   useActReviewItem,
@@ -53,8 +54,12 @@ import {
   isApprovalExpiredError,
   itemDeepLink,
 } from '../../../workspace/review/review-actions';
-import { AskDeck, DECK_KINDS, deckOrder } from '../../../session/prompts/ask-deck';
+import { DECK_KINDS, deckOrder } from '../../../session/prompts/ask-deck-model';
 import { ReviewCenter } from '../../../workspace/review/review-center';
+
+const AskDeck = lazy(() =>
+  import('../../../session/prompts/ask-deck').then((mod) => ({ default: mod.AskDeck })),
+);
 import { REVIEW_VERDICT_ANNOUNCED } from '../../../workspace/review/review-reducer';
 import type { ReviewedAccept } from '../../../workspace/review/types';
 
@@ -368,6 +373,7 @@ export function ReviewCenterConnected({ projectName }: { projectName: string }) 
   return (
     <ReviewCenter
       sessionAsks={deckAsks}
+      needsYouRequests={projectId ? <GrantRequestsSection workspaceId={projectId} sessionlessOnly /> : undefined}
       selectedAskId={currentAskId}
       onSelectAsk={setSelectedAskId}
       needsYouDeck={
@@ -376,16 +382,18 @@ export function ReviewCenterConnected({ projectName }: { projectName: string }) 
               // `empty={null}`: in the 5 s Undo window after the last card,
               // the deck draws nothing (the inbox shows its own empty state)
               // rather than "Nothing waits on you" beside rows that do.
-              <AskDeck
-                projectId={projectId}
-                onOpenSession={openSession}
-                empty={null}
-                paused={paused}
-                onCurrentAskChange={setCurrentAskId}
-                onHiddenAskIdsChange={setHiddenAskIds}
-                selectedAskId={selectedAskId}
-                onClearSelection={() => setSelectedAskId(null)}
-              />
+              <Suspense fallback={null}>
+                <AskDeck
+                  projectId={projectId}
+                  onOpenSession={openSession}
+                  empty={null}
+                  paused={paused}
+                  onCurrentAskChange={setCurrentAskId}
+                  onHiddenAskIdsChange={setHiddenAskIds}
+                  selectedAskId={selectedAskId}
+                  onClearSelection={() => setSelectedAskId(null)}
+                />
+              </Suspense>
             )
           : undefined
       }

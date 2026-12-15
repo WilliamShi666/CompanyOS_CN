@@ -737,10 +737,17 @@ export function useSessionPrompts(
     const timer = setInterval(() => {
       const last = stream.lastQueue();
       if (!last || !stream.connected()) return;
+      const visible = withoutRemovedPrompts(sessionId!, last.prompts);
+      // On an idle connected session with 0 pending prompts (and 0 already recorded,
+      // with no active drain floor), avoid mutating Zustand `atMs` every 3 s so idle
+      // working subscribers stay quiet.
+      const livePending = countLiveInboxPrompts(visible);
+      const current = useSessionWorkingStore.getState().inbox[sessionId!];
+      if (livePending === 0 && (current?.pending ?? 0) === 0 && current?.drainedAtMs == null) return;
       const serverAtMs = last.observed_at ? Date.parse(last.observed_at) : Number.NaN;
       noteInboxObservation(
         sessionId!,
-        withoutRemovedPrompts(sessionId!, last.prompts),
+        visible,
         Date.now(),
         Number.isFinite(serverAtMs) ? serverAtMs : undefined,
       );

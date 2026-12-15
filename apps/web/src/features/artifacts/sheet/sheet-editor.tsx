@@ -57,7 +57,7 @@ import {
 import { GoogleSheetImportDialog, SheetShortcutsDialog } from './sheet-dialogs';
 import { loadSheetEngine } from './sheet-engine';
 import { SheetFind } from './sheet-find';
-import { SheetBlankActions, SheetTabsBar } from './sheet-tabs';
+import { SheetBlankActions, SheetTabsBar, useSheetEmpty } from './sheet-tabs';
 import { SheetAskBar, SheetToolbar } from './sheet-toolbar';
 import { delimitedToXlsx, fingerprint, xlsxToDelimited, type SheetEngine } from './sheet-workbook';
 
@@ -468,6 +468,34 @@ export function SheetEditor({
   const [findKey, setFindKey] = useState<number | null>(null);
   const [shortcuts, setShortcuts] = useState(false);
   const [google, setGoogle] = useState(false);
+  const sheetEmpty = useSheetEmpty(controller);
+  /** A Google workbook waiting for "Replace" over a sheet that has values. */
+  const [googleBook, setGoogleBook] = useState<{ name: string; bytes: Uint8Array } | null>(null);
+  /**
+   * A Google Sheet by its link: its .xlsx export loads here at once (a private one through the
+   * project's Google Drive connection). With neither, Kortix brings it in through the chat.
+   */
+  const importGoogle = async (url: string) => {
+    const [{ downloadGoogle, ImportError }, { googleDriveReader }] = await Promise.all([
+      import('../import/import-artifact'),
+      import('../import/google-drive'),
+    ]);
+    let got: { bytes: Uint8Array; name: string };
+    try {
+      got = await downloadGoogle(url, { connector: googleDriveReader(projectId) });
+    } catch (error) {
+      if (error instanceof ImportError && error.code === 'private') {
+        onAsk({ text: t('googlePrompt', { url }), range: null });
+        return;
+      }
+      throw error;
+    }
+    if (!engine.current) throw new Error('The sheet engine is not loaded.');
+    // Throws when the bytes are not a workbook: the dialog says so.
+    engine.current.Workbook.fromBytes(got.bytes).free();
+    if (sheetEmpty) await replaceFile(got.bytes, { tab: 0 });
+    else setGoogleBook({ name: got.name.replace(/\.xlsx$/i, ''), bytes: got.bytes });
+  };
   const [askOpen, setAskOpen] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -634,10 +662,18 @@ export function SheetEditor({
         onGoogle={() => setGoogle(true)}
         onConvert={() => void convert()}
       />
-      <GoogleSheetImportDialog
-        open={google}
-        onOpenChange={setGoogle}
-        onImport={(url) => onAsk({ text: t('googlePrompt', { url }), range: null })}
+      <GoogleSheetImportDialog open={google} onOpenChange={setGoogle} onImport={importGoogle} />
+      <ConfirmDialog
+        open={!!googleBook}
+        onOpenChange={(open) => !open && setGoogleBook(null)}
+        title={t('replaceTitle', { name: googleBook?.name ?? '' })}
+        description={t('replaceHint')}
+        confirmLabel={t('replace')}
+        onConfirm={() => {
+          const next = googleBook;
+          setGoogleBook(null);
+          if (next) void replaceFile(next.bytes, { tab: 0 });
+        }}
       />
       <SheetShortcutsDialog open={shortcuts} onOpenChange={setShortcuts} />
       <ConfirmDialog

@@ -261,7 +261,8 @@ export function pickElement(
 ): string | null {
   if (!chain.length) return null;
   if (deep) return chain[0];
-  for (let i = chain.length - 1; i > 0; i--) if (selected.includes(chain[i])) return chain[i - 1];
+  const selectedSet = new Set(selected);
+  for (let i = chain.length - 1; i > 0; i--) if (selectedSet.has(chain[i])) return chain[i - 1];
   const levels = new Set(selected.map((id) => parentOf(id)));
   for (const id of chain) {
     const parent = parentOf(id);

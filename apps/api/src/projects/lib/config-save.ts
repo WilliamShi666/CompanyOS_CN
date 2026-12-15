@@ -159,6 +159,8 @@ export interface ConfigSaveChange {
   message: string;
   /** The held copy the change was built on (`ParsedManifest.held`): it joins that held change and replaces those files. */
   heldRead?: HeldRead | null;
+  /** The paths the request names itself (`ApplyConfigChangeOptions.named`): a refusal names no other file the writer does not read. */
+  named?: readonly string[];
 }
 
 /** A save that did not land. `conflict`: today's git revision conflict, which a retrying writer reads again on. */
@@ -408,7 +410,7 @@ export async function saveConfigChange(
           async () => ('accountId' in project ? project : await loadProjectRow(project.projectId)),
           new Set(change.files.map((f) => f.path)),
         );
-    const options: ApplyConfigChangeOptions = writer.system ? { system: true } : { authType: writer.authType, sessionPrincipal: writer.sessionPrincipal, check };
+    const options: ApplyConfigChangeOptions = writer.system ? { system: true } : { authType: writer.authType, sessionPrincipal: writer.sessionPrincipal, check, ...(change.named ? { named: change.named } : {}) };
     // A person's or a system write saves as before; only an agent session's change has a hold rule.
     const hold = await configHoldRule(writer, project);
     if (!hold) outcome = await applyConfigChange(writer.actor, project, sent, options);

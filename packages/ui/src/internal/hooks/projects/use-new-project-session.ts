@@ -102,6 +102,8 @@ export type NewProjectSessionOpts = {
     pending_prompt?: PendingSessionPrompt;
     connector_bindings?: SessionConnectorBindingsInput;
     inherit_unbound?: boolean;
+    /** Which of the person's own files the session sees (`path_access`); absent: their default. */
+    file_scope?: string[] | null;
   };
 };
 

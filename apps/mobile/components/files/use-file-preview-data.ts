@@ -3,12 +3,14 @@
  * Shared by `FileViewer` (full screen) and the session's file preview sheet, so
  * the load rules live in one place:
  *
- * - text types load as text, image / PDF / DOCX load as a blob; spreadsheets
- *   and archives show a download prompt, so their bytes are never loaded
- * - an image, and a PDF on iOS, stream to a cache file instead
- *   (`previewReadsFromFile`): the renderer reads `file://` and the bytes never
- *   enter JS. A failed download falls back to the blob read (an older
- *   daemon). The cache file is deleted when the preview closes.
+ * - text types load as text; image / PDF / Office / zip / SQLite load as a
+ *   blob; other binaries show a download prompt, so their bytes are never
+ *   loaded
+ * - an image, video and audio, and a PDF on iOS, stream to a cache file
+ *   instead (`previewReadsFromFile`): the renderer reads `file://` and the
+ *   bytes never enter JS. A failed download falls back to the blob read (an
+ *   older daemon), except for media (`isMediaPreview`): its failed download is
+ *   the error. The cache file is deleted when the preview closes.
  * - a file over the preview limits (`previewDecision`) is not fetched, and a
  *   fetched blob over the limit is never converted: the data URL is a second,
  *   larger copy in JS
@@ -25,6 +27,7 @@ import { previewDecision } from '@/lib/files/preview-limits';
 import {
   FilePreviewType,
   getFilePreviewType,
+  isMediaPreview,
   previewFetchKind,
   previewReadsFromFile,
 } from '@/lib/files/preview-type';
@@ -32,7 +35,8 @@ import {
 interface FilePreviewDataOptions {
   /**
    * `false`: nothing is fetched. The session's file preview sheet passes it for
-   * a file it does not render (a PDF, an Office file, an archive, media).
+   * a file it does not render (`previewsInline`: a legacy Office file, a
+   * tar).
    */
   enabled?: boolean;
 }
@@ -45,8 +49,8 @@ export function useFilePreviewData(
   const [blobUrl, setBlobUrl] = useState<string | undefined>();
 
   const previewType = file ? getFilePreviewType(file.name) : FilePreviewType.OTHER;
-  // Blobs render from a data URL, text renders as text, and the rest (spread-
-  // sheets, archives) download instead of loading.
+  // Blobs render from a data URL, text renders as text, and the rest (other
+  // binaries) download instead of loading.
   const kind = previewFetchKind(previewType);
   const isBinaryFile = kind !== 'text';
   // Size from the directory listing, when it reports one.
@@ -61,8 +65,11 @@ export function useFilePreviewData(
   const imageSource: SharedImageSource | undefined = shared && !sharedFailed ? shared.source : undefined;
   const rendersBlob = kind === 'blob' && !imageSource;
   const shouldFetchText = enabled && !!file && !isBinaryFile && listingDecision !== 'too-large';
-  // A failed cache download for this path sends it to the blob read.
-  const [fileFailedPath, setFileFailedPath] = useState<string | null>(null);
+  // A failed cache download for this path sends it to the blob read; media
+  // has no blob read, so the failure is its error.
+  const media = isMediaPreview(previewType);
+  const [fileFailure, setFileFailure] = useState<{ path: string; error: Error } | null>(null);
+  const fileFailedPath = fileFailure?.path ?? null;
   const [fileAttempt, setFileAttempt] = useState(0);
   const shouldDownloadFile =
     enabled &&
@@ -72,7 +79,8 @@ export function useFilePreviewData(
     listingDecision !== 'too-large' &&
     previewReadsFromFile(previewType, Platform.OS) &&
     fileFailedPath !== file.path;
-  const shouldFetchBlob = enabled && !!file && rendersBlob && listingDecision !== 'too-large' && !shouldDownloadFile;
+  const shouldFetchBlob =
+    enabled && !!file && rendersBlob && listingDecision !== 'too-large' && !shouldDownloadFile && !media;
   const [cached, setCached] = useState<{ path: string; uri: string; size: number | undefined } | null>(null);
   const downloadPath = shouldDownloadFile ? file?.path : undefined;
 
@@ -95,8 +103,8 @@ export function useFilePreviewData(
       },
       (error) => {
         if (cancelled) return;
-        log.warn('[FilePreview] cache download failed, reading the blob instead:', error);
-        setFileFailedPath(downloadPath);
+        log.warn('[FilePreview] cache download failed:', error);
+        setFileFailure({ path: downloadPath, error: error instanceof Error ? error : new Error(String(error)) });
       },
     );
     return () => {
@@ -155,7 +163,8 @@ export function useFilePreviewData(
     };
   }, [blob, file?.path, blobTooLarge]);
 
-  const readError = blobError || convertError;
+  const mediaError = media && file && fileFailure?.path === file.path ? fileFailure.error : null;
+  const readError = blobError || convertError || mediaError;
 
   return {
     previewType,
@@ -179,6 +188,7 @@ export function useFilePreviewData(
       if (shouldFetchText) void refetchText();
       if (shouldFetchBlob) void refetchBlob();
       if (shouldDownloadFile) setFileAttempt((n) => n + 1);
+      if (mediaError) setFileFailure(null);
     },
     error: textError || readError,
     /** The size `FilePreview` checks against the preview limits. */

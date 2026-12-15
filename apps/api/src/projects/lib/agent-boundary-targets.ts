@@ -358,6 +358,8 @@ async function folderGrantAgent(args: Args, project: () => Promise<ProjectRow | 
 const RESOLVERS: Record<string, Resolver> = {
   'agents.config.set': async (args) => named(args.agentName),
   'agents.scope.set': async (args) => named(args.agentName),
+  // One App, connector, secret or Kortix permission onto the agent's list.
+  'agents.grants.add': async (args) => named(args.agentName),
   'agent_directory.pause.set': async (args) => named(args.name),
   'secrets.grant': async (args) => named(args.agent),
   'triggers.create': async (args, project) => triggerAgent(await draftAgent(args), project),

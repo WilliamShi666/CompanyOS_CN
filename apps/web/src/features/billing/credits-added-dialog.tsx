@@ -94,7 +94,7 @@ export function CreditsAddedDialog() {
   const { open, accountId, title, description, openedAt, close } = useCreditsAddedStore();
   return (
     <Modal open={open} onOpenChange={(next) => !next && close()}>
-      <ModalContent className="gap-0 space-y-0 p-0 sm:max-w-sm" data-testid="credits-added-dialog">
+      <ModalContent className="gap-0 space-y-0 p-0 lg:max-w-sm" data-testid="credits-added-dialog">
         {/* Kept mounted after close, so the exit animation plays on the
             receipt, not on an empty shell. A new opening remounts it. */}
         {openedAt > 0 ? (

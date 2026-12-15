@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import type {
   CreateEvalJobRequest,
   EvalCompareResponse,
+  EvalJob,
   EvalJobConfig,
   EvalJobPlanResponse,
   EvalSuite,
@@ -17,16 +18,21 @@ import type {
   EvalTrialDetailResponse,
   RerunEvalJobRequest,
 } from '@kortix/api-contract';
+import { isEvalBuiltinAgent } from '@kortix/api-contract';
+import { HTTPException } from 'hono/http-exception';
 import { isUuid } from '../../shared/validate';
 import { resolveCommitSha, type GitBackedProject } from '../git';
+import { MANIFEST_FILENAME } from '@kortix/manifest-schema';
 import { ConfigVersionInvalidError, configReaderAt } from '../config-source';
 import { withProjectGitAuth } from '../lib/git';
+import { resolveHandlerAgent } from '../lib/handler-agent';
 import type { ProjectRow } from '../lib/serializers';
-import { EvalConfigError, planTasks, planTrials, readManifestEvals, resolveSuite, unknownAgents, type PlannedTrial, type ResolvedSuite } from './config';
+import { EvalConfigError, bootedAgent, planTasks, planTrials, readManifestEvals, resolveSuite, sandboxAgents, unknownAgents, type PlannedTrial, type ResolvedSuite } from './config';
+import { jobAsSeen, jobsSeen, taskHidden, trialAsSeen, trialsSeen, trialTextHidden, versionOf, type CallerScope } from './caller-view';
 import { stopTrialSandbox } from './runner';
 import { templateNeedsFor } from './template-plan';
 import { listTemplatesForProject } from '../../snapshots/templates';
-import { redactedConfig, serializeJob, serializeTrial } from './serialize';
+import { redactedConfig } from './serialize';
 import { evalsDrive, jobFolder, json, listEvalFiles, removeEvalFolder, trialFolder, writeEvalFiles } from './storage';
 import {
   cancelOpenTrials,
@@ -44,6 +50,9 @@ import {
   refreshJobStats,
   retryByIdempotencyKey,
   setJobStatus,
+  keptAgentsOf,
+  startedByOf,
+  type JobAgents,
   type EvalJobRow,
   type EvalTrialRow,
   type StartedBy,
@@ -66,6 +75,39 @@ export class EvalConflictError extends Error {
     super(message);
   }
 }
+
+/**
+ * The caller may run every agent of `names`: a trial starts a session with
+ * that agent's connectors and secrets. `default` is the workspace's default
+ * agent now, as a session resolves it, whatever the version of the job names.
+ * Answers it, and the agent whose sandbox runs the scripts of `oracle`, `nop`
+ * and a separate verifier, as its session holds an agent's secrets too: the
+ * first one the caller may run, of the agents `declared` by the manifest, then
+ * of `names`. The job keeps both, so the agent asked about is the agent that
+ * runs. Throws the 403 otherwise.
+ */
+async function authorizeAgents(project: ProjectRow, scope: CallerScope, names: readonly string[], declared: readonly string[]): Promise<JobAgents> {
+  let byDefault: Promise<string> | undefined;
+  const mayRun = async (name: string): Promise<string> => {
+    const agent = name === 'default' ? await (byDefault ??= resolveHandlerAgent(project, name, { fresh: true })) : name;
+    await scope.mayRun(agent);
+    return agent;
+  };
+  const named = [...new Set(names)].filter((name) => !isEvalBuiltinAgent(name));
+  for (const name of named) await mayRun(name);
+  const kept = named.includes('default') ? { default_agent: await byDefault! } : {};
+  let refusal: unknown;
+  for (const name of [...sandboxAgents(declared), ...named]) {
+    try {
+      return { ...kept, sandbox_agent: await mayRun(name) };
+    } catch (error) {
+      if (!(error instanceof HTTPException)) throw error;
+      refusal ??= error;
+    }
+  }
+  throw refusal;
+}
+
 
 /** A job or trial id that is no UUID names nothing: 404, never a database error. */
 const checkedId = (id: string): string => {
@@ -164,8 +206,8 @@ async function readText(tree: TaskTree, path: string, maxBytes = README_BYTES): 
   }
 }
 
-/** README.md at the root of a config's single task source: a repo folder, a git folder or a built-in dataset. */
-async function sourceReadme(gitProject: GitBackedProject, commit: string, config: EvalJobConfig): Promise<string | null> {
+/** README.md at the root of a config's single task source: a repo folder (null when `hidden` hides it), a git folder or a built-in dataset. */
+async function sourceReadme(gitProject: GitBackedProject, commit: string, config: EvalJobConfig, hidden: (path: string) => boolean): Promise<string | null> {
   const sources = [...config.tasks, ...config.datasets];
   if (sources.length !== 1) return null;
   const source = sources[0]!;
@@ -178,39 +220,47 @@ async function sourceReadme(gitProject: GitBackedProject, commit: string, config
     const sha = await resolveGitRef(resolved.git_url, resolved.git_commit_id).catch(() => null);
     return sha ? readText(gitTree(resolved.git_url, sha), `${resolved.path ? `${resolved.path}/` : ''}README.md`) : null;
   }
-  if (!resolved.path) return null;
+  if (!resolved.path || hidden(`${resolved.path}/README.md`)) return null;
   return readText(projectTree(gitProject, commit), `${resolved.path}/README.md`);
 }
 
-const toWireSuite = (suite: ResolvedSuite, lastJob: EvalJobRow | undefined): EvalSuite => ({
+const toWireSuite = (suite: ResolvedSuite, lastJob: EvalJob | null): EvalSuite => ({
   name: suite.name,
   source: suite.source,
   config_path: suite.configPath,
   config: suite.config,
   error: suite.error,
   warnings: suite.warnings,
-  last_job: lastJob ? serializeJob(lastJob) : null,
+  last_job: lastJob,
 });
 
-/** The suites of `evals:` at the tip of the default branch (or `ref`), each resolved. */
-export async function listSuites(project: ProjectRow, ref?: string | null): Promise<EvalSuite[]> {
+/** The suites of `evals:` at the tip of the default branch (or `ref`), each resolved: none whose file the caller may not read. */
+export async function listSuites(project: ProjectRow, scope: CallerScope, ref?: string | null): Promise<EvalSuite[]> {
   const { gitProject, commit } = await commitOf(project, ref);
+  const hidden = await scope.hides(commit);
+  if (hidden(project.manifestPath ?? MANIFEST_FILENAME)) return [];
   const manifest = await manifestEvalsAt(gitProject, commit, ref);
   const latest = await latestJobBySuite(project.projectId);
   const suites: EvalSuite[] = [];
   for (const declared of manifest.suites) {
+    if (declared.configPath && hidden(declared.configPath)) continue;
     const resolved = await resolveSuite(gitProject, commit, declared);
     const unknown = resolved.config ? unknownAgents(resolved.config, manifest.agents) : [];
     if (unknown.length) resolved.warnings.push(`Not an agent of this project: ${unknown.join(', ')}.`);
-    suites.push(toWireSuite(resolved, latest.get(declared.name)));
+    const lastJob = latest.get(declared.name);
+    suites.push(toWireSuite(resolved, lastJob ? await jobAsSeen(project, scope, lastJob) : null));
   }
   return suites;
 }
 
-async function resolveConfig(project: ProjectRow, input: { suite?: string; config?: Record<string, unknown>; ref?: string | null }) {
+/** The config a request names: a suite of `evals:` (not found when {@link listSuites} leaves it out for the caller), an ad-hoc config, or both merged. */
+async function resolveConfig(project: ProjectRow, scope: CallerScope, input: { suite?: string; config?: Record<string, unknown>; ref?: string | null }) {
   const { gitProject, commit } = await commitOf(project, input.ref);
+  const hidden = await scope.hides(commit);
+  if (input.suite && hidden(project.manifestPath ?? MANIFEST_FILENAME)) throw new EvalNotFoundError();
   const manifest = await manifestEvalsAt(gitProject, commit, input.ref);
   let declared = input.suite ? manifest.suites.find((suite) => suite.name === input.suite) : undefined;
+  if (declared?.configPath && hidden(declared.configPath)) throw new EvalNotFoundError();
   if (input.suite && !declared) {
     const names = manifest.suites.map((suite) => suite.name);
     throw new EvalConfigError([`kortix.yaml has no eval suite named "${input.suite}" at ${commit.slice(0, 7)}.${names.length ? ` Suites: ${names.join(', ')}.` : ' It declares no `evals:` section.'}`]);
@@ -220,17 +270,18 @@ async function resolveConfig(project: ProjectRow, input: { suite?: string; confi
   if (!resolved.config) throw new EvalConfigError([resolved.error ?? 'The eval config is not valid.']);
   const unknown = unknownAgents(resolved.config, manifest.agents);
   if (unknown.length) throw new EvalConfigError([`Not an agent of this project: ${unknown.join(', ')}. Name an agent of kortix.yaml, \`oracle\` or \`nop\`.`]);
-  return { gitProject, commit, config: resolved.config, warnings: resolved.warnings };
+  return { gitProject, commit, hidden, config: resolved.config, manifest, warnings: resolved.warnings, suiteFile: input.suite ? declared.configPath : undefined };
 }
 
-/** The tasks a suite (or an ad-hoc config) selects, parsed. */
 /**
  * The tasks a suite selects, the tasks under a repository path, or the tasks
  * of a dataset by name (built-in `kortix/…` or Harbor registry), with the
- * dataset's README.
+ * dataset's README. A task whose folder the caller may not read is left out,
+ * and a path that holds only such tasks answers as one that holds none.
  */
 export async function listTasks(
   project: ProjectRow,
+  scope: CallerScope,
   input: { suite?: string; path?: string; dataset?: string; version?: string | null; ref?: string | null },
 ): Promise<{ commit: string; tasks: EvalTask[]; readme: string | null }> {
   const override = input.path
@@ -238,21 +289,26 @@ export async function listTasks(
     : input.dataset
       ? { tasks: [], datasets: [{ name: input.dataset, ...(input.version ? { version: input.version } : {}) }] }
       : null;
-  const { gitProject, commit, config } = await resolveConfig(project, { suite: input.suite, ...(override ? { config: override } : {}), ref: input.ref });
-  const [tasks, readme] = await Promise.all([planTasks(gitProject, commit, config), sourceReadme(gitProject, commit, config).catch(() => null)]);
+  const { gitProject, commit, hidden, config } = await resolveConfig(project, scope, { suite: input.suite, ...(override ? { config: override } : {}), ref: input.ref });
+  const [{ tasks, partial }, readme] = await Promise.all([
+    planTasks(gitProject, commit, config, (ref) => taskHidden(hidden, ref)),
+    sourceReadme(gitProject, commit, config, hidden).catch(() => null),
+  ]);
   if (input.dataset && isBuiltinDataset(input.dataset)) rememberBuiltinTaskCount(input.dataset, input.version, tasks.length);
-  return { commit, tasks: tasks.map((task) => toWireTask(project.projectId, task, commit)), readme };
+  return { commit, tasks: tasks.map((task) => toWireTask(project.projectId, task, commit)), readme: partial.length ? null : readme };
 }
 
-const taskOf = (project: ProjectRow, taskId: string) => {
+/** The task an id names; one in a folder the caller may not read is not found. */
+const taskOf = async (project: ProjectRow, scope: CallerScope, taskId: string) => {
   const decoded = decodeTaskId(project.projectId, taskId);
   if (!decoded) throw new EvalNotFoundError();
+  if (decoded.ref.kind === 'repo' && taskHidden(await scope.hides(decoded.commit), decoded.ref)) throw new EvalNotFoundError();
   return decoded;
 };
 
 /** One task by its id: the parsed task, its README, task.toml and every file of its folder. */
-export async function taskDetail(project: ProjectRow, taskId: string): Promise<EvalTaskDetailResponse> {
-  const decoded = taskOf(project, taskId);
+export async function taskDetail(project: ProjectRow, scope: CallerScope, taskId: string): Promise<EvalTaskDetailResponse> {
+  const decoded = await taskOf(project, scope, taskId);
   const gitProject = await projectAt(project, decoded.commit);
   const tree = treeFor(gitProject, decoded.commit, decoded.ref);
   const prefix = decoded.ref.path ? `${decoded.ref.path}/` : '';
@@ -278,8 +334,8 @@ export async function taskDetail(project: ProjectRow, taskId: string): Promise<E
 const TASK_FILE_BYTES = 1_000_000;
 
 /** One file of a task folder, as text (the first 1 MB). */
-export async function taskFile(project: ProjectRow, taskId: string, path: string): Promise<string> {
-  const decoded = taskOf(project, taskId);
+export async function taskFile(project: ProjectRow, scope: CallerScope, taskId: string, path: string): Promise<string> {
+  const decoded = await taskOf(project, scope, taskId);
   if (!path || path.startsWith('/') || path.split('/').includes('..')) throw new EvalNotFoundError();
   const gitProject = await projectAt(project, decoded.commit);
   const text = await readText(treeFor(gitProject, decoded.commit, decoded.ref), `${decoded.ref.path ? `${decoded.ref.path}/` : ''}${path}`, TASK_FILE_BYTES);
@@ -313,8 +369,8 @@ const meanReward = (rewards: Record<string, number> | null): number => {
  * counts, how many passed and their mean reward. A task is its location, so
  * runs at other commits of the same folder count.
  */
-export async function taskResults(project: ProjectRow, taskId: string, limit = 200): Promise<EvalTaskResultsResponse> {
-  const { ref } = taskOf(project, taskId);
+export async function taskResults(project: ProjectRow, scope: CallerScope, taskId: string, limit = 200): Promise<EvalTaskResultsResponse> {
+  const { ref } = await taskOf(project, scope, taskId);
   // A Hub task counts across its versions, as a repository task across commits.
   const where =
     ref.kind === 'repo'
@@ -362,6 +418,9 @@ export interface JobRequester {
   /** `Idempotency-Key` of the request, or null. */
   idempotencyKey: string | null;
 }
+
+/** `requester` with what the job row keeps for its later readers: the agents {@link authorizeAgents} answered, and the suite's file. */
+const keeping = (requester: JobRequester, kept: JobAgents & Pick<StartedBy, 'suite_file'>): JobRequester => ({ ...requester, startedBy: { ...requester.startedBy, ...kept } });
 
 /** A key replayed with another body is a conflict; with the same body it returns the first job. */
 async function replayOf(project: ProjectRow, requester: JobRequester, requestHash: string): Promise<EvalJobRow | null> {
@@ -422,16 +481,21 @@ async function insertNamedJob(
   throw new EvalConflictError('A job of this name exists. Set another `job_name`.');
 }
 
-/** What a request would run: the config at its commit, the tasks and the trials. Creates nothing. */
-async function planRequest(project: ProjectRow, request: CreateEvalJobRequest) {
-  const { gitProject, commit, config, warnings } = await resolveConfig(project, { suite: request.suite, config: request.config as Record<string, unknown> | undefined, ref: request.ref });
-  const tasks: PlannedTask[] = await planTasks(gitProject, commit, config);
-  return { commit, config, tasks, trials: planTrials(config, tasks), warnings };
+/** What a request would run: the config at its commit, the tasks and the trials, all open to the caller. Creates nothing. */
+async function planRequest(project: ProjectRow, scope: CallerScope, request: CreateEvalJobRequest) {
+  const { gitProject, commit, hidden, config, manifest, warnings, suiteFile } = await resolveConfig(project, scope, { suite: request.suite, config: request.config as Record<string, unknown> | undefined, ref: request.ref });
+  const { tasks, partial } = await planTasks(gitProject, commit, config, (ref) => taskHidden(hidden, ref));
+  // A job never leaves a task out without a word. The answer does not depend on the names the request asks for.
+  if (partial.length > 0) {
+    throw new EvalForbiddenError(`${partial.join(', ')} also holds tasks in folders nobody shared with you. Name each task to run in full in \`task_names\`, or ask an admin to share the folders.`);
+  }
+  const agents = await authorizeAgents(project, scope, config.agents.map((agent) => agent.name), manifest.declared);
+  return { commit, config, tasks, trials: planTrials(config, tasks), agents, warnings, kept: { ...agents, ...(suiteFile !== undefined ? { suite_file: suiteFile } : {}) } };
 }
 
 /** `dry_run`: the plan of a job, as the API answers it. */
-export async function planJob(project: ProjectRow, request: CreateEvalJobRequest): Promise<EvalJobPlanResponse> {
-  const plan = await planRequest(project, request);
+export async function planJob(project: ProjectRow, scope: CallerScope, request: CreateEvalJobRequest): Promise<EvalJobPlanResponse> {
+  const plan = await planRequest(project, scope, request);
   const agents = [...new Map(plan.trials.map((trial) => [`${trial.agent}\u0000${trial.model ?? ''}`, { name: trial.agent, model: trial.model }])).values()];
   return { commit: plan.commit, n_tasks: plan.tasks.length, n_trials: plan.trials.length, agents, tasks: plan.tasks.slice(0, 200).map((task) => task.name), warnings: plan.warnings };
 }
@@ -440,14 +504,14 @@ export async function planJob(project: ProjectRow, request: CreateEvalJobRequest
  * Plan and queue a job. The runner starts its trials on its next tick. A
  * replayed `Idempotency-Key` returns the job the first request created.
  */
-export async function createJob(project: ProjectRow, requester: JobRequester, request: CreateEvalJobRequest, now: Date = new Date()): Promise<{ job: EvalJobRow; replayed: boolean; warnings: string[] }> {
+export async function createJob(project: ProjectRow, scope: CallerScope, requester: JobRequester, request: CreateEvalJobRequest, now: Date = new Date()): Promise<{ job: EvalJobRow; replayed: boolean; warnings: string[] }> {
   const hash = requestHash('create', { ...request, dry_run: undefined });
   const replay = await replayOf(project, requester, hash);
   if (replay) return { job: replay, replayed: true, warnings: [] };
-  const plan = await planRequest(project, request);
+  const plan = await planRequest(project, scope, request);
   await assertTemplatesAllowed(project, requester, plan.config, plan.tasks, plan.commit);
   const baseName = safeName(plan.config.job_name ?? `${request.suite ?? 'eval'}-${stamp(now)}`);
-  const inserted = await insertNamedJob(project, requester, { suite: request.suite ?? null, baseName, commit: plan.commit, ref: request.ref ?? null, config: plan.config, trials: plan.trials, rerunOf: null, requestHash: hash });
+  const inserted = await insertNamedJob(project, keeping(requester, plan.kept), { suite: request.suite ?? null, baseName, commit: plan.commit, ref: request.ref ?? null, config: plan.config, trials: plan.trials, rerunOf: null, requestHash: hash });
   return { ...inserted, warnings: inserted.replayed ? [] : plan.warnings };
 }
 
@@ -500,7 +564,7 @@ function lastRuns(trials: EvalTrialRow[]): EvalTrialRow[] {
 }
 
 /** A new job that runs trials of an ended job again, at the same commit and config. */
-export async function rerunJob(project: ProjectRow, requester: JobRequester, jobId: string, request: RerunEvalJobRequest, now: Date = new Date()): Promise<{ job: EvalJobRow; replayed: boolean }> {
+export async function rerunJob(project: ProjectRow, scope: CallerScope, requester: JobRequester, jobId: string, request: RerunEvalJobRequest, now: Date = new Date()): Promise<{ job: EvalJobRow; replayed: boolean }> {
   const job = await getJob(project.projectId, checkedId(jobId));
   if (!job) throw new EvalNotFoundError();
   const hash = requestHash(`rerun:${job.jobId}`, request);
@@ -511,10 +575,10 @@ export async function rerunJob(project: ProjectRow, requester: JobRequester, job
   }
   const all = await listTrials(job.jobId);
   const ids = request.trial_ids ? new Set(request.trial_ids) : null;
-  const scope = request.scope ?? 'all';
+  const which = request.scope ?? 'all';
   const baseName = (trial: EvalTrialRow) => trial.trialName.replace(/__r\d+$/, '');
   const picked = lastRuns(all).filter((trial) =>
-    ids ? ids.has(trial.trialId) || all.some((other) => ids.has(other.trialId) && baseName(other) === baseName(trial)) : scope === 'all' ? true : scope === 'errored' ? trial.exception !== null : failed(trial),
+    ids ? ids.has(trial.trialId) || all.some((other) => ids.has(other.trialId) && baseName(other) === baseName(trial)) : which === 'all' ? true : which === 'errored' ? trial.exception !== null : failed(trial),
   );
   if (picked.length === 0) throw new EvalConfigError(['No trial of this job matches. Nothing to run again.']);
   const trials: PlannedTrial[] = picked.map((trial) => ({
@@ -526,7 +590,9 @@ export async function rerunJob(project: ProjectRow, requester: JobRequester, job
     attempt: trial.attempt,
   }));
   if (!job.commitSha) throw new EvalConfigError(['This job records no commit, so it cannot run again.']);
-  return insertNamedJob(project, requester, {
+  const agents = await authorizeTrials(project, scope, job.commitSha, trials);
+  const suiteFile = startedByOf(job)?.suite_file;
+  return insertNamedJob(project, keeping(requester, { ...agents, ...(suiteFile !== undefined ? { suite_file: suiteFile } : {}) }), {
     suite: job.suite,
     baseName: safeName(`${job.jobName.replace(/-rerun-\d{8}-\d{6}(-\d+)?$/, '')}-rerun-${stamp(now)}`),
     commit: job.commitSha,
@@ -538,10 +604,48 @@ export async function rerunJob(project: ProjectRow, requester: JobRequester, job
   });
 }
 
-async function jobAndTrial(project: ProjectRow, jobId: string, trialId: string): Promise<{ job: EvalJobRow; trial: EvalTrialRow }> {
+/** The check of {@link planRequest} for trials a job already planned at `commit`: their tasks are open to the caller, and so are their agents. Answers the agents the job keeps. */
+async function authorizeTrials(project: ProjectRow, scope: CallerScope, commit: string, trials: ReadonlyArray<{ taskName: string; taskRef: unknown; agent: string }>): Promise<JobAgents> {
+  const hidden = await scope.hides(commit);
+  if (trials.some((trial) => taskHidden(hidden, trial.taskRef as EvalTaskRef))) throw new EvalForbiddenError('This job ran tasks in folders nobody shared with you. Ask an admin to share them.');
+  return authorizeAgents(project, scope, trials.map((trial) => trial.agent), await declaredAt(project, commit));
+}
+
+/** The agents the manifest declares at `commit`; none when it cannot be read. */
+const declaredAt = async (project: ProjectRow, commit: string): Promise<string[]> =>
+  readManifestEvals(await projectAt(project, commit), commit).then((manifest) => manifest.declared, () => []);
+
+/**
+ * A retry runs inside its job, so `oracle`, `nop` and a separate verifier boot
+ * the job's sandbox agent, not one picked for this caller: the caller must be
+ * able to run it. It is the one the job stored, or, for a job queued before
+ * that was stored, the first agent the manifest declares, as the runner picks
+ * it (`sandboxAgentFor`, runner.ts). A task that does not load is taken to
+ * have a separate verifier. Answers the agent asked about, or null when the
+ * caller may not run it and the trial boots none.
+ */
+async function authorizeRetrySandbox(project: ProjectRow, scope: CallerScope, kept: JobAgents, trial: EvalTrialRow, commit: string): Promise<string | null> {
+  const runs = kept.sandbox_agent ?? sandboxAgents(await declaredAt(project, commit))[0]!;
+  try {
+    const agent = await resolveHandlerAgent(project, runs, { fresh: true });
+    await scope.mayRun(agent);
+    return agent;
+  } catch (refusal) {
+    const ref = trial.taskRef as unknown as EvalTaskRef;
+    const shared =
+      !isEvalBuiltinAgent(trial.agent) && (await loadTask(treeFor(await projectAt(project, commit), commit, ref), ref).then((task) => task.verifierMode === 'shared', () => false));
+    if (!shared) throw refusal;
+    return null;
+  }
+}
+
+/** A job and one trial of it. A trial of a task the caller may not know of is not found, as the task is. */
+async function jobAndTrial(project: ProjectRow, scope: CallerScope, jobId: string, trialId: string): Promise<{ job: EvalJobRow; trial: EvalTrialRow }> {
   const job = await getJob(project.projectId, checkedId(jobId));
-  const trial = job ? await getTrial(job.jobId, checkedId(trialId)) : null;
-  if (!job || !trial) throw new EvalNotFoundError();
+  const row = job ? await getTrial(job.jobId, checkedId(trialId)) : null;
+  if (!job || !row) throw new EvalNotFoundError();
+  const [trial] = await trialsSeen(project, scope, job, [row]);
+  if (!trial) throw new EvalNotFoundError();
   return { job, trial };
 }
 
@@ -550,8 +654,8 @@ async function jobAndTrial(project: ProjectRow, jobId: string, trialId: string):
  * (`retry` + 1) that supersedes it. An ended job runs again until the new run
  * ends. The trial must be the last run of its attempt.
  */
-export async function retryTrial(project: ProjectRow, jobId: string, trialId: string, idempotencyKey: string | null): Promise<{ trial: EvalTrialRow; replayed: boolean }> {
-  const { job, trial } = await jobAndTrial(project, jobId, trialId);
+export async function retryTrial(project: ProjectRow, scope: CallerScope, jobId: string, trialId: string, idempotencyKey: string | null): Promise<{ trial: EvalTrialRow; replayed: boolean }> {
+  const { job, trial } = await jobAndTrial(project, scope, jobId, trialId);
   if (idempotencyKey) {
     const replay = await retryByIdempotencyKey(job.jobId, idempotencyKey);
     if (replay) return { trial: replay, replayed: true };
@@ -561,7 +665,14 @@ export async function retryTrial(project: ProjectRow, jobId: string, trialId: st
     (other) => other.taskName === trial.taskName && other.agent === trial.agent && other.model === trial.model && other.attempt === trial.attempt && other.retry > trial.retry,
   );
   if (later) throw new EvalConflictError('A later run of this attempt exists. Retry that run instead.', job.jobId);
-  const run = await insertRetry(trial, idempotencyKey ? { idempotency_key: idempotencyKey } : {});
+  const at = versionOf(project, job);
+  // The agent the retry boots: for `default`, the one its job keeps. The run keeps each agent asked about here, so one
+  // that its job never stored is not resolved again when the runner starts it.
+  const kept = keptAgentsOf(job, trial);
+  const { default_agent } = await authorizeTrials(project, scope, at, [{ ...trial, agent: bootedAgent(trial.agent, kept, true) }]);
+  const sandbox_agent = await authorizeRetrySandbox(project, scope, kept, trial, at);
+  const agents: JobAgents = { ...kept, ...(default_agent ? { default_agent } : {}), ...(sandbox_agent ? { sandbox_agent } : {}) };
+  const run = await insertRetry(trial, { agents, ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}) });
   if (!run) throw new EvalConflictError('A later run of this attempt exists. Retry that run instead.', job.jobId);
   // The job is open again: the runner starts the new run on its next tick.
   await setJobStatus(job.jobId, ['completed', 'cancelled'], { status: 'running', finishedAt: null });
@@ -570,8 +681,8 @@ export async function retryTrial(project: ProjectRow, jobId: string, trialId: st
 }
 
 /** Cancel one queued or running trial; its sandbox stops. The rest of the job runs on. */
-export async function cancelOneTrial(project: ProjectRow, jobId: string, trialId: string): Promise<EvalTrialRow> {
-  const { job, trial } = await jobAndTrial(project, jobId, trialId);
+export async function cancelOneTrial(project: ProjectRow, scope: CallerScope, jobId: string, trialId: string): Promise<EvalTrialRow> {
+  const { job, trial } = await jobAndTrial(project, scope, jobId, trialId);
   if (ENDED.has(trial.status)) return trial;
   const cancelled = await cancelTrial(trial);
   if (!cancelled) return (await getTrial(job.jobId, trial.trialId)) ?? trial;
@@ -601,23 +712,31 @@ export async function removeJob(project: ProjectRow, jobId: string): Promise<voi
   await removeEvalFolder(job.driveId, job.folder);
 }
 
-/** A trial and its folder's files. `instruction` is the task's text, read from the repository only when `canReadRepo`. */
-export async function trialDetail(project: ProjectRow, jobId: string, trialId: string, canReadRepo: boolean): Promise<EvalTrialDetailResponse> {
-  const { job, trial } = await jobAndTrial(project, jobId, trialId);
+/**
+ * A trial and its folder's files. `instruction` is the task's text, read from
+ * the repository only when `canReadRepo`. The files hold that text too (the
+ * session log) and the output of its tests: both need the task's folder open
+ * to the caller.
+ */
+export async function trialDetail(project: ProjectRow, scope: CallerScope, jobId: string, trialId: string, canReadRepo: boolean): Promise<EvalTrialDetailResponse> {
+  const { job, trial } = await jobAndTrial(project, scope, jobId, trialId);
+  const seen = await trialAsSeen(project, scope, job, trial);
+  if (await trialTextHidden(project, scope, job, trial)) return { trial: seen, instruction: null, files: [] };
   const ref = trial.taskRef as unknown as EvalTaskRef;
-  const at = job.commitSha ?? project.defaultBranch;
+  const at = versionOf(project, job);
   const gitProject = await projectAt(project, at);
   const [instruction, files] = await Promise.all([
     canReadRepo ? loadTask(treeFor(gitProject, at, ref), ref).then((task) => task.instruction, () => null) : Promise.resolve(null),
     listEvalFiles(job.driveId, trialFolder(job.folder, trial.trialName)).catch(() => []),
   ]);
-  return { trial: serializeTrial(job, trial), instruction, files };
+  return { trial: seen, instruction, files };
 }
 
-/** The trial a file route names, checked; null when there is none. */
-export async function trialOf(project: ProjectRow, jobId: string, trialId: string): Promise<{ job: EvalJobRow; trial: EvalTrialRow } | null> {
+/** The trial a file route names, checked; null when there is none whose files the caller may read ({@link trialDetail}). */
+export async function trialOf(project: ProjectRow, scope: CallerScope, jobId: string, trialId: string): Promise<{ job: EvalJobRow; trial: EvalTrialRow } | null> {
   if (!isUuid(jobId) || !isUuid(trialId)) return null;
-  return jobAndTrial(project, jobId, trialId).catch(() => null);
+  const found = await jobAndTrial(project, scope, jobId, trialId).catch(() => null);
+  return found && !(await trialTextHidden(project, scope, found.job, found.trial)) ? found : null;
 }
 
 // ── Compare ──────────────────────────────────────────────────────────────────
@@ -659,15 +778,16 @@ function changeOf(first: CompareCell, last: CompareCell): EvalCompareResponse['r
 /**
  * Jobs side by side, task by task, from the last run of each attempt. `by`
  * defaults to `task` when every job ran one agent × model, else
- * `task_agent_model`. `change` compares the last job with the first.
+ * `task_agent_model`. `change` compares the last job with the first. A task
+ * the caller may not know of has no row.
  */
-export async function compareJobs(project: ProjectRow, jobIds: string[], by?: 'task' | 'task_agent_model'): Promise<EvalCompareResponse> {
+export async function compareJobs(project: ProjectRow, scope: CallerScope, jobIds: string[], by?: 'task' | 'task_agent_model'): Promise<EvalCompareResponse> {
   if (jobIds.length < 2 || jobIds.length > COMPARE_JOBS_MAX) throw new EvalConfigError([`Name 2 to ${COMPARE_JOBS_MAX} jobs in \`jobs\`.`]);
   const loaded = await Promise.all(
     jobIds.map(async (jobId) => {
       const job = await getJob(project.projectId, checkedId(jobId));
       if (!job) throw new EvalNotFoundError();
-      return { job, runs: lastRuns(await listTrials(job.jobId)) };
+      return { job, runs: lastRuns(await trialsSeen(project, scope, job, await listTrials(job.jobId))) };
     }),
   );
   const mode = by ?? (loaded.every(({ runs }) => new Set(runs.map((trial) => `${trial.agent}\u0000${trial.model ?? ''}`)).size <= 1) ? 'task' : 'task_agent_model');
@@ -688,5 +808,5 @@ export async function compareJobs(project: ProjectRow, jobIds: string[], by?: 't
     .sort((a, b) => a.task_name.localeCompare(b.task_name) || (a.agent ?? '').localeCompare(b.agent ?? '') || (a.model ?? '').localeCompare(b.model ?? ''));
   const summary = { better: 0, worse: 0, same: 0, only_one: 0 };
   for (const row of rows) summary[row.change] += 1;
-  return { jobs: loaded.map(({ job }) => serializeJob(job)), by: mode, rows, summary };
+  return { jobs: await jobsSeen(project, scope, loaded.map(({ job }) => job)), by: mode, rows, summary };
 }

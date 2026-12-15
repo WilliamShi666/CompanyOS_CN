@@ -6,7 +6,6 @@
 
 import {
   closeChangeRequest,
-  commitSessionChanges,
   getChangeRequest,
   getChangeRequestDiffWithRevision,
   getChangeRequestMergePreview,
@@ -115,14 +114,4 @@ export async function performRequestChanges(projectId: string, crId: string, fee
 
 export async function fetchVersionDiff(projectId: string, input: { from: string; into: string }) {
   return getVersionDiff(projectId, input);
-}
-
-// NOTE (2026-05-29): currently UNUSED — kept for a possible fully-UI
-// change-request flow. The shipped flow asks the agent to commit + open the CR.
-export async function commitSessionChangesRequest(
-  projectId: string,
-  sessionId: string,
-  input?: { message?: string },
-) {
-  return commitSessionChanges(projectId, sessionId, input);
 }

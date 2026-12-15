@@ -160,8 +160,7 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
   deleteConnector: async (projectId, slug, writer) =>
     (await deleteComputerConnectorProfile(projectId, slug)) ??
     deleteConnectorFromManifest(projectId, slug, writer),
-  setConnectorCredential: (projectId, slug, input) =>
-    setConnectorCredentialShared(projectId, slug, input),
+  setConnectorCredential: setConnectorCredentialShared,
   setConnectorSecretBinding,
   resolveSecretBindingAdmin,
   deleteConnectorCredential: async (projectId, slug) => {

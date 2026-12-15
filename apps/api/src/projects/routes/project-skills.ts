@@ -52,7 +52,7 @@ import { logger } from '../../lib/logger';
 import { isRepositoryDisconnectedError } from '../../shared/repository-health';
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { workspaceIdParam } from '../../shared/route-params';
-import { assertConfigWriteGate, configTreeOf } from '../lib/config-write-gate';
+import { assertConfigWriteGate, closedToPerson, configTreeOf } from '../lib/config-write-gate';
 
 /** Longest name/description the route accepts. Bounds one line of YAML. */
 const SKILL_NAME_MAX = 100;
@@ -385,10 +385,14 @@ async function createSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, sk
   const manifest = await manifestForVolumeSkillWrite(c, loaded, writer);
   if (manifest instanceof Response) return manifest;
   if (!isVolumeVersion(manifest.commit)) return c.json({ error: 'A readable committed manifest is required; refresh and retry' }, 409);
+  // A folder nobody shared with the person: the save refuses the create, and no answer before it tells that the name is taken.
+  const closed = await closedToPerson(loaded.actor, loaded.row, path);
   const reader = await configReaderAt(loaded.row, manifest.commit);
   try {
-    await reader.readFile(path);
-    return c.json({ error: `A skill named "${slug}" already exists`, code: 'skill_exists' }, 409);
+    if (!closed) {
+      await reader.readFile(path);
+      return c.json({ error: `A skill named "${slug}" already exists`, code: 'skill_exists' }, 409);
+    }
   } catch (err) {
     rethrowDatabaseError(err);
     rethrowConfigVolumeUnavailable(err);
@@ -397,8 +401,8 @@ async function createSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, sk
     }
   }
   const registered = registerSkill(manifest, slug);
-  if ('status' in registered) return c.json(registered.body, registered.status);
-  manifest.raw = registered.raw;
+  if (!('status' in registered)) manifest.raw = registered.raw;
+  else if (!closed || registered.body.code !== 'skill_exists') return c.json(registered.body, registered.status);
   const writes = manifestWrites(manifest);
   const saved = await saveConfigChange(writer, loaded.row, {
     files: [...writes.files, { path, content: renderSkillMarkdown(skill) }],
@@ -406,6 +410,7 @@ async function createSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, sk
     base: manifest.commit,
     message: `feat: add skill ${slug}`,
     heldRead: manifest.held ?? null,
+    named: [path],
   }, manifest.path || loaded.row.manifestPath || 'kortix.yaml');
   // Held for a person (P4.4): nothing was saved.
   if (saved.held) return c.json({ ok: true as const, slug, path, ...saved.body }, 202);

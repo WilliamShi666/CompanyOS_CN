@@ -75,7 +75,7 @@ through `terraform-apply.yml`'s `api_image` input (exported as
 
 | Root | Value | Source |
 | --- | --- | --- |
-| `environments/dev-us-east-2` | `kortix/kortix-api:dev-<sha8>` | `deploy-dev.yml` -> `needs.tag-api.outputs.image`, falling back to the committed `:dev-latest` when no API image was built |
+| `environments/dev-eu-central-1` | `935064898258.dkr.ecr.eu-central-1.amazonaws.com/kortix-dev/api:dev-<sha8>` (ECR, `security-baseline/ecr-dev-images.tf`) | `deploy-dev.yml` -> `needs.build-api.outputs.image`, falling back to the ECR `:dev-latest` when no API image was built |
 | `environments/prod` | `kortix/kortix-api:<version>` | `deploy-prod.yml` -> `needs.version.outputs.version` |
 
 `api_secrets` in `environments/prod` is committed from the operator file, minus

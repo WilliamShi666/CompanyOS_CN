@@ -20,6 +20,15 @@ import {
   auditRouteForAction,
 } from './audit-labels';
 
+test('signup trial audit labels round-trip without matching other methods', () => {
+  const label = { action: 'billing.trial.start', title: 'Started the signup trial' };
+  expect(auditLabelForRoute('post', '/v1/billing/trial')).toEqual(label);
+  expect(auditLabelForAction(label.action)).toEqual(label);
+  expect(auditLabelForHttpAction('POST /v1/billing/trial')).toEqual(label);
+  expect(auditRouteForAction(label.action)).toEqual({ method: 'POST', route: '/v1/billing/trial' });
+  expect(auditLabelForRoute('GET', '/v1/billing/trial')).toBeNull();
+});
+
 const KEY_RE = /^(?:(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|ALL) \/\S*|ENTRY \S+)$/;
 const ACTION_RE = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,4}$/;
 const FAMILY_RE = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){0,3}\.\*$/;

@@ -368,7 +368,8 @@ export function turnWorkSplit(
   // it is standalone only while the notice can show (`standaloneCallIdsFor`).
   const open = split.work.filter((segment) => segment.kind === 'standalone' && pausedTriggersOfCall(segment.block).length > 0);
   if (open.length === 0) return split;
-  const work = split.work.filter((segment) => !open.includes(segment));
+  const openSet = new Set(open);
+  const work = split.work.filter((segment) => !openSet.has(segment));
   return work.length > 0 ? { work, hoisted: [...split.hoisted, ...open], final: split.final } : null;
 }
 

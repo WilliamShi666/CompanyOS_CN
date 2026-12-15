@@ -63,8 +63,10 @@ const minted: string[] = [];
 let key = '';
 /** Alice's own folder in Files (the first publish lands in it): a member may read and write it. */
 let home = '';
-/** Synthetic bytes: a zip's magic number is enough, nothing parses them here. */
+/** Synthetic bytes: the type check reads a file's magic number, nothing parses the rest here. */
 const b64 = (text: string) => Buffer.from(text).toString('base64');
+const ZIP = 'PK\u0003\u0004';
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64');
 
 async function req(method: string, path: string, body?: unknown) {
   const res = await app.request(`/v1/workspaces/${PROJECT}${path}`, {
@@ -104,7 +106,7 @@ afterAll(async () => {
 describe('file artifacts', () => {
   test('a deck with its PDF copy: type file, kind slides, the .pptx is the entry and the PDF a file beside it', async () => {
     const res = await req('POST', '/artifacts', {
-      files: { 'Q3 board deck.pptx': { content_base64: b64('PK-deck') }, 'Q3 board deck.pdf': { content_base64: b64('%PDF-1.7') } },
+      files: { 'Q3 board deck.pptx': { content_base64: b64(`${ZIP}deck`) }, 'Q3 board deck.pdf': { content_base64: b64('%PDF-1.7') } },
     });
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ type: 'file', kind: 'slides', entry: 'Q3 board deck.pptx', title: 'Q3 board deck' });
@@ -114,15 +116,15 @@ describe('file artifacts', () => {
     expect(res.body.version.files.find((f: { path: string }) => f.path.endsWith('.pptx')).content_type).toBe('application/vnd.openxmlformats-officedocument.presentationml.presentation');
     // The bytes are stored as sent, under their own name.
     const path = [...stored.keys()].find((p) => p.endsWith('/Q3 board deck.pptx'))!;
-    expect(new TextDecoder().decode(stored.get(path)!)).toBe('PK-deck');
+    expect(new TextDecoder().decode(stored.get(path)!)).toBe(`${ZIP}deck`);
     const [row] = await db.select({ type: artifacts.type, kind: artifacts.kind }).from(artifacts).where(eq(artifacts.artifactId, res.body.artifact_id));
     expect(row).toEqual({ type: 'file', kind: null });
   });
 
   test('a spreadsheet, a CSV, a PDF and a Word file each show as their own kind; the list filters on type file', async () => {
     const kinds: Record<string, string> = {};
-    for (const name of ['Budget 2027.xlsx', 'pipeline.csv', 'Contract.pdf', 'Memo.docx']) {
-      const res = await req('POST', '/artifacts', { title: `Synthetic ${name}`, files: { [name]: { content_base64: b64('bytes') } } });
+    for (const [name, content] of [['Budget 2027.xlsx', ZIP], ['pipeline.csv', 'a,b'], ['Contract.pdf', '%PDF-1.7'], ['Memo.docx', ZIP]] as const) {
+      const res = await req('POST', '/artifacts', { title: `Synthetic ${name}`, files: { [name]: { content_base64: b64(content) } } });
       expect(res.status).toBe(201);
       kinds[name] = res.body.kind;
     }
@@ -135,30 +137,30 @@ describe('file artifacts', () => {
 
   test('a kind that is not the file\'s own → 400 kind_mismatch; two decks with no entry → 400 ambiguous_entry; nothing is written', async () => {
     const before = stored.size;
-    const sheetDeck = await req('POST', '/artifacts', { kind: 'sheet', files: { 'deck.pptx': { content_base64: b64('PK') } } });
+    const sheetDeck = await req('POST', '/artifacts', { kind: 'sheet', files: { 'deck.pptx': { content_base64: b64(ZIP) } } });
     expect(sheetDeck.status).toBe(400);
     expect(sheetDeck.body.code).toBe('kind_mismatch');
-    const two = await req('POST', '/artifacts', { files: { 'a.pptx': { content_base64: b64('PK') }, 'b.pptx': { content_base64: b64('PK') } } });
+    const two = await req('POST', '/artifacts', { files: { 'a.pptx': { content_base64: b64(ZIP) }, 'b.pptx': { content_base64: b64(ZIP) } } });
     expect(two.status).toBe(400);
     expect(two.body.code).toBe('ambiguous_entry');
-    const named = await req('POST', '/artifacts', { entry: 'b.pptx', files: { 'a.pptx': { content_base64: b64('PK') }, 'b.pptx': { content_base64: b64('PK') } } });
+    const named = await req('POST', '/artifacts', { entry: 'b.pptx', files: { 'a.pptx': { content_base64: b64(ZIP) }, 'b.pptx': { content_base64: b64(ZIP) } } });
     expect(named.status).toBe(201);
     expect(named.body.entry).toBe('b.pptx');
     expect(stored.size).toBe(before + 2);
-    const image = await req('POST', '/artifacts', { files: { 'logo.png': { content_base64: b64('png') } } });
+    const image = await req('POST', '/artifacts', { files: { 'logo.png': { content_base64: PNG } } });
     expect(image.status).toBe(400);
     expect(image.body.code).toBe('missing_entry');
   });
 
   test('sharing a lone spreadsheet in Files makes a one-file artifact; a folder with a deck and its PDF opens the deck', async () => {
-    remember(`${home}/Finance/Forecast.xlsx`, new TextEncoder().encode('PK-sheet'));
+    remember(`${home}/Finance/Forecast.xlsx`, new TextEncoder().encode(`${ZIP}sheet`));
     const lone = await req('POST', '/artifacts/share', { path: `${home}/Finance/Forecast.xlsx` });
     expect(lone.status).toBe(201);
     expect(lone.body).toMatchObject({ type: 'file', kind: 'sheet', entry: 'Forecast.xlsx', title: 'Forecast', path: `${home}/Finance/Forecast.xlsx` });
     expect(lone.body.version.files.map((f: { path: string }) => f.path)).toEqual(['Forecast.xlsx']);
 
-    remember(`${home}/Decks/Launch/Launch.pdf`, new TextEncoder().encode('%PDF'));
-    remember(`${home}/Decks/Launch/Launch.pptx`, new TextEncoder().encode('PK-deck'));
+    remember(`${home}/Decks/Launch/Launch.pdf`, new TextEncoder().encode('%PDF-1.7'));
+    remember(`${home}/Decks/Launch/Launch.pptx`, new TextEncoder().encode(`${ZIP}deck`));
     const folder = await req('POST', '/artifacts/share', { path: `${home}/Decks/Launch` });
     expect(folder.status).toBe(201);
     expect(folder.body).toMatchObject({ type: 'file', kind: 'slides', entry: 'Launch.pptx', path: `${home}/Decks/Launch` });
@@ -170,19 +172,19 @@ describe('file artifacts', () => {
   });
 
   test('saving a new version of a one-file deck under another name writes over its entry', async () => {
-    remember(`${home}/Decks/Pitch.pptx`, new TextEncoder().encode('PK-v1'));
+    remember(`${home}/Decks/Pitch.pptx`, new TextEncoder().encode(`${ZIP}v1`));
     const shared = await req('POST', '/artifacts/share', { path: `${home}/Decks/Pitch.pptx` });
     expect(shared.status).toBe(201);
-    const saved = await req('PUT', `/artifacts/${shared.body.artifact_id}`, { files: { 'Pitch v2.pptx': { content_base64: b64('PK-v2') } } });
+    const saved = await req('PUT', `/artifacts/${shared.body.artifact_id}`, { files: { 'Pitch v2.pptx': { content_base64: b64(`${ZIP}v2`) } } });
     expect(saved.status).toBe(200);
-    expect(new TextDecoder().decode(stored.get(`${home}/Decks/Pitch.pptx`)!)).toBe('PK-v2');
+    expect(new TextDecoder().decode(stored.get(`${home}/Decks/Pitch.pptx`)!)).toBe(`${ZIP}v2`);
     expect(stored.has(`${home}/Decks/Pitch v2.pptx`)).toBe(false);
-    const wrong = await req('PUT', `/artifacts/${shared.body.artifact_id}`, { files: { 'Pitch.pdf': { content_base64: b64('%PDF') } } });
+    const wrong = await req('PUT', `/artifacts/${shared.body.artifact_id}`, { files: { 'Pitch.pdf': { content_base64: b64('%PDF-1.7') } } });
     expect(wrong.status).toBe(400);
     expect(wrong.body.code).toBe('single_file');
     const text = await req('PUT', `/artifacts/${shared.body.artifact_id}`, { files: { 'index.md': { content: '# Not a deck' } } });
     expect(text.status).toBe(400);
     expect(text.body.code).toBe('single_file');
-    expect(new TextDecoder().decode(stored.get(`${home}/Decks/Pitch.pptx`)!)).toBe('PK-v2');
+    expect(new TextDecoder().decode(stored.get(`${home}/Decks/Pitch.pptx`)!)).toBe(`${ZIP}v2`);
   });
 });

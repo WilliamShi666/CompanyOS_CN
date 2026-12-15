@@ -189,6 +189,8 @@ export interface GatewayDeps {
     action: string;
     args: Record<string, unknown>;
     account: { label: string | null; credential: string | null };
+    /** Set on the run of an approved held call: the App learns who approved it. */
+    approval?: { executionId: string; approvedBy: string | null } | null;
   }): Promise<ExecResult>;
   /**
    * Spec 2026-09-22 §2.5: the `X-Kortix-App-Authorization` value for a call
@@ -221,6 +223,8 @@ export interface GatewayDeps {
     | 'connector_disabled'
     | 'account_required'
     | 'computer_unpaired'
+    /** `connector_not_shared` with the signed-in account the caller is not in the audience of. */
+    | { reason: 'connector_not_shared'; connectionId: string }
   >;
   /**
    * The EU data boundary (accounts/data-boundary.ts): the refusal sentence
@@ -598,6 +602,8 @@ export type CallResult =
       agent?: string;
       /** `action_not_found`: the connector's closest action paths, best first. */
       suggestions?: string[];
+      /** `connector_not_shared`: the account the caller may ask to be shared with. */
+      connectionId?: string;
     }
   | {
       status: 'pending_approval';
@@ -1060,13 +1066,14 @@ export async function handleCall(deps: GatewayDeps, input: CallInput): Promise<C
   input = selection.input;
   const connector = selection.connector;
   if (!connector || !connector.enabled) {
-    const reason = !connector
+    const explained = !connector
       ? deps.explainMissingConnector
         ? await deps.explainMissingConnector(input.projectId, resolved.slug)
         : 'connector_not_found'
       : 'connector_disabled';
+    const reason = typeof explained === 'string' ? explained : explained.reason;
     await audit(deps, input, null, 'denied', null, { reason });
-    return { status: 'denied', reason };
+    return { status: 'denied', reason, ...(typeof explained === 'string' ? {} : { connectionId: explained.connectionId }) };
   }
 
   // The account is resolved now: its rule set decides (the caller's set for
@@ -1768,6 +1775,7 @@ async function runConnectorAction(
         action: action.binding.action,
         args: executionArgs,
         account: { label: connector.connectionLabel ?? null, credential: executionSecret },
+        approval: input.heldApproval ?? null,
       }));
     } else if (connector.provider === 'composio') {
       result = await withDeadline(runComposioAction(deps, input, connector, action.binding, executionArgs, action.inputSchema, signal));

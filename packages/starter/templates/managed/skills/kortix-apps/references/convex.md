@@ -175,7 +175,7 @@ migration, a bulk import or a destructive backfill.
 ```sh
 timeout 20 npx convex logs --history 50              # function logs; it never exits by itself
 npx convex run tasks:list '{}'                       # admin, no identity: must FAIL
-TOKEN=$(kortix apps token backend)                   # a real token: in a session it names the agent
+TOKEN=$(kortix apps token backend)                   # a real token: in a session it names your person, with the agent in `act`
 curl -s "$CONVEX_SELF_HOSTED_URL/api/query" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"path":"tasks:list","args":{},"format":"json"}'   # must answer "status":"success"
 ```

@@ -52,7 +52,8 @@ import { signStableChannelState } from '../channels/core/signed-state';
 import { db } from '../shared/db';
 import { qualifiedColumn } from '../shared/sql-qualified-column';
 import { normalizeDrivePath } from '../drives/access';
-import { folderAccessAtLeast, grantReachesSessions, pathWithinFolder, PRIVATE_CHANNELS_DIR, privateChannelFolderOf, type FolderAccess, type FolderGrant, type FolderLevel } from '../drives/folders';
+import { folderAccessAtLeast, pathWithinFolder, PRIVATE_CHANNELS_DIR, privateChannelFolderOf, USERS_DIR, type FolderAccess, type FolderGrant, type FolderLevel } from '../drives/folders';
+import { callerGrants, type CallerGrants } from '../drives/caller-grants';
 import { PROJECT_ACTIONS } from '../iam/actions';
 import { actorForUser } from '../iam/actor';
 import { authorize } from '../iam/authorize';
@@ -68,6 +69,7 @@ import {
   groupIdsOf,
   listFolderGrants,
   onlyVisiblePrivateGrants,
+  personalFolderFor,
   privateChannelFoldersFor,
   projectFolderGrantFor,
   projectPrivateChannelFolders,
@@ -92,6 +94,7 @@ import { rewriteDeckTitle } from './deck-title';
 import { logger } from '../lib/logger';
 import { canvasTitle, docTitle, fileTitle, htmlTitle, kindFitsType, pickEntry, resolveArtifactKind, typeOfEntry, type ArtifactKind, type ArtifactType } from './formats';
 import { entrySaves } from './versions';
+import { assertUploadType, UPLOAD_SNIFF_BYTES } from '../shared/upload-type-policy';
 import { CanvasError, parseCanvas } from '@kortix/shared/canvas';
 export const ARTIFACT_VISIBILITIES = ['private', 'project', 'public'] as const;
 export type ArtifactVisibility = (typeof ARTIFACT_VISIBILITIES)[number];
@@ -259,16 +262,44 @@ export interface Viewer {
   projectRights: (action: ProjectFolderRight) => Promise<boolean>;
 }
 
-async function accessAt(drive: DriveRow, path: string, viewer: Viewer, level: FolderLevel): Promise<boolean> {
-  return folderAccessAtLeast(await levelAt(drive, path, viewer), level);
+async function accessAt(drive: DriveRow, path: string, viewer: Viewer, level: FolderLevel, keep: string | null = null): Promise<boolean> {
+  return folderAccessAtLeast(await levelAt(drive, path, viewer, keep), level);
+}
+
+/** The folder a new artifact lands in, in its author's own folder: `/Users/<them>/Artifacts/<slug>`. */
+const ARTIFACTS_DIR = 'Artifacts';
+
+// Per request (a Viewer lives for one): a session's stored grants and file
+// scope, read once for every artifact it asks about (a list). Only a
+// session-bound credential with `path_access` on: every other viewer reads
+// them per call, as before.
+const sessionReach = new WeakMap<Viewer, Map<string, Promise<CallerGrants>>>();
+
+/**
+ * The drive's stored grants that reach the viewer (drives/caller-grants.ts
+ * `callerGrants`, the helper the Files routes use too): a session-bound
+ * credential's cut to AD12 and, with `path_access` on, to its file scope
+ * (AD24). `keep`: see `sessionKeepsOwnArtifact`.
+ */
+function viewerGrants(drive: DriveRow, viewer: Viewer, keep: string | null = null): Promise<CallerGrants> {
+  const read = async () => {
+    // `path_access` on: a person's shares count (A2.6), and a team's through the person's teams; a session's never (AD12).
+    const people = !!viewer.peopleGrants;
+    const stored = await listFolderGrants(drive, { people });
+    return callerGrants(stored, { userId: viewer.userId, bound: viewer.boundSessionId, pathAccess: people, personalFolder: personalFolderFor(stored, viewer.userId), keep });
+  };
+  if (!viewer.boundSessionId || !viewer.peopleGrants || keep) return read();
+  let byDrive = sessionReach.get(viewer);
+  if (!byDrive) sessionReach.set(viewer, (byDrive = new Map()));
+  let reach = byDrive.get(drive.driveId);
+  if (!reach) byDrive.set(drive.driveId, (reach = read()));
+  return reach;
 }
 
 /** What the viewer may do at `path` in Files: the Files level of `pathLevel`. */
-async function levelAt(drive: DriveRow, path: string, viewer: Viewer): Promise<FolderAccess> {
-  // `path_access` on: a person's shares count (A2.6), and a team's through the person's teams; a session's never (AD12).
+async function levelAt(drive: DriveRow, path: string, viewer: Viewer, keep: string | null = null): Promise<FolderAccess> {
   const people = !!viewer.peopleGrants;
-  let grants = onlyVisiblePrivateGrants(await listFolderGrants(drive, { people }), { all: viewer.allPrivateFolders, visible: viewer.privateFolders });
-  if (viewer.boundSessionId) grants = grants.filter(grantReachesSessions);
+  let grants = onlyVisiblePrivateGrants((await viewerGrants(drive, viewer, keep)).grants, { all: viewer.allPrivateFolders, visible: viewer.privateFolders });
   const groupIds = people && !viewer.boundSessionId ? await groupIdsOf(viewer.userId, drive.accountId) : undefined;
   // `/Project` follows repository access, as in the Drive routes (`driveSubjectFor`):
   // once the import made it, the admin rule stops there and only the grant Kortix
@@ -426,7 +457,8 @@ function decodeFile(path: string, file: FileInput): Uint8Array<ArrayBuffer> {
   throw new ArtifactError(400, `File ${path} needs content or content_base64`, 'invalid_file');
 }
 
-function encodeFiles(files: Record<string, FileInput>) {
+/** `stored`: the bytes are read back from Files (a restore), so they are no upload to check. */
+function encodeFiles(files: Record<string, FileInput>, stored = false) {
   const out: Array<{ rel: string; bytes: Uint8Array<ArrayBuffer> }> = [];
   let total = 0;
   for (const [raw, file] of Object.entries(files)) {
@@ -434,6 +466,8 @@ function encodeFiles(files: Record<string, FileInput>) {
     if (!rel) throw new ArtifactError(400, `Invalid file path: ${raw}`, 'invalid_path');
     const bytes = decodeFile(rel, file);
     if (bytes.byteLength > MAX_FILE_BYTES) throw new ArtifactError(413, `${rel} is larger than 16 MB`, 'file_too_large');
+    // The upload type policy: 415 for a program, a type off the allowlist, or bytes that contradict the name.
+    if (!stored) assertUploadType({ surface: 'artifact_file', filename: rel, head: bytes.subarray(0, UPLOAD_SNIFF_BYTES) });
     total += bytes.byteLength;
     out.push({ rel, bytes });
   }
@@ -511,7 +545,7 @@ export async function publishNew(
   await assertDriveWriteFits(drive, { sizes: files.map((f) => f.bytes.byteLength) });
   const home = channelFolder ?? (await ensurePersonalFolder(drive, author.userId));
   const written = await writeDriveVolume(drive, async (volume) => {
-    const base = join(join(home, 'Artifacts'), slugify(title));
+    const base = join(join(home, ARTIFACTS_DIR), slugify(title));
     let candidate = base;
     for (let n = 2; await exists(volume, candidate); n++) candidate = `${base}-${n}`;
     // One commit: the whole folder lands at once, as one version in the history.
@@ -534,8 +568,9 @@ export async function publishNew(
  * Share a path that is already in Files: a `.md` or `.html` file, a document
  * file (.pptx, .xlsx, .csv, .pdf, .docx), or a folder with an index.md,
  * an index.html or a document at its top. The caller must be able to read it
- * (404 otherwise); with `path_access` on, to write it for a `project` or
- * `public` share (403 `artifact_read_only`, {@link PUBLISH_NEEDS}).
+ * (404 otherwise), and for an index file its folder too while `path_access`
+ * is on; with `path_access` on, to write it for a `project` or `public` share
+ * (403 `artifact_read_only`, {@link PUBLISH_NEEDS}).
  */
 export async function share(
   scope: { accountId: string; projectId: string },
@@ -583,6 +618,14 @@ export async function share(
     throw new ArtifactError(400, `An artifact is a folder. Share the folder that holds ${name} (with an index.md or index.html), or publish the file to make one`, 'share_folder');
   }, () => null);
   if (!target) throw new ArtifactError(404, 'File or folder not found', 'not_found');
+  // An index file stands for its folder, and the artifact serves every file in it. With `path_access` on, a level
+  // may stop at the file (a session's file scope that names the file alone, AD24): the folder needs read too.
+  const shared = sharedPath(target);
+  if (viewer.peopleGrants && shared !== path) {
+    const folderLevel = await levelAt(drive, shared, viewer);
+    if (!folderAccessAtLeast(folderLevel, 'read')) throw new ArtifactError(404, 'File or folder not found', 'not_found');
+    if (input.visibility && input.visibility !== 'private') refuseReadOnlyPublish(viewer, folderLevel);
+  }
   if (input.visibility && input.visibility !== 'private') {
     refuseWiderThanChannel(await privateFolderOfRoot(scope.projectId, target.root), input.visibility);
   }
@@ -615,7 +658,7 @@ async function driveOf(row: ArtifactRow): Promise<DriveRow> {
  * artifact, never a session-bound credential), null otherwise.
  */
 export async function writeAccess(row: ArtifactRow, viewer: Viewer): Promise<'files' | 'share' | null> {
-  if (await accessAt(await driveOf(row), sharedPath(row), viewer, 'write')) return 'files';
+  if (await accessAt(await driveOf(row), sharedPath(row), viewer, 'write', keptPath(row, viewer))) return 'files';
   return (await sharedToEdit(row, viewer)) ? 'share' : null;
 }
 
@@ -626,7 +669,7 @@ export async function mayWrite(row: ArtifactRow, viewer: Viewer): Promise<boolea
 
 /** May the viewer write the artifact's path in Files itself (not through a share)? */
 export async function filesWrite(row: ArtifactRow, viewer: Viewer): Promise<boolean> {
-  return accessAt(await driveOf(row), sharedPath(row), viewer, 'write');
+  return accessAt(await driveOf(row), sharedPath(row), viewer, 'write', keptPath(row, viewer));
 }
 
 /**
@@ -708,14 +751,14 @@ export async function entryVersion(row: ArtifactRow, at?: string): Promise<strin
  */
 export async function publishChanges(
   row: ArtifactRow,
-  input: { title?: string; description?: string | null; kind?: ArtifactKind; files: Record<string, FileInput>; base_version?: string },
+  input: { title?: string; description?: string | null; kind?: ArtifactKind; files: Record<string, FileInput>; base_version?: string; stored?: boolean },
   /** Feature gates of the caller's project. Internal callers that are not a person's request leave the default. */
   gates: { canvas: boolean } = { canvas: true },
 ): Promise<ArtifactRow> {
   if (row.type === 'canvas') refuseCanvasOff(gates.canvas);
   refuseKindMismatch(input.kind, row.type, row.entry);
   const drive = await driveOf(row);
-  const encoded = encodeFiles(input.files);
+  const encoded = encodeFiles(input.files, input.stored);
   // A single-file artifact takes its entry under any name of the same kind
   // (`index.md` for a doc, a renamed `deck-v2.pptx` for a deck).
   // A file artifact never takes `index.md`/`index.html`: that would write text over a deck.
@@ -804,7 +847,7 @@ export async function restoreVersion(row: ArtifactRow, commit: string): Promise<
     files[f.path] = { content_base64: Buffer.from(bytes).toString('base64') };
   }
   if (!Object.keys(files).length) throw new ArtifactError(404, 'Version not found', 'version_not_found');
-  return publishChanges(row, { files });
+  return publishChanges(row, { files, stored: true });
 }
 
 /** The artifact's files, now or at a commit: a folder's tree, or the single file. */
@@ -931,13 +974,16 @@ export function canView(row: ArtifactRow, viewer: Pick<Viewer, 'userId' | 'priva
  * - `unpublished` (`path_access` on, any other path): its publisher no longer
  *   reads its path (`publisherReads`). Its publisher alone sees its metadata
  *   and may rename, narrow or delete it; its content answers 404.
- * - `hidden`: 404.
+ * - `hidden`: 404. Also, with `path_access` on, for a session-bound
+ *   credential whose file scope leaves the artifact's path out of its
+ *   person's own folder (`cutHides`).
  */
 export type ArtifactSight = 'shown' | 'unpublished' | 'hidden';
 
 export async function artifactSight(row: ArtifactRow, viewer: Viewer, publishers: PublisherCheck = publisherReads()): Promise<ArtifactSight> {
   if (!canView(row, viewer)) return 'hidden';
   const path = sharedPath(row);
+  if (await cutHides(row, path, viewer)) return 'hidden';
   if (!(await projectFolderOwnsPath(row.projectId, path))) {
     if (!viewer.peopleGrants || (await publishers(row))) return 'shown';
     return row.createdByUserId === viewer.userId ? 'unpublished' : 'hidden';
@@ -945,6 +991,39 @@ export async function artifactSight(row: ArtifactRow, viewer: Viewer, publishers
   const drive = await getDrive(row.driveId);
   return !!drive && (await accessAt(drive, path, viewer, 'read')) ? 'shown' : 'hidden';
 }
+
+/**
+ * With `path_access` on, a session-bound credential whose file scope cuts its
+ * person's own folder (AD24) finds an artifact there only while it reads the
+ * artifact's path in Files (`levelAt`), as the Files routes answer: its
+ * sharing lets the person see it, but the person left it out of this session.
+ * An artifact the session published itself stays (`sessionKeepsOwnArtifact`).
+ * Reads nothing for a person, with the flag off, or outside `/Users`.
+ */
+async function cutHides(row: ArtifactRow, path: string, viewer: Viewer): Promise<boolean> {
+  if (!viewer.boundSessionId || !viewer.peopleGrants || !pathWithinFolder(path, USERS_DIR) || sessionKeepsOwnArtifact(row, viewer)) return false;
+  const drive = await getDrive(row.driveId);
+  if (!drive) return true;
+  const { cutOwn } = await viewerGrants(drive, viewer);
+  if (!cutOwn || !pathWithinFolder(path, cutOwn)) return false;
+  return !(await accessAt(drive, path, viewer, 'read'));
+}
+
+/**
+ * Open decision PR7f-R7-Q1 (the recommended answer, one switch): an artifact a
+ * session published itself (`publishNew`: a new folder
+ * `/Users/<them>/Artifacts/<slug>` it wrote every file of) stays in that
+ * session's reach, whatever its file scope cuts (AD24): it reads, saves and
+ * lists it. Files itself still cuts the folder. Return false to cut it too.
+ */
+export function sessionKeepsOwnArtifact(row: Pick<ArtifactRow, 'root' | 'folder' | 'createdBySessionId'>, viewer: Pick<Viewer, 'boundSessionId'>): boolean {
+  if (!viewer.boundSessionId || row.createdBySessionId !== viewer.boundSessionId || !row.folder) return false;
+  const [empty, users, person, dir, slug, ...rest] = row.root.split('/');
+  return empty === '' && `/${users}` === USERS_DIR && !!person && dir === ARTIFACTS_DIR && !!slug && rest.length === 0;
+}
+
+/** The path `sessionKeepsOwnArtifact` leaves in for this artifact, or null. */
+const keptPath = (row: ArtifactRow, viewer: Viewer): string | null => (sessionKeepsOwnArtifact(row, viewer) ? sharedPath(row) : null);
 
 /** May the viewer find the artifact at all (`artifactSight` not `hidden`): in the list, and by id. */
 export async function mayView(row: ArtifactRow, viewer: Viewer, publishers: PublisherCheck = publisherReads()): Promise<boolean> {
@@ -1018,7 +1097,7 @@ export async function updateArtifactMeta(
     !!patch.shared_with_user_ids?.some((id) => !known.has(id.toLowerCase())) ||
     !!editors?.some((id) => !knownEditors.has(id.toLowerCase()));
   if (widens) await refuseProjectFolderShare(row.projectId, sharedPath(row));
-  if (widens && viewer.peopleGrants) refuseReadOnlyPublish(viewer, await levelAt(await driveOf(row), sharedPath(row), viewer));
+  if (widens && viewer.peopleGrants) refuseReadOnlyPublish(viewer, await levelAt(await driveOf(row), sharedPath(row), viewer, keptPath(row, viewer)));
   const meta = {
     ...(patch.title?.trim() ? { title: patch.title.trim() } : {}),
     ...(patch.description !== undefined ? { description: patch.description } : {}),

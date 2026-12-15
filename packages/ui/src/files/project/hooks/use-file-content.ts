@@ -1,7 +1,7 @@
 'use client';
 
 import type { FileContent } from '../../../internal/files/types';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { readFile } from '../api/runtime-files';
 import { useProjectContext } from '../context';
 
@@ -44,23 +44,4 @@ export function useFileContent(
     },
     retryDelay: (attempt) => Math.min(1000 * Math.pow(2, attempt), 5000),
   });
-}
-
-export function useInvalidateFileContent() {
-  const queryClient = useQueryClient();
-  const ctx = useProjectContext();
-  const projectId = ctx?.projectId ?? '';
-  const ref = ctx?.ref ?? '';
-
-  return (filePath?: string) => {
-    if (filePath) {
-      queryClient.invalidateQueries({
-        queryKey: fileContentKeys.file(projectId, ref, filePath),
-      });
-    } else {
-      queryClient.invalidateQueries({
-        queryKey: fileContentKeys.all,
-      });
-    }
-  };
 }

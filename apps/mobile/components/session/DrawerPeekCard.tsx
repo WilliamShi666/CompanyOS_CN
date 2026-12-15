@@ -48,10 +48,14 @@ export function DrawerPeekCard({ children }: { children: React.ReactNode }) {
   const shadow = `0px 0px 12px 0px ${withAlpha(THEME.light.foreground, isDark ? 0.3 : 0.06)}`;
 
   // The radius steps from 0 (at rest) to RADIUS on the UI thread. A shared
-  // value notifies only when its value changes, so the radius styles below
-  // run twice per drawer travel (leave rest, return to it), not every frame.
+  // value notifies only when its value changes, so the radius and shadow styles
+  // below run twice per drawer travel (leave rest, return to it), not every frame,
+  // avoiding permanent full-screen offscreen shadow compositing while closed.
   const radius = useDerivedValue(() => (progress.value > 0 ? RADIUS : 0));
   const radiusStyle = useAnimatedStyle(() => ({ borderRadius: radius.value }));
+  const cardShadowStyle = useAnimatedStyle(() => ({
+    boxShadow: radius.value > 0 ? shadow : 'none',
+  }));
   const veilStyle = useAnimatedStyle(() => ({
     opacity: peekCardFrame(progress.value, RADIUS).veil,
   }));
@@ -60,7 +64,7 @@ export function DrawerPeekCard({ children }: { children: React.ReactNode }) {
   const edgeStyle = useAnimatedStyle(() => ({ opacity: Math.min(1, progress.value * 4) }));
 
   return (
-    <Animated.View style={[styles.card, { boxShadow: shadow }]}>
+    <Animated.View style={[styles.card, cardShadowStyle]}>
       <Animated.View style={[styles.clip, { backgroundColor: surface }, radiusStyle]}>
         {children}
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: surface }, veilStyle]} />

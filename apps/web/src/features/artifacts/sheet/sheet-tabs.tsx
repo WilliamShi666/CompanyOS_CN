@@ -156,7 +156,7 @@ function useSheetImports({
 }
 
 /** No value in any sheet: the start actions show. */
-function useSheetEmpty(controller: Controller): boolean {
+export function useSheetEmpty(controller: Controller): boolean {
   const { workbook, revision } = controller;
   return useMemo(() => {
     void revision;
@@ -171,8 +171,8 @@ function useSheetEmpty(controller: Controller): boolean {
 
 /**
  * Over the toolbar of a blank sheet: ways to start. Ask Kortix opens the
- * prompt; the imports fill the sheet; Google Sheets asks Kortix to bring a
- * sheet in by its link (through the project's Google connection).
+ * prompt; the imports fill the sheet; Google Sheets loads a sheet by its link
+ * (a private one through the project's Google connection, else Kortix).
  */
 export function SheetBlankActions({
   controller,

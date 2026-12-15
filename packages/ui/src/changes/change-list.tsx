@@ -27,7 +27,7 @@ import { translateUiCatalogText } from '../i18n/ui-catalog/localize-ui-catalog';
 import { REMAINING_UI_TRANSLATION_KEYS } from '../i18n/ui-catalog/remaining-ui-translation-keys.generated';
 import { cn } from '../lib/utils';
 import { CaretRightIcon, ColumnsIcon, RowsIcon } from '@phosphor-icons/react';
-import { useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 
 import {
   changeKind,
@@ -150,16 +150,16 @@ export function DiffLayoutToggle({
 // one row
 // ---------------------------------------------------------------------------
 
-function ChangeRow({
+const ChangeRow = memo(function ChangeRow({
   entry,
   layout,
   open,
-  onOpenChange,
+  onRowOpenChange,
 }: {
   entry: ChangeEntry;
   layout: DiffLayout;
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onRowOpenChange: (path: string, open: boolean) => void;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const rawKind = changeKind(entry.kind);
@@ -169,15 +169,19 @@ function ChangeRow({
   };
   const { name, dir } = splitPath(entry.path);
   const from = entry.fromPath && entry.fromPath !== entry.path ? splitPath(entry.fromPath) : null;
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => onRowOpenChange(entry.path, nextOpen),
+    [onRowOpenChange, entry.path],
+  );
 
   return (
-    <li>
+    <li className={cn(!open && '[content-visibility:auto] [contain-intrinsic-size:auto_40px]')}>
       {/* `group/row` rides on the element `Disclosure` stamps `data-state`
           onto, which is how every other collapsible in this codebase drives
           its caret. */}
       <Disclosure
         open={open}
-        onOpenChange={onOpenChange}
+        onOpenChange={handleOpenChange}
         transition={ROW_TRANSITION}
         className="group/row"
       >
@@ -258,7 +262,7 @@ function ChangeRow({
       </Disclosure>
     </li>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // the list
@@ -356,7 +360,7 @@ export function ChangeList({
           entry={entry}
           layout={layout}
           open={expanded.has(entry.path)}
-          onOpenChange={(open) => onRowOpenChange(entry.path, open)}
+          onRowOpenChange={onRowOpenChange}
         />
       ))}
     </ul>

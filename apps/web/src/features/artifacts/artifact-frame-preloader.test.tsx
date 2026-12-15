@@ -35,7 +35,7 @@ mock.module('@kortix/ui/apps', () => ({ reloadFrame: (key: string) => { reloads.
 mock.module('@kortix/ui/artifacts', () => ({ ARTIFACT_FRAME_PREFIX: 'artifact:', artifactFrameKey: (a: Artifact) => `artifact:${a.artifact_id}:${a.updated_at}`, ensureArtifactFrame: () => {} }));
 const { ArtifactFramePreloader } = await import('./artifact-frame-preloader');
 
-test('graduated artifacts preload only first 12, two at a time, without repeat or broad pruning', async () => {
+test('graduated artifacts preload only first 3, two at a time, without repeat or broad pruning', async () => {
   const container = document.createElement('div');
   const root = createRoot(container);
   const render = () => root.render(<ArtifactFramePreloader projectId="p" />);
@@ -54,16 +54,16 @@ test('graduated artifacts preload only first 12, two at a time, without repeat o
     data = [...rows];
     await act(async () => render());
     expect(calls).toHaveLength(2);
-    for (let i = 0; i < 12; i++) await act(async () => pending.shift()?.());
-    expect(calls).toEqual(rows.slice(0, 12).map((a) => `p/${a.artifact_id}`));
+    for (let i = 0; i < 3; i++) await act(async () => pending.shift()?.());
+    expect(calls).toEqual(rows.slice(0, 3).map((a) => `p/${a.artifact_id}`));
     await act(async () => render());
-    expect(calls).toHaveLength(12);
+    expect(calls).toHaveLength(3);
     data = [{ ...rows[0]!, updated_at: '2026-02-01' }];
     await act(async () => render());
     expect(frames.has('artifact:a0:2026-01-01')).toBe(false);
     expect(frames.has('artifact:a0:historical')).toBe(true);
     expect(frames.has('artifact:unknown:old')).toBe(true);
-    expect(calls).toHaveLength(12);
+    expect(calls).toHaveLength(3);
     frames.add('artifact:a0:2026-02-01');
     data = [];
     await act(async () => render());

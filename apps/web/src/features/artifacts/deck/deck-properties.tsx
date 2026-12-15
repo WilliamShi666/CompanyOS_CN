@@ -58,7 +58,7 @@ import {
   type ReactNode,
 } from 'react';
 
-import { motion, useReducedMotion } from 'motion/react';
+import { m, useReducedMotion } from 'motion/react';
 
 import { CommentsTabLabel, DeckCommentsPanel } from './deck-comments';
 import type { PanelTab } from './deck-store';
@@ -239,7 +239,7 @@ export function DeckProperties({ overlay }: { overlay: boolean }) {
       }
     : { initial: false as const, exit: { opacity: 1 }, transition: { duration: 0 } };
   return (
-    <motion.aside
+    <m.aside
       {...sheet}
       aria-label={t('props.title')}
       data-testid="deck-properties"
@@ -286,7 +286,7 @@ export function DeckProperties({ overlay }: { overlay: boolean }) {
           {ids.length ? <ElementProps ids={ids} /> : <SlideProps />}
         </div>
       )}
-    </motion.aside>
+    </m.aside>
   );
 }
 
@@ -1034,7 +1034,8 @@ function TextSection({ reads, ids, write, style, each, theme }: SectionCtx) {
                 const model = (typeof src === 'string' ? null : src)?.element(id) ?? deck.element(id);
                 const old = model ? [...model.classList].filter((c) => c.startsWith('ts-')) : [];
                 const add = name ? [`ts-${name}`] : [];
-                return setElementClass(src, id, add, old.filter((c) => !add.includes(c)));
+                const addSet = new Set(add);
+                return setElementClass(src, id, add, old.filter((c) => !addSet.has(c)));
               }),
             'text-style',
           )

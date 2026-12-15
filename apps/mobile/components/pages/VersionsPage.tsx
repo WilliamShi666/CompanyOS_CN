@@ -279,9 +279,11 @@ function VersionSheet({
   const detail = useConfigVersion(projectId, versionId);
   const version = detail.data?.version;
   const title = version ? firstLine(version.message) || t('versions.noMessage', 'No message') : t('versions.title', 'Versions');
-  const when = version
-    ? new Intl.DateTimeFormat(currentLanguage, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(version.created_at))
-    : null;
+  const dateFormatter = React.useMemo(
+    () => new Intl.DateTimeFormat(currentLanguage, { dateStyle: 'medium', timeStyle: 'short' }),
+    [currentLanguage],
+  );
+  const when = version ? dateFormatter.format(new Date(version.created_at)) : null;
   const statusLabel = (status: string) =>
     status === 'added' ? t('versions.status.added', 'Added') : status === 'removed' ? t('versions.status.removed', 'Removed') : t('versions.status.changed', 'Changed');
   const canRestore = canWrite && !!version && !current;

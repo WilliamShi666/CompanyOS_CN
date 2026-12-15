@@ -125,6 +125,8 @@ async function carryOut(input: {
       visibility: spec.visibility,
       inSession: false,
       callerSessionId: null,
+      // The watcher session that decided to post (file-scope.ts).
+      fileScopeFromSessionId: sessionId,
       idempotencyKey: `space-watch-post:${watch.spaceId}:${input.decisionId}`,
     });
     if (result.error) return { error: result.error };

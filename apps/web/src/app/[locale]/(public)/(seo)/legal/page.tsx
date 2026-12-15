@@ -12,7 +12,7 @@ import { Fragment, Suspense, useState, type ReactNode } from 'react';
 
 import { TERMS_LAST_UPDATED, TERMS_OF_SERVICE } from './terms-of-service';
 
-const LEGAL_LAST_UPDATED = 'December 11, 2026';
+const LEGAL_LAST_UPDATED = 'December 14, 2026';
 
 type LegalTab = 'imprint' | 'terms' | 'privacy';
 
@@ -303,7 +303,8 @@ function PrivacyPolicy() {
           PostHog, hosted in the European Union, for product analytics on our website and in the
           Services: which pages and features are used, and which campaign brought a visitor to us.
           PostHog stores an identifier in your browser only after you accept analytics in the cookie
-          banner. It receives a random account identifier, never your name or email address, and
+          banner. When you create an account, we save with it the website or campaign that brought
+          you to us, unless you rejected analytics. It receives a random account identifier, never your name or email address, and
           never your prompts, messages, files or other project content. PostHog also records a share
           of visits as session replays: which pages you open, where you click and how far you scroll.
           When you are signed in, and on sign-in pages, a replay hides everything you type, image

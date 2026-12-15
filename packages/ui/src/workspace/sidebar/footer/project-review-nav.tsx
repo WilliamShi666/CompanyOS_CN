@@ -1,5 +1,9 @@
 'use client';
 
+import { useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { listReviewItems, listSessionAsks } from '@kortix/sdk';
+import { contract, qk } from '@kortix/sdk/react';
 import { GitPullRequestIcon } from '@phosphor-icons/react';
 
 import { useTranslations } from '../../../i18n';
@@ -30,14 +34,38 @@ export function ProjectReviewNavItem({
 }) {
   const t = useTranslations('sidebar');
   const pathname = useUiPathname();
+  const queryClient = useQueryClient();
   const href = reviewHref(projectId);
   const needsYou = useReviewNeedsYouCount(projectId);
+
+  const prefetchReview = useCallback(() => {
+    if (!projectId) return;
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: qk.project.reviewItemPages(projectId, { segment: 'needs_you' }),
+      queryFn: ({ pageParam }) => listReviewItems(projectId, { segment: 'needs_you', cursor: pageParam }),
+      initialPageParam: undefined as string | undefined,
+      staleTime: 5_000,
+    });
+    void queryClient.prefetchQuery({
+      queryKey: qk.project.asks(projectId),
+      queryFn: () => listSessionAsks(projectId),
+      ...contract('volatile'),
+    });
+  }, [projectId, queryClient]);
+
   if (!href) return null;
   // The page or an item under it; a query (`?id=`) is not part of the match.
   const path = href.split('?')[0]!;
   const active = !!pathname && (pathname === path || pathname.startsWith(`${path}/`));
   return (
-    <ProjectNavRow active={active} label={t('spaces.review')} href={href} itemClassName={itemClassName}>
+    <ProjectNavRow
+      active={active}
+      label={t('spaces.review')}
+      href={href}
+      prefetch
+      onIntent={prefetchReview}
+      itemClassName={itemClassName}
+    >
       <GitPullRequestIcon />
       <span className="min-w-0 flex-1 truncate">{t('spaces.review')}</span>
       {!bare && needsYou > 0 ? <CountBadge count={needsYou} tone="waiting" /> : null}

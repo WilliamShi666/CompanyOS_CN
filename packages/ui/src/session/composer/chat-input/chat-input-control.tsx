@@ -399,7 +399,8 @@ export function ChatInputControl({
     ...(extraItems.length > 0 ? [MORE_ROW] : []),
     ...(moreOpen ? extraItems.map((item) => item.id) : []),
   ];
-  const visible = items.filter((item) => listIds.includes(item.id));
+  const listIdSet = new Set(listIds);
+  const visible = items.filter((item) => listIdSet.has(item.id));
   const active = visible.find((item) => item.id === activeId) ?? visible[0];
 
   const triggerRef = useRef<HTMLButtonElement>(null);

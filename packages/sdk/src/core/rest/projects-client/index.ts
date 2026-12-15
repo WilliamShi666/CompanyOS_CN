@@ -13,6 +13,7 @@ export * from './git-backend';
 export * from './git-hosting';
 export * from './access';
 export * from './asks';
+export * from './grant-requests';
 export * from './reactions';
 export * from './prompt-timings';
 export * from './secrets';
@@ -43,6 +44,7 @@ export * from './session-sandbox';
 export * from './model-defaults';
 export * from './model-enablement';
 export * from './agent-scope';
+export * from './agent-file-scope';
 export * from './agent-capabilities';
 export * from './agent-config';
 export * from './billing';
@@ -84,6 +86,7 @@ export * from './calendar';
 export * from './goal-file';
 export * from './notifications';
 export * from './chrome';
+export * from './held-write';
 
 // Cross-cutting types that originally lived in this module. Re-exported
 // explicitly (not the internal `unwrap` helper) to keep the surface identical.

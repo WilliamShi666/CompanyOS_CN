@@ -11,7 +11,6 @@ import type {
   Item,
   Theme,
 } from '@glideapps/glide-data-grid';
-import { CompactSelection, emptyGridSelection } from '@glideapps/glide-data-grid';
 import * as React from 'react';
 
 import '@glideapps/glide-data-grid/dist/index.css';
@@ -98,12 +97,12 @@ function cellMatchesQuery(displayValue: string, query: string) {
   return displayValue.toLowerCase().includes(query);
 }
 
-function createSingleCellSelection(cell: Item): GridSelection {
+function createSingleCellSelection(glide: GlideDataGridModule, cell: Item): GridSelection {
   const [col, row] = cell;
 
   return {
-    columns: CompactSelection.empty(),
-    rows: CompactSelection.empty(),
+    columns: glide.CompactSelection.empty(),
+    rows: glide.CompactSelection.empty(),
     current: {
       cell,
       range: { x: col, y: row, width: 1, height: 1 },
@@ -248,6 +247,7 @@ function CsvSearchPopover({
   headers,
   rows,
   gridRef,
+  glide,
   dataIdentity,
   controlsDisabled,
   onGridSelectionChange,
@@ -255,9 +255,10 @@ function CsvSearchPopover({
   headers: string[];
   rows: string[][];
   gridRef: React.RefObject<DataEditorRef | null>;
+  glide: GlideDataGridModule | null;
   dataIdentity: string;
   controlsDisabled: boolean;
-  onGridSelectionChange: (selection: GridSelection) => void;
+  onGridSelectionChange: (selection: GridSelection | undefined) => void;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const findResults = React.useCallback(
@@ -265,8 +266,8 @@ function CsvSearchPopover({
     [headers, rows],
   );
   const clearSelection = React.useCallback(
-    () => onGridSelectionChange(emptyGridSelection),
-    [onGridSelectionChange],
+    () => onGridSelectionChange(glide?.emptyGridSelection),
+    [glide, onGridSelectionChange],
   );
   const {
     searchDraft,
@@ -288,8 +289,9 @@ function CsvSearchPopover({
     if (appliedResultKeyRef.current === activeResultKey) return;
     appliedResultKeyRef.current = activeResultKey;
 
+    if (!glide) return;
     const cell: Item = [activeResult.col, activeResult.row];
-    onGridSelectionChange(createSingleCellSelection(cell));
+    onGridSelectionChange(createSingleCellSelection(glide, cell));
 
     const frame = window.requestAnimationFrame(() => {
       gridRef.current?.scrollTo(activeResult.col, activeResult.row, 'both', 48, 48, {
@@ -299,7 +301,7 @@ function CsvSearchPopover({
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [activeResult, activeResultKey, appliedResultKeyRef, gridRef, onGridSelectionChange]);
+  }, [activeResult, activeResultKey, appliedResultKeyRef, glide, gridRef, onGridSelectionChange]);
 
   return (
     <ViewerFind
@@ -363,7 +365,7 @@ export function CsvViewer({
   const isDark = useIsDarkTheme();
   const [glide, setGlide] = React.useState<GlideDataGridModule | null>(null);
   const [zoom, setZoom] = React.useState<(typeof ZOOM_OPTIONS)[number]>(1);
-  const [gridSelection, setGridSelection] = React.useState<GridSelection>(emptyGridSelection);
+  const [gridSelection, setGridSelection] = React.useState<GridSelection | undefined>(undefined);
   const [parsed, setParsed] = React.useState(() =>
     data ? parseDelimitedText(data) : { headers: [], rows: [], error: null },
   );
@@ -375,7 +377,7 @@ export function CsvViewer({
     [dataRevision, parsed.error, parsed.headers, parsed.rows.length],
   );
 
-  const handleGridSelectionChange = React.useCallback((selection: GridSelection) => {
+  const handleGridSelectionChange = React.useCallback((selection: GridSelection | undefined) => {
     setGridSelection(selection);
   }, []);
 
@@ -388,9 +390,9 @@ export function CsvViewer({
 
   React.useEffect(() => {
     if (!search) {
-      setGridSelection(emptyGridSelection);
+      setGridSelection(glide?.emptyGridSelection);
     }
-  }, [search]);
+  }, [glide, search]);
 
   React.useEffect(() => {
     let mounted = true;
@@ -413,7 +415,7 @@ export function CsvViewer({
   const columnCount = Math.max(1, parsed.headers.length);
   const gridContainerRef = React.useRef<HTMLDivElement>(null);
   const selectionText = React.useCallback(
-    () => gridSelectionToTsv(gridSelection, parsed.rows, columnCount),
+    () => (gridSelection ? gridSelectionToTsv(gridSelection, parsed.rows, columnCount) : null),
     [columnCount, gridSelection, parsed.rows],
   );
 
@@ -572,6 +574,7 @@ export function CsvViewer({
                     headers={parsed.headers}
                     rows={parsed.rows}
                     gridRef={gridRef}
+                    glide={glide}
                     dataIdentity={dataIdentity}
                     controlsDisabled={searchDisabled}
                     onGridSelectionChange={handleGridSelectionChange}
@@ -629,7 +632,7 @@ export function CsvViewer({
                 getCellContent={getCellContent}
                 rowMarkers="number"
                 rowSelectionMode="multi"
-                gridSelection={gridSelection}
+                gridSelection={gridSelection ?? glide.emptyGridSelection}
                 onGridSelectionChange={handleGridSelectionChange}
                 scrollToActiveCell={search}
                 keybindings={{ search: true }}

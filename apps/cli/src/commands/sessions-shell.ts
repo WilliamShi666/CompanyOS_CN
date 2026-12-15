@@ -71,7 +71,7 @@ Reattaches to the session's running terminal (same one the dashboard shows)
 so you never lose your place; pass --new to always start a fresh shell
 instead. Behaves like ssh — Ctrl+C/Ctrl+D go to the remote shell, not this
 CLI; type \`exit\` or close the window to leave. Closing the window leaves
-the remote shell running.
+the remote shell running; after \`exit\` the next attach gets a new shell.
 
 A lost connection reconnects by itself and continues at the exact byte: no
 output is lost or printed twice. While the connection is down the window
@@ -547,6 +547,10 @@ export async function runTerminal(run: TerminalRun): Promise<TerminalRunResult> 
 
   const live = attachTerminal({
     ptyId: run.ptyId,
+    // A host without its own way out leaves with the shell, as ssh does; the
+    // daemon starts a new shell for the next attach. A host with a leave chord
+    // (the TUI's full screen) stays and streams the new shell.
+    endOnShellExit: run.leaveChord === undefined,
     connectUrl: ({ query, wake }) =>
       run.scope(async () => {
         const { url, protocols } = await run.connectUrl({ ptyId: ptyId(), wake });

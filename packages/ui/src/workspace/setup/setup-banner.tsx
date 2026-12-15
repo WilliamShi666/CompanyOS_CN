@@ -20,7 +20,7 @@ import { UiLink as Link } from '../../providers/ui-provider';
 import { openStepsFor } from './setup-steps';
 import { useSetupBannerSnoozed } from './setup-banner-snooze';
 import { useSetupSteps } from './use-setup-steps';
-import { StepLogoStack, useStepCopy } from './workspace-setup-modal';
+import { StepLogoStack, useStepCopy } from './setup-step-visuals';
 
 export function SetupBanner({ projectId, className }: { projectId: string; className?: string }) {
   const t = useTranslations('workspaceSetup');

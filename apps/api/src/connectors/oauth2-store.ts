@@ -41,6 +41,7 @@ import {
 } from './oauth2-delegated';
 import {
   type OAuth2LifecycleRuntime,
+  OAuth2TokenRequestError,
   buildOAuth2AuthorizationRequest,
   discoverOAuth2Metadata,
   exchangeOAuth2AuthorizationCode,
@@ -768,6 +769,7 @@ async function finishAuthorizationCodeSession(
     logger.warn('[connector] OAuth code exchange failed', {
       connectionId: claimed.connectionId,
       err: (error as Error).message,
+      ...(error instanceof OAuth2TokenRequestError && error.description ? { providerReason: error.description } : {}),
     });
     if (error instanceof ConnectionRevokedError) {
       return { connector: shown, redirectUri: claimed.errorRedirectUri, ok: false, errorCode: 'connection_revoked' };

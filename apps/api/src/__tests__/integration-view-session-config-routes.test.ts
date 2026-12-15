@@ -28,9 +28,10 @@ const { fakePlatinum } = await import('./helpers/fake-config-volume');
 const { heldChangeFixtures } = await import('./helpers/held-change-fixtures');
 const { allowConfigGrants, storeGrant } = await import('./helpers/path-access-fixtures');
 const { eq } = await import('drizzle-orm');
-const { configVolumes, projects } = await import('@kortix/db');
+const { configVolumes, connectorPolicies, connectors, drives, projects } = await import('@kortix/db');
 const { db } = await import('../shared/db');
 const { config } = await import('../config');
+const { ensureProjectDrive, setFolderGrant } = await import('../drives/service');
 const { ensureAgentServiceAccount } = await import('../repositories/service-accounts');
 const { app } = await import('../index');
 const { setNoticeBatchHoldForTests } = await import('../projects/session-notice-batch');
@@ -110,6 +111,34 @@ async function get(w: Workspace, token: string, path: string): Promise<{ status:
   return { status: res.status, body };
 }
 
+/** The workspace's Drive (an empty fake volume), and one request of `token` on its Files routes. */
+async function filesOf(w: Workspace) {
+  const drive = await ensureProjectDrive(w.accountId, w.projectId);
+  const volume = `vol_drive${w.label.replace(/[^a-z0-9]/g, '')}`;
+  await db.update(drives).set({ platinumVolumeName: volume, platinumVolumeId: volume }).where(eq(drives.driveId, drive.driveId));
+  fake.volumes.set(volume, new Map([['', new Map()]]));
+  fake.storesDriveWrites = true;
+  return async (token: string, method: string, path: string, body?: string, json?: unknown): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const res = await app.request(`/v1/drives/${drive.driveId}/${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, ...(json ? { 'content-type': 'application/json' } : {}) },
+      ...(json ? { body: JSON.stringify(json) } : body !== undefined ? { body } : {}),
+    });
+    const text = await res.text();
+    return { status: res.status, body: text.startsWith('{') ? (JSON.parse(text) as Record<string, unknown>) : {} };
+  };
+}
+const at = (path: string) => `files/content?path=${encodeURIComponent(path)}`;
+const shareWithWorker = async (w: Workspace, path: string, level: 'read' | 'write') =>
+  setFolderGrant({
+    drive: await ensureProjectDrive(w.accountId, w.projectId),
+    path,
+    principal: { type: 'agent', id: await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'worker' }) },
+    level,
+    grantedBy: w.owner,
+    source: 'manual',
+  });
+
 /** The answer of a refused repository request: status, code, reason. */
 const refusal = async (w: Workspace, token: string, path: string) => {
   const { status, body } = await get(w, token, path);
@@ -131,6 +160,91 @@ describe('view mode: a session keeps the config API at its level; git and worksp
     expect([none.status, none.body.status, (none.body.reason as { code?: string } | undefined)?.code]).toEqual([202, 'held', 'config_level_insufficient']);
     expect(JSON.stringify(none.body)).not.toContain('# Daily');
     expect(fx.fileAtHead(w, 'workflows/daily.md')).toBe('# Daily\n');
+  });
+
+  test('Files saves as the push does: write on /Agents/b.yaml saves (200), read on /Skills suggests (202 held), none on /Config answers 404; a move and a delete follow the level', async () => {
+    const w = await workspace(true);
+    const files = await filesOf(w);
+    const { bearer } = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
+    const edited = agentFile('b').replace('Synthetic.', 'Edited in Files.');
+    const write = await files(bearer.token, 'PUT', at('/Agents/b.yaml'), edited);
+    expect([write.status, write.body.path, fx.fileAtHead(w, 'agents/b.yaml')]).toEqual([200, '/Agents/b.yaml', edited]);
+    const head = fx.headOf(w);
+    const read = await files(bearer.token, 'PUT', at('/Skills/triage/SKILL.md'), '---\nname: triage\ndescription: edited\n---\n');
+    expect([read.status, read.body.status]).toEqual([202, 'held']);
+    const none = await files(bearer.token, 'PUT', at('/Config/workflows/daily.md'), '# Edited\n');
+    const missing = await files(bearer.token, 'PUT', at('/Config/workflows/absent.md'), '# Edited\n');
+    expect([none.status, missing.status]).toEqual([404, 404]);
+    expect((await files(bearer.token, 'DELETE', `files?path=${encodeURIComponent('/Config/workflows/daily.md')}`)).status).toBe(404);
+    const moved = await files(bearer.token, 'POST', 'files/move', undefined, { from: '/Config/workflows/daily.md', to: '/Config/workflows/moved.md' });
+    expect(moved.status).toBe(404);
+    expect((await files(bearer.token, 'DELETE', `files?path=${encodeURIComponent('/Skills/triage')}&recursive=true`)).status).not.toBe(204);
+    expect(fx.headOf(w)).toBe(head);
+  });
+
+  test('a Files save never writes workspace content, a /Config grant included, and names none of it', async () => {
+    const w = await workspace(true, { reads: ['/Config'] });
+    const files = await filesOf(w);
+    const { bearer } = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
+    const head = fx.headOf(w);
+    const saved = async (path: string) => {
+      const { status, body } = await files(bearer.token, 'PUT', at(path), '# Synthetic edit\n');
+      return { status, body: JSON.parse(JSON.stringify(body).replaceAll(path, '<path>')) as unknown };
+    };
+    // A path that is there and one that is not get the same refusal.
+    const there = await saved('/Config/memory/notes.md');
+    expect(there.status).toBe(400);
+    expect(await saved('/Config/memory/absent.md')).toEqual(there);
+    expect((await saved('/Config/apps/a/index.html')).status).toBe(400);
+    expect([fx.headOf(w), fx.fileAtHead(w, 'memory/notes.md')]).toEqual([head, CONTENT['memory/notes.md']]);
+  });
+
+  test('without the rule "Configure other agents", a Files save, move and delete get the push\'s 403 agent_boundary, at any level; the owner still saves', async () => {
+    const w = await workspace(true);
+    const files = await filesOf(w);
+    const { bearer } = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
+    const rows = await db.select({ id: connectors.connectorId }).from(connectors).where(eq(connectors.projectId, w.projectId));
+    for (const { id } of rows) await db.delete(connectorPolicies).where(eq(connectorPolicies.connectorId, id));
+    const head = fx.headOf(w);
+    const edited = agentFile('b').replace('Synthetic.', 'Edited.');
+    const pushed = await push(w, bearer.token, 'agents/b.yaml', edited);
+    expect([pushed.status, pushed.body.code, pushed.body.operation]).toEqual([403, 'agent_boundary', 'config.changes.create']);
+    const saved = await files(bearer.token, 'PUT', at('/Agents/b.yaml'), edited);
+    expect([saved.status, saved.body]).toEqual([403, pushed.body]);
+    expect((await files(bearer.token, 'DELETE', `files?path=${encodeURIComponent('/Agents/b.yaml')}`)).body.code).toBe('agent_boundary');
+    expect((await files(bearer.token, 'POST', 'files/move', undefined, { from: '/Agents/b.yaml', to: '/Agents/c.yaml' })).body.code).toBe('agent_boundary');
+    expect(fx.headOf(w)).toBe(head);
+    expect((await files(w.token, 'PUT', at('/Agents/b.yaml'), edited)).status).toBe(200);
+  });
+
+  // AD12: the agent's view plus its person's own folder. The admin rule of Files is the person's, not the agent's.
+  test('a Files folder nobody shared with the agent is closed to the session an owner started (404), and follows a share: read reads, write writes; My Kortix keeps its person\'s reach', async () => {
+    const w = await workspace(true);
+    const files = await filesOf(w);
+    const agent = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
+    const mine = await fx.myKortixSession(w, w.owner);
+    expect((await files(w.token, 'PUT', at('/Team/a.md'), 'synthetic')).status).toBe(200);
+    const asked = async (token: string) => ({
+      folder: (await files(token, 'GET', `files?path=${encodeURIComponent('/Team')}`)).status,
+      read: (await files(token, 'GET', at('/Team/a.md'))).status,
+      write: (await files(token, 'PUT', at('/Team/b.md'), 'synthetic')).status,
+      remove: (await files(token, 'DELETE', `files?path=${encodeURIComponent('/Team/b.md')}`)).status,
+    });
+    expect(await asked(agent.bearer.token)).toEqual({ folder: 404, read: 404, write: 404, remove: 404 });
+    expect(await asked(mine.bearer.token)).toMatchObject({ folder: 200, read: 200, write: 200 });
+    await shareWithWorker(w, '/Team', 'read');
+    expect(await asked(agent.bearer.token)).toEqual({ folder: 200, read: 200, write: 403, remove: 403 });
+    await shareWithWorker(w, '/Team', 'write');
+    expect(await asked(agent.bearer.token)).toMatchObject({ folder: 200, read: 200, write: 200 });
+  });
+
+  test('flag off: the owner\'s own private session keeps the owner\'s reach in Files, as today', async () => {
+    const w = await workspace(false);
+    const files = await filesOf(w);
+    const agent = await fx.agentSession(w, w.owner, LIST, 'worker');
+    expect((await files(w.token, 'PUT', at('/Team/a.md'), 'synthetic')).status).toBe(200);
+    expect((await files(agent.bearer.token, 'GET', at('/Team/a.md'))).status).toBe(200);
+    expect((await files(agent.bearer.token, 'PUT', at('/Team/b.md'), 'synthetic')).status).toBe(200);
   });
 
   test('a config file at the volume head reads at its level: /Agents/b.yaml and /Skills 200, /Config 404', async () => {

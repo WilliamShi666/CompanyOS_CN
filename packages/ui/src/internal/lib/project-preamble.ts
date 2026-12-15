@@ -155,8 +155,9 @@ export function keptDriveRefs(
   refs: ReadonlyArray<{ path: string; name: string; file?: string }>,
   keptFiles: ReadonlyArray<string>,
 ): DriveRefLike[] {
+  const keptFileSet = new Set(keptFiles);
   return refs.flatMap((ref) =>
-    ref.file && keptFiles.includes(ref.file) && text.includes(`@${ref.name}`) ? [{ path: ref.path, name: ref.name, file: ref.file }] : [],
+    ref.file && keptFileSet.has(ref.file) && text.includes(`@${ref.name}`) ? [{ path: ref.path, name: ref.name, file: ref.file }] : [],
   );
 }
 

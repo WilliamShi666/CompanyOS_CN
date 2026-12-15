@@ -206,6 +206,20 @@ export function getRequestContext(): RequestContext | undefined {
 }
 
 /**
+ * The Kortix session the request's credential is bound to: a session's own
+ * token (middleware/auth-principal.ts `patPrincipal` writes `authSessionId`).
+ * Null for a browser login (its `authSessionId` is a Supabase auth session,
+ * never a Kortix one), a key with no session, a sandbox token, and outside a
+ * request. The same rule as `middleware/caller-session.ts`
+ * `callerKortixSessionId`, for code that never sees the Hono context.
+ */
+export function requestCredentialSessionId(): string | null {
+  const ctx = storage.getStore();
+  if (!ctx || ctx.authType === 'supabase') return null;
+  return ctx.authSessionId || null;
+}
+
+/**
  * Set a field on the current request context.
  * Call this from auth middleware, route handlers, etc.
  *
@@ -261,6 +275,10 @@ const CLOUDWATCH_SAFE_FIELDS = [
   // makes the herd shape (many concurrent reads to one box, KRTX-471) one
   // query instead of a hand rebuild from completion timestamps.
   'sandbox_inflight',
+  // Retry-loop entries (including ingress resolution) and the last failure
+  // category. No provider bodies, error messages or identifiers.
+  'proxy_attempts',
+  'proxy_last_failure',
   // What the box said about itself on a proxied turn-verb answer
   // (forward/daemon-timing.ts): the daemon's own handler wall and the peak
   // event-loop slip it sampled. Aggregate-only. They split a slow upstream

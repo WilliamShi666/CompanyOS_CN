@@ -1,11 +1,11 @@
 'use client';
 
-import { type ProjectSession, type ProjectSpace } from '@kortix/sdk';
+import { type ProjectSession, type ProjectSpace, type SessionAsk } from '@kortix/sdk';
 import {
   type UseProjectSessionsOptions,
   useFeatureFlag,
   useProjectSessions,
-  useSessionNeedsYou,
+  useSessionAsks,
   useWorkspaceSpaceActivity,
 } from '@kortix/sdk/react';
 import {
@@ -24,7 +24,7 @@ import {
   ArrowRightIcon,
   WebhooksLogoIcon,
 } from '@phosphor-icons/react';
-import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { SpaceMentionContext } from '../../session/composer/menus/space-mentions';
 
 import { useLocale, useTranslations } from '../../i18n';
@@ -92,6 +92,84 @@ import { usePersonalSpaceName } from './use-personal-space-name';
 
 /** What a thread waits on the viewer for: none, an answer (question or approval), or a review. */
 type NeedsYou = 'answer' | 'review' | null;
+
+const EMPTY_ASKS: readonly SessionAsk[] = [];
+const MAX_FORMATTER_CACHE = 32;
+const dayDateFmtCache = new Map<string, Intl.DateTimeFormat>();
+const shortTimeFmtCache = new Map<string, Intl.DateTimeFormat>();
+const fullDateTimeFmtCache = new Map<string, Intl.DateTimeFormat>();
+
+function getCachedDateTimeFormat(
+  cache: Map<string, Intl.DateTimeFormat>,
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  let cached = cache.get(locale);
+  if (cached) return cached;
+  if (cache.size >= MAX_FORMATTER_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cached = new Intl.DateTimeFormat(locale, options);
+  cache.set(locale, cached);
+  return cached;
+}
+
+function getDayDateFormat(locale: string): Intl.DateTimeFormat {
+  return getCachedDateTimeFormat(dayDateFmtCache, locale, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  });
+}
+
+function getShortTimeFormat(locale: string): Intl.DateTimeFormat {
+  return getCachedDateTimeFormat(shortTimeFmtCache, locale, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function getFullDateTimeFormat(locale: string): Intl.DateTimeFormat {
+  return getCachedDateTimeFormat(fullDateTimeFmtCache, locale, {
+    dateStyle: 'full',
+    timeStyle: 'short',
+  });
+}
+
+/**
+ * Index all open asks for the project once by session/surface session id
+ * (oldest first), avoiding O(T × A) scans inside every timeline row.
+ */
+function useAsksBySession(projectId: string): ReadonlyMap<string, readonly SessionAsk[]> {
+  const { data } = useSessionAsks(projectId);
+  return useMemo(() => {
+    const map = new Map<string, SessionAsk[]>();
+    const asks = data?.asks;
+    if (!asks?.length) return map;
+    const push = (id: string | undefined, ask: SessionAsk) => {
+      if (!id) return;
+      let list = map.get(id);
+      if (!list) {
+        list = [];
+        map.set(id, list);
+      }
+      list.push(ask);
+    };
+    for (const ask of asks) {
+      push(ask.surface_session_id, ask);
+      if (ask.session_id && ask.session_id !== ask.surface_session_id) {
+        push(ask.session_id, ask);
+      }
+    }
+    for (const list of map.values()) {
+      if (list.length > 1) {
+        list.sort((a, b) => (a.asked_at < b.asked_at ? -1 : a.asked_at > b.asked_at ? 1 : 0));
+      }
+    }
+    return map;
+  }, [data?.asks]);
+}
 
 /**
  * The sidebar session list's needs-you read (`useSessionNeedsYouCounts`,
@@ -221,17 +299,19 @@ export function SpaceTimeline({
     section?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }, [jumpTick, threads]);
   const needsYou = useThreadNeedsYou(projectId);
+  const asksBySession = useAsksBySession(projectId);
   // Reactions (`channels`): one read for every thread on screen, the newest 100.
   const threadIds = useMemo(() => threads.sessions.slice(-100).map((session) => session.session_id), [threads.sessions]);
   // Chat (`chat`): Kortix's newest reply shows under each message.
   const oneChat = useFeatureFlag(projectId, 'chat').enabled;
   const now = new Date();
+  const dayDateFormat = getDayDateFormat(locale);
 
   const dayLabel = (day: { date: Date }) => {
     const kind = dayKind(day.date, now);
     if (kind === 'today') return t('today');
     if (kind === 'yesterday') return t('yesterday');
-    return day.date.toLocaleDateString(locale, { weekday: 'long', month: 'long', day: 'numeric' });
+    return dayDateFormat.format(day.date);
   };
 
   // A channel with no thread yet: the welcome at the bottom, where it always sits.
@@ -273,9 +353,10 @@ export function SpaceTimeline({
                       session={entry.session}
                       space={space}
                       needsYou={needsYou(entry.session)}
+                      asks={asksBySession.get(entry.session.session_id) ?? EMPTY_ASKS}
                       latestReply={oneChat}
                       selected={entry.session.session_id === selectedId}
-                      onOpen={() => onOpenThread(entry.session.session_id)}
+                      onOpen={onOpenThread}
                     />
                   ),
                 )}
@@ -324,6 +405,7 @@ function SpaceWelcome({ space, empty }: { space: ProjectSpace; empty: boolean })
  */
 function DayDivider({ label, onJump }: { label: string; onJump: (target: Date | 'first') => void }) {
   const t = useTranslations('spaces.view.jump');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const now = new Date();
   return (
@@ -331,7 +413,7 @@ function DayDivider({ label, onJump }: { label: string; onJump: (target: Date | 
       {/* The global border (0.8px `border-border`), not a 1px fill. */}
       <div aria-hidden className="absolute inset-x-0 top-1/2 border-t" />
       <Popover open={picking} onOpenChange={setPicking}>
-        <DropdownMenu>
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <PopoverAnchor asChild>
             <DropdownMenuTrigger asChild>
               <button
@@ -344,28 +426,32 @@ function DayDivider({ label, onJump }: { label: string; onJump: (target: Date | 
               </button>
             </DropdownMenuTrigger>
           </PopoverAnchor>
-          <DropdownMenuContent align="center" className="min-w-44">
-            <DropdownMenuLabel>{t('title')}</DropdownMenuLabel>
-            <DropdownMenuItem onSelect={() => onJump(jumpTargetDate('today', now))}>{t('today')}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onJump(jumpTargetDate('yesterday', now))}>{t('yesterday')}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onJump(jumpTargetDate('week', now))}>{t('week')}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onJump(jumpTargetDate('month', now))}>{t('month')}</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onJump('first')}>{t('first')}</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => setPicking(true)}>{t('pick')}</DropdownMenuItem>
-          </DropdownMenuContent>
+          {menuOpen ? (
+            <DropdownMenuContent align="center" className="min-w-44">
+              <DropdownMenuLabel>{t('title')}</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => onJump(jumpTargetDate('today', now))}>{t('today')}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onJump(jumpTargetDate('yesterday', now))}>{t('yesterday')}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onJump(jumpTargetDate('week', now))}>{t('week')}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onJump(jumpTargetDate('month', now))}>{t('month')}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onJump('first')}>{t('first')}</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setPicking(true)}>{t('pick')}</DropdownMenuItem>
+            </DropdownMenuContent>
+          ) : null}
         </DropdownMenu>
-        <PopoverContent align="center" className="w-auto p-0">
-          <Calendar
-            mode="single"
-            disabled={{ after: now }}
-            onSelect={(picked) => {
-              if (!picked) return;
-              setPicking(false);
-              onJump(picked);
-            }}
-          />
-        </PopoverContent>
+        {picking ? (
+          <PopoverContent align="center" className="w-auto p-0">
+            <Calendar
+              mode="single"
+              disabled={{ after: now }}
+              onSelect={(picked) => {
+                if (!picked) return;
+                setPicking(false);
+                onJump(picked);
+              }}
+            />
+          </PopoverContent>
+        ) : null}
       </Popover>
     </div>
   );
@@ -416,7 +502,7 @@ function JoinRow({ join }: { join: TimelineJoin }) {
       </span>
       <span className="min-w-0 truncate">{t.rich(key, values)}</span>
       <time dateTime={join.at} className="shrink-0 text-xs tabular-nums">
-        {at.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}
+        {getShortTimeFormat(locale).format(at)}
       </time>
     </div>
   );
@@ -448,11 +534,12 @@ function triggerAuthor(session: ProjectSession): { name: string; icon: Icon } | 
  * prompt, and the "N replies" line that opens the thread. Every thread shows
  * its author: a new thread is a new top-level message.
  */
-function ThreadRow({
+const ThreadRow = memo(function ThreadRow({
   projectId,
   session,
   space,
   needsYou,
+  asks,
   latestReply = false,
   selected,
   onOpen,
@@ -461,13 +548,15 @@ function ThreadRow({
   session: ProjectSession;
   space: ProjectSpace;
   needsYou: NeedsYou;
+  asks: readonly SessionAsk[];
   /** Chat (`chat`): the agent's newest reply shows under the message. */
   latestReply?: boolean;
   selected: boolean;
-  onOpen: () => void;
+  onOpen: (sessionId: string) => void;
 }) {
   const t = useTranslations('spaces.view');
   const locale = useLocale();
+  const handleOpen = useCallback(() => onOpen(session.session_id), [onOpen, session.session_id]);
   const created = new Date(session.created_at);
   // A trigger's run reads as the trigger: its name and its type's glyph.
   const trigger = triggerAuthor(session);
@@ -511,6 +600,7 @@ function ThreadRow({
   return (
     <MessageRow
       selected={selected}
+      className="[content-visibility:auto] [contain-intrinsic-size:auto_96px]"
       avatar={card(
         machine ? (
           trigger ? (
@@ -532,22 +622,22 @@ function ThreadRow({
       name={card(<span className="truncate hover:underline">{name}</span>)}
       time={{
         iso: session.created_at,
-        label: created.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }),
+        label: getShortTimeFormat(locale).format(created),
         gutter: gutterTime(created, locale),
-        title: created.toLocaleString(locale, { dateStyle: 'full', timeStyle: 'short' }),
+        title: getFullDateTimeFormat(locale).format(created),
       }}
-      toolbar={<ThreadToolbar session={session} onOpen={onOpen} name={name} />}
+      toolbar={<ThreadToolbar session={session} onOpen={handleOpen} name={name} />}
     >
-      <ThreadPrompt projectId={projectId} session={session} onOpen={onOpen} />
+      <ThreadPrompt projectId={projectId} session={session} onOpen={handleOpen} />
       <MessageReactions sessionId={session.session_id} messageKey="root" className="mt-1.5" />
       {latestReply ? (
-        <ThreadReplyLine projectId={projectId} session={session} space={space} needsYou={needsYou} showReply={!byKortix} onOpen={onOpen} />
+        <ThreadReplyLine projectId={projectId} session={session} space={space} needsYou={needsYou} asks={asks} showReply={!byKortix} onOpen={handleOpen} />
       ) : (
-        <ThreadSummary session={session} space={space} needsYou={needsYou} onOpen={onOpen} />
+        <ThreadSummary session={session} space={space} needsYou={needsYou} onOpen={handleOpen} />
       )}
     </MessageRow>
   );
-}
+});
 
 /**
  * Chat (`chat`): every message is a thread, and its ONE reply line sits under
@@ -561,6 +651,7 @@ function ThreadReplyLine({
   session,
   space,
   needsYou,
+  asks,
   showReply,
   onOpen,
 }: {
@@ -568,6 +659,7 @@ function ThreadReplyLine({
   session: ProjectSession;
   space: ProjectSpace;
   needsYou: NeedsYou;
+  asks: readonly SessionAsk[];
   /** False for a thread Kortix started: its top message is already the agent's. */
   showReply: boolean;
   onOpen: () => void;
@@ -582,8 +674,8 @@ function ThreadReplyLine({
   const names = useMentionNames(projectId);
   const tTurn = useTranslations('sessionUi.turn');
   // An ask that waits on the person (its hidden workers' included): the line says so and opens the thread.
-  const asks = useSessionNeedsYou(projectId, session.session_id);
-  const firstAsk = asks.asks[0];
+  const hasAsks = asks.length > 0;
+  const firstAsk = asks[0];
   const askHeader = firstAsk ? (firstAsk.question?.questions[0]?.header || firstAsk.title) : null;
   // The wait, said: "Starting…" while the thread's computer comes up, else "Working · 0:42".
   // A stopped thread that works again is waking its computer: a start too.
@@ -593,9 +685,9 @@ function ThreadReplyLine({
   // An agent's own post: its reply line starts with the first reply. Mentions read as names; no address shows.
   const reply = showReply || replies > 0 ? oneLineWithoutEmails(names(session.result_excerpt ?? '')) || null : null;
   // The thread's own turn ended ("On it."), its hidden worker still runs: say who works.
-  const childAgent = !working && !needsYou && !asks.needsYou ? (session.active_child_agent ?? null) : null;
+  const childAgent = !working && !needsYou && !hasAsks ? (session.active_child_agent ?? null) : null;
   // Nothing to say yet (no reply, no work, nothing waiting): no line, as in Slack.
-  if (!needsYou && !asks.needsYou && !working && !childAgent && !reply && replies === 0) return null;
+  if (!needsYou && !hasAsks && !working && !childAgent && !reply && replies === 0) return null;
   const time = <time dateTime={session.updated_at}>{relativeTime(session.updated_at, locale)}</time>;
   const leadAgent = childAgent ?? agentName ?? DEFAULT_AGENT_SLUG;
   // The count and the last reply: what a reader scans for. The reply's own words wait in the thread.
@@ -605,7 +697,7 @@ function ThreadReplyLine({
       <span className="text-muted-foreground min-w-0 truncate">{t('lastReply', { time: relativeTime(session.updated_at, locale) })}</span>
     </>
   );
-  const state = asks.needsYou ? (
+  const state = hasAsks ? (
     <span className="text-foreground flex min-w-0 items-center gap-1 font-medium">
       <SessionStatusMark status="needs-you" waitingOn="answer" />
       <span className="truncate" title={askHeader ?? undefined}>
@@ -941,6 +1033,7 @@ export function SpaceThreadList({
 }) {
   const locale = useLocale();
   const needsYou = useThreadNeedsYou(projectId);
+  const asksBySession = useAsksBySession(projectId);
   const sorted = useMemo(
     () => [...sessions].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)),
     [sessions],
@@ -987,7 +1080,11 @@ export function SpaceThreadList({
                 {relativeTime(session.updated_at, locale)}
               </time>
             </button>
-            <ThreadListAsk projectId={projectId} sessionId={session.session_id} />
+            <ThreadListAsk
+              projectId={projectId}
+              sessionId={session.session_id}
+              firstAsk={asksBySession.get(session.session_id)?.[0]}
+            />
           </li>
         ))}
       </ul>
@@ -1002,9 +1099,15 @@ export function SpaceThreadList({
  * options under its row, one tap each, so a list of threads clears without
  * opening one. The chips start on the label's edge: px-5 + the status mark + gap-3.
  */
-function ThreadListAsk({ projectId, sessionId }: { projectId: string; sessionId: string }) {
-  const asks = useSessionNeedsYou(projectId, sessionId);
-  const first = asks.asks[0];
-  if (first?.kind !== 'question') return null;
-  return <QuestionChips projectId={projectId} sessionId={sessionId} ask={first} className="pr-5 pb-2 pl-12" />;
+function ThreadListAsk({
+  projectId,
+  sessionId,
+  firstAsk,
+}: {
+  projectId: string;
+  sessionId: string;
+  firstAsk?: SessionAsk;
+}) {
+  if (firstAsk?.kind !== 'question') return null;
+  return <QuestionChips projectId={projectId} sessionId={sessionId} ask={firstAsk} className="pr-5 pb-2 pl-12" />;
 }

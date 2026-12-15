@@ -760,12 +760,13 @@ export class TextSession {
     if (!t) return;
     const old = [...t.el.classList].filter((c) => c.startsWith('ts-'));
     const add = name ? [`ts-${name}`] : [];
+    const addSet = new Set(add);
     this.editElement(
       (el) => {
         for (const c of old) el.classList.remove(c);
         for (const c of add) el.classList.add(c);
       },
-      (id) => [(src) => setElementClass(src, id, add, old.filter((c) => !add.includes(c)))],
+      (id) => [(src) => setElementClass(src, id, add, old.filter((c) => !addSet.has(c)))],
     );
   }
 

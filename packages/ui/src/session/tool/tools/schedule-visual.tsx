@@ -65,10 +65,41 @@ export function nextWeeklyRun(schedule: WeeklyCron, now: Date): Date | null {
   return null;
 }
 
+const rtfAutoFormatters = new Map<string, Intl.RelativeTimeFormat>();
+function getRtfAuto(locale: string): Intl.RelativeTimeFormat {
+  let formatter = rtfAutoFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+    rtfAutoFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+const utcWeekdayFormatters = new Map<string, Intl.DateTimeFormat>();
+function getUtcWeekdayFormat(locale: string, weekday: 'narrow' | 'short' | 'long'): Intl.DateTimeFormat {
+  const key = `${locale}\u0000${weekday}`;
+  let formatter = utcWeekdayFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { weekday, timeZone: 'UTC' });
+    utcWeekdayFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+const utcFullDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+function getUtcFullDateTimeFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = utcFullDateTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC' });
+    utcFullDateTimeFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /** "in 14 hours", "tomorrow": the largest whole unit, as the locale says it. */
 function relative(locale: string, target: Date, now: Date): string {
   const minutes = Math.round((target.getTime() - now.getTime()) / 60_000);
-  const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+  const format = getRtfAuto(locale);
   if (minutes < 60) return format.format(minutes, 'minute');
   if (minutes < 48 * 60) return format.format(Math.round(minutes / 60), 'hour');
   return format.format(Math.round(minutes / 1440), 'day');
@@ -82,7 +113,7 @@ export function WeekStrip({ schedule, now = new Date() }: { schedule: WeeklyCron
   const t = useTranslations('tools.kortixAction');
   // 2024-01-07 was a Sunday: day `d` of the week is the 7th + d.
   const dayName = (d: number, weekday: 'narrow' | 'long') =>
-    new Intl.DateTimeFormat(locale, { weekday, timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, 7 + d)));
+    getUtcWeekdayFormat(locale, weekday).format(new Date(Date.UTC(2024, 0, 7 + d)));
   const time = `${String(schedule.hour).padStart(2, '0')}:${String(schedule.minute).padStart(2, '0')}`;
   const next = nextWeeklyRun(schedule, now);
 
@@ -113,10 +144,10 @@ export function WeekStrip({ schedule, now = new Date() }: { schedule: WeeklyCron
       {next && (
         <span
           className="text-muted-foreground min-w-0 truncate text-xs"
-          title={new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC' }).format(next)}
+          title={getUtcFullDateTimeFormat(locale).format(next)}
         >
           {t('nextRun', {
-            day: new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(next),
+            day: getUtcWeekdayFormat(locale, 'short').format(next),
             when: relative(locale, next, now),
           })}
         </span>

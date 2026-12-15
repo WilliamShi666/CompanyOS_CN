@@ -38,6 +38,7 @@ import { likelyToolRisk } from './policy-templates';
 import { alwaysAsks, decideKortixOperation, KORTIX_CONNECTOR_SLUG } from '../iam/kortix-rules';
 import { operationById } from '../shared/operation-registry';
 import { ensurePlatformConnectors, isPlatformConnectorSlug } from './kortix-agent/ensure';
+import { readableSync } from './readable-sync';
 import {
   ensureComputerConnector,
   rematerializeCatalogAfterCredentialUpdate,
@@ -144,7 +145,7 @@ export async function setConnectorSecretBinding(
     ownerType: 'project',
     isDefault: true,
   });
-  return { ok: true as const, ...(sync ? { sync } : {}) };
+  return { ok: true as const, ...(sync ? { sync: await readableSync(sync, projectId, async () => (await writer?.())?.actor) } : {}) };
 }
 
 /**

@@ -2,7 +2,7 @@
 
 import { cn } from '../lib/utils';
 import * as React from 'react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** A mask that hides the content toward each edge that has more to scroll. */
 function fadeMask(horizontal: boolean, start: boolean, end: boolean): string | undefined {
@@ -93,33 +93,43 @@ export const FadedScrollArea = React.forwardRef<
     setShowEndFade(scrollTop < maxScroll - 1);
   }, [isHorizontal]);
 
-  useLayoutEffect(() => {
-    updateScrollFades();
+  const rafIdRef = useRef<number | null>(null);
+
+  const scheduleUpdateScrollFades = useCallback(() => {
+    if (rafIdRef.current !== null) return;
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      updateScrollFades();
+      return;
+    }
+    rafIdRef.current = window.requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      updateScrollFades();
+    });
   }, [updateScrollFades]);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(updateScrollFades);
-    ro.observe(el);
-    // Rows that load after mount grow the content, not the box: watch both.
-    // Assumes stable direct children (one list element, as the callers use).
-    for (const child of el.children) ro.observe(child);
-    el.addEventListener('scroll', updateScrollFades, { passive: true });
-    window.addEventListener('resize', updateScrollFades);
-    // Stop wheel/touch events here, so a scroll lock listening on an ancestor
-    // layer (a dialog or modal) cannot cancel them.
-    const stopScrollLockCapture = (e: Event) => e.stopPropagation();
-    el.addEventListener('wheel', stopScrollLockCapture, { passive: false });
-    el.addEventListener('touchmove', stopScrollLockCapture, { passive: false });
+    scheduleUpdateScrollFades();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleUpdateScrollFades) : null;
+    if (ro) {
+      ro.observe(el);
+      // Rows that load after mount grow the content, not the box: watch both.
+      // Assumes stable direct children (one list element, as the callers use).
+      for (const child of el.children) ro.observe(child);
+    }
+    el.addEventListener('scroll', scheduleUpdateScrollFades, { passive: true });
+    window.addEventListener('resize', scheduleUpdateScrollFades, { passive: true });
     return () => {
-      ro.disconnect();
-      el.removeEventListener('scroll', updateScrollFades);
-      window.removeEventListener('resize', updateScrollFades);
-      el.removeEventListener('wheel', stopScrollLockCapture);
-      el.removeEventListener('touchmove', stopScrollLockCapture);
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      ro?.disconnect();
+      el.removeEventListener('scroll', scheduleUpdateScrollFades);
+      window.removeEventListener('resize', scheduleUpdateScrollFades);
     };
-  }, [updateScrollFades]);
+  }, [scheduleUpdateScrollFades]);
 
   return (
     <div
@@ -159,7 +169,7 @@ export const FadedScrollArea = React.forwardRef<
       <div
         ref={setScrollRef}
         className={cn(
-          'scrollbar-hide min-h-0 min-w-0 flex-1 pb-0',
+          'scrollbar-hide min-h-0 min-w-0 flex-1 overscroll-contain pb-0',
           isHorizontal ? 'touch-pan-x overflow-x-auto overflow-y-hidden' : 'overflow-y-auto',
           className,
         )}

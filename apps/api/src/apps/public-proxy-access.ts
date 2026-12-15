@@ -8,7 +8,10 @@ import { isAppAdmin, appAccessibleToAgentSession, appAccessibleToUser, appAccess
 import { escapeHtml } from '../shared/html';
 import { issuedBeforePasswordChange } from '../shared/password-change';
 import { appBrowserNavigation, appFrameAncestors, PROXY_PAGE_SYMBOL, PROXY_PAGE_TOKENS } from './public-proxy-status';
-import { appViewerSecret, encodeAppViewerContext, mintAppViewerToken, normalizeViewerTokenScope, resolveAppViewerIdentity } from './viewer';
+import { appViewerSecret, encodeAppViewerContext, mintAppViewerToken, normalizeViewerTokenScope, resolveAppViewerIdentity, type ViewerIdentity } from './viewer';
+import { appCallerTokenSubject, resolveAppCaller, type AppCaller, type AppCallerCredential } from './caller-identity';
+import { agentMayOpenApp } from '../iam/agent-scope';
+import { requestAccessFields } from '../iam/request-access';
 
 function accessTokenMatchesMode(
   token: ReturnType<typeof verifyAppAccessToken>,
@@ -53,10 +56,32 @@ async function accessTokenAuthorizesRequest(
   if (!accessTokenMatchesMode(token, app)) return false;
   if (token!.kind === 'password') return true;
   if (!token!.userId) return false;
+  // An agent's link: its session token's agent decides, as for its bearer.
+  if (token!.tid) return agentLinkMayOpen(app, token!.tid);
   // A person's link or cookie issued before their last password change is
   // void (CASA ASVS 2.2.2): they open the App from Kortix again.
   if (await issuedBeforePasswordChange(token!.userId, appAccessIssuedAt(token!) * 1000)) return false;
   return verifyUserAccess(app, token!.userId);
+}
+
+/**
+ * An agent's link or cookie (`tid`): the session token that asked for it is
+ * still live, and its agent may open the App, judged as the gate judges its
+ * bearer. A revoked token or a narrowed grant ends the link.
+ */
+export async function agentLinkMayOpen(app: AppAccessRow, tokenId: string): Promise<boolean> {
+  const result = await validateAccountTokenById(tokenId).catch(() => null);
+  if (!result?.isValid || !result.userId || result.accountId !== app.accountId) return false;
+  if (result.sessionId && result.agentGrant) {
+    return appAccessibleToAgentSession(app, {
+      userId: result.userId,
+      actingTokenId: tokenId,
+      sessionId: result.sessionId,
+      projectId: result.projectId ?? null,
+      agentGrant: result.agentGrant,
+    });
+  }
+  return appAccessibleToUser(app, result.userId, tokenId);
 }
 
 /**
@@ -156,6 +181,35 @@ interface AppBearerPrincipal {
   agentGrant?: AgentGrant | null;
   /** A direct service-account bearer: `userId` is the service account's id. */
   serviceAccount?: boolean;
+  /** The agent's service account, for a token that names one. */
+  serviceAccountId?: string | null;
+  /** The person an agent session acts for (`on_behalf_of`), read with the token. */
+  onBehalfOfUserId?: string | null;
+}
+
+/** The facts ./caller-identity.ts decides from. */
+function bearerCallerCredential(principal: AppBearerPrincipal): AppCallerCredential {
+  return {
+    userId: principal.userId,
+    serviceAccount: principal.serviceAccount,
+    serviceAccountId: principal.serviceAccountId ?? null,
+    sessionId: principal.sessionId ?? null,
+    onBehalfOfUserId: principal.onBehalfOfUserId ?? null,
+  };
+}
+
+/**
+ * replica-local: the bearer principal the gate admitted for one request, so the
+ * proxy can tell the App who called without validating the token twice. Keyed
+ * by the Request object; an entry dies with its request.
+ */
+const admittedBearers = new WeakMap<Request, AppBearerPrincipal>();
+
+/** The profile the App sees for `caller`: the person's, or none for an agent alone. */
+async function callerIdentity(caller: AppCaller, accountId: string): Promise<ViewerIdentity> {
+  return caller.personUserId
+    ? resolveAppViewerIdentity(caller.personUserId, accountId)
+    : { email: null, name: null, picture: null, groupIds: [], groups: [], role: null };
 }
 
 /**
@@ -203,6 +257,8 @@ function principalFromTokenResult(
         sessionId: pat.sessionId ?? null,
         projectId: pat.projectId ?? null,
         agentGrant: pat.agentGrant ?? null,
+        serviceAccountId: pat.serviceAccountId ?? null,
+        onBehalfOfUserId: pat.onBehalfOfUserId ?? null,
       }
     : null;
 }
@@ -266,6 +322,13 @@ function judgedAsAgent(
   principal: AppBearerPrincipal,
 ): principal is AppBearerPrincipal & { sessionId: string; agentGrant: AgentGrant } {
   return Boolean(app.agentPrincipal && principal.sessionId && principal.agentGrant);
+}
+
+/** A same-project agent session whose `apps` grant leaves this restricted or private App out. */
+function agentAppGrantMissing(app: AppAccessRow, principal: AppBearerPrincipal & { agentGrant: AgentGrant }): boolean {
+  if (app.accessMode !== 'restricted' && app.accessMode !== 'private') return false;
+  if (!principal.projectId || principal.projectId !== app.projectId) return false;
+  return !agentMayOpenApp(principal.agentGrant, app.slug);
 }
 
 async function credentialMayOpenApp(
@@ -412,11 +475,12 @@ export async function appViewerContextHeader(
   request: Request,
   url: URL,
   app: AppAccessRow & { accountId: string; name?: string; viewerTokenScope?: string | null },
+  verifyUserAccess: AppUserAccessVerifier = appAccessibleToUser,
 ): Promise<AppViewerHeaders | null> {
   const scope = normalizeViewerTokenScope(app.viewerTokenScope);
   if (scope === 'off') return null;
   const userId = await currentAppViewerUserId(request, url, app);
-  if (!userId) return null;
+  if (!userId) return bearerViewerContextHeader(request, app, verifyUserAccess);
   const [identity, minted] = await Promise.all([
     resolveAppViewerIdentity(userId, app.accountId),
     scope === 'api'
@@ -462,6 +526,47 @@ export async function appViewerContextHeader(
 }
 
 /**
+ * The signed identity for a request the gate admitted on a Kortix credential
+ * instead of a cookie: the person a PAT names, or the agent a session names
+ * (./caller-identity.ts). Never a viewer token: an agent must not get a
+ * person's App-scoped Kortix authority, and a bearer caller
+ * already holds its own credential. A direct service-account bearer gets no
+ * identity, as before.
+ */
+async function bearerViewerContextHeader(
+  request: Request,
+  app: AppAccessRow & { accountId: string },
+  verifyUserAccess: AppUserAccessVerifier,
+): Promise<AppViewerHeaders | null> {
+  const bearer = admittedBearers.get(request);
+  if (!bearer || bearer.serviceAccount) return null;
+  const caller = await resolveAppCaller(app, bearerCallerCredential(bearer), {
+    personMayOpenApp: (_app, personUserId) => verifyUserAccess(app, personUserId),
+  });
+  const identity = await callerIdentity(caller, app.accountId);
+  return {
+    context: encodeAppViewerContext(
+      {
+        appId: app.appId,
+        userId: caller.subjectUserId,
+        email: identity.email,
+        name: identity.name ?? null,
+        picture: identity.picture ?? null,
+        groupIds: identity.groupIds,
+        groups: identity.groups ?? [],
+        role: identity.role ?? null,
+        projectId: app.projectId,
+        accountId: app.accountId,
+        accessMode: app.accessMode,
+        agent: caller.agent,
+      },
+      appViewerSecret(app.appId),
+    ),
+    token: null,
+  };
+}
+
+/**
  * Who is calling a `/_kortix/*` endpoint: the browser's Kortix cookie, or a
  * server-side Kortix credential that passes the App's access policy. An agent
  * session is admitted as the AGENT (`agentViewer`). A 401 Response when nobody.
@@ -471,10 +576,11 @@ async function resolveEndpointViewer(
   url: URL,
   app: AppAccessRow,
   verifyUserAccess: AppUserAccessVerifier = appAccessibleToUser,
-): Promise<{ userId: string; agentViewer: boolean } | Response> {
+): Promise<{ userId: string; agentViewer: boolean; caller: AppCaller | null } | Response> {
   const noStore = { 'cache-control': 'no-store' };
   let userId = await liveAppViewerUserId(request, url, app, verifyUserAccess);
   let agentViewer = false;
+  let caller: AppCaller | null = null;
   if (!userId && app.accessMode !== 'password') {
     // A server-side caller inside the App can present its own Kortix credential
     // instead of a browser cookie. It still has to pass the App's access policy.
@@ -484,10 +590,28 @@ async function resolveEndpointViewer(
       (await credentialMayOpenApp(app, principal, verifyUserAccess, appAccessibleToAgentSession))
     ) {
       userId = principal.userId;
-      // An agent session is admitted as the AGENT. Minting an `api` viewer
-      // token would hand it the launching human's own App authority, so it
-      // gets the identity and no token.
-      agentViewer = judgedAsAgent(app, principal);
+      {
+        // Any agent caller, governed or not, is named as the agent
+        // (./caller-identity.ts). Minting an `api` viewer token would hand it
+        // a person's App authority, so it gets the identity and no token.
+        caller = await resolveAppCaller(app, bearerCallerCredential(principal), {
+          personMayOpenApp: (_app, personUserId) => verifyUserAccess(app, personUserId),
+        });
+        userId = caller.subjectUserId;
+        agentViewer = caller.agent !== null || judgedAsAgent(app, principal);
+      }
+    } else if (principal && judgedAsAgent(app, principal) && app.slug && agentAppGrantMissing(app, principal)) {
+      // An agent session the App's grant leaves out: a grant fixes it, so say
+      // so instead of claiming nobody is signed in.
+      return Response.json(
+        {
+          error: 'agent_app_not_granted',
+          code: 'agent_app_not_granted',
+          error_description: `Agent "${principal.agentGrant.agent}" is not granted the App "${app.slug}". Ask for it: ${requestAccessFields('app', app.slug).ask}`,
+          ...requestAccessFields('app', app.slug),
+        },
+        { status: 403, headers: noStore },
+      );
     }
   }
   if (!userId) {
@@ -503,7 +627,7 @@ async function resolveEndpointViewer(
       { status: 401, headers: noStore },
     );
   }
-  return { userId, agentViewer };
+  return { userId, agentViewer, caller };
 }
 
 /** The 403 for an audience or binding the App does not use. */
@@ -556,14 +680,20 @@ export async function appTokenResponse(
   const audienceAppId = linked?.appId ?? app.appId;
   const viewer = await resolveEndpointViewer(request, url, app, verifyUserAccess);
   if (viewer instanceof Response) return viewer;
-  if (viewer.agentViewer) {
-    // As on /_kortix/viewer: an agent session must not act as the human who launched it.
+  const { mintAppToken } = await import('./tokens');
+  if (viewer.caller?.agent) {
+    // An agent: the agent itself, `act` naming it and who asked. No browser
+    // provenance: `session_kind` stays absent.
+    const minted = await mintAppToken(
+      { appId: audienceAppId, projectId: app.projectId, accountId: app.accountId },
+      await appCallerTokenSubject(app.accountId, viewer.caller),
+      linked ? app.appId : undefined,
+    );
     return Response.json(
-      { error: 'agent_viewer', error_description: 'An agent session mints a token naming the agent: POST /v1/projects/{projectId}/apps/{appId}/token.' },
-      { status: 403, headers: noStore },
+      { token: minted.token, expires_at: minted.expiresAt.toISOString(), audience: audienceAppId },
+      { headers: noStore },
     );
   }
-  const { mintAppToken } = await import('./tokens');
   const identity = await resolveAppViewerIdentity(viewer.userId, app.accountId);
   const minted = await mintAppToken(
     { appId: audienceAppId, projectId: app.projectId, accountId: app.accountId },
@@ -623,6 +753,7 @@ export function renewedAppAccessCookie(
       sessionKind: payload.sessionKind,
       // The original issue time, so the password-change check still sees it.
       authTime: appAccessIssuedAt(payload),
+      actingTokenId: payload.tid,
       revision: app.accessRevision,
       expiresAt: new Date(now.getTime() + APP_SESSION_SECONDS * 1000),
     },
@@ -648,9 +779,9 @@ export async function appViewerEndpointResponse(
   }
   const viewer = await resolveEndpointViewer(request, url, app, verifyUserAccess);
   if (viewer instanceof Response) return viewer;
-  const { userId, agentViewer } = viewer;
+  const { userId, agentViewer, caller } = viewer;
   const [identity, minted] = await Promise.all([
-    resolveAppViewerIdentity(userId, app.accountId),
+    caller ? callerIdentity(caller, app.accountId) : resolveAppViewerIdentity(userId, app.accountId),
     agentViewer
       ? Promise.resolve(null)
       : mintAppViewerToken(
@@ -675,6 +806,14 @@ export async function appViewerEndpointResponse(
       group_ids: identity.groupIds,
       groups: identity.groups ?? [],
       role: identity.role ?? null,
+      agent: caller?.agent
+        ? {
+            service_account_id: caller.agent.serviceAccountId,
+            name: caller.agent.name,
+            session_id: caller.agent.sessionId,
+            on_behalf_of: caller.agent.onBehalfOfUserId ?? null,
+          }
+        : null,
       scopes: minted?.scopes ?? [],
       access_token: minted?.accessToken ?? null,
       expires_at: minted?.expiresAt.toISOString() ?? null,
@@ -808,6 +947,7 @@ export async function authorizeAppRequest(
         aal: verified!.aal,
         sessionKind: verified?.sessionKind,
         authTime: verified?.authTime,
+        actingTokenId: verified?.tid,
         revision: app.accessRevision,
         expiresAt: new Date(Date.now() + 8 * 60 * 60_000),
       }, secret);
@@ -849,6 +989,7 @@ export async function authorizeAppRequest(
     // Name the caller before the decision, so a refused credential is audited.
     if (principal) bindAppBearerPrincipal(app, principal);
     if (principal && await credentialMayOpenApp(app, principal, verifyUserAccess, verifyAgentAccess)) {
+      admittedBearers.set(request, principal);
       return null;
     }
   }

@@ -85,4 +85,15 @@ export class FakeVolume implements VolumeOps {
   async commits(_drive: DriveRow, limit: number): Promise<VolumeCommit[]> {
     return this.history.map((h) => h.commit).reverse().slice(0, limit);
   }
+
+  /** Empty folders made with `createFolder`. */
+  folders = new Set<string>();
+
+  /** The folder, made only when nothing is at `path` yet: a file, a file under it, or a folder. */
+  async createFolder(_drive: DriveRow, path: string): Promise<boolean> {
+    const under = (p: string) => p === path || p.startsWith(`${path}/`);
+    if ([...this.files.keys()].some(under) || [...this.folders].some(under)) return false;
+    this.folders.add(path);
+    return true;
+  }
 }

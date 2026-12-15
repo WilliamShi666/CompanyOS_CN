@@ -29,7 +29,7 @@ import {
   SelectValue,
 } from '../../../../primitives/select';
 import { Slider } from '../../../../primitives/slider';
-import { generationControlCapabilities } from '@kortix/llm-catalog';
+import { generationControlCapabilities } from '@kortix/llm-catalog/lite';
 import type { GatewayCatalogModel, GatewayModelGenerationConfig } from '@kortix/sdk';
 
 const EMPTY_CONFIG: GatewayModelGenerationConfig = {};

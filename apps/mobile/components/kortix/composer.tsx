@@ -121,6 +121,7 @@ const ROW_OUT = FadeOut.duration(120).easing(Easing.out(Easing.quad));
 const ROW_LAYER = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
 
 const NO_PASTES: PastedContent[] = [];
+const EMPTY_ATTACHMENTS: AttachedFile[] = [];
 
 /** About five lines at default size, then the field scrolls. */
 const MAX_INPUT_HEIGHT = 160;
@@ -179,7 +180,7 @@ interface ComposerProps {
   sending?: boolean;
 }
 
-export function Composer({
+export const Composer = React.memo(function Composer({
   value,
   projectId,
   draftKey,
@@ -196,7 +197,7 @@ export function Composer({
   onSelectionChange,
   header,
   accessory,
-  attachments = [],
+  attachments = EMPTY_ATTACHMENTS,
   onAttach,
   attachLabel = 'Add photos or files',
   allowEmptySend = false,
@@ -213,6 +214,10 @@ export function Composer({
   const isDark = colorScheme === 'dark';
   const colors = THEME[isDark ? 'dark' : 'light'];
   const canSend = !disabled && (allowEmptySend || value.trim().length > 0 || attachments.length > 0 || pastes.length > 0);
+  const handleRemoveAttachment = React.useCallback(
+    (index: number) => onRemoveAttachment?.(index),
+    [onRemoveAttachment],
+  );
   const dictation = useDictation({ value, onChangeText, projectId, draftKey });
   const showMic = dictation.available;
   // A send or a lock ends dictation, keeping the words.
@@ -300,7 +305,7 @@ export function Composer({
               files={attachments}
               disabled={disabled}
               uploads={attachmentUploads}
-              onRemove={(index) => onRemoveAttachment?.(index)}
+              onRemove={handleRemoveAttachment}
               pastes={pastes}
               onRemovePaste={onRemovePaste}
               onOpenPaste={onOpenPaste}
@@ -446,4 +451,4 @@ export function Composer({
       </View>
     </LiquidGlass>
   );
-}
+});

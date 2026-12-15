@@ -13,6 +13,48 @@ interface LogSyncStore {
 // Readers share a store entry; only its last reader may discard the transcript.
 const readers = new WeakMap<() => LogSyncStore, Map<string, { count: number; coveredThrough: Map<string, number>; firstSeen: Map<string, number>; pageRevision: number; appliedPageRevision: number }>>();
 
+// Hot in-memory LRU cache of stored pages scoped to the active SavedCopyStore
+// instance (automatically drops on sign-out / user change). Lets switching back
+// to a recently visited session paint synchronously on frame 0 without waiting
+// for async IndexedDB reads, while still allowing `dropSessionLog` on unmount.
+const MAX_HOT_STORED_PAGES = 16;
+const hotStoredPages = new WeakMap<SavedCopyStore, Map<string, SessionLogPage>>();
+
+function readHotStoredPage(copies: SavedCopyStore | null, scope: string): SessionLogPage | null {
+  if (!copies) return null;
+  const cache = hotStoredPages.get(copies);
+  const hit = cache?.get(scope) ?? null;
+  if (hit && cache) {
+    // Refresh LRU order.
+    cache.delete(scope);
+    cache.set(scope, hit);
+  }
+  return hit;
+}
+
+function writeHotStoredPage(copies: SavedCopyStore | null, scope: string, page: SessionLogPage): void {
+  if (!copies || page.messages.length === 0) return;
+  let cache = hotStoredPages.get(copies);
+  if (!cache) {
+    cache = new Map();
+    hotStoredPages.set(copies, cache);
+  }
+  cache.delete(scope);
+  cache.set(scope, page);
+  while (cache.size > MAX_HOT_STORED_PAGES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+    else break;
+  }
+}
+
+function dropHotStoredPage(copies: SavedCopyStore | null, scope: string): void {
+  if (!copies) return;
+  hotStoredPages.get(copies)?.delete(scope);
+}
+
+const DELTA_COALESCE_WINDOW_MS = 16;
+
 /** Owns one session log's reads and stream until its host disposes it. */
 export function startSessionLogSync({ projectId, sessionId, loader, store, copies, joinStream, schedule, readSchedule, onTabVisible, boxReady, onRead, setMissing, reloadRef }: {
   projectId: string; sessionId: string; loader: LoadSessionLogPage;
@@ -111,7 +153,10 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
         if (!box && answer.thread_id && answer.messages.length) {
           coveredThrough.set(answer.thread_id, answer.messages.at(-1)!.seq);
         }
-        if (!box) void copies?.write(projectId, sessionId, answer);
+        if (!box) {
+          writeHotStoredPage(copies, `${projectId}/${sessionId}`, answer);
+          void copies?.write(projectId, sessionId, answer);
+        }
       }
       return read;
     };
@@ -204,6 +249,61 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
         connected = up;
       };
     };
+    // Leading+trailing 16ms coalescer for `log.block.delta` frames arriving on
+    // the session-log stream: first token lands immediately (0ms TTFT), rapid
+    // follow-up tokens within 16ms batch into one store write per block key.
+    type DeltaFrame = SessionLogEventInput & {
+      type: 'log.block.delta';
+      properties: { thread_id: string; message_id: string; block_id: string; delta: string };
+    };
+    const pendingDeltas = new Map<string, DeltaFrame[]>();
+    let cancelDeltaFlush: (() => void) | null = null;
+    const flushDeltas = () => {
+      cancelDeltaFlush?.();
+      cancelDeltaFlush = null;
+      if (pendingDeltas.size === 0 || stopped) {
+        pendingDeltas.clear();
+        return;
+      }
+      const batches = Array.from(pendingDeltas.values());
+      pendingDeltas.clear();
+      const s = store();
+      for (const frames of batches) {
+        const first = frames[0]!;
+        if (frames.length === 1) {
+          s.applySessionLogEvent(sessionId, first);
+        } else {
+          const mergedDelta = frames.map((f) => f.properties.delta).join('');
+          s.applySessionLogEvent(sessionId, {
+            ...first,
+            properties: { ...first.properties, delta: mergedDelta },
+            coalesced: frames,
+          } as SessionLogEventInput);
+        }
+      }
+    };
+    const handleRuntimeLogEvent = (event: SessionLogEventInput) => {
+      if (!event.type.startsWith('log.')) return;
+      if (event.type === 'log.block.delta') {
+        const p = event.properties as { thread_id?: string; message_id?: string; block_id?: string; delta?: string } | undefined;
+        if (p?.thread_id && p?.message_id && p?.block_id && typeof p.delta === 'string') {
+          if (!cancelDeltaFlush) {
+            // Leading edge: deliver immediately and arm the 16ms coalescing window.
+            store().applySessionLogEvent(sessionId, event);
+            cancelDeltaFlush = schedule(flushDeltas, DELTA_COALESCE_WINDOW_MS);
+            return;
+          }
+          const key = `${p.thread_id}:${p.message_id}:${p.block_id}`;
+          const list = pendingDeltas.get(key);
+          if (list) list.push(event as DeltaFrame);
+          else pendingDeltas.set(key, [event as DeltaFrame]);
+          return;
+        }
+      }
+      // Preserve ordering: flush any buffered deltas before non-delta log frames.
+      if (pendingDeltas.size > 0) flushDeltas();
+      store().applySessionLogEvent(sessionId, event);
+    };
     const goV2 = () => {
       failures = 0;
       missingReads = 0;
@@ -220,9 +320,7 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
         // The join snapshot can precede the full runtime consumer after reload.
         // The log owns these frames from its first subscription. Store puts and
         // wire deltas are idempotent when another runtime consumer also sees them.
-        onRuntimeEvent: (event) => {
-          if (event.type.startsWith('log.')) store().applySessionLogEvent(sessionId, event);
-        },
+        onRuntimeEvent: handleRuntimeLogEvent,
         // A missed final record converges through the page at turn end (F-012).
         onControl: (frame) => {
           if (endedTurn(frame)) reloadAfterTurnEnd();
@@ -270,6 +368,7 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
       if (answer === 'missing') {
         // The API holds no log for this session: a copy kept on the device is not its history.
         failures = 0;
+        dropHotStoredPage(copies, `${projectId}/${sessionId}`);
         store().dropSessionLog(sessionId);
         // A new session's journal posts within seconds of its first turn. A view
         // (`useSessionView`) joins without the full control state and never sees that turn
@@ -303,12 +402,32 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
         onConnectionChange: onReconnect(() => void attempt()),
       });
     };
-    void (async () => {
-      const saved = await Promise.resolve(copies?.read(projectId, sessionId) ?? null).catch(() => null);
-      if (stopped) return;
-      if (saved && !store().sessionLogs[sessionId]) store().applySessionLogPage(sessionId, saved);
-      await attempt();
-    })();
+    const scope = `${projectId}/${sessionId}`;
+    const hot = readHotStoredPage(copies, scope);
+    if (hot) {
+      if (!store().sessionLogs[sessionId]) store().applySessionLogPage(sessionId, hot);
+      void attempt();
+    } else {
+      const readResult = copies?.read(projectId, sessionId) ?? null;
+      if (readResult && typeof (readResult as Promise<unknown>).then === 'function') {
+        void (async () => {
+          const saved = await (readResult as Promise<SessionLogPage | null>).catch(() => null);
+          if (stopped) return;
+          if (saved) {
+            writeHotStoredPage(copies, scope, saved);
+            if (!store().sessionLogs[sessionId]) store().applySessionLogPage(sessionId, saved);
+          }
+          await attempt();
+        })();
+      } else {
+        const saved = readResult as SessionLogPage | null;
+        if (saved) {
+          writeHotStoredPage(copies, scope, saved);
+          if (!store().sessionLogs[sessionId]) store().applySessionLogPage(sessionId, saved);
+        }
+        void attempt();
+      }
+    }
     // A tab that comes back is the least sure it has every frame (a background tab can lose
     // its stream silently): read the newest page again, as the v1 transcript reads its tail.
     // Foreground is also an explicit retry after initial network failures exhaust.
@@ -322,6 +441,9 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
       stopVisible();
       stopped = true;
       cancelRetry?.();
+      cancelDeltaFlush?.();
+      cancelDeltaFlush = null;
+      pendingDeltas.clear();
       cancelSettlement?.();
       cancelCoverageRetry?.();
       controller.abort();

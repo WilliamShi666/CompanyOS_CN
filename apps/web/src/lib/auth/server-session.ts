@@ -228,10 +228,3 @@ export async function endServerSession(scope: 'global' | 'local' | 'none'): Prom
   await expireSessionCookies();
   return error;
 }
-
-/** The public part of the session the server client holds right now (after a sign-in or MFA verify). */
-export async function currentPublicSession(): Promise<PublicSession | null> {
-  const supabase = await createClient();
-  const { data } = await supabase.auth.getSession();
-  return data.session ? toPublicSession(data.session) : null;
-}

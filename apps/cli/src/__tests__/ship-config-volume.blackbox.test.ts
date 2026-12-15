@@ -79,7 +79,7 @@ beforeEach(() => {
               status: 'held',
               held: true,
               change_request: { cr_id: 'cr-1', number: 7, url: 'https://kortix.example.test/review?id=cr-1' },
-              reason: { code: 'read_only_path', text: 'Saving this change needs write on /Agents/a.yaml; the writer has read there.' },
+              reason: { code: 'read_only_path', text: 'Saving this change needs write on /Agents/a.yaml. Its author has read there.' },
               message: 'Nothing was saved yet: a person must merge change request #7.',
             },
             { status: 202 },
@@ -210,7 +210,7 @@ test('config volume: a change that waits for a person exits 3 with why it waits 
   const r = await cli(SHIP);
   expect(r.code, r.all).toBe(3);
   expect(r.stdout).toContain('Nothing was saved yet');
-  expect(r.stdout).toContain('Why: Saving this change needs write on /Agents/a.yaml; the writer has read there.');
+  expect(r.stdout).toContain('Why: Saving this change needs write on /Agents/a.yaml. Its author has read there.');
   expect(r.stdout).toContain('#7');
   expect(r.stdout).not.toContain('Shipped');
   expect(state().version).toBe('vc_1');

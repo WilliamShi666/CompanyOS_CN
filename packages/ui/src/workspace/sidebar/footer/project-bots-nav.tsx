@@ -1,8 +1,9 @@
 'use client';
 
+import { useMountAfterOpen } from '../../../hooks/use-lazy-dialog';
 import { useBots, useFeatureFlag } from '@kortix/sdk/react';
 import { PlusIcon, RobotIcon, SquaresFourIcon } from '@phosphor-icons/react';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { CaretRightSolidIcon } from '../../../icons/caret-right-solid';
 import { useTranslations } from '../../../i18n';
@@ -12,12 +13,17 @@ import { uiRoutes } from '../../../lib/routes';
 import { Button } from '../../../primitives/button';
 import { CountBadge } from '../../../primitives/count-badge';
 import Hint from '../../../primitives/hint';
-import Loading from '../../../primitives/loading';
+import { Skeleton } from '../../../primitives/skeleton';
 import { SidebarMenuButton, SidebarMenuItem } from '../../../primitives/sidebar';
 import { UiLink as Link, useUiPathname, useUiRouter } from '../../../providers/ui-provider';
 import { sidebarBotRows } from '../../bots/bot-nav-model';
 import { BotSidebarRow, botIdFromPath } from '../../bots/bot-sidebar-list';
-import { CreateBotDialog } from '../../bots/create-bot-dialog';
+
+const CreateBotDialog = lazy(() =>
+  import('../../bots/create-bot-dialog').then((m) => ({ default: m.CreateBotDialog })),
+);
+
+const BOT_SKELETON_WIDTHS = ['w-24', 'w-20', 'w-28', 'w-16'] as const;
 
 /** The main sidebar lists at most this many Bots; the Bots page lists them all. */
 const SIDEBAR_BOTS = 8;
@@ -91,6 +97,7 @@ export function ProjectBotsNavItem({ projectId }: { projectId: string }) {
   const bots = useBots(flag.enabled && base ? projectId : null, { archived: true });
   const held = useSyncExternalStore(noSubscribe, () => readRows(projectId), () => 0);
   const [creating, setCreating] = useState(false);
+  const createMounted = useMountAfterOpen(creating);
   const collapsed = useSyncExternalStore(subscribeCollapsed, () => readCollapsed(projectId), () => false);
   const toggleCollapsed = useCallback(() => writeCollapsed(projectId, !readCollapsed(projectId)), [projectId]);
 
@@ -141,7 +148,12 @@ export function ProjectBotsNavItem({ projectId }: { projectId: string }) {
               // All Bots (grid) and New Bot (+) at the right edge, shown with the row's hover or focus.
               <div className={actions}>
                 <Hint label={tBot('sidebar.allBots')} side="top">
-                  <Button asChild variant="secondary" size="icon-xs">
+                  <Button
+                    asChild
+                    variant="ghost"
+                    size="icon-xs"
+                    className="text-muted-foreground hover:text-sidebar-foreground"
+                  >
                     <Link href={base} prefetch aria-label={tBot('sidebar.allBots')}>
                       <SquaresFourIcon />
                     </Link>
@@ -149,9 +161,10 @@ export function ProjectBotsNavItem({ projectId }: { projectId: string }) {
                 </Hint>
                 <Hint label={tBot('newBot')} side="top">
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     size="icon-xs"
                     type="button"
+                    className="text-muted-foreground hover:text-sidebar-foreground"
                     aria-label={tBot('newBot')}
                     onClick={() => setCreating(true)}
                   >
@@ -169,10 +182,17 @@ export function ProjectBotsNavItem({ projectId }: { projectId: string }) {
         <span className="truncate">{t('bot')}</span>
       </ProjectNavRow>
       {collapsed ? null : pending ? (
-        // The held room: the spinner in the first row, blank rows under it.
+        // Quiet row skeletons matching `BotSidebarRow compact` geometry so the
+        // held room never flashes a bare spinner or shifts the sections below.
         Array.from({ length: Math.max(1, held) }, (_, index) => (
-          <li key={index} aria-busy={index === 0 || undefined} aria-hidden={index > 0 || undefined} className="flex h-8 items-center pl-2">
-            {index === 0 ? <Loading className="size-4" /> : null}
+          <li
+            key={index}
+            aria-busy={index === 0 || undefined}
+            aria-hidden={index > 0 || undefined}
+            className="flex h-8 items-center gap-2 px-2"
+          >
+            <Skeleton className="size-4 shrink-0 rounded-md py-0" />
+            <Skeleton className={cn('h-3.5 rounded-md py-0', BOT_SKELETON_WIDTHS[index % BOT_SKELETON_WIDTHS.length])} />
           </li>
         ))
       ) : bots.isError ? (
@@ -201,16 +221,18 @@ export function ProjectBotsNavItem({ projectId }: { projectId: string }) {
           ) : null}
         </>
       )}
-      {flag.enabled ? (
-        <CreateBotDialog
-          projectId={projectId}
-          open={creating}
-          onOpenChange={setCreating}
-          onCreated={(bot) => {
-            const to = uiRoutes().bots?.(projectId, bot.bot_id);
-            if (to) router.push(to);
-          }}
-        />
+      {flag.enabled && createMounted ? (
+        <Suspense fallback={null}>
+          <CreateBotDialog
+            projectId={projectId}
+            open={creating}
+            onOpenChange={setCreating}
+            onCreated={(bot) => {
+              const to = uiRoutes().bots?.(projectId, bot.bot_id);
+              if (to) router.push(to);
+            }}
+          />
+        </Suspense>
       ) : null}
     </>
   );

@@ -16,7 +16,7 @@ import { dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig } from '@/harness/harness'
-import { resetKortixEventBusForTests } from '@/services/event-bus/kortix-event-bus'
+import { sessionLogEventBus, resetKortixEventBusForTests } from '@/services/event-bus/kortix-event-bus'
 import { buildDaemonApp } from '@/app/server'
 import { requirePiConfig } from '@/harness/pi/config'
 import { createPiHarnessService, piDefinition, type PiHarnessService } from '@/harness/pi/service'
@@ -38,12 +38,12 @@ import { expandCommandTemplate, type PiRuntimeHooks } from '@/harness/pi/runtime
 import { MessageIdClock } from '@/harness/pi/message-id'
 import { permissionArgsHash } from '@/harness/pi/interactions'
 import { PARKED_QUESTION_RESULT } from '@/harness/pi/tools'
-import { createPiSessionLogPort, piSessionLog } from '@/harness/pi/session-log'
+import { createPiSessionLogPort, piSessionLog, piLive } from '@/harness/pi/session-log'
 import { PLATFORM_EXTENSION_IDS } from '@kortix/api-contract/runtime-relay'
 import { restorePiSessionLog } from '@/harness/pi/session-log-restore'
 import { SESSION_LOG_EVENTS, toV1, upcast as upcastSessionLog, type SessionLogMessage } from '@kortix/api-contract/session-log'
 import { encodeCompiledAgentConfigEnv } from '@kortix/api-contract/compiled-agent-config-env'
-import { flushSessionLogJournal, resetSessionLogJournalForTests, startSessionLogJournal } from '@/harness/shared/session-log-journal'
+import { SessionLogJournal, flushSessionLogJournal, resetSessionLogJournalForTests, startSessionLogJournal } from '@/harness/shared/session-log-journal'
 import { spawnSync } from 'node:child_process'
 import { registerHarnessAssets, resetHarnessAssetsForTests } from '@/services/runtime-assets/runtime-assets'
 import {
@@ -5528,11 +5528,179 @@ describe('pi session log on the v2 stream (P4.3)', () => {
     rmSync(dump, { recursive: true, force: true })
   })
 
+  test('live metadata reads no full snapshot or native history during a tool turn', async () => {
+    const r = await boot({ script: [{ tool: 'bash', args: { command: 'echo indexed' } }, { text: 'Indexed answer.' }] })
+    const rt = r.service.runtime()!
+    const original = rt.sessionLogSnapshot.bind(rt)
+    let lookups = 0
+    const port = createPiSessionLogPort(() => {
+      lookups++
+      return original()
+    }, undefined, (thread, message) => rt.sessionLogLive(thread, message))
+    expect(startSessionLogJournal(port, { generation: 0 })).not.toBeNull()
+    await flushSessionLogJournal()
+    lookups = 0
+    const stream = await r.bearer('/kortix/runtime/events?schema=v2&since=0')
+    expect((await prompt(r, rt.rootId, { parts: [{ type: 'text', text: 'go' }] })).status).toBe(204)
+    await waitFor(() => rt.idle())
+    const raw = await readSse(stream, (t) => t.includes('Indexed answer.'))
+    expect(v2Frames(raw).some((f) => f.type === 'log.message' && f.payload.message?.role === 'assistant')).toBe(true)
+    // No export happens during this turn: every read here is a live lookup.
+    expect(lookups).toBe(0)
+  })
+
+  test('targeted metadata matches snapshots through root/child retries, compaction, queue and join', async () => {
+    const r = await boot({
+      script: [
+        { cut: 'retry me' },
+        { tool: 'task', args: { description: 'helper', prompt: 'answer', subagent_type: 'general' } },
+        { cut: 'child retry' }, { text: 'child done' },
+        { tool: 'bash', args: { command: 'sleep 0.1' } }, { text: 'parent done' },
+        { hold: 'join this reply' },
+      ],
+    })
+    const rt = r.service.runtime()!
+    const mismatches: unknown[] = []
+    let checked = 0
+    const port = createPiSessionLogPort(() => rt.sessionLogSnapshot(), undefined, (thread, message) => {
+      const actual = rt.sessionLogLive(thread, message)
+      const expected = piLive(rt.sessionLogSnapshot()!, thread, message)
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) mismatches.push({ thread, message, actual, expected })
+      checked++
+      return actual
+    })
+    expect(startSessionLogJournal(port, { generation: 0 })).not.toBeNull()
+    await promptAndSettle(r, 'start')
+    expect(await flushSessionLogJournal()).toBe(true)
+    expect((await summarize(r, rt.rootId)).status).toBe(200)
+    await waitFor(() => rt.idle())
+    expect((await prompt(r, rt.rootId, { parts: [{ type: 'text', text: 'hold' }] })).status).toBe(204)
+    await waitFor(() => rt.transcript.all().some((m) => m.parts.some((p) => p.type === 'text' && p.text.includes('join this reply'))))
+    expect((await prompt(r, rt.rootId, { parts: [{ type: 'text', text: 'queued' }] })).status).toBe(204)
+    const raw = await readSse(await r.bearer('/kortix/runtime/events?schema=v2'), (t) => t.includes('join this reply'))
+    expect(raw).toContain('join this reply')
+    expect(checked).toBeGreaterThan(15)
+    expect(mismatches).toEqual([])
+  })
+
+  test('custom entries during streaming, restored gaps and off-branch entries keep snapshot metadata', async () => {
+    const first = await boot({ script: [{ text: 'before restore' }] })
+    await promptAndSettle(first, 'first')
+    const log = piSessionLog(first.service.runtime()!.sessionLogSnapshot()!).log
+    log.threads[0]!.messages.forEach((m, i) => { m.seq = 10 + i * 7 })
+    const workspace = mkdtempSync(join(tmpdir(), 'pi-harness-'))
+    await restorePiSessionLog(log, { stateDir: join(workspace, '.state'), sessionId: log.session_id, cwd: workspace }, { [first.service.runtime()!.rootId]: 100 })
+    const r = await boot({ script: [{ hold: 'streaming after restore' }], workspace })
+    const rt = r.service.runtime()!
+    const manager: import('@earendil-works/pi-coding-agent').SessionManager = Reflect.get(rt, 'pi').session.sessionManager
+    const old = manager.getLeafId()!
+    manager.appendCustomEntry('off-branch', {})
+    manager.branch(old)
+    manager.appendCustomEntry('new-branch', {})
+    const port = createPiSessionLogPort(() => rt.sessionLogSnapshot(), undefined, (t, m) => rt.sessionLogLive(t, m))
+    expect(startSessionLogJournal(port, { generation: 0 })).not.toBeNull()
+    expect((await prompt(r, rt.rootId, { parts: [{ type: 'text', text: 'go' }] })).status).toBe(204)
+    await waitFor(() => rt.transcript.all().some((m) => m.parts.some((p) => p.type === 'text' && p.text.includes('streaming after restore'))))
+    const reply = rt.transcript.all().findLast((m) => m.info.role === 'assistant')!
+    const before = rt.sessionLogLive(rt.rootId, reply.info.id)!
+    expect(before.seq).toBeGreaterThan(100)
+    manager.appendCustomEntry('during-stream', {})
+    manager.appendSessionInfo('new name')
+    const after = rt.sessionLogLive(rt.rootId, reply.info.id)!
+    expect(after.seq).toBe(before.seq + 2)
+    expect(after.created_at).toBe(before.created_at)
+    const snapshot = rt.sessionLogSnapshot()!
+    for (const row of snapshot.transcript) expect(rt.sessionLogLive(rt.rootId, row.info.id)).toEqual(piLive(snapshot, rt.rootId, row.info.id))
+    const entries = spyOn(manager, 'getEntries')
+    const all = spyOn(rt.transcript, 'all')
+    for (let i = 0; i < 10; i++) expect(rt.sessionLogLive(rt.rootId, reply.info.id)).toEqual(after)
+    expect(entries).not.toHaveBeenCalled()
+    expect(all).not.toHaveBeenCalled()
+    entries.mockRestore()
+    all.mockRestore()
+  })
+
+  test.skipIf(!process.env.PI_LIVE_BENCH)('benchmark live metadata on the real event chain', async () => {
+    const r = await boot({ script: [] })
+    const rt = r.service.runtime()!
+    const manager: import('@earendil-works/pi-coding-agent').SessionManager = Reflect.get(rt, 'pi').session.sessionManager
+    const agent: import('@earendil-works/pi-agent-core').Agent = Reflect.get(rt, 'agent')
+    const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }
+    const message: import('@earendil-works/pi-ai').AssistantMessage = {
+      role: 'assistant', api: 'openai-completions', provider: 'kortix', model: MODEL_ID,
+      timestamp: 1_760_000_000_000, usage, stopReason: 'toolUse',
+      content: Array.from({ length: 50 }, (_, i) => ({ type: 'toolCall', id: `bench-call-${i}`, name: 'read', arguments: { path: 'note.txt' } })),
+    }
+    let targetHistory = 0
+    const run = async (targeted: boolean) => {
+      resetSessionLogJournalForTests()
+      resetKortixEventBusForTests()
+      const turn = new (await import('@/harness/pi/turn-events')).PiTurnEvents({
+        sessionID: rt.rootId, mintMessageId: () => 'msg_bench_reply', parentMessageId: () => 'msg_bench_prompt',
+        model: () => ({ providerID: 'kortix', modelID: MODEL_ID }), agent: () => 'build', workspace: r.workspace, now: () => message.timestamp,
+      })
+      const previous = Reflect.get(rt, 'adapter')
+      Reflect.set(rt, 'adapter', turn)
+      Reflect.set(agent.state, 'streamingMessage', message)
+      let snapshots = 0
+      const port = createPiSessionLogPort(() => { snapshots++; return rt.sessionLogSnapshot() }, undefined, targeted ? (t, m) => rt.sessionLogLive(t, m) : undefined)
+      const journal = new SessionLogJournal(port, { generation: 0 })
+      const payloads: unknown[] = []
+      const subscription = sessionLogEventBus().subscribe((e) => {
+        if (e.type === 'log.message') payloads.push((e.payload as { message: SessionLogMessage }).message)
+      })
+      const emit = (event: import('@earendil-works/pi-agent-core').AgentEvent) => {
+        for (const frame of turn.translate(event)) rt.publish(frame, frame.transcriptOnly ? { transcriptOnly: true } : undefined)
+      }
+      Bun.gc(true)
+      const start = performance.now()
+      emit({ type: 'message_start', message })
+      for (let i = 0; i < 50; i++) {
+        emit({ type: 'tool_execution_start', toolCallId: `bench-call-${i}`, toolName: 'read', args: { path: 'note.txt' } })
+        emit({ type: 'tool_execution_end', toolCallId: `bench-call-${i}`, toolName: 'read', result: { content: [{ type: 'text', text: 'synthetic result' }], details: {} }, isError: false })
+      }
+      const ms = performance.now() - start
+      subscription.unsubscribe()
+      await journal.stop(0)
+      Reflect.set(rt, 'adapter', previous)
+      Reflect.set(agent.state, 'streamingMessage', null)
+      return { ms, snapshots, payloads }
+    }
+    for (const history of [100, 1_000, 5_000, 10_000]) {
+      while (targetHistory < history) {
+        const i = targetHistory++
+        const native = { role: 'user' as const, content: `synthetic history ${i}`, timestamp: message.timestamp + i }
+        const nativeIds: WeakMap<object, string> = Reflect.get(rt, 'nativeIds')
+        nativeIds.set(native, `msg_history_${i}`)
+        manager.appendMessage(native)
+        rt.publish({ type: 'message.updated', properties: { sessionID: rt.rootId, info: { id: `msg_history_${i}`, role: 'user', sessionID: rt.rootId, time: { created: message.timestamp + i }, agent: 'build', model: { providerID: 'kortix', modelID: MODEL_ID } } } })
+        rt.publish({ type: 'message.part.updated', properties: { sessionID: rt.rootId, time: native.timestamp, part: { id: `msg_history_${i}-p0`, messageID: `msg_history_${i}`, sessionID: rt.rootId, type: 'text', text: native.content } } })
+      }
+      await run(false)
+      await run(true)
+      const baseline: number[] = []
+      const optimized: number[] = []
+      for (let i = 0; i < 5; i++) {
+        const a = await run(false)
+        const b = await run(true)
+        expect(a.payloads).toHaveLength(101)
+        expect(b.payloads).toEqual(a.payloads)
+        expect(a.snapshots).toBe(101)
+        expect(b.snapshots).toBe(0)
+        baseline.push(a.ms)
+        optimized.push(b.ms)
+      }
+      baseline.sort((a, b) => a - b)
+      optimized.sort((a, b) => a - b)
+      console.log(JSON.stringify({ history, baselineMs: baseline[2], optimizedMs: optimized[2], speedup: baseline[2]! / optimized[2]!, baseline, optimized, payloads: 101, snapshotsBefore: 101, snapshotsAfter: 0, modelTime: 'excluded' }))
+    }
+  }, 60_000)
+
   test('two turns: state and thread first, text deltas under the block ids the records store, then the turn as log.message', async () => {
     const r = await boot({ script: [{ text: 'First answer here.' }, { text: 'Second answer here.' }] })
     const rt = r.service.runtime()!
     const root = rt.rootId
-    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null), { generation: 0 })).not.toBeNull()
+    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null, undefined, (thread, message) => r.service.runtime()?.sessionLogLive(thread, message) ?? null), { generation: 0 })).not.toBeNull()
     const stream = await r.bearer('/kortix/runtime/events?schema=v2&since=0')
     for (const text of ['first question', 'second question']) {
       expect((await prompt(r, root, { parts: [{ type: 'text', text }] })).status).toBe(204)
@@ -5577,7 +5745,7 @@ describe('pi session log on the v2 stream (P4.3)', () => {
     const r = await boot({ script: [{ hold: 'Section 1. The head of the answer.' }], env: { KORTIX_PI_NO_PROGRESS_MS: '5000' } })
     const rt = r.service.runtime()!
     const root = rt.rootId
-    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null), { generation: 0 })).not.toBeNull()
+    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null, undefined, (thread, message) => r.service.runtime()?.sessionLogLive(thread, message) ?? null), { generation: 0 })).not.toBeNull()
     const first = await r.bearer('/kortix/runtime/events?schema=v2&since=0')
     expect((await prompt(r, root, { parts: [{ type: 'text', text: 'write sections' }] })).status).toBe(204)
     await readSse(first, (t) => t.includes('The head of the answer.'))
@@ -5602,7 +5770,7 @@ describe('pi session log on the v2 stream (P4.3)', () => {
     const r = await boot({ script: [{ text: 'context answer' }] })
     const rt = r.service.runtime()!
     const root = rt.rootId
-    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null), { generation: 0 })).not.toBeNull()
+    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null, undefined, (thread, message) => r.service.runtime()?.sessionLogLive(thread, message) ?? null), { generation: 0 })).not.toBeNull()
     expect((await prompt(r, root, { parts: [{ type: 'text', text: 'hello' }] })).status).toBe(204)
     await waitFor(() => !rt.busy(), 10_000)
     const native = piSessionLog(rt.sessionLogSnapshot()!).log.threads[0]!.messages
@@ -5637,7 +5805,7 @@ describe('pi session log on the v2 stream (P4.3)', () => {
     const rt = r.service.runtime()!
     const root = rt.rootId
     // A 422 re-sequenced this thread on an earlier boot: the API stores every seq 5 higher.
-    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null), { generation: 3, seq_offsets: { [root]: 5 } })).not.toBeNull()
+    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null, undefined, (thread, message) => r.service.runtime()?.sessionLogLive(thread, message) ?? null), { generation: 3, seq_offsets: { [root]: 5 } })).not.toBeNull()
     const stream = await r.bearer('/kortix/runtime/events?schema=v2&since=0')
     expect((await prompt(r, root, { parts: [{ type: 'text', text: 'first' }] })).status).toBe(204)
     await waitForRunningTool(r, root)
@@ -5674,7 +5842,7 @@ describe('pi session log on the v2 stream (P4.3)', () => {
       env: { KORTIX_COMPILED_AGENT_CONFIG: JSON.stringify({ agent: { build: { permission: { bash: 'ask' } } } }) },
     })
     const rt = r.service.runtime()!
-    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null), { generation: 0 })).not.toBeNull()
+    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null, undefined, (thread, message) => r.service.runtime()?.sessionLogLive(thread, message) ?? null), { generation: 0 })).not.toBeNull()
     const stream = await r.bearer('/kortix/runtime/events?schema=v2&since=0')
     expect((await prompt(r, rt.rootId, { parts: [{ type: 'text', text: 'go' }] })).status).toBe(204)
     await waitFor(() => rt.permissions.list().length === 1)
@@ -5699,7 +5867,7 @@ describe('pi session log on the v2 stream (P4.3)', () => {
     const r = await boot({ script: [{ tool: 'bash', args: { command: 'echo live-turn' } }, { text: 'Ran it for you.' }] })
     const rt = r.service.runtime()!
     const root = rt.rootId
-    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null), { generation: 0 })).not.toBeNull()
+    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null, undefined, (thread, message) => r.service.runtime()?.sessionLogLive(thread, message) ?? null), { generation: 0 })).not.toBeNull()
     const stream = await r.bearer('/kortix/runtime/events?schema=v2&since=0')
     expect((await prompt(r, root, { parts: [{ type: 'text', text: 'run the command' }] })).status).toBe(204)
     await waitFor(() => rt.idle())
@@ -5758,7 +5926,7 @@ describe('pi session log on the v2 stream (P4.3)', () => {
     const r = await boot({ script: [{ tool: 'bash', args: { command: 'echo step-one' } }, { tool: 'bash', args: { command: 'sleep 1' } }, { text: 'Both ran.' }] })
     const rt = r.service.runtime()!
     const root = rt.rootId
-    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null), { generation: 0, midTurnMs: 20 })).not.toBeNull()
+    expect(startSessionLogJournal(createPiSessionLogPort(() => r.service.runtime()?.sessionLogSnapshot() ?? null, undefined, (thread, message) => r.service.runtime()?.sessionLogLive(thread, message) ?? null), { generation: 0, midTurnMs: 20 })).not.toBeNull()
     const stream = await r.bearer('/kortix/runtime/events?schema=v2&since=0')
     const puts = () => readdirSync(dump).flatMap((f) => (JSON.parse(readFileSync(join(dump, f), 'utf8')) as { puts: Array<{ rev: number; message: SessionLogMessage }> }).puts)
     /** Each turn message as the API holds it: its highest posted rev. */
@@ -6730,10 +6898,10 @@ describe('kortix.yaml on pi', () => {
     const calls = gateway.requests.length
     const refused = await command(r, root, { command: 'audit', arguments: 'billing' })
     expect(refused.status).toBe(403)
-    expect(await refused.json()).toEqual({ error: 'command_not_enabled', command: 'audit', agent: 'build' })
+    expect(await refused.json()).toEqual({ error: 'command_not_enabled', code: 'command_not_enabled', command: 'audit', agent: 'build' })
     const named = await command(r, root, { command: 'audit', arguments: 'billing', agent: 'build' })
     expect(named.status).toBe(403)
-    expect(await named.json()).toEqual({ error: 'command_not_enabled', command: 'audit', agent: 'build' })
+    expect(await named.json()).toEqual({ error: 'command_not_enabled', code: 'command_not_enabled', command: 'audit', agent: 'build' })
     expect(gateway.requests.length).toBe(calls)
 
     const messageID = 'msg_0198e2a4b0e3ABCDEFGHIJKLAB'
@@ -6934,7 +7102,7 @@ describe('session-log actions (runtime.actions.v1)', () => {
     ])
     expect(commands.every((c) => !('template' in c))).toBe(true)
     const refused = await call(r, `/sessions/${rt.rootId}/command`, { name: 'audit', arguments: 'billing' })
-    expect([refused.status, await refused.json()]).toEqual([403, { error: 'command_not_enabled', command: 'audit', agent: 'build' }])
+    expect([refused.status, await refused.json()]).toEqual([403, { error: 'command_not_enabled', code: 'command_not_enabled', command: 'audit', agent: 'build' }])
     expect((await call(r, `/sessions/${rt.rootId}/command`, { name: 'nope' })).status).toBe(400)
     expect((await call(r, `/sessions/${rt.rootId}/command`, { arguments: 'x' })).status).toBe(400)
     const messageId = 'msg_0198e2a4b0f1COMMANDSHIPABC'

@@ -11,7 +11,12 @@
  * resolves to its nearest source ancestor.
  */
 
+import { diffArrays } from 'diff';
+
 export const TID_ATTR = 'data-kx-tid';
+
+/** The script Cloudflare's JavaScript detections add before </body> of HTML it serves. */
+const EDGE_SCRIPT = /<script\b[^>]*>\(function\(\)\{function c\(\)\{[^]*?__CF\$cv\$params[^]*?<\/script>/g;
 
 export interface HtmlSource {
   doc: Document;
@@ -23,8 +28,14 @@ export interface HtmlSource {
 const TEXT_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'a', 'button', 'li', 'label', 'strong', 'em', 'b', 'i', 'small', 'blockquote', 'figcaption', 'td', 'th', 'dt', 'dd', 'code', 'pre', 'summary', 'caption', 'legend']);
 const VOID_OR_MEDIA = new Set(['img', 'video', 'svg', 'canvas', 'iframe', 'picture', 'input', 'textarea', 'select', 'hr', 'br']);
 
-export function parseSource(html: string): HtmlSource {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+export function parseSource(raw: string): HtmlSource {
+  // A Cloudflare bot check the edge added to a served copy, saved into the file
+  // by an editor that read the frame URL: never part of the page.
+  const html = raw.replace(EDGE_SCRIPT, '');
+  // Space after </html> would be parsed into <body>: every save would grow the page by a line.
+  const end = html.search(/<\/html\s*>/i);
+  const body = end < 0 ? html : html.slice(0, end) + html.slice(end).replace(/>\s+(?=<|$)/g, '>').trimEnd();
+  const doc = new DOMParser().parseFromString(body, 'text/html');
   const at = html.search(/<html[\s>]/i);
   const prolog = at > 0 ? html.slice(0, at) : /^\s*<!doctype/i.test(html) ? '' : '';
   const doctype = /<!doctype[^>]*>/i.exec(html)?.[0];
@@ -293,4 +304,61 @@ export function setRootVariable(src: HtmlSource, name: string, value: string): v
       return;
     }
   }
+}
+
+// ── Two writers ─────────────────────────────────────────────────────────────
+
+/** The file as tags, comments and the text between them: joined, the file again. */
+function tokens(html: string): string[] {
+  return html.match(/<!--[\s\S]*?-->|<[^>]*>|[^<]+|</g) ?? [];
+}
+
+/** What `other` changed in `base`: each run of base tokens [start, end) it replaced, and with what. */
+function changes(base: string[], other: string[]): Array<{ start: number; end: number; with: string[] }> {
+  const out: Array<{ start: number; end: number; with: string[] }> = [];
+  let at = 0;
+  let open = false;
+  for (const part of diffArrays(base, other)) {
+    if (!part.added && !part.removed) {
+      at += part.value.length;
+      open = false;
+      continue;
+    }
+    if (!open) out.push({ start: at, end: at, with: [] });
+    open = true;
+    const last = out[out.length - 1];
+    if (part.removed) {
+      at += part.value.length;
+      last.end = at;
+    } else last.with.push(...part.value);
+  }
+  return out;
+}
+
+/**
+ * This editor's change (`base` → `ours`) made again on top of someone else's
+ * (`base` → `theirs`, an agent's write), so both are kept: a tag or a run of
+ * words only one of them touched takes that one's version. Null when both
+ * changed the same tag or words differently. The result is serialized like
+ * any save.
+ */
+export function mergeSources(base: string, ours: string, theirs: string): string | null {
+  const norm = (html: string) => tokens(serializeSource(parseSource(html)));
+  const b = norm(base);
+  const mine = changes(b, norm(ours));
+  const other = changes(b, norm(theirs));
+  const all = [...mine, ...other].sort((x, y) => x.start - y.start || x.end - y.end);
+  const out: string[] = [];
+  let at = 0;
+  let prev: { start: number; end: number; with: string[] } | null = null;
+  for (const c of all) {
+    if (prev && c.start === prev.start && c.end === prev.end && c.with.join('') === prev.with.join('')) continue;
+    // Overlapping runs, or two insertions at one place: both wrote the same spot.
+    if (c.start < at || (prev && c.start === prev.start && c.start === prev.end && c.end === c.start)) return null;
+    out.push(...b.slice(at, c.start), ...c.with);
+    at = c.end;
+    prev = c;
+  }
+  out.push(...b.slice(at));
+  return serializeSource(parseSource(out.join('')));
 }

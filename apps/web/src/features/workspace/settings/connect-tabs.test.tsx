@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -8,7 +8,7 @@ import { getEnv } from '@/lib/env-config';
 
 import { DEFAULT_SETTINGS_RAIL_CHROME_COPY } from '@kortix/ui/customize/settings/rail-copy-context';
 import { railGroups } from '@kortix/ui/customize/settings/rail';
-import { isSettingsTabAllowed, SettingsPanelShell } from './settings-panel-body';
+import { isSettingsTabAllowed, preloadSettingsTab, SettingsPanelShell } from './settings-panel-body';
 import { parseSettingsTab } from '@kortix/ui/customize/settings/settings-tabs';
 import { McpTab } from './tabs/mcp-tab';
 
@@ -44,6 +44,10 @@ function renderShell(tab: 'mcp' | typeof NO_TAB) {
 }
 
 describe('Settings › Connect tabs', () => {
+  beforeAll(async () => {
+    await preloadSettingsTab('mcp');
+  });
+
   test('both are routable settings tabs', () => {
     expect(parseSettingsTab('mcp')).toBe('mcp');
     expect(parseSettingsTab('computer')).toBe('computer');

@@ -16,7 +16,7 @@ import { accountDeletionRequests, projectTriggerRuntime } from '@kortix/db';
 import { reminderPromptText as sharedReminderPromptText } from '@kortix/shared';
 import { formatDurationSeconds, parseDurationSeconds } from '@kortix/manifest-schema';
 import { Cron } from 'croner';
-import { and, asc, count, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { REMINDER_ID_PREFIX } from '../../notifications/push-payload';
 import { db, withDbTransaction } from '../../shared/db';
 import {
@@ -580,6 +580,29 @@ export async function listActiveRemindersOfSessions(projectId: string, sessionId
     .where(and(eq(projectTriggerRuntime.projectId, projectId), inArray(projectTriggerRuntime.sessionId, [...new Set(sessionIds)]), ...activeReminder))
     .orderBy(sql`${projectTriggerRuntime.nextFireAt} asc nulls last`, asc(projectTriggerRuntime.slug))
     .limit(REMINDER_MAX_ACTIVE_PER_PROJECT);
+}
+
+/**
+ * The one-shot reminders of `sessionIds` that fired at or after `since`, newest fire first, at most
+ * `limit`. A fired one-shot keeps its row and never fires again.
+ */
+export async function listFiredRemindersOfSessions(projectId: string, sessionIds: readonly string[], since: Date, limit: number): Promise<RuntimeRow[]> {
+  if (sessionIds.length === 0) return [];
+  return db
+    .select()
+    .from(projectTriggerRuntime)
+    .where(
+      and(
+        eq(projectTriggerRuntime.projectId, projectId),
+        inArray(projectTriggerRuntime.sessionId, [...new Set(sessionIds)]),
+        isReminderRow,
+        sql`${projectTriggerRuntime.scheduleSpec} ->> 'runAt' is not null`,
+        isNotNull(projectTriggerRuntime.lastScheduledFor),
+        gte(projectTriggerRuntime.lastFiredAt, since),
+      ),
+    )
+    .orderBy(desc(projectTriggerRuntime.lastFiredAt), asc(projectTriggerRuntime.slug))
+    .limit(limit);
 }
 
 /**

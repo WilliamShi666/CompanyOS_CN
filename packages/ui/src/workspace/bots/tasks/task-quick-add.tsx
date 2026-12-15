@@ -6,7 +6,6 @@ import { CaretDownIcon, CheckIcon, PlusIcon } from '@phosphor-icons/react';
 import { forwardRef, useState } from 'react';
 
 import { useTranslations } from '../../../i18n';
-import { cn } from '../../../lib/utils';
 import { Button } from '../../../primitives/button';
 import {
   CommandGroup,
@@ -77,7 +76,10 @@ export const TaskQuickAdd = forwardRef<
 
   return (
     // The typed text starts on the rows' text edge (the lead slot, then the gap).
-    <InputGroup className="has-[>[data-align=inline-start]]:[&>input]:pl-3">
+    <InputGroup
+      // A quiet field: focus shows as the caret, not a ring, so the list header stays calm.
+      className="has-[>[data-align=inline-start]]:[&>input]:pl-3 has-[[data-slot=input-group-control]:focus]:[&:not(:has([popover]_[data-slot=input-group-control]:focus))]:border-input has-[[data-slot=input-group-control]:focus]:[&:not(:has([popover]_[data-slot=input-group-control]:focus))]:ring-0"
+    >
       <InputGroupAddon>
         <PlusIcon aria-hidden />
       </InputGroupAddon>
@@ -101,12 +103,10 @@ export const TaskQuickAdd = forwardRef<
           }
         }}
       />
-      {/* Fixed trailing slots: the ↵ hint appears in its own place, the chip never moves. */}
+      {/* Fixed trailing slots: the Bot's mark (the placeholder already names it), then ↵ once there is text. */}
       <InputGroupAddon align="inline-end" className="gap-1.5">
-        <Kbd aria-hidden className={cn('transition-opacity duration-(--duration-fast)', text.trim() ? 'opacity-100' : 'opacity-0')}>
-          ↵
-        </Kbd>
         {bots.length > 1 && onBotChange ? <BotChip bots={bots} botId={botId} onChange={onBotChange} /> : null}
+        {text.trim() ? <Kbd aria-hidden>↵</Kbd> : null}
       </InputGroupAddon>
     </InputGroup>
   );
@@ -128,9 +128,9 @@ function BotChip({
   return (
     <CommandPopover open={open} onOpenChange={setOpen}>
       <CommandPopoverTrigger>
+        {/* The mark alone: a name here cut the placeholder ("Add a task and P…"), which already names the Bot. */}
         <Button variant="ghost" size="xs" aria-label={picked ? t('add.botPicked', { bot: picked.name }) : t('add.botPicker')}>
-          {picked ? <BotMarkTile bot={picked} size={14} tile={16} /> : null}
-          <span className="max-w-28 truncate">{picked?.name ?? t('add.botPicker')}</span>
+          {picked ? <BotMarkTile bot={picked} size={14} tile={16} /> : <span>{t('add.botPicker')}</span>}
           <CaretDownIcon />
         </Button>
       </CommandPopoverTrigger>

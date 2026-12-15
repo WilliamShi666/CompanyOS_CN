@@ -24,9 +24,11 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, type SQL, 
 
 import { pendingFirstPromptIdempotencyKey } from '../session-lifecycle/pending-prompt';
 import { runtimeBootEpochMs } from '../session-lifecycle/readiness-clocks';
+import { viewModeOn } from '../../config-releases/view-mode';
 import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import { captureProductEvent, type ProductEventProperties } from '../../shared/product-analytics';
+import { projectsView } from '../../workspaces/rows';
 
 /**
  * Prompt steps, in the order they happen. Each is milliseconds.
@@ -527,8 +529,14 @@ export async function recordBootRelayTiming(input: {
 }): Promise<void> {
   try {
     const [box] = await db
-      .select({ projectId: sessionSandboxes.projectId, sessionId: sessionSandboxes.sessionId, metadata: sessionSandboxes.metadata })
+      .select({
+        projectId: sessionSandboxes.projectId,
+        sessionId: sessionSandboxes.sessionId,
+        metadata: sessionSandboxes.metadata,
+        projectMetadata: projectsView.metadata,
+      })
       .from(sessionSandboxes)
+      .leftJoin(projectsView, eq(projectsView.projectId, sessionSandboxes.projectId))
       .where(eq(sessionSandboxes.sandboxId, input.sandboxId))
       .limit(1);
     if (!box?.sessionId) return;
@@ -546,6 +554,7 @@ export async function recordBootRelayTiming(input: {
 
     const proxyUp = at.get('proxy-up');
     const configDone = CONFIG_DONE_MARKS.map((label) => at.get(label)).find((ms) => ms !== undefined);
+    const configSource = at.has('config-release-published') ? 'published' : at.has('config-release-fetched') ? 'route' : null;
     const piReady = at.get('pi-ready');
     const answeredAt = numberFact(current, 'answered_at_ms');
     const steps: Record<string, number | undefined> = {
@@ -568,6 +577,9 @@ export async function recordBootRelayTiming(input: {
       facts: {
         box_reported_at_ms: input.receivedAtMs,
         initial_prompt: at.has('initial-prompt-delivered'),
+        // Drive-style access (A5.4): does the box hold its agent's view, and did it ask the API for its config?
+        path_access: viewModeOn({ metadata: box.projectMetadata }),
+        ...(configSource ? { config_source: configSource } : {}),
       },
     });
     await emitStartTimingIfReady(key);

@@ -82,10 +82,11 @@ export const NEEDS_YOU_HREF = {
   goal: (goalId: string) => `/goals/${encodeURIComponent(goalId)}`,
   bot: (slug: string) => `/bot/${encodeURIComponent(slug)}`,
   task: (taskId: string) => `/tasks?task=${encodeURIComponent(taskId)}`,
+  accessRequest: (requestId: string) => `/settings/access?request=${encodeURIComponent(requestId)}`,
 } as const;
 
 export const NEEDS_YOU_ID = {
-  ask: (kind: 'question' | 'permission' | 'access', rowId: string) => `ask:${kind}:${rowId}`,
+  ask: (kind: 'question' | 'permission' | 'access' | 'grant', rowId: string) => `ask:${kind}:${rowId}`,
   review: (reviewItemId: string) => `review:${reviewItemId}`,
   cr: (crId: string) => `cr:${crId}`,
   call: (executionId: string) => `call:${executionId}`,

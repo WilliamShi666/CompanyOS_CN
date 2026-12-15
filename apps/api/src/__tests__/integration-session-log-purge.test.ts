@@ -15,6 +15,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
+  accessGrantRequests,
   accountDeletionRequests,
   agentChatMessages,
   agentChatRuns,
@@ -97,6 +98,11 @@ async function seedContent(project: SeededProject, opts: { deletedAt?: Date } = 
   await db.insert(sessionColleagueAccess).values({
     ...scope, title: 'synthetic task', secrets: ['SYNTHETIC_KEY'], accessHash: 'h', expiresAt: day(1).toISOString(),
   });
+  // An access request names what the agent asked for and why.
+  await db.insert(accessGrantRequests).values({
+    ...scope, requesterType: 'agent', agentName: 'synthetic-agent', resourceType: 'app', resourceId: `synthetic-app-${sessionId}`,
+    level: 'use', reason: 'synthetic reason', expiresAt: day(1).toISOString(),
+  });
   bucket.objects.set(object, new Blob(['abc']));
   // An orphan the capture left behind: no blob row names it.
   bucket.objects.set(`${project.project_id}/${sessionId}/00000000-0000-4000-8000-000000000002`, new Blob(['orphan']));
@@ -109,7 +115,7 @@ const markUndeleted = (sessionId: string) =>
   db.update(projectSessions).set({ metadata: sql`metadata - 'deletedAt'` }).where(eq(projectSessions.sessionId, sessionId));
 
 const count = async (
-  table: typeof sessionLogs | typeof sessionLogThreads | typeof sessionLogMessages | typeof sessionLogBlobs | typeof sessionColleagueAccess,
+  table: typeof sessionLogs | typeof sessionLogThreads | typeof sessionLogMessages | typeof sessionLogBlobs | typeof sessionColleagueAccess | typeof accessGrantRequests,
   sessionId: string,
 ) =>
   Number((await db.execute(sql`select count(*)::int as n from ${table} where session_id = ${sessionId}`))[0]!.n);
@@ -119,6 +125,7 @@ const rowsOf = async (sessionId: string) => ({
   messages: await count(sessionLogMessages, sessionId),
   blobs: await count(sessionLogBlobs, sessionId),
   colleagueAccess: await count(sessionColleagueAccess, sessionId),
+  grantRequests: await count(accessGrantRequests, sessionId),
   ...(await copiesOf(sessionId)),
 });
 /** The content of the copies: rows that billing or audit counts stay, without it. */
@@ -132,8 +139,8 @@ const copiesOf = async (sessionId: string) => {
   return row as { modelBodies: number; prompts: number; voice: number; notifications: number; connectorResults: number };
 };
 const COPIES = { modelBodies: 1, prompts: 1, voice: 1, notifications: 1, connectorResults: 1 };
-const ALL = { logs: 1, threads: 1, messages: 1, blobs: 1, colleagueAccess: 1, ...COPIES };
-const NONE = { logs: 0, threads: 0, messages: 0, blobs: 0, colleagueAccess: 0, modelBodies: 0, prompts: 0, voice: 0, notifications: 0, connectorResults: 0 };
+const ALL = { logs: 1, threads: 1, messages: 1, blobs: 1, colleagueAccess: 1, grantRequests: 1, ...COPIES };
+const NONE = { logs: 0, threads: 0, messages: 0, blobs: 0, colleagueAccess: 0, grantRequests: 0, modelBodies: 0, prompts: 0, voice: 0, notifications: 0, connectorResults: 0 };
 const objectsOf = (c: { projectId: string; sessionId: string }) => [...bucket.objects.keys()].filter((k) => k.startsWith(`${c.projectId}/${c.sessionId}/`)).length;
 const bookkeeping = async (sessionId: string) => (await db.select().from(sessionContentPurges).where(eq(sessionContentPurges.sessionId, sessionId)))[0];
 
@@ -518,6 +525,7 @@ const SESSION_TABLES: Record<string, 'purged' | 'scrubbed' | `kept: ${string}`> 
   'session_pending_questions.session_id': 'purged',
   'session_message_reactions.session_id': 'purged',
   'session_colleague_access.session_id': 'purged',
+  'access_grant_requests.session_id': 'purged',
   'session_runtime_projections.session_id': 'purged',
   'project_session_runtime_contexts.session_id': 'purged',
   'chat_turn_streams.session_id': 'purged',

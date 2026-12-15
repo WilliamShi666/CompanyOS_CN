@@ -43,7 +43,8 @@ import type { ProjectReadView } from '../project-read-view';
 import { mayDecideAsk } from '../question-answer';
 import { readAskSessions } from '../session-ask-sessions';
 import { type SessionAsk, listOpenAsks, permissionTitle } from '../session-asks';
-import { type AskSessionPair, askListable, inboxItem, openAskItem, patternsText, questionHeadline } from './items';
+import { listOpenGrantRequests } from '../grant-requests';
+import { type AskSessionPair, askListable, inboxItem, openAskItem, patternsText, questionHeadline, sessionlessGrantItem } from './items';
 import { NEEDS_YOU_HREF, NEEDS_YOU_ID, type SourceItem, isoOf, itemDetail, itemTitle } from './map';
 
 /** Rows read per table for `resolved_today`, before the caller's filter. */
@@ -85,6 +86,8 @@ export interface NeedsYouCaller {
   goalUserId: string | null;
   /** The request's actor, for the agent gate of the Bots; absent: the person's own JWT actor. */
   actor?: Actor;
+  /** May the caller decide this access request (`grantDecisionCheck`)? Absent: a workspace manager may. */
+  mayDecideGrant?: (row: { requesterType: string; resourceType: string; resourceId: string }) => Promise<boolean>;
 }
 
 // ── Session asks ─────────────────────────────────────────────────────────────
@@ -104,11 +107,24 @@ async function decidableAsks<T extends AskLike>(caller: NeedsYouCaller, rows: re
     visibleAskSessionIds(caller.loaded, ids, caller.visibility),
     caller.reviewView && approvalIds.length > 0 ? caller.reviewView.visibleSessionIds(approvalIds) : new Set<string>(),
   ]);
-  return rows.filter((row) => {
+  const grantable = await grantDecisions(caller, rows, approval.isManager);
+  return rows.filter((row, index) => {
     const surfaceRow = sessions.get(row.surface_session_id) ?? sessions.get(row.session_id);
     if (surfaceRow?.spaceId && hidden.has(surfaceRow.spaceId)) return false;
-    return askListable(row, { openable, reviewVisible, mayDecide: (pair) => mayDecideAsk(approval, sessions, pair) });
+    return askListable(row, { openable, reviewVisible, mayDecide: (pair) => mayDecideAsk(approval, sessions, pair), mayGrant: grantable[index] });
   });
+}
+
+/** Per row: may the caller decide it, if it is an access request (the rule of `grantDecisionCheck`). */
+async function grantDecisions(caller: NeedsYouCaller, rows: readonly AskLike[], isManager: boolean): Promise<boolean[]> {
+  return Promise.all(
+    rows.map(async (row) => {
+      const grant = (row as { grant?: { requester_type: string; resource_type: string; resource_id: string } }).grant;
+      if (row.kind !== 'grant' || !grant) return false;
+      if (!caller.mayDecideGrant) return isManager;
+      return caller.mayDecideGrant({ requesterType: grant.requester_type, resourceType: grant.resource_type, resourceId: grant.resource_id });
+    }),
+  );
 }
 
 /**
@@ -221,6 +237,23 @@ export async function readOpenAsks(caller: NeedsYouCaller): Promise<SourceItem[]
   const second = await read(await listOpenAsks({ projectId: caller.projectId, sessionIds, limit: OPEN_ASKS_READ_LIMIT, projectMetadata }));
   const seen = new Set(decided.map((ask) => ask.id));
   return [...decided, ...second.filter((ask) => !seen.has(ask.id))].map(toItem);
+}
+
+/**
+ * Access requests made outside a session (`kortix access ask`, the SDK, a
+ * refusal's "Request access"): no session carries them, so they are listed
+ * here for whoever may decide them, and open in Settings › Access.
+ */
+export async function readOpenSessionlessGrants(caller: NeedsYouCaller): Promise<SourceItem[]> {
+  if (caller.boundSessionId) return [];
+  const rows = (await listOpenGrantRequests({ projectId: caller.projectId, limit: OPEN_ASKS_READ_LIMIT })).filter((row) => !row.sessionId);
+  const approval = rows.length > 0 ? await caller.approvalCaller() : null;
+  const out: SourceItem[] = [];
+  for (const row of rows) {
+    const may = caller.mayDecideGrant ? await caller.mayDecideGrant(row) : !!approval?.isManager;
+    if (may) out.push(sessionlessGrantItem(row));
+  }
+  return out;
 }
 
 type ResolvedAsk = AskLike & { item: SourceItem };

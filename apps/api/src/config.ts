@@ -1027,8 +1027,8 @@ const envSchema = z.object({
   // Managed PI (flag `managed_pi`): sessions on Platinum's /v1/agents and
   // /v1/sessions instead of kortixd. `off` is the kill switch: the flag then
   // resolves off for every project. Unset or `on` leaves it to each project
-  // (default off). It uses PLATINUM_API_URL and PLATINUM_API_KEY unless the
-  // two overrides below name another Platinum (a local control plane in dev).
+  // (default off). It runs only where MANAGED_PI_API_URL and MANAGED_PI_API_KEY
+  // are both set; it never falls back to PLATINUM_API_URL / PLATINUM_API_KEY.
   // The key must be minted by an owner or admin of a Platinum org that has the
   // `agents` grant: each session stores its gateway credential as a Platinum
   // secret, and a member or userless key gets 403 owner_admin_only.
@@ -2193,16 +2193,14 @@ export const config = {
   },
 
   /**
-   * Where Managed PI is called, for the `managed_pi` provider only. The override is a
-   * pair: either MANAGED_PI_API_URL or MANAGED_PI_API_KEY set means both come from
-   * MANAGED_PI_* (one of them missing is no target, never a Platinum key sent to
-   * another host). Neither set: PLATINUM_API_URL / PLATINUM_API_KEY. Nothing else
-   * reads the overrides.
+   * Where Managed PI is called, for the `managed_pi` provider only: MANAGED_PI_API_URL
+   * with MANAGED_PI_API_KEY, both set, or no target. Never PLATINUM_API_URL /
+   * PLATINUM_API_KEY: an environment opts in by naming its Managed PI target, so a
+   * deployment never reaches the Platinum its sandboxes use by accident.
    */
   managedPiTarget(): { url: string; key: string } | null {
-    const override = !!(this.MANAGED_PI_API_URL || this.MANAGED_PI_API_KEY);
-    const url = override ? this.MANAGED_PI_API_URL : this.PLATINUM_API_URL;
-    const key = override ? this.MANAGED_PI_API_KEY : this.PLATINUM_API_KEY;
+    const url = this.MANAGED_PI_API_URL;
+    const key = this.MANAGED_PI_API_KEY;
     return url && key ? { url: url.replace(/\/+$/, ''), key } : null;
   },
 

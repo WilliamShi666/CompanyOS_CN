@@ -39,6 +39,7 @@ import {
 } from '@kortix/ui/internal/auth/auth-primitives';
 import { useAuth } from '@/features/providers/auth-provider';
 import { adoptBrowserSession, type BrowserSession } from '@/lib/auth/browser-session';
+import { carriedSignupSource } from '@/lib/analytics/signup-source';
 import { authorizeUrl } from '@/lib/auth/session-api';
 import { ENTRY_EMAIL_STASH_KEY, ENTRY_SUBMIT_FLAG_KEY } from '@/lib/auth/entry-hydration-guard';
 import {
@@ -54,6 +55,7 @@ import {
   passwordFailureCopy,
 } from '@/lib/auth/unified-auth-flow';
 import { authRedirectUrl } from '@kortix/ui/internal/lib/desktop';
+import { SIGNUP_SOURCE_KEY } from '@kortix/shared/signup-source';
 // Static, not lazy: the server renders the button, and a lazy chunk that is
 // still loading when the page hydrates makes React delete that button and
 // render it again once the chunk arrives (a blink of up to ~360 ms).
@@ -410,15 +412,23 @@ export function AuthCardForm({
     window.location.assign(dest);
   };
 
+  /** The app a mobile sign-up returns to, or where a web visitor came from. */
+  const addFlowContext = (formData: FormData) => {
+    if (mobileCallbackState) {
+      formData.set('mobileCallback', 'true');
+      formData.set('mobileCallbackState', mobileCallbackState);
+      return;
+    }
+    const source = carriedSignupSource();
+    if (source) formData.set(SIGNUP_SOURCE_KEY, source);
+  };
+
   const buildBaseFormData = (target: string) => {
     const formData = new FormData();
     formData.set('email', target);
     formData.set('returnUrl', returnUrl);
     formData.set('origin', window.location.origin);
-    if (mobileCallbackState) {
-      formData.set('mobileCallback', 'true');
-      formData.set('mobileCallbackState', mobileCallbackState);
-    }
+    addFlowContext(formData);
     return formData;
   };
 
@@ -514,6 +524,9 @@ export function AuthCardForm({
       if (mobileCallbackState) {
         callbackParams.set('mobile_callback', '1');
         callbackParams.set('state', mobileCallbackState);
+      } else {
+        const source = carriedSignupSource();
+        if (source) callbackParams.set(SIGNUP_SOURCE_KEY, source);
       }
       const callbackPath = `${mobileCallbackState ? '/auth/mobile/callback' : '/auth/callback'}${
         callbackParams.size ? `?${callbackParams.toString()}` : ''
@@ -783,10 +796,7 @@ export function AuthCardForm({
     formData.set('email', target);
     formData.set('returnUrl', returnUrl);
     formData.set('origin', window.location.origin);
-    if (mobileCallbackState) {
-      formData.set('mobileCallback', 'true');
-      formData.set('mobileCallbackState', mobileCallbackState);
-    }
+    addFlowContext(formData);
     let mode = credMode;
     try {
       // The address was typed on this step, so its mode is not known yet.

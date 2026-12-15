@@ -25,6 +25,7 @@ import { Button } from '../../primitives/button';
 import Loading from '../../primitives/loading';
 import { errorToast, successToast } from '../../primitives/toast';
 import { useAgentConfig, useUpdateAgentConfig } from '../../internal/hooks/projects/use-agent-config';
+import { useHeldWriteToast } from '../../internal/lib/held-write-toast';
 import { PROJECT_ACTIONS } from '../../internal/lib/project-actions';
 import { useProjectPageCans } from '../../internal/lib/use-project-can';
 import { cn } from '../../lib/utils';
@@ -168,6 +169,7 @@ export function SessionPermissionPrompt({
   sessionControls = true,
 }: SessionPermissionPromptProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const heldToast = useHeldWriteToast();
   // Only the /workspaces/[id]/sessions/[sessionId] route has a project in scope —
   // on plain /sessions/[id], `id` IS the session, so no config surface.
   const ids = useSessionIds();
@@ -252,24 +254,32 @@ export function SessionPermissionPrompt({
         const { opencode: _legacyBehavior, ...block } = agentBlock;
         const behavior = block.behavior ?? {};
         const next = permissionRulesAllowing(behavior.permission, type);
-        await updateAgentConfig.mutateAsync({
-          ...block,
-          behavior: { ...behavior, permission: next },
-        });
+        // A person below manage on the agent's file (`path_access` on): the rule waits as a suggestion (202),
+        // and the asks it covers are still answered for this session, as "Always" answers them.
+        let held = false;
+        try {
+          await updateAgentConfig.mutateAsync({ ...block, behavior: { ...behavior, permission: next } });
+        } catch (e) {
+          const failed = e instanceof Error ? e.message : tI18nComplete.raw('text14085878939d');
+          if (heldToast.toastWriteFailure(e, failed) === 'failed') return;
+          held = true;
+        }
         const covered = permissions.filter((p) => type === '*' || p.permission === type);
         await Promise.all(covered.map((p) => onReply(p.id, 'always')));
-        successToast(
-          type === '*'
-            ? tI18nComplete.raw('texte5776302ca62')
-            : tI18nComplete('text51a4eefaba47', { value0: PERMISSION_LABELS[type] || type }),
-        );
+        if (!held) {
+          successToast(
+            type === '*'
+              ? tI18nComplete.raw('texte5776302ca62')
+              : tI18nComplete('text51a4eefaba47', { value0: PERMISSION_LABELS[type] || type }),
+          );
+        }
       } catch (e) {
         errorToast(e instanceof Error ? e.message : tI18nComplete.raw('text14085878939d'));
       } finally {
         setBusy(null);
       }
     },
-    [agentBlock, updateAgentConfig, permissions, tI18nComplete, onReply],
+    [agentBlock, updateAgentConfig, permissions, tI18nComplete, heldToast, onReply],
   );
 
   // Client-side backstop for "allow everything this session": auto-approve any

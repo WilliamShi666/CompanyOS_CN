@@ -612,6 +612,7 @@ describe('native test-lane workflow', () => {
       'db-migrations.yml', // path-gated: packages/db/**
       'deploy-api-router-dev.yml', // path-gated: the router worker
       'i18n-catalogs.yml', // path-gated: translations
+      'kortixd-lockfile.yml', // path-gated: the daemon's package.json and bun.lock
       'mobile-testflight.yml', // requested: mobile inputs, TestFlight only
       'secret-scan.yml', // ~15 s
       'secrets-guard.yml', // ~15 s

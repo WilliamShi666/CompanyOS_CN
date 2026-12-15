@@ -153,6 +153,42 @@ export function safeError(payload: Record<string, unknown>): string {
     : 'provider_error';
 }
 
+/**
+ * A token request the provider refused. The message names only the RFC 6749
+ * error code: callers match it and show it. `description` is the provider's
+ * `error_description`, for the log only: one `invalid_grant` covers an expired
+ * code, a client mismatch and a PKCE mismatch. Every credential the request
+ * sent is cut out of it first, because a provider can echo one back.
+ */
+export class OAuth2TokenRequestError extends Error {
+  readonly description?: string;
+
+  constructor(status: number, payload: Record<string, unknown>, sent: readonly string[]) {
+    super(`OAuth2 token request failed (${status}): ${safeError(payload)}`);
+    if (typeof payload.error_description !== 'string') return;
+    // RFC 6749 §5.2: printable ASCII without `"` and `\`. Both sides are cut
+    // the same way, so a stripped character never hides a sent value.
+    const printable = (value: string) => value.replace(/[^\x20\x21\x23-\x5B\x5D-\x7E]/g, '');
+    const text = printable(payload.error_description);
+    // Each value as sent and as the form body carried it (`a b/c` is `a+b%2Fc`).
+    // Longest first: a value that contains another is cut out whole.
+    const values = sent
+      .flatMap((value) => [value, new URLSearchParams({ value }).toString().slice('value='.length)])
+      .map(printable)
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+    // One pass over at most 200 kept characters: a `[redacted]` is never
+    // scanned again, and a 1 MiB reason costs what a short one does.
+    let description = '';
+    for (let at = 0; at < text.length && description.length < 200; ) {
+      const value = values.find((candidate) => text.startsWith(candidate, at));
+      description += value ? '[redacted]' : text[at];
+      at += value ? value.length : 1;
+    }
+    this.description = description.slice(0, 200) || undefined;
+  }
+}
+
 function endpoint(application: OAuth2ApplicationInput, key: keyof OAuth2ApplicationInput): string {
   const value = application[key];
   if (typeof value !== 'string' || !value.startsWith('https://')) {
@@ -211,7 +247,10 @@ async function tokenRequest(
   );
   const payload = await boundedJson(response);
   if (!response.ok) {
-    throw new Error(`OAuth2 token request failed (${response.status}): ${safeError(payload)}`);
+    const sent = [...body].filter(([key]) => key !== 'grant_type' && key !== 'scope').map(([, value]) => value);
+    // The header's credential (`Basic <base64>`) is sent too: cut it out the same way.
+    const authorization = headers.get('authorization')?.replace(/^\S+\s+/, '') ?? '';
+    throw new OAuth2TokenRequestError(response.status, payload, [...sent, authorization, application.client_secret ?? '']);
   }
   return tokenSet(payload, application, runtime.now?.() ?? Date.now(), priorRefreshToken);
 }

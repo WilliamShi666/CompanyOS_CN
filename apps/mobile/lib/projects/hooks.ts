@@ -70,7 +70,6 @@ import {
   readProjectFile,
   revertChangeRequest,
   setPersonalProjectSecret,
-  updateExperimentalFeature,
   updateProject,
   updateProjectTrigger,
   upsertProjectSecret,
@@ -80,7 +79,6 @@ import {
   resendPendingProjectInvite,
   revokePendingProjectInvite,
   type ConnectorSharing,
-  type ExperimentalFeatureKey,
   type ProjectRole,
   type CreateProjectSessionInput,
   type CreateProjectTriggerInput,
@@ -320,25 +318,6 @@ export function useUpdateProject(projectId: string) {
       updateProject(projectId, input),
     onSuccess: (updated) => {
       queryClient.setQueryData(projectKeys.project(projectId), updated);
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-    },
-  });
-}
-
-/** Toggle an experimental / WIP feature for this project. */
-export function useUpdateExperimentalFeature(projectId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      feature,
-      enabled,
-    }: {
-      feature: ExperimentalFeatureKey;
-      enabled: boolean | null;
-    }) => updateExperimentalFeature(projectId, feature, enabled),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(projectKeys.project(projectId), updated);
-      queryClient.invalidateQueries({ queryKey: projectKeys.projectDetail(projectId) });
       queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
   });

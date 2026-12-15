@@ -8,18 +8,27 @@
 #                   only in this process
 #   CACHE_REGISTRY  <account>.dkr.ecr.<region>.amazonaws.com
 #   CACHE_PREFIX    the repository prefix of the pull-through cache rule
+#   BUILD_CACHE_PREFIX  the repository prefix of the BuildKit layer caches
+#                   (security-baseline/ecr-build-cache.tf)
+#   REQUIRE_LOGIN   `true`: a refused login fails (exit 1) instead of falling
+#                   back; for jobs that push or read images in ECR
 #   GITHUB_ENV      file the runner reads exported variables from
 #
-# Output: DOCKER_HUB=<registry>/<prefix> in GITHUB_ENV after a good login.
-# DOCKER_HUB=docker.io and a warning when STS, ECR or the login refuses: the
-# build then pulls from Docker Hub, as before the cache. Exit 1 only for a
-# workflow bug: no OIDC token permission, or a registry that is not ECR.
+# Output after a good login, in GITHUB_ENV:
+#   DOCKER_HUB=<registry>/<prefix>               base images
+#   BUILD_CACHE=<registry>/<build cache prefix>  cache-from/cache-to refs
+# When STS, ECR or the login refuses: DOCKER_HUB=docker.io, BUILD_CACHE empty
+# and a warning. The build then pulls from Docker Hub and runs without a layer
+# cache. Exit 1 for a workflow bug (no OIDC token permission, a registry that
+# is not ECR), and for a refused login when REQUIRE_LOGIN=true: then nothing
+# goes to GITHUB_ENV.
 set -euo pipefail
 
 : "${GITHUB_ENV:?GITHUB_ENV is not set}"
 : "${CACHE_ROLE:?CACHE_ROLE is not set}"
 : "${CACHE_REGISTRY:?CACHE_REGISTRY is not set}"
 : "${CACHE_PREFIX:?CACHE_PREFIX is not set}"
+: "${BUILD_CACHE_PREFIX:?BUILD_CACHE_PREFIX is not set}"
 
 region="$(printf '%s' "$CACHE_REGISTRY" | sed -n 's/^[0-9]\{12\}\.dkr\.ecr\.\([a-z0-9-]*\)\.amazonaws\.com$/\1/p')"
 if [ -z "$region" ]; then
@@ -38,9 +47,16 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 fallback() {
-  echo "::warning title=Docker Hub cache not used::$1 This job pulls its base images from Docker Hub, with its pull limit (429)."
-  echo "DOCKER_HUB=docker.io" >>"$GITHUB_ENV"
-  echo "DOCKER_HUB=docker.io (fallback)"
+  if [ "${REQUIRE_LOGIN:-false}" = true ]; then
+    echo "::error title=ECR login failed::$1 This job pushes or reads images in ECR ($CACHE_REGISTRY) and has no Docker Hub fallback."
+    exit 1
+  fi
+  echo "::warning title=Docker Hub cache not used::$1 This job pulls its base images from Docker Hub, with its pull limit (429), and builds without a layer cache."
+  {
+    echo "DOCKER_HUB=docker.io"
+    echo "BUILD_CACHE="
+  } >>"$GITHUB_ENV"
+  echo "DOCKER_HUB=docker.io, BUILD_CACHE empty (fallback)"
   exit 0
 }
 
@@ -80,5 +96,9 @@ if ! printf '%s' "$password" | docker login --username AWS --password-stdin "$CA
 fi
 unset password
 
-echo "DOCKER_HUB=$CACHE_REGISTRY/$CACHE_PREFIX" >>"$GITHUB_ENV"
+{
+  echo "DOCKER_HUB=$CACHE_REGISTRY/$CACHE_PREFIX"
+  echo "BUILD_CACHE=$CACHE_REGISTRY/$BUILD_CACHE_PREFIX"
+} >>"$GITHUB_ENV"
 echo "DOCKER_HUB=$CACHE_REGISTRY/$CACHE_PREFIX: base images come from the ECR pull-through cache of Docker Hub."
+echo "BUILD_CACHE=$CACHE_REGISTRY/$BUILD_CACHE_PREFIX: the layer cache lives in ECR, not on Docker Hub."

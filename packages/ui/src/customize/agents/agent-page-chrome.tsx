@@ -385,6 +385,7 @@ export function SaveBar({
   changed,
   onDiscard,
   onSave,
+  suggest = false,
 }: {
   dirty: boolean;
   pending: boolean;
@@ -392,20 +393,23 @@ export function SaveBar({
   changed: string;
   onDiscard: () => void;
   onSave: () => void;
+  /** With `path_access` on, at write: the draft changes a permission line, so Save sends a suggestion (A7.2). */
+  suggest?: boolean;
 }) {
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
+  const t = useI18nTranslations('agentEditor.tabs');
   if (!dirty) return null;
   return (
     <ActionBarDock>
       <ActionBar
         title={tI18nComplete.raw('textefa5855ff509')}
-        description={changed}
+        description={suggest ? t('suggestNote', { changed }) : changed}
         busy={pending}
         actions={[
           { id: 'discard', label: tI18nComplete.raw('texteb1a70e39274'), onSelect: onDiscard },
           {
             id: 'save',
-            label: tI18nComplete.raw('text1509f561f241'),
+            label: suggest ? t('suggestChanges') : tI18nComplete.raw('text1509f561f241'),
             kbd: ['mod', 'S'],
             onSelect: onSave,
           },

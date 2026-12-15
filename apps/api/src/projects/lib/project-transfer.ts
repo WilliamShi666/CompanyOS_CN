@@ -25,7 +25,7 @@
  */
 import { and, eq, getTableName, inArray, sql } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
-import { artifacts, evalJobs, projectGoals, sessionSandboxIdentities, projectSessionGroups, projectSpaces, rooms, sessionIdleWatches, accountModelPreferences, accountSecretResources, accountSecretGrants, accountTokens, appArtifacts, appDomains, apps, browserAccountRuns, browserAccounts, changeRequests, connectorAttachments, connectorCalls, connectorHeldCalls, connectorConnections, connectionOAuthApplications, connectionOAuthSessions, connectors, drives, gatewayApiKeys, projectAccessRequests, projectGitConnections, projectGitCredentials, projectMonitorBoxes, projectSessionConnectorBindings, projectSessionPublicShares, projectSessions, projectSnapshotBuilds, projectTriggerEventSubscriptions, projectTriggerEventPolls, iamRoles, promptAttachments, providerTransitions, reviewItems, roleAssignments, sandboxTemplates, serviceAccounts, sessionColleagueAccess, sessionContentPurges, sessionLifecycleCommands, sessionLogs, sessionPendingPermissions, sessionMessageReactions, sessionPendingQuestions, sessionRuntimeProjections, sessionSandboxes, sessionTurns } from '@kortix/db';
+import { accessGrantRequests, artifacts, evalJobs, projectGoals, sessionSandboxIdentities, projectSessionGroups, projectSpaces, rooms, sessionIdleWatches, accountModelPreferences, accountSecretResources, accountSecretGrants, accountTokens, appArtifacts, appDomains, apps, browserAccountRuns, browserAccounts, changeRequests, connectorAttachments, connectorCalls, connectorHeldCalls, connectorConnections, connectionOAuthApplications, connectionOAuthSessions, connectors, drives, gatewayApiKeys, projectAccessRequests, projectGitConnections, projectGitCredentials, projectMonitorBoxes, projectSessionConnectorBindings, projectSessionPublicShares, projectSessions, projectSnapshotBuilds, projectTriggerEventSubscriptions, projectTriggerEventPolls, iamRoles, promptAttachments, providerTransitions, reviewItems, roleAssignments, sandboxTemplates, serviceAccounts, sessionColleagueAccess, sessionContentPurges, sessionLifecycleCommands, sessionLogs, sessionPendingPermissions, sessionMessageReactions, sessionPendingQuestions, sessionRuntimeProjections, sessionSandboxes, sessionTurns } from '@kortix/db';
 import { db } from '../../shared/db';
 import { logger } from '../../lib/logger';
 import { decryptAccountSecret, encryptAccountSecret } from '../../secrets/account-resource';
@@ -74,6 +74,9 @@ export const PROJECT_TRANSFER_TABLES: readonly PgTable[] = [
   // A colleague access ask and its allow: a person of the project decides it,
   // and the colleague's grant reads it on every turn.
   sessionColleagueAccess,
+  // An access request a person or an agent of the project made: a person of
+  // the project decides it (grant-requests.ts).
+  accessGrantRequests,
   sandboxTemplates,
   projectSnapshotBuilds,
   providerTransitions,
@@ -400,8 +403,9 @@ export async function moveProjectInTransaction(
  * Everything the project owns, from `fromAccountId` to `toAccountId`, inside
  * the caller's transaction: project secrets (re-sealed for the target), the
  * owned rows ({@link moveProjectRows}), and the project-scoped grants. In
- * split mode (`split`) the secrets' member grants are kept and group and
- * custom-role grants are remapped to the target's copies.
+ * split mode (`split`) the secrets' member grants are kept, and group and
+ * custom-role grants and the general access rows of a custom role are
+ * remapped to the target's copies.
  *
  * Idempotent: every statement matches only what is still on the source. The
  * split's repair pass runs it again after the move for rows a request wrote
@@ -461,6 +465,17 @@ export async function moveOwnedRows(
            AND role_id NOT IN (SELECT role_id FROM ${iamRoles} WHERE account_id = ${fromAccountId})`,
   );
   if (split) {
+    // A stored general access row of a role (`principal_type = 'role'` on
+    // `/Agents`, `/Skills`, `/Config`; Drive-style Access Plan AD40) names a
+    // custom role as its principal: it points at the copy, or the next switch
+    // prunes it as a role of another account (path-access-seed.ts
+    // `staleGeneralRows`). A split that copied no custom role sends nothing.
+    if (Object.keys(split.roles).length > 0) {
+      await tx.execute(sql`
+        UPDATE ${roleAssignments} SET principal_id = (${jsonMap(split.roles)}::jsonb ->> principal_id::text)::uuid, updated_at = now()
+         WHERE account_id = ${fromAccountId} AND scope_type = 'project' AND scope_id = ${projectId}
+           AND principal_type = 'role' AND ${jsonMap(split.roles)}::jsonb ? principal_id::text`);
+    }
     // Every remaining project-scoped grant: groups and custom roles point at
     // their copies; a pending invitee keeps the grant its split invite carries.
     await tx.execute(sql`

@@ -77,6 +77,7 @@ export function folderAccessQueryOptions(driveId: string | null, path: string, e
     queryKey: [...qk.drives.grants(driveId ?? ''), path] as const,
     queryFn: (): Promise<FolderAccessView> => getFolderAccess(driveId!, path),
     enabled: !!driveId && enabled,
+    staleTime: 30_000,
   };
 }
 
@@ -86,6 +87,7 @@ export function driveAdminReadsQueryOptions(driveId: string | null, path: string
     queryKey: [...qk.drives.drive(driveId ?? ''), 'admin-reads', path] as const,
     queryFn: (): Promise<DriveAdminReads> => getDriveAdminReads(driveId!, path),
     enabled: !!driveId && enabled,
+    staleTime: 30_000,
   };
 }
 
@@ -95,6 +97,7 @@ export function projectMountsQueryOptions(driveId: string | null, enabled = true
     queryKey: [...qk.drives.drive(driveId ?? ''), 'project-mounts'] as const,
     queryFn: (): Promise<AgentMountPlan> => listProjectMounts(driveId!),
     enabled: !!driveId && enabled,
+    staleTime: 30_000,
   };
 }
 
@@ -111,6 +114,7 @@ export function agentMountsQueryOptions(driveId: string | null, agentName: strin
     queryKey: [...qk.drives.drive(driveId ?? ''), 'agent-mounts', agentName] as const,
     queryFn: (): Promise<AgentMountPlan> => listAgentMounts(driveId!, agentName),
     enabled: !!driveId && !!agentName && enabled,
+    staleTime: 30_000,
   };
 }
 
@@ -130,6 +134,7 @@ export function driveConflictsQueryOptions(driveId: string | null, enabled = tru
     queryKey: qk.drives.conflicts(driveId ?? ''),
     queryFn: (): Promise<DriveConflict[]> => listDriveConflicts(driveId!),
     enabled: !!driveId && enabled,
+    staleTime: 30_000,
     refetchInterval: enabled ? pollUnlessFailing(LIVE_POLL_MS * 2) : (false as const),
   };
 }
@@ -229,17 +234,18 @@ export function useAccountStorageUsage(accountId: string | null | undefined, ena
   return useQuery(accountStorageUsageQueryOptions(accountId, enabled));
 }
 
-/** Refresh every Files query (one write can move a listing, the conflicts and the session mounts). */
+/** Refresh Files queries — scoped to `driveId` when provided, else the whole `qk.drives` scope. */
 export function useInvalidateDrives() {
   const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: qk.drives.scope() });
+  return (driveId?: string) =>
+    queryClient.invalidateQueries({ queryKey: driveId ? qk.drives.drive(driveId) : qk.drives.scope() });
 }
 
 export function useShareFolder() {
   const invalidate = useInvalidateDrives();
   return useMutation({
     mutationFn: (input: FolderShareInput & { driveId: string }) => shareFolder(input.driveId, input),
-    onSettled: invalidate,
+    onSettled: (_data, _error, variables) => invalidate(variables.driveId),
     // The caller reports the outcome itself; a change already applied is not retried.
     retry: false,
     onError: () => undefined,
@@ -250,7 +256,7 @@ export function useUnshareFolder() {
   const invalidate = useInvalidateDrives();
   return useMutation({
     mutationFn: (input: { driveId: string; grantId: string }) => unshareFolder(input.driveId, input.grantId),
-    onSettled: invalidate,
+    onSettled: (_data, _error, variables) => invalidate(variables.driveId),
     // The caller reports the outcome itself; a change already applied is not retried.
     retry: false,
     onError: () => undefined,
@@ -263,6 +269,6 @@ export function useDismissDriveConflict() {
     mutationFn: async (input: { driveId: string; conflictId: string }) => {
       await dismissDriveConflict(input.driveId, input.conflictId);
     },
-    onSettled: invalidate,
+    onSettled: (_data, _error, variables) => invalidate(variables.driveId),
   });
 }

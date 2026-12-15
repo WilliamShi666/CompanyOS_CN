@@ -44,12 +44,12 @@ import {
   type FolderSubject,
   type PlannedFolderMount,
   AGENT_MOUNT_PATH,
-  grantReachesSessions,
   MEMORY_DIR_NAME,
   PEOPLE_GRANTS_FROM,
   type PrivateChannelFolders,
   USERS_DIR,
   folderAccess,
+  folderAccessAtLeast,
   isAgentFolder,
   pathWithinFolder,
   personalFolderName,
@@ -77,6 +77,7 @@ import {
   sandboxMountLimit,
   sandboxMountPaths,
   sandboxVolumeMounts,
+  statVolumeFile,
   unmountGuestMountsExcept,
   unmountInGuest,
   writeVolumeFile,
@@ -85,6 +86,8 @@ import {
 import { DRIVE_GUEST_STALE_KEY, guestStaleMark } from './guest-stale';
 import { agentFolderGrantsFor, ensureAgentFolderMade, sessionAgentFolder } from './agent-folder';
 import { isDriveSyncBox } from './sync';
+import { callerGrants } from './caller-grants';
+import { DRIVE_COPIES_METADATA_KEY, type OwnPicks, type RecordedDriveCopies, recordedDriveCopies, sessionFileScope, sessionGoalFolder, splitOwnPicks, withGoalFolder, withOwnMemory } from './own-files';
 import { type ReachScope, OUTSIDE_SENDER_SOURCES, REACHED_BY_OTHERS, STARTER_DEPTH, STARTER_OF, markReachedSessions, reachScopeCte, sessionReachLockKey } from './session-reach';
 
 export { SESSION_REACH_LOCK } from './session-reach';
@@ -713,7 +716,12 @@ export async function removeFolderGrant(drive: DriveRow, grantId: string): Promi
   await revokeAssignment(SYSTEM_ACTOR, drive.accountId, grantId, { skipWriterAuthz: true });
 }
 
-/** A person's own folder: the folder under /Users that Kortix gave them `manage` on. */
+/**
+ * A person's own folder: the folder under /Users that Kortix gave them `manage` on.
+ * It also finds the folder of a person who left the account: their own folder grant
+ * stays as the record (iam/own-folder-grant.ts). A reader that may name a person who
+ * left (a DM's person, a Bot's owner) asks {@link memberPersonalFolder}.
+ */
 export function personalFolderFor(grants: readonly FolderGrant[], userId: string): string | null {
   const own = grants.find(
     (g) =>
@@ -728,26 +736,134 @@ export function personalFolderFor(grants: readonly FolderGrant[], userId: string
 }
 
 /**
+ * {@link personalFolderFor} for a reader that may name a person who left the account
+ * (a DM's person, a Bot's owner): null once they are no member of `drive`'s account.
+ * Their folder passed to an owner (`releaseMemberDrives`); nothing of theirs resolves
+ * for a session, a turn or a wake. One membership read, only when a folder is found.
+ */
+export async function memberPersonalFolder(drive: Pick<DriveRow, 'accountId'>, grants: readonly FolderGrant[], userId: string): Promise<string | null> {
+  const folder = personalFolderFor(grants, userId);
+  return folder && (await inAccount(userId, drive.accountId)) ? folder : null;
+}
+
+/** At most this many names are looked up on the volume for one new folder; then the person's id names it. */
+const PERSONAL_FOLDER_VOLUME_CHECKS = 10;
+
+/**
+ * The stem of the id-named fallback, `<base>~<user id>`. `personalFolderName` keeps only
+ * `A-Za-z0-9._-` of a handle, so no email handle (and no `<handle>-<n>`) can name a folder in
+ * this form: a person cannot sign up as someone else's fallback.
+ */
+const personalFolderIdStem = (base: string, userId: string) => `${base}~${userId}`;
+
+/**
+ * The `/Users/<name>` names (lower case) the database says belonged to someone: every grant row on
+ * the folder or a path in it, whoever holds it (a kept record, an owner's takeover, a share), and
+ * every own folder grant the audit trail shows to someone other than `userId` (granted, revoked or
+ * expired). The trail keeps a name taken after its rows are gone: a deleted user, a cascade.
+ */
+async function takenPersonalFolderNames(drive: DriveRow, userId: string): Promise<Set<string>> {
+  const rows = (await db.execute(sql`
+    select lower(split_part(ra.object_id, '/', 3)) as name
+      from kortix.role_assignments ra
+     where ra.account_id = ${drive.accountId}::uuid
+       and ra.scope_type in ('project', 'workspace') and ra.scope_id = ${drive.projectId}::uuid
+       and ra.object_type = 'folder' and ra.object_id like '/Users/%'
+    union
+    select lower(split_part(d.row->>'object_id', '/', 3))
+      from kortix.audit_events e
+      cross join lateral (values (e.after), (e.before)) as d(row)
+     where e.account_id = ${drive.accountId}::uuid
+       and e.action in ('iam.assignment.granted', 'iam.assignment.revoked', 'iam.assignment.expired')
+       and d.row->>'object_type' = 'folder' and d.row->>'principal_type' = 'user' and d.row->>'source' = 'system'
+       and d.row->>'role_key' = 'folder-manager' and d.row->>'scope_id' = ${drive.projectId}
+       and d.row->>'object_id' like '/Users/%' and d.row->>'principal_id' <> ${userId}
+  `)) as unknown as { name: string }[];
+  return new Set(rows.map((row) => row.name).filter(Boolean));
+}
+
+/**
+ * Whether the folder exists on the drive's volume. A folder under `/Users` is made only as someone's
+ * own (people cannot make one there), so one that exists was someone's, whatever the database says.
+ * "Not found" and a drive with no volume yet: `free`. Any other storage answer: `unknown` (logged
+ * once per folder made: after one, the caller asks the volume no more).
+ */
+async function personalFolderOnVolume(drive: DriveRow, path: string): Promise<'free' | 'taken' | 'unknown'> {
+  try {
+    return await readDriveVolume(drive, async (volume) => ((await statVolumeFile(volume, path)) ? 'taken' : 'free'), () => 'free' as const);
+  } catch (err) {
+    if (err instanceof DriveStorageError && err.status === 404) return 'free';
+    logger.warn('[drives] own folder name: the volume did not answer; the person\'s id names the folder', {
+      driveId: drive.driveId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return 'unknown';
+  }
+}
+
+/**
+ * The first free name for a person's own folder. Every candidate must be free in the database (not in
+ * `taken`); a name of `<base>`, `<base>-2`, … must also be free on the volume. When the volume cannot
+ * clear one (a storage error, or {@link PERSONAL_FOLDER_VOLUME_CHECKS} names asked), the candidates
+ * become `<base>~<user id>`, then `-2`, … ({@link personalFolderIdStem}), free in the database: a
+ * storage error never blocks a person's folder and never gives a name the database or the volume
+ * gave to someone. `seen` keeps the volume's answers across calls (before and under the lock).
+ * `askVolume` false: the database decides alone (an id that is no user, which the grant refuses
+ * before any storage call, as before).
+ */
+async function freePersonalFolderName(
+  drive: DriveRow,
+  userId: string,
+  base: string,
+  taken: ReadonlySet<string>,
+  seen: Map<string, 'free' | 'taken' | 'unknown'>,
+  askVolume: boolean,
+): Promise<string> {
+  let stem = base;
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? stem : `${stem}-${n}`;
+    const key = name.toLowerCase();
+    if (taken.has(key)) continue;
+    if (!askVolume || stem !== base) return name;
+    const volumeAnswers = seen.size < PERSONAL_FOLDER_VOLUME_CHECKS && ![...seen.values()].includes('unknown');
+    if (!seen.has(key) && volumeAnswers) seen.set(key, await personalFolderOnVolume(drive, `${USERS_DIR}/${name}`));
+    const answer = seen.get(key);
+    if (answer === 'free') return name;
+    if (answer === 'taken') continue;
+    stem = personalFolderIdStem(base, userId);
+    n = 0;
+  }
+}
+
+/**
  * The person's folder, `/Users/<name>`, made the first time they need it.
+ *
+ * A name that ever belonged to someone else is never given again, whatever happened to that person
+ * (removed, left, deprovisioned, deleted, their rows cascaded away): a grant row names it, the audit
+ * trail shows it as someone's own folder, or it exists on the volume. The next free `<name>-<n>` is
+ * given instead; `<name>~<user id>` (or its next free `-<n>`) when the volume cannot answer.
  *
  * Picking a free name and granting it is one step per drive: a transaction
  * holding the drive's advisory lock re-reads the grants before choosing, so two
  * first visits whose handles match (alex@a, alex@b) cannot both pick /Users/alex.
+ * The volume answers before the lock (a network call holds no transaction); under the
+ * lock it is asked again only for a name the database took meanwhile.
  */
 export async function ensurePersonalFolder(drive: DriveRow, userId: string, grants?: FolderGrant[]): Promise<string> {
   const existing = personalFolderFor(grants ?? (await listFolderGrants(drive)), userId);
   if (existing) return existing;
-  const email = (await userEmails([userId])).get(userId) ?? null;
-  const base = personalFolderName(email, userId);
+  const [person] = (await db.execute(sql`SELECT email FROM auth.users WHERE id = ${userId}::uuid`)) as unknown as Array<{ email: string | null }>;
+  const base = personalFolderName(person?.email ?? null, userId);
+  const seen = new Map<string, 'free' | 'taken' | 'unknown'>();
+  if (person) await freePersonalFolderName(drive, userId, base, await takenPersonalFolderNames(drive, userId), seen, true);
   return withDbTransaction(async () => {
     await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`drive-personal-folder:${drive.driveId}`}, 0))`);
     const known = await listFolderGrants(drive);
     const raced = personalFolderFor(known, userId);
     if (raced) return raced;
-    const taken = new Set(known.filter((g) => g.path.startsWith(`${USERS_DIR}/`)).map((g) => g.path.split('/')[2]?.toLowerCase()));
-    let name = base;
-    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base}-${n}`;
-    const path = `${USERS_DIR}/${name}`;
+    const taken = await takenPersonalFolderNames(drive, userId);
+    for (const g of known) if (g.path.startsWith(`${USERS_DIR}/`)) taken.add(g.path.split('/')[2]!.toLowerCase());
+    const path = `${USERS_DIR}/${await freePersonalFolderName(drive, userId, base, taken, seen, !!person)}`;
     await setFolderGrant({ drive, path, principal: { type: 'user', id: userId }, level: 'manage', grantedBy: null, source: 'system' });
     return path;
   });
@@ -809,7 +925,8 @@ export async function driveSubjectFor(
   let grants = await listFolderGrants(drive, people);
   const personalFolder = await ensurePersonalFolder(drive, userId, grants);
   if (!grants.some((g) => g.path === personalFolder)) grants = await listFolderGrants(drive, people);
-  if (bound) grants = grants.filter(grantReachesSessions);
+  // A session-bound credential: AD12, and with `path_access` on its file scope (AD24). One helper for every reader (drives/caller-grants.ts).
+  grants = (await callerGrants(grants, { userId, bound, pathAccess: state.pathAccess, personalFolder })).grants;
   const agentIds = await agentServiceAccountIds(drive.accountId, drive.projectId!, agents);
   // Membership is the key to a private channel's folder; its grant
   // (`syncPrivateChannelGrants`) only mirrors it. A grant whose channel the
@@ -1042,7 +1159,7 @@ export async function sessionPrivateChannelFolder(sessionId: string): Promise<st
  * their thread files there (`memory/thread-files.ts`). Null for a private
  * channel (`sessionPrivateChannelFolder` mounts it), no space, or `chat` off.
  */
-export async function sessionSpaceFolder(projectId: string, sessionId: string, grants: readonly FolderGrant[]): Promise<string | null> {
+export async function sessionSpaceFolder(accountId: string, projectId: string, sessionId: string, grants: readonly FolderGrant[]): Promise<string | null> {
   const [row] = await db
     .select({
       kind: projectSpaces.kind,
@@ -1060,7 +1177,8 @@ export async function sessionSpaceFolder(projectId: string, sessionId: string, g
   if (!(await projectFeatureFlagEnabled(projectId, 'chat'))) return null;
   if (row.kind === 'channel') return row.slug ? (spaceDriveFolders('channel', row.slug, null)?.files ?? null) : null;
   if (!row.dmUserId || !row.dmAgentName || row.createdBy !== row.dmUserId) return null;
-  const personal = personalFolderFor(grants, row.dmUserId);
+  // A person who left takes nothing into a session, a DM's folder inside theirs included.
+  const personal = await memberPersonalFolder({ accountId }, grants, row.dmUserId);
   return personal ? (spaceDriveFolders('dm', row.dmAgentName, personal)?.files ?? null) : null;
 }
 
@@ -1228,6 +1346,13 @@ export interface SessionDriveMounts {
   skipped: SkippedDrive[];
   /** The region of the drive's volume (null = home): a sandbox mounts it only there. */
   region: string | null;
+  /**
+   * The single files the session's person picked from their own folder
+   * (drives/own-files.ts): a Platinum box holds them as copies at
+   * `/drives/me/<path>`, and its daemon syncs them through the drive-sync
+   * routes. Absent: none.
+   */
+  copies?: RecordedDriveCopies;
 }
 
 /**
@@ -1243,10 +1368,15 @@ export async function driveMountPlanCurrent(plan: SessionDriveMounts): Promise<b
   return !!drive && drive.platinumVolumeName === planned && !driveVolume(drive).moving;
 }
 
-/** The same plan with no folder mounted: each planned folder is skipped for `reason`. */
+/**
+ * The same plan with no folder mounted: each planned folder is skipped for
+ * `reason`, and no picked file arrives as a copy either (a box never holds
+ * copies of its person's files without their folders).
+ */
 export function withoutDriveMounts(plan: SessionDriveMounts, reason: 'region' | 'moving'): SessionDriveMounts {
+  const { copies: _copies, ...rest } = plan;
   return {
-    ...plan,
+    ...rest,
     volumes: {},
     mounts: [],
     skipped: [...plan.mounts.map((m) => ({ driveId: m.driveId, name: m.subdir, reason })), ...plan.skipped],
@@ -1412,6 +1542,47 @@ export interface SessionFolderPlan {
   /** The import made the project folder (drives/project-folder.ts): its structure is fixed, whatever the session mounts. */
   projectFolderMade: boolean;  /** `path_access` resolves on: a grant made in the project folder counts (A2.7). */
   pathAccess: boolean;
+  /**
+   * The single files the person picked from their own folder for this session
+   * (its file scope, drives/own-files.ts): they arrive in the box as copies,
+   * never as mounts. Absent: none.
+   */
+  copies?: Omit<RecordedDriveCopies, 'driveId' | 'mountPath'>;
+}
+
+/** How many picks of a file scope are looked up on the drive at once. */
+const OWN_PICK_STATS = 8;
+
+/**
+ * The person's picks split by what the drive holds at each (`splitOwnPicks`):
+ * folders mount, files arrive as copies, the rest is gone since the pick. A
+ * drive with no volume yet holds none of them. Fails closed: any storage
+ * failure but "not found" throws, so a pass never drops a mount on a blip.
+ */
+async function ownPicksOn(drive: DriveRow, own: string, paths: readonly string[], goalFolder: string | null): Promise<OwnPicks> {
+  if (!paths.length) return { folders: [], files: [], missing: [] };
+  const kinds = await readDriveVolume(
+    drive,
+    async (volume) => {
+      const out = new Map<string, 'file' | 'dir' | null>();
+      for (let i = 0; i < paths.length; i += OWN_PICK_STATS) {
+        await Promise.all(
+          paths.slice(i, i + OWN_PICK_STATS).map(async (rel) => {
+            try {
+              const st = await statVolumeFile(volume, `${own}/${rel}`);
+              out.set(rel, st.type === 'dir' ? 'dir' : st.type === 'file' ? 'file' : null);
+            } catch (err) {
+              if (err instanceof DriveStorageError && err.status === 404) out.set(rel, null);
+              else throw err;
+            }
+          }),
+        );
+      }
+      return out;
+    },
+    () => new Map<string, 'file' | 'dir' | null>(),
+  );
+  return splitOwnPicks(paths, (rel) => kinds.get(rel) ?? null, goalFolder);
 }
 
 /**
@@ -1452,7 +1623,7 @@ export async function planSessionDrives(input: {
     owner ? groupIdsOf(owner, accountId) : Promise.resolve(new Set<string>()),
     sessionPrivateChannelFolder(sessionId),
     projectPrivateChannelFolders(projectId),
-    sessionSpaceFolder(projectId, sessionId, grants),
+    sessionSpaceFolder(accountId, projectId, sessionId, grants),
     sessionGroupFolder(projectId, sessionId),
   ]);
   // A channel's folder wins over a space's: a session in both mounts the channel's.
@@ -1464,6 +1635,12 @@ export async function planSessionDrives(input: {
   // The project folder: by path, at the level the session's repository access gives it (drives/project-folder.ts).
   const projectLevel = session && projectFolderLive(state) ? await sessionProjectFolderLevel({ accountId, projectId, sessionId, session }) : null;
   const projectFolder = projectLevel ? { path: PROJECT_FOLDER_DIR, level: projectLevel, priority: PROJECT_FOLDER_MOUNT_PRIORITY } : null;
+  // `path_access` on: the person narrowed their own folder for this session (AD24, drives/own-files.ts); their memory
+  // folder stays (`withOwnMemory`), and so does the goal's folder for a session of that goal (`withGoalFolder`).
+  const picked = own && state.pathAccess ? sessionFileScope(session!.metadata) : null;
+  const goalFolder = picked ? sessionGoalFolder(session!.metadata) : null;
+  const picks = picked && own ? await ownPicksOn(drive, own, withGoalFolder(withOwnMemory(picked), goalFolder), goalFolder) : null;
+  if (picks?.missing.length) logger.info(`[drives] session ${sessionId}: ${picks.missing.length} picked path(s) of its person's folder are gone; left out`);
   // A private channel's folder mounts only in that channel's threads (and
   // their subagents, which inherit the channel), never through a member's grant.
   // With `chat` on, a public channel's or a DM's folder mounts in its threads
@@ -1473,9 +1650,25 @@ export async function planSessionDrives(input: {
   // in its chat and the children it starts. Once the import made `/Project`,
   // no grant anyone made in it is a candidate: it mounts only as `projectFolder`.
   const { projectFolderMade, pathAccess } = state;
-  const candidates = sessionMountCandidates(grants, { agentId, owner, groupIds, own, channelFolder, privateChannelFolders, projectFolderMade, pathAccess, spaceFolder, projectFolder, botFolder, agentFolder });
+  const candidates = sessionMountCandidates(grants, {
+    agentId, owner, groupIds, own, channelFolder, privateChannelFolders, projectFolderMade, pathAccess, spaceFolder, projectFolder, botFolder, agentFolder,
+    ...(picks ? { ownPicks: picks.folders } : {}),
+  });
   const plan = planFolderMounts(candidates, input.slots ?? (await sandboxMountLimit()), privateChannelFolders);
-  return { drive, mounts: plan.mounts, skipped: plan.skipped, projectFolderMade, pathAccess };
+  const copies = picks?.files.length && own ? ownFileCopies(grants, own, owner!, picks.files, !!channelFolder) : null;
+  return { drive, mounts: plan.mounts, skipped: plan.skipped, projectFolderMade, pathAccess, ...(copies ? { copies } : {}) };
+}
+
+/**
+ * The picked single files of the person's own folder, as the box holds them:
+ * at the level of the grant Kortix made for the person on their folder,
+ * read-only in a private channel's thread (like every folder but the
+ * channel's). None without that grant.
+ */
+function ownFileCopies(grants: readonly FolderGrant[], own: string, owner: string, files: string[], channelThread: boolean): SessionFolderPlan['copies'] | null {
+  const grant = grants.find((g) => g.path === own && g.principalType === 'user' && g.principalId === owner && g.source === 'system');
+  if (!grant) return null;
+  return { subdir: own, files, readOnly: channelThread || !folderAccessAtLeast(grant.level, 'write') };
 }
 
 const OPEN_TIMEOUT_MS = 8_000;
@@ -1518,8 +1711,10 @@ export async function sessionVolumeMounts(input: {
   if (skipped.length) {
     logger.warn(`[drives] session ${input.sessionId}: ${skipped.length} folder(s) past the ${slots} mount slots left out`);
   }
+  const copies = plan.copies ? { copies: { driveId: plan.drive.driveId, mountPath: DESKTOP_MOUNT_PATH, ...plan.copies } } : {};
+  // No folder mounts (no mount slot left): no picked file arrives as a copy either.
   if (!plan.mounts.length) return skipped.length ? { volumes: {}, mounts: [], skipped, slots, region } : undefined;
-  const planned: SessionDriveMounts = { volumes: {}, mounts: plan.mounts.map((p) => toRecorded(plan.drive, p)), skipped, slots, region };
+  const planned: SessionDriveMounts = { volumes: {}, mounts: plan.mounts.map((p) => toRecorded(plan.drive, p)), skipped, slots, region, ...copies };
   // A region move is copying the files: a box that mounted the old volume now
   // would write where nobody reads after the move. It boots without them.
   if (driveVolume(plan.drive).moving) {
@@ -3378,6 +3573,25 @@ export async function authorizedSyncMounts(row: {
   return out;
 }
 
+/**
+ * The picked single files the sync routes may honor for this box
+ * (drives/own-files.ts), checked live on every call: only while the session is
+ * still its person's own private session, the person is still in the account,
+ * `path_access` is still on, and the session's file scope still names the
+ * file. Null: none.
+ */
+export async function authorizedDriveCopies(row: { sessionId: string; accountId: string; projectId: string; metadata: unknown }): Promise<RecordedDriveCopies | null> {
+  const copies = recordedDriveCopies(row.metadata);
+  if (!copies) return null;
+  const session = await sessionFacts(row.sessionId);
+  if (!session || session.projectId !== row.projectId || !isPersonalSession(session, session.createdBy)) return null;
+  if (!(await inAccount(session.createdBy!, row.accountId)) || !(await projectDriveState(row.projectId)).pathAccess) return null;
+  const scope = sessionFileScope(session.metadata);
+  if (!scope) return null;
+  const files = copies.files.filter((f) => scope.some((p) => pathWithinFolder(`/${f}`, `/${p}`)));
+  return files.length ? { ...copies, files } : null;
+}
+
 /** A folder that reached the box through its session's person: their own folder, or a share with them. */
 function isPersonalMount(m: RecordedDriveMount): boolean {
   return m.role === 'me' || !!m.viaPerson;
@@ -3400,6 +3614,11 @@ function isPersonalMount(m: RecordedDriveMount): boolean {
 async function detachPersonalMounts(sessionId: string, sandboxId: string, box: LeasedBox): Promise<boolean> {
   const mounts = recordedDriveMounts(box.metadata);
   const personal = mounts.filter(isPersonalMount);
+  // The person's picked single files are copies in the box: Kortix cannot take them back out, so the share waits (drives/own-files.ts).
+  if (recordedDriveCopies(box.metadata)) {
+    logger.warn(`[drives] session ${sessionId} holds copies of files its person picked; they stay, and the session stays private`);
+    return false;
+  }
   if (personal.length === 0) return true;
   if (isDriveSyncBox(box)) {
     logger.warn(`[drives] session ${sessionId} syncs its person's folders into its box, which cannot confirm it dropped its copy; they stay`);
@@ -3537,7 +3756,7 @@ async function boxesKeepingPersonalFolders(scope: ReachScope): Promise<ReachBox[
       left join kortix.session_sandboxes b on b.session_id = s.session_id
      where s.session_id in (select session_id from reached)`)) as unknown as Array<SessionFacts & { sessionId: string; sandboxId: string | null; boxMetadata: unknown; passRunning: boolean }>;
   return rows
-    .filter((r) => r.sandboxId !== null && !isPersonalSession(r, r.createdBy) && (r.passRunning || recordedDriveMounts(r.boxMetadata).some(isPersonalMount)))
+    .filter((r) => r.sandboxId !== null && !isPersonalSession(r, r.createdBy) && (r.passRunning || recordedDriveMounts(r.boxMetadata).some(isPersonalMount) || !!recordedDriveCopies(r.boxMetadata)))
     .map((r) => ({ sandboxId: r.sandboxId!, sessionId: r.sessionId }));
 }
 
@@ -3562,7 +3781,8 @@ export async function detachPersonalDrives(projectId: string, sessionId: string,
  * A turn of another person, or of no person, runs in the session
  * (projects/lib/on-behalf-of.ts `bindSessionTurnIdentity`,
  * `markSessionReachedByTurn`), or any turn of a session that carries the
- * reach mark: when its box records a folder of its creator, or a mount pass
+ * reach mark: when its box records a folder of its creator or copies of files
+ * they picked (copies never leave a box: the turn is refused), or a mount pass
  * changes the box now (it may be attaching one), and the session is no longer
  * the creator's own, the folder leaves the box before the turn. The decision
  * runs under the box's mount lease: it waits for the pass, then reads the
@@ -3603,6 +3823,11 @@ const DROP_REFUSAL = {
   failed: "the personal folders of the session's creator did not leave the box before a turn of another person",
 } as const;
 
+/** Whether a box record holds files of its session's creator: a folder of theirs, or copies of files they picked. */
+function holdsCreatorFiles(metadata: unknown): boolean {
+  return recordedDriveMounts(metadata).some(isPersonalMount) || !!recordedDriveCopies(metadata);
+}
+
 /** `dropPersonalFoldersOfReachedSession` without its deadline. Never throws. */
 async function dropUnderMountLease(sessionId: string, until: number): Promise<'dropped' | keyof typeof DROP_REFUSAL> {
   try {
@@ -3617,8 +3842,10 @@ async function dropUnderMountLease(sessionId: string, until: number): Promise<'d
       .limit(1);
     // A box under a pass may be attaching a personal folder: its record is not
     // the box yet. A lease past its expiry counts too: its holder's renewal
-    // failed, and the pass may still attach and record what it planned.
-    if (!box || (!box.leaseCarried && !recordedDriveMounts(box.metadata).some(isPersonalMount))) return 'dropped';
+    // failed, and the pass may still attach and record what it planned. Copies
+    // of the creator's picked files are the creator's files too: they cannot
+    // leave the box, so the detach below refuses them (`detachPersonalMounts`).
+    if (!box || (!box.leaseCarried && !holdsCreatorFiles(box.metadata))) return 'dropped';
     let outcome: 'dropped' | 'stayed' = 'dropped';
     // `lapsedHolds`: the drop waits for a lapsed lease to be released (its
     // holder ends) or taken over (the drive worker's pass reaps it), never
@@ -3671,8 +3898,8 @@ export async function releaseMemberDrives(accountId: string, userId: string): Pr
       }
       for (const g of grants) {
         if (g.principalType === 'user' && g.principalId === userId && g.grantId) {
-          // Their own folder's system grant stays as the record of whose folder it was;
-          // it reaches nobody once they are out of the account.
+          // Their own folder's system grant stays as the record of whose folder it was (the
+          // grant delete keeps it: iam/own-folder-grant.ts); it reaches nobody once they are out of the account.
           if (g.path === own && g.source === 'system') continue;
           await removeFolderGrant(drive, g.grantId);
         }

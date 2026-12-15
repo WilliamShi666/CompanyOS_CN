@@ -57,6 +57,16 @@ function BusyLabel({ seed, label, startedAt }: { seed: string; label: string; st
   );
 }
 
+const retryRtfFormatters = new Map<string, Intl.RelativeTimeFormat>();
+function getRetryRtf(locale: string): Intl.RelativeTimeFormat {
+  let formatter = retryRtfFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'always' });
+    retryRtfFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /** "Try again in 2 hours." in the viewer's language. */
 function useRetryLine(seconds: number | undefined): string | null {
   const t = useTranslations('imageGen');
@@ -64,7 +74,7 @@ function useRetryLine(seconds: number | undefined): string | null {
   if (seconds === undefined) return null;
   const { value, unit } = imageGenRetryDelay(seconds);
   // The Serbian catalog is Latin; Intl's `sr` is Cyrillic.
-  const when = new Intl.RelativeTimeFormat(locale === 'sr' ? 'sr-Latn' : locale, { numeric: 'always' }).format(value, unit);
+  const when = getRetryRtf(locale === 'sr' ? 'sr-Latn' : locale).format(value, unit);
   return t('retry', { when });
 }
 

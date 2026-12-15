@@ -17,6 +17,16 @@ type UsageLayer = SessionMemoryUsage['layers'][number];
 
 const ROW = 'flex h-7.5 w-full items-center gap-2 rounded-lg px-2 text-left text-xs';
 
+const conjunctionListFormatters = new Map<string, Intl.ListFormat>();
+function getConjunctionListFormat(locale: string): Intl.ListFormat {
+  let formatter = conjunctionListFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.ListFormat(locale, { type: 'conjunction' });
+    conjunctionListFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /** A layer's name in the chip: "Company", "#marketing", or the DM's agent. */
 function useLayerName(): (layer: UsageLayer) => string {
   const t = useTranslations('spaces.memory.used');
@@ -50,7 +60,7 @@ export function UsedMemoryChip({
   const layers = usage.data?.loaded_at ? usage.data.layers.filter((layer) => layer.pages.length > 0) : [];
   const count = layers.reduce((sum, layer) => sum + layer.pages.length, 0);
   if (count === 0) return null;
-  const places = new Intl.ListFormat(locale, { type: 'conjunction' }).format(layers.map(layerName));
+  const places = getConjunctionListFormat(locale).format(layers.map(layerName));
   return (
     <div className={cn('flex py-1', className)}>
       <Popover open={open} onOpenChange={setOpen}>

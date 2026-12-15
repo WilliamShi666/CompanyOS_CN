@@ -67,12 +67,13 @@ describe('an App connector action runs on the App, with the account credential f
     connectorSlug: 'crm', actionPath: 'deals.get', args: { id: 'd-1' },
   });
 
+  // `approval` is null: no person approved a held call; the App learns who approved one when it is set.
   test('the App gets the arguments and the resolved credential; its JSON answer is the result', async () => {
     const calls: unknown[] = [];
     const result = await call(deps(calls));
     expect(result.status).toBe('ok');
     expect(result).toHaveProperty('data.deal.stage', 'won');
-    expect(calls).toEqual([{ projectId: 'project-synthetic', app: 'crm-connector', action: 'deals.get', args: { id: 'd-1' }, account: { label: 'sales', credential: 'synthetic-crm-token' } }]);
+    expect(calls).toEqual([{ projectId: 'project-synthetic', app: 'crm-connector', action: 'deals.get', args: { id: 'd-1' }, account: { label: 'sales', credential: 'synthetic-crm-token' }, approval: null }]);
   });
 
   test('without an App caller the call is refused, never sent elsewhere', async () => {

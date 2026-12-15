@@ -411,6 +411,26 @@ function BranchPicker({
  * is the exact duplication this rewrite removes. Same reasoning as
  * `general-tab.tsx`'s first group.
  */
+const disjunctionListFormatters = new Map<string, Intl.ListFormat>();
+function getDisjunctionListFormat(locale: string): Intl.ListFormat {
+  let formatter = disjunctionListFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.ListFormat(locale, { type: 'disjunction' });
+    disjunctionListFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+const exportTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+function getExportTimeFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = exportTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' });
+    exportTimeFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 function RepositoryGroup({
   project,
   connection,
@@ -432,7 +452,7 @@ function RepositoryGroup({
   const locale = useLocale();
   const hostingProviders = useGitHostingProviders(managed ? project.project_id : null);
   const migrateHosts = hostingProviders.data
-    ? new Intl.ListFormat(locale, { type: 'disjunction' }).format(
+    ? getDisjunctionListFormat(locale).format(
         availableGitProviders(hostingProviders.data.providers).map((provider) => PROVIDER_LABEL[provider]),
       )
     : null;
@@ -650,7 +670,7 @@ function RepositoryGroup({
         setChangeOpen(open);
         if (!open) setTarget(EMPTY_GITHUB_APP_REPOSITORY);
       }}>
-        <ModalContent className="flex flex-col overflow-hidden sm:max-w-md">
+        <ModalContent className="flex flex-col overflow-hidden lg:max-w-md">
           <ModalHeader className="shrink-0">
             <ModalTitle>{tRepo('title')}</ModalTitle>
             <ModalDescription>{tRepo('description')}</ModalDescription>
@@ -723,7 +743,7 @@ function ConfigExportSection({
   const reason = t(`reason.${configExportReason(state.code)}`);
   const code = (chunks: ReactNode) => <code className="font-mono">{chunks}</code>;
   const nextTry = state.next_attempt_at
-    ? new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(new Date(state.next_attempt_at))
+    ? getExportTimeFormat(locale).format(new Date(state.next_attempt_at))
     : null;
   const detail: ReactNode =
     key === 'upToDate' ? (

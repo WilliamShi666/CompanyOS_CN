@@ -68,7 +68,7 @@ export function SessionFilesPanel({
   const sessionQuery = useProjectSession(projectId, gitSessionId);
   const baseRef = sessionQuery.data?.base_ref ?? 'main';
 
-  const { openPreview } = useFilePreviewStore();
+  const openPreview = useFilePreviewStore((s) => s.openPreview);
   const sendToSession = useChatSendStore((s) => s.sendToSession);
   const [asking, setAsking] = useState(false);
 

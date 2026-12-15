@@ -1,5 +1,7 @@
 import type { Agent, Session } from '@kortix/sdk/react';
+import type { ArtifactKind } from '@kortix/sdk';
 import { agentDisplayName } from '@kortix/shared';
+import { artifactKindOf } from '../../../primitives/kind-glyphs';
 import { translateUiCatalogText } from '../../../i18n/ui-catalog/localize-ui-catalog';
 import { REMAINING_UI_TRANSLATION_KEYS } from '../../../i18n/ui-catalog/remaining-ui-translation-keys.generated';
 import type { UiTranslator } from '../../../i18n';
@@ -27,6 +29,8 @@ export interface MenuRow {
   size?: number;
   /** Longer text shown in the tooltip beside the highlighted row (a skill's description). */
   detail?: string;
+  /** An artifact row's kind (doc, sheet, slides, …): the row shows that kind's glyph. */
+  artifactKind?: ArtifactKind;
 }
 
 export interface MentionSection {
@@ -97,6 +101,10 @@ export interface ArtifactSource {
   title: string;
   path: string;
   description?: string | null;
+  /** What the kind reads (`artifactKindOf`): the server's kind, else the type and the entry file. */
+  kind?: ArtifactKind | null;
+  type?: string;
+  entry?: string | null;
 }
 
 export interface ChangeRequestSource {
@@ -280,6 +288,7 @@ export function buildMentionSections({
       label: artifact.title || artifact.path,
       value: artifact.path,
       detail: artifact.description || artifact.path,
+      artifactKind: artifactKindOf({ kind: artifact.kind, type: artifact.type ?? '', entry: artifact.entry }),
     });
   }
   if (artifactRows.length) sections.push({ kind: 'artifact', heading: label('artifacts'), items: artifactRows });

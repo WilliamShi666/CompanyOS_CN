@@ -86,7 +86,7 @@ function domainErrorResponse(c: Context<AppEnv>, error: unknown) {
 async function loadApp(c: Context<AppEnv>, projectId: string, appId: string, permission: 'read' | 'write') {
   const loaded = await authorizedProject(c, projectId, permission);
   if (loaded instanceof Response) return loaded;
-  const app = await visibleApp(projectId, appId, loaded.userId);
+  const app = await visibleApp(projectId, appId, loaded);
   if (!app) return c.json({ error: 'Not found' }, 404);
   return { loaded, app };
 }

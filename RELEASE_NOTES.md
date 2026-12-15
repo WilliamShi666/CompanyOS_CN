@@ -1,6 +1,56 @@
-Email sign-ups are counted correctly
+Ask for access, a guided setup for new workspaces, and a faster app
+
+### New
+- Ask for access to what you lack. A person can request an App, a shared account, a shared secret, a folder, an agent or the Manager role. An agent can request Apps, connectors, secrets, permissions, skills and folders. Requests show in Needs you, in Review and in Workspace settings › Members, and only someone who may grant the access can approve it. The CLI has `kortix access ask`, `asks` and `decide`. (#14442, #14543, #14564)
+- New workspaces run the full setup before the trial card: where you heard of Kortix, what you will use it for, your tools, your chat app and your team. Every step can be skipped, and Skip setup opens the first chat. (#14514, #14521, #14527, #14545)
+- The mobile app shows video, audio, PDF, Word, Excel, PowerPoint, zip and SQLite files in the file sheet. (#14461)
+- Attach video files such as MP4 in the chat composer. (#14512)
+
+### Improved
+- The web app loads less code and stays smoother while a reply streams. Page and settings switches re-render far less, and code blocks, tables and math render step by step. (#14455, #14466, #14530–#14538, #14546–#14549, #14555, #14556, #14525)
+- The mobile app starts faster and scrolls long lists, tables and diagrams more smoothly. (#14541, #14550, #14554)
+- The desktop app starts faster and uses less battery when idle. (#14539)
+- Video and audio in Files and in saved chats start playing at once and seek without downloading the whole file. (#14457, #14561)
+- Session lists and live sessions with long histories load with less work. (#14528, #14529)
+- The mobile app asks a new person once how they heard about Kortix. (#14573)
+- Closing the plan offer asks once before you leave. (#14516)
+- Typing `exit` in a session's terminal starts a new shell in the same place, on every surface. `kortix sessions shell` still leaves, as ssh does. (#14577)
+- In the terminal app, Option keys move and delete by word in the input, and failed steps show muted. (#14574)
+- The website-building template uses `gpt-image-2`, because OpenAI retired the older image model. (#14049)
+
+### Changed
+- Each agent uses its own access. An agent started by another agent no longer inherits the first agent's connectors. It uses its own list and can ask for what it lacks. (#14543)
+- Workspace owners and admins reach every shared account and secret when they act as themselves. Agents and plain members still need a share. (#14543, #14575)
 
 ### Fixed
-- An email sign-up now counts as a sign-up when the link is opened more than a minute after it was sent. It used to count as a sign-in.
-- A sign-up is still counted when the page reloads right after signing in.
-- Your answer to the advertising cookie question is kept with your account's analytics record, and changing it takes effect at once.
+- A large upload that fails keeps your draft in the new-session composer, with Retry. (#14456)
+- Links in an artifact open in a new tab instead of replacing the artifact. (#14452)
+- Take control stays next to the Agent browser's status, and a failed release no longer locks you out. (#14449)
+- Your place in a session holds while older messages load. (#14555)
+- Saving an agent's connector access keeps other members' private accounts. (#14440)
+- A forked session opens only after its copy of the workspace is verified, and a session reopens its workspace in its existing sync mode. (#14493, #14492)
+- A skill's detail sheet scrolls on tablets and phones. (#12436)
+- Opening a workspace right after access is approved no longer fails. (#14570)
+- Reminder errors are translated. (#14566)
+- Three removed pages redirect instead of answering 404. (#14568)
+
+### Security
+- Every upload is checked by its real content, not its name. Programs, and files whose content does not match their name, are refused with the reason. (#14519, #14544)
+- A bot's key does exactly what the bot's roles allow. (#14563)
+- An agent can no longer add an App to another agent's list. (#14475)
+- A member's own folder is never given to another person, and a removed member's folder passes to an owner. (#14433, #14450)
+
+### Internal
+- Continued the Drive-style access work behind the `path_access` flag, which is off by default: sharing agent, skill and config files, choosing which of your own files a session sees, closed new workspaces, and the fixes from its security review. (#14443, #14462, #14465, #14470, #14471, #14489–#14491, #14499, #14501)
+- Built Bots and Canvas further behind flags that are off by default. (#14434, #14446, #14467, #14551)
+- Behind the artifact editors flag, off by default: import Google Docs, Sheets, Slides and Office files as artifacts, and edit `.xlsx` files in the session panel. (#14565, #14454)
+- The `managed_pi` provider runs only where its target is configured. (#14438)
+- A sign-up keeps the site or campaign it came from, and the Google Ads card conversion is documented. (#14571, #14567, #14515)
+- Logs name the provider's reason when an OAuth sign-in fails, proxy retry failures and Drive upstream failures. (#14522, #14523, #14524)
+- Image builds keep their layer cache in ECR, and a dev deploy refuses to move back to an older commit. (#14451, #14463)
+- The config archive store is set per environment, not in the deploy files. (#14487)
+- Android store builds use the large build machine again. Mobile reports version 1.6.112. (#14464, #14575)
+- An admin sandbox reset keeps its records when the callback address is unusable. (#14453)
+- Removed about 7,600 lines of unused web, UI and mobile code. (#14552, #14553)
+- Extended tests for sessions, storage, the SDK, admin authorization and the audit registry, and repaired the CodeQL scan and the checks on `dev`. (#14052, #14441, #14460, #14495, #14518, #14526, #14540, #14542, #14569, #14575)
+- Updated dependencies. (#10925, #10926, #11257, #12663, #12785, #13427, #13428, #14164, #14362)

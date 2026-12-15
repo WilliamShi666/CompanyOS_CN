@@ -174,8 +174,16 @@ export function withLastActivity(at: Date, metadata: SQL = sql`coalesce(${change
  * The Files tree paths (`/Agents/<name>.yaml`, `/Skills/<slug>`,
  * `/Config/<path>`) a reader may not read in view mode (projects/lib/workspace-git-access.ts
  * `viewHeldRecordHides`): a held change's record names none of them.
+ * `readsFiles`: the reader holds `project.file.read` and only some paths are
+ * closed to them, so a record that names none of those is served whole.
  */
-export type HiddenTreePath = (tree: string) => boolean;
+export type HiddenTreePath = ((tree: string) => boolean) & { readonly readsFiles?: true };
+
+/** The agents a check's sentence quotes by name (`agent "<name>"`). */
+const QUOTED_AGENT = /\bagent "([^"]+)"/gi;
+/** The sentence of a level short of its need (config-source/apply-change.ts `levelRefusal`), and the tree path it names. */
+const LEVEL_SENTENCE = /^Saving this change needs \w+ on (.+?)(?: \(its sections\))?\. Its author has /;
+const LEVEL_SENTENCE_END = '. Its author has ';
 
 /**
  * A held change's record (`held_change`) as a reader in view mode reads it:
@@ -184,15 +192,22 @@ export type HiddenTreePath = (tree: string) => boolean;
  * entry of a shape this code does not read is left out too (fail closed).
  * No `detail`: the sentence of the check that held it names paths and
  * quotes agents and skills by name (`agent "<name>"`), and only `requires`
- * is read entry by entry.
+ * is read entry by entry. A reader with `project.file.read` keeps it when
+ * they may read every agent it quotes and the path its {@link LEVEL_SENTENCE}
+ * names, or, for another sentence, when `requires` leaves nothing out. An
+ * author picks the file's name, which can spell the sentence's end: a
+ * sentence that ends twice is not served.
  */
 function heldRecordFor(record: Record<string, unknown>, hidden: HiddenTreePath): Record<string, unknown> {
+  let whole = true;
   const keep = <T>(items: unknown, treeOf: (item: unknown) => string | null): T[] | undefined => {
     if (!Array.isArray(items)) return undefined;
-    return items.filter((item) => {
+    const shown = items.filter((item) => {
       const tree = treeOf(item);
       return tree !== null && !hidden(tree);
     }) as T[];
+    if (shown.length < items.length) whole = false;
+    return shown;
   };
   const out: Record<string, unknown> = { ...record };
   const requires = record.requires;
@@ -205,7 +220,14 @@ function heldRecordFor(record: Record<string, unknown>, hidden: HiddenTreePath):
     const skills = keep(r.skills, (item) => (typeof item === 'string' ? `/Skills/${item}` : null));
     out.requires = { ...r, ...(paths ? { paths } : {}), ...(reads ? { reads } : {}), ...(agents ? { agents } : {}), ...(skills ? { skills } : {}) };
   }
-  if ('detail' in record) out.detail = null;
+  if ('detail' in record) {
+    const detail = String(record.detail ?? '');
+    const at = LEVEL_SENTENCE.exec(detail)?.[1];
+    const quoted = [...detail.matchAll(QUOTED_AGENT)].map((match) => `/Agents/${match[1]}.yaml`);
+    const endsOnce = detail.split(LEVEL_SENTENCE_END).length === 2;
+    const readable = hidden.readsFiles && (at ? endsOnce && !hidden(at) : !!requires && whole) && !quoted.some(hidden);
+    if (!readable) out.detail = null;
+  }
   return out;
 }
 
@@ -214,7 +236,7 @@ const SECRET_OVERRIDE_KEY = 'secret_override';
 
 /**
  * `metadata` as clients read it: without the internal keys. With `hidden`
- * (a reader in view mode without `project.file.read`): the held change's
+ * (a reader in view mode some paths are closed to): the held change's
  * record names no path the reader may not read ({@link heldRecordFor}), and
  * a secret override names no file (its findings; `findings_total` stays).
  */

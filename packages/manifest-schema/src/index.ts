@@ -315,7 +315,16 @@ export {
   RUNTIME_BUILTIN_AGENTS,
   REGISTRY_NAME_MAX,
   REGISTRY_NAME_RE,
+  RESERVED_AGENT_NAMES,
+  isReservedAgentName,
 } from './constants';
+
+export {
+  isCanonicalRepoPath,
+  NON_CANONICAL_PATH_SEVERITY,
+  type RepositoryPathVisit,
+  walkRepositoryPaths,
+} from './repo-paths';
 
 export {
   AGENT_BLOCK_KEYS_V3,
@@ -399,6 +408,14 @@ export interface ManifestIssue {
   severity: 'error' | 'warning';
   /** A key the format does not have. A running project ignores it. */
   unknownKey?: true;
+  /**
+   * A finding a save may not add, where a file that already holds it keeps
+   * working (Drive-style Access Plan A7.8): a reserved agent name, a
+   * repository path no reader opens as written. A running project applies the
+   * file as if it were not there (`usableManifest`), and a save is refused
+   * for it only when its base does not hold it too ({@link newManifestErrors}).
+   */
+  newOnly?: true;
   /** A deprecated shape: the id of the rewrite (`DEPRECATIONS`) that `kortix validate --fix` applies. */
   fix?: string;
   /** Optional 1-indexed line within the original YAML text. */
@@ -432,7 +449,7 @@ export function usableManifest(raw: Record<string, unknown> | null, issues: read
   const out = structuredClone(raw);
   const drop = new Map<string, Set<string>>();
   for (const issue of issues) {
-    if (issue.severity !== 'error' || issue.unknownKey) continue;
+    if (issue.severity !== 'error' || issue.unknownKey || issue.newOnly) continue;
     const m = /^()([a-z_]+)(?:\.([^.[]+)|\[(\d+)\])?/.exec(issue.path);
     const collection = m?.[2] ?? '';
     const id = m?.[3] ?? m?.[4];
@@ -468,6 +485,28 @@ export function usableManifest(raw: Record<string, unknown> | null, issues: read
       : Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([name]) => !ids.has(name)));
   }
   return out;
+}
+
+/**
+ * The errors of `issues` (a save's validation) that refuse the save: every
+ * error, except a `newOnly` one its base's validation (`baseIssues`) holds
+ * too, by path and message, each counted once (list indexes ignored, as a
+ * reorder moves them). With no base (a new file, a base that does not
+ * read), every error refuses.
+ */
+export function newManifestErrors(issues: readonly ManifestIssue[], baseIssues: readonly ManifestIssue[] | null): ManifestIssue[] {
+  const key = (issue: ManifestIssue) => `${issue.path}\u0000${issue.message}`.replace(/\[\d+\]/g, '[]');
+  const standing = new Map<string, number>();
+  for (const issue of baseIssues ?? []) {
+    if (issue.severity === 'error' && issue.newOnly) standing.set(key(issue), (standing.get(key(issue)) ?? 0) + 1);
+  }
+  return issues.filter((issue) => {
+    if (issue.severity !== 'error') return false;
+    if (!issue.newOnly) return true;
+    const left = standing.get(key(issue)) ?? 0;
+    standing.set(key(issue), left - 1);
+    return left <= 0;
+  });
 }
 
 export interface ManifestValidationResult {

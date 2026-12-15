@@ -29,6 +29,7 @@ import { authenticatePreviewPrincipalResult, extractPreviewToken } from './previ
 import { ADMIN_MFA_REQUIRED_CODE, ADMIN_MFA_REQUIRED_MESSAGE } from '../shared/admin-mfa';
 import { bindPreviewResource, bindPreviewSession } from './preview-audit';
 import { forwardToSandbox } from './forward';
+import { hardenDaemonFileRead, refuseDaemonUpload } from './upload-type-gate';
 import { resolveExternalIdFromHostLabel } from './backend';
 import { config } from '../config';
 import { PREVIEW_STATE_HEADER, previewStatePage, type PreviewState } from './preview-state-page';
@@ -599,8 +600,12 @@ export async function handlePreviewOriginRequest(
   // listener and every relative asset fails.
   const publicOrigin = `${proto}://${publicHost}`;
 
+  // The upload type policy on files written into the workspace (415).
+  const refusedUpload = await refuseDaemonUpload({ port: target.port, method: req.method, path: forwardPath, headers: req.headers, body, origin });
+  if (refusedUpload) return refusedUpload;
+
   try {
-    const response = await forwardToSandbox(
+    const forwarded = await forwardToSandbox(
       session.sandboxId,
       target.port,
       session.kind === 'principal'
@@ -637,6 +642,7 @@ export async function handlePreviewOriginRequest(
       publicOrigin,
       { originMode: true },
     );
+    const response = hardenDaemonFileRead({ port: target.port, method: req.method, path: forwardPath, response: forwarded });
 
     if (setCookies.length === 0) return response;
     const headers = new Headers(response.headers);

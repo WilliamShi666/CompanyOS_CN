@@ -3,7 +3,7 @@
  * flag `platinum_cache` (platform/services/workspace-volume.ts).
  *
  * - A cached session's volume is restored from the project's namespace, newest
- *   `ws-` key, in `git` sync mode, instead of opened empty.
+ *   `ws-` key, without pinning a sync mode, instead of opened empty.
  * - Any failed restore (a 5xx, an org without caches) opens the volume the
  *   ordinary way: the cache never fails a session.
  * - The record keeps the namespace, and only a valid one; the box gets the
@@ -85,7 +85,6 @@ describe('restore at session create', () => {
       namespace: NS,
       restore_keys: ['ws-'],
       name: `kws-${sessionId}`,
-      sync_mode: 'git',
     });
   });
 
@@ -101,7 +100,7 @@ describe('restore at session create', () => {
       startWorkspaceVolume({ sessionId, location: undefined, cacheNamespace: NS });
       await settled(2);
       expect(lines().filter((l) => l !== 'POST /v1/caches/restore')).toEqual([`PUT /v1/volumes/kws-${sessionId}`]);
-      expect(bodyOf('PUT', `/v1/volumes/kws-${sessionId}`)).toEqual({ sync_mode: 'git' });
+      expect(bodyOf('PUT', `/v1/volumes/kws-${sessionId}`)).toEqual({ type: 'block' });
     }
   });
 
@@ -178,6 +177,30 @@ describe('save', () => {
       evicted: ['vce_0'],
       commit_id: 'vc_1',
     });
+  });
+
+  test('a pending commit is polled by ID and a malformed result never saves the moving head', async () => {
+    const path = '/v1/volumes/vol_copy/commit';
+    const copy = { name: `kws-${sessionId}`, id: 'vol_copy' };
+    let attempt = 0;
+    answer = (url) => {
+      if (url === '/v1/volumes/vol_copy') return Response.json(copy);
+      if (++attempt === 1) return Response.json({ reason: 'commit_pending', command_ids: ['cmd_a'] }, { status: 503 });
+      if (attempt === 2) return Response.json({ code: 'rate_limited' }, { status: 429, headers: { 'retry-after': '0' } });
+      if (attempt === 3) return Response.json({ state: 'running', command_ids: ['cmd_a'] }, { status: 202 });
+      if (attempt === 4) return Response.json({ commit_id: 'selected', head_commit_id: 'later' });
+      return Response.json({ id: 'cached', key: 'ws-x' }, { status: 201 });
+    };
+    const input = { projectId: PROJECT, sessionId, sessionMetadata: { workspace_volume: { ...metadata.workspace_volume, copyId: copy.id } }, key: 'ws-x' };
+    await saveWorkspaceCache(input);
+    expect(calls.filter((c) => c.path === path).map((c) => JSON.parse(c.body))).toEqual([
+      {}, { command_ids: ['cmd_a'] }, { command_ids: ['cmd_a'] }, { command_ids: ['cmd_a'] },
+    ]);
+    expect(bodyOf('POST', '/v1/caches')).toMatchObject({ ref: 'selected', volume: copy.id });
+    calls = [];
+    answer = (url) => url === '/v1/volumes/vol_copy' ? Response.json(copy) : Response.json({ state: 'running' }, { status: 202 });
+    await expect(saveWorkspaceCache(input)).rejects.toMatchObject({ status: 502 });
+    expect(lines()).toEqual(['GET /v1/volumes/vol_copy', `POST ${path}`]);
   });
 
   test('refuses a bad key and a session without a volume before calling Platinum', async () => {

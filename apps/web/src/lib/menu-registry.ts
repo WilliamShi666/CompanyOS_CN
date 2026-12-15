@@ -131,13 +131,6 @@ export type MenuGroup =
  */
 export type NavSubGroup = 'tools' | 'services' | 'security';
 
-/** Human-readable labels for sub-groups (used in expanded sidebar) */
-export const navSubGroupLabels: Record<NavSubGroup, string> = {
-  tools: '',
-  services: 'Services',
-  security: 'Security',
-};
-
 export function translateMenuText(value: string, tI18nComplete: UiTranslator): string {
   const key = MENU_TRANSLATION_KEYS[value];
   return key ? tI18nComplete.raw(key as Parameters<UiTranslator['raw']>[0]) : value;
@@ -1428,68 +1421,3 @@ export const menuRegistry: MenuItemDef[] = [
 export function getItemsForSurface(surface: MenuSurface): MenuItemDef[] {
   return menuRegistry.filter((item) => item.showIn.includes(surface));
 }
-
-export function getItemsByGroup(surface: MenuSurface, group: MenuGroup): MenuItemDef[] {
-  return menuRegistry.filter((item) => item.showIn.includes(surface) && item.group === group);
-}
-
-export function getItemById(id: string): MenuItemDef | undefined {
-  return menuRegistry.find((item) => item.id === id);
-}
-
-/**
- * Returns navigation items for a surface, clustered by subGroup.
- * All items with the same subGroup are merged into a single cluster,
- * regardless of their ordering in the registry.
- * The cluster order follows the first appearance of each subGroup.
- * Items without a subGroup are placed in a leading "ungrouped" cluster.
- */
-export function getNavItemsClustered(surface: MenuSurface, group: MenuGroup): MenuItemDef[][] {
-  const items = getItemsByGroup(surface, group);
-  const clusterMap = new Map<string, MenuItemDef[]>();
-  const order: string[] = [];
-
-  for (const item of items) {
-    const key = item.subGroup ?? '__ungrouped__';
-    if (!clusterMap.has(key)) {
-      clusterMap.set(key, []);
-      order.push(key);
-    }
-    clusterMap.get(key)!.push(item);
-  }
-
-  return order.map((key) => clusterMap.get(key)!);
-}
-
-/**
- * Returns whether a navigation item is currently "active" based on the pathname.
- */
-export function isItemActive(item: MenuItemDef, pathname: string | null): boolean {
-  if (!pathname || !item.href) return false;
-  if (pathname === item.href) return true;
-  if (item.activePathPrefixes) {
-    return item.activePathPrefixes.some((prefix) => pathname.startsWith(prefix));
-  }
-  return false;
-}
-
-// ============================================================================
-// Settings modal tabs — derived from the same registry
-// ============================================================================
-
-/**
- * The `SettingsTab` interface and its three builders (`getPreferenceTabs`,
- * `getInstanceTabs`, `getAccountTabs`) lived here until the merged settings
- * panel landed. Their only consumer was `SidePanelUserSettings`, deleted with
- * the modal it drove; `settings/rail.ts` now owns the rail's own vocabulary.
- * `SettingsTabId` itself stays — both modal stores still speak it.
- */
-
-/** Theme options (used in user menu & command palette) */
-export const themeOptions = menuRegistry
-  .filter((item) => item.group === 'theme')
-  .map((item) => ({
-    value: item.themeValue!,
-    icon: item.icon,
-    label: item.label,
-  }));

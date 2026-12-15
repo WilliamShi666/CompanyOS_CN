@@ -1,7 +1,7 @@
 {
   "generatedAt": "static",
-  "count": 2093,
-  "aliases": 832,
+  "count": 2105,
+  "aliases": 838,
   "routes": [
     {
       "method": "GET",
@@ -2669,6 +2669,21 @@
       "aliasOf": "/v1/workspaces/:workspaceId/agents/:agentName/feedback"
     },
     {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/agents/:agentName/file-scope",
+      "aliasOf": "/v1/workspaces/:workspaceId/agents/:agentName/file-scope"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/projects/:workspaceId/agents/:agentName/file-scope",
+      "aliasOf": "/v1/workspaces/:workspaceId/agents/:agentName/file-scope"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/agents/:agentName/grants",
+      "aliasOf": "/v1/workspaces/:workspaceId/agents/:agentName/grants"
+    },
+    {
       "method": "PUT",
       "path": "/v1/projects/:workspaceId/agents/:agentName/scope",
       "aliasOf": "/v1/workspaces/:workspaceId/agents/:agentName/scope"
@@ -4442,6 +4457,21 @@
       "method": "POST",
       "path": "/v1/projects/:workspaceId/goals/:goalId/wait",
       "aliasOf": "/v1/workspaces/:workspaceId/goals/:goalId/wait"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/grant-requests",
+      "aliasOf": "/v1/workspaces/:workspaceId/grant-requests"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/grant-requests",
+      "aliasOf": "/v1/workspaces/:workspaceId/grant-requests"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/grant-requests/:requestId/decide",
+      "aliasOf": "/v1/workspaces/:workspaceId/grant-requests/:requestId/decide"
     },
     {
       "method": "GET",
@@ -6240,6 +6270,18 @@
       "path": "/v1/workspaces/:workspaceId/agents/:agentName/feedback"
     },
     {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/agents/:agentName/file-scope"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workspaces/:workspaceId/agents/:agentName/file-scope"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/agents/:agentName/grants"
+    },
+    {
       "method": "PUT",
       "path": "/v1/workspaces/:workspaceId/agents/:agentName/scope"
     },
@@ -7766,6 +7808,18 @@
     {
       "method": "POST",
       "path": "/v1/workspaces/:workspaceId/goals/:goalId/wait"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/grant-requests"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/grant-requests"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/grant-requests/:requestId/decide"
     },
     {
       "method": "GET",

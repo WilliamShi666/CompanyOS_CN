@@ -173,7 +173,7 @@ export const ARTIFACT_TYPES = [
     name: 'HTML',
     description: 'Any page or bundle: a dashboard, a design mockup, a tool or an app. A deck people download or present is a file artifact (.pptx).',
     format: [
-      'A folder with index.html and its assets (scripts, styles, images, data, referenced by relative path). Publishing one .html file makes that folder for you. Served exactly as written: write the doctype, the viewport meta and the <title> yourself.',
+      'A folder with index.html and its assets (scripts, styles, images, data, referenced by relative path). Publishing one .html file makes that folder for you. Served as written, plus one script: a link to another site opens in a new tab. Write the doctype, the viewport meta and the <title> yourself.',
       'The page runs sandboxed: no cookies, storage may throw (wrap it in try/catch), no access to Kortix. Load libraries from a CDN (cdnjs, jsdelivr, unpkg) at a pinned version when they do real work.',
       'Make it work from 400px wide to a large screen with no sideways scroll, and in light and dark: every color a token on :root, redefined under prefers-color-scheme: dark.',
       'The design method (treatment, token plan, charts, copy, naming) is in the kortix-artifacts skill, references/design.md.',

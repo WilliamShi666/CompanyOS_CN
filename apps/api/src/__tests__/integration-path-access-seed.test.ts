@@ -5,8 +5,9 @@
  * The operator's switch of `path_access` to on writes each declared agent's
  * live config rule as config grants (`source = 'seed'`) and marks the
  * workspace seeded (`path_access_seed = { version, at }`):
- * - the rows equal the live rule, the automerge term included (T3): `/Agents`
- *   manage only with `project.agent.write` and automerge, `/Skills` and
+ * - the rows equal the live rule, the automerge term included (T3), but for
+ *   the other agents' files (AD56): `/Agents` manage with
+ *   `project.agent.write` and automerge, else no row without it; `/Skills` and
  *   `/Config` write only with the action and automerge, read with
  *   `project.file.read`, else none; every agent reads its own file (AD19);
  * - the rows name the agent's service account, the one its session token
@@ -60,21 +61,13 @@ describe('the switch seeds each agent its live rule', () => {
     ]);
     // Without automerge its changes are held today: read everywhere, so they stay held (T3).
     expect(rowsOf(rows, 'drafter')).toEqual([
-      ['/Agents', 'read'],
       ['/Agents/drafter.yaml', 'read'],
       ['/Config', 'read'],
       ['/Skills', 'read'],
     ]);
-    // No project.file.read: no /Skills or /Config row.
-    expect(rowsOf(rows, 'reader')).toEqual([
-      ['/Agents', 'read'],
-      ['/Agents/reader.yaml', 'read'],
-    ]);
-    // The Off list reads only the agent folder and its own file.
-    expect(rowsOf(rows, 'writer-edit')).toEqual([
-      ['/Agents', 'read'],
-      ['/Agents/writer-edit.yaml', 'read'],
-    ]);
+    // No project.file.read: no /Skills or /Config row. No project.agent.write: its own file only (AD56).
+    expect(rowsOf(rows, 'reader')).toEqual([['/Agents/reader.yaml', 'read']]);
+    expect(rowsOf(rows, 'writer-edit')).toEqual([['/Agents/writer-edit.yaml', 'read']]);
     expect(new Set(rows.map((r) => r.who)).size).toBe(9);
 
     const marker = (await metadataOf(w)).path_access_seed as { version: string; at: string };
@@ -90,7 +83,7 @@ describe('the switch seeds each agent its live rule', () => {
     const [stored] = await db.execute<{ n: number }>(sql`
       select count(*)::int as n from kortix.role_assignments
        where object_type = 'config' and scope_id::text = ${w.projectId} and principal_type = 'service_account' and principal_id::text = ${sa}`);
-    expect(stored!.n).toBe(4);
+    expect(stored!.n).toBe(3);
   });
 
   test('flag on without the switch (no marker): no row, every agent keeps its live rule (T12)', async () => {

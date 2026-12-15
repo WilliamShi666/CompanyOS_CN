@@ -39,6 +39,8 @@ import { THEME } from '@/lib/utils/theme';
 import { usePushStore } from '@/stores/push-store';
 import { useTabStore } from '@/stores/tab-store';
 
+const EMPTY_NEEDS_YOU: NeedsYouItem[] = [];
+
 export function NeedsYouPage() {
   const { t } = useTranslation();
   const { projectId, openDrawer, openBotChat } = useProjectRoute();
@@ -66,39 +68,43 @@ export function NeedsYouPage() {
     }
   }, [refetch]);
 
-  /** The row's tap, or undefined when nothing on mobile answers it. */
-  const openerFor = (item: NeedsYouItem): (() => void) | undefined => {
-    const target = needsYouTarget(item.href);
-    if (!target) return undefined;
-    if (target.kind === 'session') {
-      return () => {
+  /** Stable row opener; avoids per-row closures on every render. */
+  const handleOpenItem = React.useCallback(
+    (item: NeedsYouItem) => {
+      const target = needsYouTarget(item.href);
+      if (!target) return;
+      if (target.kind === 'session') {
         haptics.tap();
         usePushStore.getState().requestOpen(projectId, target.sessionId);
-      };
-    }
-    if (target.kind === 'review') {
-      return () => {
+        return;
+      }
+      if (target.kind === 'review') {
         haptics.tap();
         useTabStore.getState().navigateToPage('page:review');
-      };
-    }
-    const bot = bots?.find((candidate) => candidate.bot_id === target.botId);
-    return bot ? () => openBotChat(bot) : undefined;
-  };
+        return;
+      }
+      const bot = bots?.find((candidate) => candidate.bot_id === target.botId);
+      if (bot) openBotChat(bot);
+    },
+    [projectId, bots, openBotChat],
+  );
 
   const data = feed.data;
-  const items = sortNeedsYou(data?.items);
-  const resolved = data?.resolved_today ?? [];
+  const items = React.useMemo(() => sortNeedsYou(data?.items), [data?.items]);
+  const resolved = React.useMemo(() => data?.resolved_today ?? EMPTY_NEEDS_YOU, [data?.resolved_today]);
   const partial = (data?.failed_sources ?? []).length > 0;
-  // The page re-renders on every feed poll (15 s), which keeps the times current.
-  const now = Date.now();
+  // Re-computed when feed data updates (each 15 s poll keeps relative times current).
+  const now = React.useMemo(() => Date.now(), [data]);
 
-  const refreshControl = (
-    <RefreshControl
-      refreshing={refreshing}
-      onRefresh={onRefresh}
-      tintColor={colorScheme === 'dark' ? THEME.dark.mutedForeground : THEME.light.mutedForeground}
-    />
+  const refreshControl = React.useMemo(
+    () => (
+      <RefreshControl
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        tintColor={colorScheme === 'dark' ? THEME.dark.mutedForeground : THEME.light.mutedForeground}
+      />
+    ),
+    [refreshing, onRefresh, colorScheme],
   );
 
   const partialLine = partial ? (
@@ -115,7 +121,7 @@ export function NeedsYouPage() {
           {items.length > 0 ? (
             <SettingsGroup>
               {items.map((item) => (
-                <NeedsYouRow key={item.id} item={item} bots={bots} at={item.created_at} now={now} onPress={openerFor(item)} />
+                <NeedsYouRow key={item.id} item={item} bots={bots} at={item.created_at} now={now} onOpen={handleOpenItem} />
               ))}
             </SettingsGroup>
           ) : (
@@ -133,7 +139,7 @@ export function NeedsYouPage() {
                 at={item.resolved_at ?? item.created_at}
                 now={now}
                 muted
-                onPress={openerFor(item)}
+                onOpen={handleOpenItem}
               />
             ))}
           </SettingsGroup>
@@ -171,13 +177,13 @@ export function NeedsYouPage() {
   );
 }
 
-function NeedsYouRow({
+const NeedsYouRow = React.memo(function NeedsYouRow({
   item,
   bots,
   at,
   now,
   muted = false,
-  onPress,
+  onOpen,
 }: {
   item: NeedsYouItem;
   bots: readonly Bot[] | undefined;
@@ -185,20 +191,27 @@ function NeedsYouRow({
   at: string;
   now: number;
   muted?: boolean;
-  onPress: (() => void) | undefined;
+  onOpen: (item: NeedsYouItem) => void;
 }) {
   const { t } = useTranslation();
   const kind = t(needsYouKindKey(item.kind));
   const ms = Date.parse(at);
   const time = Number.isFinite(ms) ? shortRelative(ms, now) : '';
+  const target = needsYouTarget(item.href);
+  const tappable =
+    target !== null &&
+    (target.kind !== 'bot' || Boolean(bots?.some((candidate) => candidate.bot_id === target.botId)));
+  const handlePress = React.useCallback(() => onOpen(item), [onOpen, item]);
+  const slug = needsYouMarkSlug(item, bots);
+  const leading = React.useMemo(() => <AgentPixelMark slug={slug} />, [slug]);
   return (
     <SettingsRow
-      leading={<AgentPixelMark slug={needsYouMarkSlug(item, bots)} />}
+      leading={leading}
       label={item.title}
       labelClassName={muted ? 'text-muted-foreground' : undefined}
       value={time ? `${kind} · ${time}` : kind}
       right={null}
-      onPress={onPress}
+      onPress={tappable ? handlePress : undefined}
       accessibilityLabel={t('bots.needsYou.rowLabel', {
         kind,
         title: item.title,
@@ -206,4 +219,4 @@ function NeedsYouRow({
       })}
     />
   );
-}
+});

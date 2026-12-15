@@ -1,5 +1,5 @@
 import '../node-ws-polyfill';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'fs';
 import { hostname } from 'os';
 import { join } from 'path';
 
@@ -423,16 +423,37 @@ function commandRun(flags: Flags): void {
   startAgent(config, { service: asService });
 }
 
+const LAST_ACTIVITY_TAIL_BYTES = 8 * 1024;
+
 /** Last agent line in the service log, so status reports evidence not a guess. */
 function lastServiceActivity(): string | null {
+  let fd: number | null = null;
   try {
-    const lines = readFileSync(join(getServicePaths().logDir, 'agent-tunnel.out.log'), 'utf8')
-      .split(/\r?\n/)
-      .map((line) => stripAnsi(line).trim())
-      .filter((line) => line.length > 0);
-    return lines.at(-1) ?? null;
+    fd = openSync(join(getServicePaths().logDir, 'agent-tunnel.out.log'), 'r');
+    const size = fstatSync(fd).size;
+    if (size <= 0) return null;
+    const length = Math.min(size, LAST_ACTIVITY_TAIL_BYTES);
+    const start = size - length;
+    const buf = Buffer.allocUnsafe(length);
+    const bytesRead = readSync(fd, buf, 0, length, start);
+    const rawLines = buf.subarray(0, bytesRead).toString('utf8').split(/\r?\n/);
+    // Drop a potentially mid-line prefix when reading only the tail of a larger log.
+    if (start > 0 && rawLines.length > 1) rawLines.shift();
+    for (let i = rawLines.length - 1; i >= 0; i--) {
+      const cleaned = stripAnsi(rawLines[i]).trim();
+      if (cleaned.length > 0) return cleaned;
+    }
+    return null;
   } catch {
     return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
   }
 }
 

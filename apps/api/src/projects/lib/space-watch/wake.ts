@@ -21,7 +21,7 @@ import { projectSessions, type projectSpaces } from '@kortix/db';
 import { spaceDriveFolders } from '@kortix/shared';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { config } from '../../../config';
-import { findProjectDrive, listFolderGrants, personalFolderFor, type DriveRow } from '../../../drives/service';
+import { findProjectDrive, listFolderGrants, memberPersonalFolder, type DriveRow } from '../../../drives/service';
 import { logger } from '../../../lib/logger';
 import { volumeOps } from '../../../memory/volume-ops';
 import { db } from '../../../shared/db';
@@ -62,7 +62,7 @@ export async function spaceFolderFor(space: SpaceRow): Promise<{ drive: DriveRow
     return folder ? { drive, folder } : null;
   }
   if (!space.dmUserId || !space.dmAgentName) return null;
-  const personal = personalFolderFor(await listFolderGrants(drive), space.dmUserId);
+  const personal = await memberPersonalFolder(drive, await listFolderGrants(drive), space.dmUserId);
   const folder = personal ? spaceDriveFolders('dm', space.dmAgentName, personal)?.files : null;
   return folder ? { drive, folder } : null;
 }

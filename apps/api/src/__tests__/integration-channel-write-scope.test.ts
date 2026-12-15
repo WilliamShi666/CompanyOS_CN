@@ -269,7 +269,9 @@ describe('the file upload and bind-thread routes', () => {
 
   const completeCalls = () =>
     slackUploads.filter((call) => call.url.endsWith('/files.completeUploadExternal')).map((call) => JSON.parse(call.body));
-  const b64 = (text: string) => Buffer.from(text).toString('base64');
+  // The upload type policy reads the bytes: a PNG and an MP4 header, then a tail that tells the files apart.
+  const png = (tail: string) => Buffer.from(`\x89PNG\r\n\x1a\n${tail}`, 'latin1').toString('base64');
+  const mp4 = (tail: string) => Buffer.from(`\0\0\0\x18ftypisom${tail}`, 'latin1').toString('base64');
 
   test('a files body posts every file, in order and with its title, in ONE completeUploadExternal call', async () => {
     slackUploads.length = 0;
@@ -278,9 +280,9 @@ describe('the file upload and bind-thread routes', () => {
       thread_ts: T_MINE,
       comment: 'Done: the fix is live',
       files: [
-        { filename: 'a.png', content_base64: b64('a'), title: 'After: a' },
-        { filename: 'b.png', content_base64: b64('b'), title: 'After: b' },
-        { filename: 'c.mp4', content_base64: b64('c') },
+        { filename: 'a.png', content_base64: png('a'), title: 'After: a' },
+        { filename: 'b.png', content_base64: png('b'), title: 'After: b' },
+        { filename: 'c.mp4', content_base64: mp4('c') },
       ],
     });
     expect(res.status).toBe(200);
@@ -313,7 +315,7 @@ describe('the file upload and bind-thread routes', () => {
 
   test('an empty files list, 11 files, a file without content_base64 and over 80 MB are refused before any Slack call', async () => {
     slackUploads.length = 0;
-    const one = { filename: 'a.png', content_base64: b64('a') };
+    const one = { filename: 'a.png', content_base64: png('a') };
     const cases: Array<[unknown, number, string]> = [
       [[], 400, 'files must hold 1 to 10 files'],
       [Array.from({ length: 11 }, () => one), 400, 'files must hold 1 to 10 files'],

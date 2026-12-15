@@ -40,6 +40,7 @@ import {
 import { shouldFocusEditorFromPadding } from './composer-logic';
 import { ComposerToolbar } from './composer-toolbar';
 import { ComposerUnderbar, type ComposerUnderbarProps } from './composer-underbar';
+import type { ContextUsage } from './context-usage';
 import { ChatInputOverridesProvider } from './chat-input/chat-input-overrides';
 import type { ComposerEditorHandle } from './editor/composer-editor';
 import { controlToOpenFor, type SlashAction } from './menus/slash-actions';
@@ -50,7 +51,7 @@ import { useUiHostConfig } from '../../providers/ui-provider';
 
 /** What the attach picker offers when the host names no list. */
 const DEFAULT_ATTACH_ACCEPT =
-  'image/*,.pdf,.txt,.md,.json,.csv,.xml,.yaml,.yml,.toml,.js,.ts,.jsx,.tsx,.py,.rb,.go,.rs,.java,.c,.cpp,.h,.css,.html,.vue,.svelte,.log,.sql,.zip,.tar,.gz,.rar';
+  'image/*,video/*,.pdf,.txt,.md,.json,.csv,.xml,.yaml,.yml,.toml,.js,.ts,.jsx,.tsx,.py,.rb,.go,.rs,.java,.c,.cpp,.h,.css,.html,.vue,.svelte,.log,.sql,.zip,.tar,.gz,.rar';
 
 const ComposerEditorLazy = lazy(() =>
   import('./editor/composer-editor').then((mod) => ({ default: mod.ComposerEditor })),
@@ -100,7 +101,8 @@ export interface ComposerCardDerived {
   /** The recalled prompt on screen, 1-based, oldest first; `null` for the draft. */
   historyPosition: { index: number; total: number } | null;
   setIsEmpty: Dispatch<SetStateAction<boolean>>;
-  handleDocChange: (doc: JSONContent, isEmpty: boolean) => void;
+  handleDocChangeLazy: (getDoc: () => JSONContent, isEmpty: boolean, hasDriveChip: boolean) => void;
+  contextUsage?: ContextUsage;
   allSessions: ReturnType<typeof useRuntimeSessions>['data'];
   slashActions: SlashAction[];
   handleSelectAction: (action: SlashAction) => void;
@@ -157,7 +159,8 @@ export function ComposerCard({
   handleArrowDownAtEnd,
   historyPosition,
   setIsEmpty,
-  handleDocChange,
+  handleDocChangeLazy,
+  contextUsage,
   allSessions,
   slashActions,
   handleSelectAction,
@@ -598,7 +601,7 @@ export function ComposerCard({
                 onArrowUpAtStart={handleArrowUpAtStart}
                 onArrowDownAtEnd={handleArrowDownAtEnd}
                 onEmptyChange={setIsEmpty}
-                onDocChange={handleDocChange}
+                onDocChangeLazy={handleDocChangeLazy}
                 agents={agents}
                 sessions={allSessions ?? []}
                 currentSessionId={sessionId}
@@ -645,6 +648,7 @@ export function ComposerCard({
                   noAccessibleAgents={noAccessibleAgents}
                   agentLocked={agentLocked}
                   messages={hideContextMeter ? undefined : messages}
+                  contextUsage={hideContextMeter ? undefined : contextUsage}
                   models={models}
                   selectedModel={availableSelectedModel}
                   onContextClick={hideContextMeter ? undefined : onContextClick}
@@ -744,6 +748,7 @@ export function ComposerCard({
         noAccessibleAgents={noAccessibleAgents}
         agentLocked={agentLocked}
         messages={hideContextMeter ? undefined : messages}
+        contextUsage={hideContextMeter ? undefined : contextUsage}
         models={models}
         selectedModel={availableSelectedModel}
         onContextClick={hideContextMeter ? undefined : onContextClick}

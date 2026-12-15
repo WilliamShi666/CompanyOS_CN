@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { FileHeader } from './file-header';
 import { act, create } from 'react-test-renderer';
-import { FileSourceProvider, type FileSource } from './file-source';
+import { FILE_SAVE_SUGGESTED, FileSourceProvider, type FileSource } from './file-source';
 import { useFileContentState } from './use-file-content-state';
 
 // Floating UI (behind Base UI's tooltip) checks `node instanceof window.Element`;
@@ -141,6 +141,55 @@ test('a newer draft remains dirty when an earlier save finishes', async () => {
     try { await act(async () => root?.unmount()); } finally {
       if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
       else Reflect.deleteProperty(globalThis, 'window');
+    }
+  }
+});
+
+test('a save the source sent as a suggestion: the action reads Suggest, nothing reads as saved, and the editor shows the file again', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const content = { type: 'text' as const, content: 'original', revision: 'a'.repeat(40) };
+  let refetches = 0;
+  let saved = 0;
+  const source: FileSource = {
+    id: 'suggesting',
+    useFileContent: () => ({ data: content, isLoading: false, error: null, refetch: async () => { refetches++; return { data: content }; } }),
+    useBinaryBlob: () => ({ blobUrl: null, blob: null, isLoading: false, error: null }),
+    download: async () => undefined,
+    upload: async () => undefined,
+    suggests: true,
+    save: async () => FILE_SAVE_SUGGESTED,
+  };
+  let state: ReturnType<typeof useFileContentState> | undefined;
+  function Probe() {
+    state = useFileContentState({ filePath: '/Agents/foo.yaml', readOnly: false, markdownPreview: false, onSaved: () => { saved++; } });
+    return <FileHeader {...state} showHeader filePath="/Agents/foo.yaml" readOnly={false} discardLabel="Discard" headerActions={null} />;
+  }
+  let root: ReturnType<typeof create> | undefined;
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: Object.assign(new EventTarget(), { clearTimeout, setTimeout, ...NO_DOM_CLASSES }) });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: new EventTarget() });
+  try {
+    await act(async () => { root = create(<FileSourceProvider value={source}><Probe /></FileSourceProvider>); });
+    await act(async () => { state?.handleEditorChange('my suggestion'); state?.setHasUnsavedChanges(true); });
+    const buttons = root?.root.findAllByType('button') ?? [];
+    const suggest = buttons.find((button) => button.props.title === 'Send as a suggestion (⌘S)');
+    expect(suggest).toBeDefined();
+    expect(buttons.some((button) => button.props.title === 'Save (⌘S)')).toBe(false);
+    expect(suggest?.findAll((node) => node.children.includes('Suggest')).length).toBeGreaterThan(0);
+    const discardKey = state?.discardKey ?? 0;
+    await act(async () => { suggest?.props.onClick(); });
+    expect(state?.hasUnsavedChanges).toBe(false);
+    expect(state?.saveFlash).toBe(false);
+    expect(state?.latestContentRef.current).toBe('original');
+    expect(state?.discardKey).toBe(discardKey + 1);
+    expect(refetches).toBe(0);
+    expect(saved).toBe(0);
+  } finally {
+    try { await act(async () => root?.unmount()); } finally {
+      if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+      else Reflect.deleteProperty(globalThis, 'window');
+      if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+      else Reflect.deleteProperty(globalThis, 'document');
     }
   }
 });

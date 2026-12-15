@@ -161,7 +161,8 @@ export function sheetCallIds(steps: ReadonlyArray<ActivitySheetStep>): string[] 
  * prompt), so block identity, not the row, decides.
  */
 export function ownsBurst(openBlockIds: ReadonlyArray<string>, blocks: ReadonlyArray<{ id: string }>): boolean {
-  return blocks.some((block) => openBlockIds.includes(block.id));
+  const openSet = new Set(openBlockIds);
+  return blocks.some((block) => openSet.has(block.id));
 }
 
 /** A permission prompt waits on a call the sheet showed: the sheet must get out of its way. */
@@ -169,5 +170,6 @@ export function burstHasPendingPermission(
   callIds: ReadonlyArray<string>,
   permissions: ReadonlyArray<{ tool?: { callID: string } }>,
 ): boolean {
-  return permissions.some((permission) => Boolean(permission.tool && callIds.includes(permission.tool.callID)));
+  const callIdSet = new Set(callIds);
+  return permissions.some((permission) => Boolean(permission.tool && callIdSet.has(permission.tool.callID)));
 }

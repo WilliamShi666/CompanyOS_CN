@@ -168,7 +168,7 @@ async function findRefusal(input: CreateCheckInput): Promise<CreateRefusal | nul
       },
     };
   }
-  const refused = await checks.manifestRefusal(input.project, { manifestRef: landed });
+  const refused = await checks.manifestRefusal(input.project, { manifestRef: landed, baseSha: input.baseSha });
   if (!refused) return null;
   // 502 `MANIFEST_UNREADABLE` says nothing about the change.
   if (refused.status !== 422) throw new CreateCheckUnread(refused.code);

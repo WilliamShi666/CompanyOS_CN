@@ -15,7 +15,7 @@
  * none of them.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { useColorScheme } from 'nativewind';
 import { useIsFocused } from 'expo-router';
@@ -106,11 +106,11 @@ export function SchedulesPage({
       }
     : undefined;
 
-  const openRow = (slug: string) => {
+  const openRow = useCallback((slug: string) => {
     haptics.tap();
     setSelectedSlug(slug);
     detailSheetRef.current?.present();
-  };
+  }, []);
 
   return (
     <View style={{ flex: 1, backgroundColor: bgColor }}>
@@ -158,17 +158,7 @@ export function SchedulesPage({
           renderItem={(t, index) => (
             <View className="px-4">
               <SettingsGroupItem index={index} count={filtered.length}>
-                <SettingsRow
-                  label={t.name || describeCron(t.cron)}
-                  description={`${t.run_at ? 'One-off' : describeCron(t.cron)} · ${relativeTime(t.last_fired_at)} · ${t.agent || 'default'}`}
-                  onPress={() => openRow(t.slug)}
-                  right={
-                    <View className="flex-row items-center gap-3">
-                      <StatusDot on={!!t.enabled} label={t.enabled ? 'Active' : 'Paused'} />
-                      <Icon as={ChevronRight} size={16} className="text-muted-foreground/70" />
-                    </View>
-                  }
-                />
+                <ScheduleRow trigger={t} onOpen={openRow} />
               </SettingsGroupItem>
             </View>
           )}
@@ -217,3 +207,26 @@ export function SchedulesPage({
     </View>
   );
 }
+
+const ScheduleRow = memo(function ScheduleRow({
+  trigger,
+  onOpen,
+}: {
+  trigger: ProjectTrigger;
+  onOpen: (slug: string) => void;
+}) {
+  const handlePress = useCallback(() => onOpen(trigger.slug), [onOpen, trigger.slug]);
+  return (
+    <SettingsRow
+      label={trigger.name || describeCron(trigger.cron)}
+      description={`${trigger.run_at ? 'One-off' : describeCron(trigger.cron)} · ${relativeTime(trigger.last_fired_at)} · ${trigger.agent || 'default'}`}
+      onPress={handlePress}
+      right={
+        <View className="flex-row items-center gap-3">
+          <StatusDot on={!!trigger.enabled} label={trigger.enabled ? 'Active' : 'Paused'} />
+          <Icon as={ChevronRight} size={16} className="text-muted-foreground/70" />
+        </View>
+      }
+    />
+  );
+});

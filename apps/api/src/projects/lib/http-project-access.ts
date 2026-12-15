@@ -11,6 +11,8 @@ import { HTTPException } from 'hono/http-exception';
 // replaced wholesale by `mock.module` in several route tests, so every name
 // imported from it is a name those stubs must also declare.
 import { authorize, assertAuthorized } from '../../iam/authorize';
+import { PROJECT_ACTIONS } from '../../iam/actions';
+import { SESSION_OWN_HELD_READ_OPERATIONS } from '../../iam/kortix-rules';
 import { actorOf, type Actor } from '../../iam/actor';
 import { buildDenialError } from '../../iam/denial-message';
 import { MANIFEST_FILENAME } from '@kortix/manifest-schema';
@@ -62,8 +64,10 @@ export async function assertProjectCapability(
   projectId: string,
   action: string,
   // Optional per-OBJECT narrowing: when supplied, the verdict is additionally
-  // intersected with the object grants for this specific agent/skill.
-  resource?: { type: 'agent' | 'skill' | 'trigger'; id: string },
+  // intersected with the object grants for this specific agent/skill. No
+  // trigger grant was ever writable (iam/resource-grants.ts), so a trigger is
+  // never narrowed: its agent's run grant decides.
+  resource?: { type: 'agent' | 'skill'; id: string },
   // The config paths the request reads or writes (`project.file.read` only): see {@link ConfigRequestPaths}.
   configPaths?: ConfigRequestPaths,
   // A repository action that reads only the config volume (a session's own held change, A4.6): see {@link ConfigVolumeRequest}.
@@ -72,6 +76,10 @@ export async function assertProjectCapability(
   if (isRepositoryProjectAction(action)) {
     await assertAgentSessionWorkspaceAllowsRepository(c, accountId, projectId, undefined, configVolume);
   }
+  // A4.9 (iam/kortix-rules.ts `SESSION_OWN_HELD_READ_OPERATIONS`): in view mode a session reads its own held config
+  // changes, which the route then serves alone, without `project.gitops.read`. Only when the gate above let the
+  // request through as that read (`sessionReadsConfigOnly`); no statement.
+  if (configVolume && action === PROJECT_ACTIONS.PROJECT_GITOPS_READ && SESSION_OWN_HELD_READ_OPERATIONS.size > 0 && sessionReadsConfigOnly(c)) return;
   const actor = await actorOf(c, accountId);
   const obj = { type: 'project' as const, id: projectId, ...(resource ? { resource } : {}) };
   if (configPaths && action === 'project.file.read') {

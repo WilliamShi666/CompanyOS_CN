@@ -1,6 +1,6 @@
 'use client';
 
-import type { Artifact, ChangeRequest, ChangeRequestStatus } from '@kortix/sdk';
+import type { Artifact, ChangeRequest, ChangeRequestStatus, ProjectGoal } from '@kortix/sdk';
 import { useArtifact, useArtifacts, useFeatureFlag, useSessionGoal, useWorkspaceEvent } from '@kortix/sdk/react';
 import { ArrowsSplitIcon, BroadcastIcon, GitDiffIcon, RobotIcon, TargetIcon } from '@phosphor-icons/react';
 import { formatDistanceToNowStrict } from 'date-fns';
@@ -65,6 +65,11 @@ const CHANGE_REQUEST_STATUS_KEY: Record<
   closed: 'changeRequestStatus.closed',
 };
 
+export interface SessionGoalInfo {
+  goal: ProjectGoal | null;
+  role: string | null;
+}
+
 interface SessionBrief {
   sessionId?: string;
   title: string;
@@ -87,6 +92,12 @@ interface SessionBrief {
    * session alone (the desktop tab strip) passes it.
    */
   parent?: { title: string; href: string };
+  /**
+   * Pre-resolved goal for this session (hoisted by `ProjectSessionList` to avoid
+   * `2N` query observers). `null` means resolved with no goal; `undefined` falls
+   * back to resolving via `useSessionGoal`.
+   */
+  sessionGoal?: SessionGoalInfo | null;
 }
 
 interface SessionBriefInteractionProps {
@@ -256,7 +267,24 @@ function SessionArtifactRows({ projectId, sessionId, labels, onDismiss }: { proj
  * `px-2.5`, so 3.5 spacing steps is exactly where the row labels start. The
  * title and the change titles share one left edge.
  */
-export function SessionBriefContent({
+function SessionBriefContentWithGoal(
+  props: SessionBrief & SessionBriefInteractionProps & { onDismiss: () => void },
+) {
+  const gate = useFeatureFlag(props.projectId, 'goals');
+  const { goal } = useSessionGoal(gate.enabled ? props.projectId : null, props.sessionId);
+  return <SessionBriefContentInner {...props} resolvedGoal={goal} />;
+}
+
+export function SessionBriefContent(
+  props: SessionBrief & SessionBriefInteractionProps & { onDismiss: () => void },
+) {
+  if (props.sessionGoal === undefined) {
+    return <SessionBriefContentWithGoal {...props} />;
+  }
+  return <SessionBriefContentInner {...props} resolvedGoal={props.sessionGoal?.goal ?? null} />;
+}
+
+function SessionBriefContentInner({
   sessionId,
   title,
   status,
@@ -271,9 +299,8 @@ export function SessionBriefContent({
   parent,
   projectId,
   onDismiss,
-}: SessionBrief & SessionBriefInteractionProps & { onDismiss: () => void }) {
-  const gate = useFeatureFlag(projectId, 'goals');
-  const { goal } = useSessionGoal(gate.enabled ? projectId : null, sessionId);
+  resolvedGoal: goal,
+}: SessionBrief & SessionBriefInteractionProps & { onDismiss: () => void; resolvedGoal: ProjectGoal | null }) {
   const goalLink = goal ? goalHref(projectId, goal) : null;
   const tGoals = useTranslations('goals');
   const SourceIcon = source.kind === 'chat' ? null : SOURCE_ICONS[source.kind];
@@ -565,20 +592,34 @@ export function SessionBriefHoverCard({
  * The same brief remains available to keyboard and screen-reader users when
  * the visual HoverCard is absent or intentionally ignored by assistive tech.
  */
-export function SessionBriefDescription({
-  projectId,
-  sessionId,
+function SessionBriefDescriptionWithGoal(
+  props: Omit<SessionBrief, 'title'> & { id: string; projectId: string },
+) {
+  const gate = useFeatureFlag(props.projectId, 'goals');
+  const { goal } = useSessionGoal(gate.enabled ? props.projectId : null, props.sessionId);
+  return <SessionBriefDescriptionInner {...props} resolvedGoal={goal} />;
+}
+
+export function SessionBriefDescription(
+  props: Omit<SessionBrief, 'title'> & { id: string; projectId: string },
+) {
+  if (props.sessionGoal === undefined) {
+    return <SessionBriefDescriptionWithGoal {...props} />;
+  }
+  return <SessionBriefDescriptionInner {...props} resolvedGoal={props.sessionGoal?.goal ?? null} />;
+}
+
+function SessionBriefDescriptionInner({
   id,
   status,
   createdAt,
   source,
   changeRequests,
   waitingOn,
-}: Omit<SessionBrief, 'title'> & { id: string; projectId: string }) {
+  resolvedGoal: goal,
+}: Omit<SessionBrief, 'title'> & { id: string; projectId: string; resolvedGoal: ProjectGoal | null }) {
   const t = useTranslations('sidebar.sessionList.brief');
   const tGoals = useTranslations('goals');
-  const gate = useFeatureFlag(projectId, 'goals');
-  const { goal } = useSessionGoal(gate.enabled ? projectId : null, sessionId);
   const statusLabel = useStatusLabel(status, waitingOn);
 
   return (

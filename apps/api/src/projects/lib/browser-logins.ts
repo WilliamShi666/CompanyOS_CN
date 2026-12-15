@@ -26,6 +26,7 @@ import { db } from '../../shared/db';
 import { encryptProjectSecret } from '../secrets/envelope';
 import { resolveProjectSecretForConsumer } from '../secrets/consumer-resolution';
 import { isValidSecretName } from '../secrets/grant-policy';
+import { type RequestAccess, requestAccessFields } from '../../iam/request-access';
 import { filterSecretRowsByAudience, secretAudienceSubject, setSecretAudience } from './secret-audience';
 import {
   resolveSessionSecretReach,
@@ -240,7 +241,7 @@ export async function listBrowserLogins(input: {
 
 export type BrowserLoginResolution =
   | { ok: true; name: string; username: string; password: string; url: string }
-  | { ok: false; status: 400 | 403 | 404 | 409 | 503; code: string; error: string };
+  | { ok: false; status: 400 | 403 | 404 | 409 | 503; code: string; error: string; request_access?: RequestAccess; ask?: string };
 
 const requestHint = (name: string, site = '<host>') =>
   `kortix secrets request ${name} --login --site ${site}`;
@@ -379,7 +380,15 @@ export async function resolveBrowserLogin(input: {
   if (!reach) return { ok: false, status: 404, code: 'session_not_found', error: 'Session not found.' };
   const withheld = withheldSecrets([name], reach.grantEnv, reach.allowlist);
   if (withheld.length > 0) {
-    return { ok: false, status: 403, code: 'login_not_granted', error: withheldSecretsFix(reach.agent, withheld) };
+    // A login missing from the agent's grant is one a grant fixes; the session's own allowlist is not.
+    const ask = withheld.some((w) => w.reason === 'agent_grant') ? requestAccessFields('secret', name) : null;
+    return {
+      ok: false,
+      status: 403,
+      code: 'login_not_granted',
+      error: ask ? `${withheldSecretsFix(reach.agent, withheld)} Or ask for it: ${ask.ask}` : withheldSecretsFix(reach.agent, withheld),
+      ...(ask ?? {}),
+    };
   }
 
   const resolved = await resolveProjectSecretForConsumer({

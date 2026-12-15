@@ -13,7 +13,7 @@ import { type ComponentType, type CSSProperties, type Dispatch, type ReactNode, 
 
 import { useTranslations } from '@/i18n/use-translations';
 
-import { distinguishPeople, driveFolderTest, toDrivePath, useHeldDrives } from './drive-explorer-source';
+import { distinguishPeople, driveFolderTest, toDrivePath, useConfigTreeInFiles, useHeldDrives } from './drive-explorer-source';
 
 const USERS = '/Users';
 
@@ -71,7 +71,8 @@ export function DriveFolderTree({
     [],
   );
   const personal = drive.personalFolder;
-  const isDrive = useMemo(() => driveFolderTest(drive.sharedWithMe), [drive.sharedWithMe]);
+  const configTree = useConfigTreeInFiles(drive.projectId);
+  const isDrive = useMemo(() => driveFolderTest(drive.sharedWithMe, configTree), [drive.sharedWithMe, configTree]);
   // One row is marked: the file the preview shows while its row is drawn, else
   // the place or folder being browsed. The row itself reports that it is drawn
   // (`FileRow`), so a collapsed, hidden, removed or moved way to it marks the
@@ -161,8 +162,9 @@ function TreeChildren({ parent, depth, ...tree }: TreeProps & { parent: string; 
   const t = useTranslations('drives');
   const { drive, onLeaf } = tree;
   const list = useDriveFolder(drive.driveId, parent);
-  // People stay under Users; other holder folders give way to their named drives.
-  const held = useHeldDrives(drive.driveId, parent === '/' ? list.data?.entries : undefined);
+  // People stay under Users; other holder folders give way to their named drives (not the config tree's `/Agents`).
+  const configTree = useConfigTreeInFiles(drive.projectId);
+  const held = useHeldDrives(drive.driveId, parent === '/' ? list.data?.entries : undefined, configTree);
   const listed = parent === '/' ? held.entries : list.data?.entries;
   const openFileWithList = useFilesStore((s) => s.openFileWithList);
   const entries = (parent === USERS ? distinguishPeople(listed ?? []) : listed ?? [])

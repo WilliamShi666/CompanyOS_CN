@@ -5,7 +5,7 @@
  * draft view stands in for the session it is about to create. Every action is
  * a slash command typed into that one input (`commands/registry.ts`), and
  * `runCommand` below is the one place each command is carried out. The
- * sidebar is an optional view (`/sidebar`, `Alt+B`), hidden by default and
+ * sidebar is an optional view (`/ui`, `/sidebar`), hidden by default and
  * remembered in `tui.json`; the chords are accelerators for the same commands.
  *
  * Everything visible is a child: the sidebar, the session column (which brings
@@ -177,7 +177,7 @@ export function terminalToggle(
 }
 
 /**
- * Whether the sidebar column is drawn: chosen (`/sidebar`, `Alt+B`, the saved
+ * Whether the sidebar column is drawn: chosen (`/ui`, `/sidebar`, the saved
  * choice, `--sidebar`) and not squeezed out by a narrow terminal.
  */
 export function sidebarVisible(width: number, shown: boolean): boolean {
@@ -525,7 +525,7 @@ export function App({
     [saveUi],
   );
 
-  /** `/sidebar`, `/info`, `/tabs`, `/header`, `/tray`, `/title`, `Alt+B`, `Alt+I`. */
+  /** `/sidebar`, `/info`, `/tabs`, `/header`, `/tray`, `/title`. */
   const toggle = useCallback(
     (id: ModuleId) => {
       setUiState((current) => {
@@ -1067,10 +1067,6 @@ export function App({
         return toggleTerminal();
       case 'full-terminal':
         return openFullTerminal();
-      case 'toggle-sidebar':
-        return toggleSidebar();
-      case 'toggle-info':
-        return toggle('info');
       case 'tab': {
         if (openTabs.length === 0) return;
         const index = sessionId ? openTabs.indexOf(sessionId) : -1;

@@ -23,6 +23,7 @@ import {
   recordGatewayUsage,
 } from '../../llm-gateway/hooks';
 import { releaseBudgetReservation } from '../../llm-gateway/budgets';
+import { checkUploadType, type UploadFormat, UPLOAD_SNIFF_BYTES } from '../../shared/upload-type-policy';
 
 /** The managed Whisper (Platinum Inference `/audio/transcriptions`). */
 export const DICTATION_MODEL = 'whisper-large-v3-turbo';
@@ -33,48 +34,24 @@ export const DICTATION_MAX_BYTES = 25 * 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = 90_000;
 
 /**
- * The containers Whisper reads, by extension, with the MIME type each is sent
- * upstream as. The type a client declares does not survive Bun's multipart
- * parser (Bun 1.4.3 re-derives it from the file name: `clip.webm` +
- * `audio/webm` arrives as `video/webm`, a name with no extension as ""), so a
- * clip is identified by its first bytes, then by its name.
+ * The containers Whisper reads, by the format of the clip's bytes, with the
+ * name and MIME type each is sent upstream as. The type a client declares does
+ * not survive Bun's multipart parser (Bun 1.4.3 re-derives it from the file
+ * name: `clip.webm` + `audio/webm` arrives as `video/webm`, a name with no
+ * extension as ""), so the bytes alone name a clip.
  */
-const CONTAINERS: Record<string, string> = {
-  webm: 'audio/webm',
-  ogg: 'audio/ogg',
-  m4a: 'audio/mp4',
-  mp3: 'audio/mpeg',
-  wav: 'audio/wav',
-  flac: 'audio/flac',
+const WEBM = { extension: 'webm', mime: 'audio/webm' };
+const M4A = { extension: 'm4a', mime: 'audio/mp4' };
+const CONTAINERS: Partial<Record<UploadFormat, { extension: string; mime: string }>> = {
+  matroska: WEBM,
+  ogg: { extension: 'ogg', mime: 'audio/ogg' },
+  m4a: M4A,
+  mp4: M4A,
+  mov: M4A,
+  mp3: { extension: 'mp3', mime: 'audio/mpeg' },
+  wav: { extension: 'wav', mime: 'audio/wav' },
+  flac: { extension: 'flac', mime: 'audio/flac' },
 };
-const NAME_EXTENSIONS: Record<string, string> = {
-  webm: 'webm', ogg: 'ogg', oga: 'ogg', opus: 'ogg', m4a: 'm4a', mp4: 'm4a', mp3: 'mp3', mpga: 'mp3', mpeg: 'mp3', wav: 'wav', flac: 'flac',
-};
-
-const ascii = (bytes: Uint8Array, at: number, text: string) =>
-  bytes.length >= at + text.length && [...text].every((ch, i) => bytes[at + i] === ch.charCodeAt(0));
-
-/** The container in a clip's first bytes (its magic number), or null. */
-function sniffContainer(head: Uint8Array): string | null {
-  if (head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3) return 'webm';
-  if (ascii(head, 0, 'OggS')) return 'ogg';
-  if (ascii(head, 4, 'ftyp')) return 'm4a';
-  if (ascii(head, 0, 'RIFF') && ascii(head, 8, 'WAVE')) return 'wav';
-  if (ascii(head, 0, 'fLaC')) return 'flac';
-  if (ascii(head, 0, 'ID3') || (head.length >= 2 && head[0] === 0xff && (head[1]! & 0xe0) === 0xe0)) return 'mp3';
-  return null;
-}
-
-/**
- * The container Whisper reads a clip as (`webm`, `ogg`, `m4a`, `mp3`, `wav`,
- * `flac`), from its first bytes or else its file name; null for anything else.
- */
-export function dictationAudioExtension(head: Uint8Array, fileName = ''): string | null {
-  const sniffed = sniffContainer(head);
-  if (sniffed) return sniffed;
-  const ext = fileName.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '';
-  return NAME_EXTENSIONS[ext] ?? null;
-}
 
 export interface DictationScope {
   accountId: string;
@@ -117,9 +94,9 @@ type UpstreamAnswer =
   | { ok: true; text: string; seconds: number; upstreamCostUsd: number }
   | { ok: false; busy: boolean };
 
-async function callWhisper(audio: Blob, extension: string, requestId: string, signal?: AbortSignal): Promise<UpstreamAnswer> {
+async function callWhisper(audio: Blob, container: { extension: string; mime: string }, requestId: string, signal?: AbortSignal): Promise<UpstreamAnswer> {
   const form = new FormData();
-  form.append('file', new File([audio], `dictation.${extension}`, { type: CONTAINERS[extension] }));
+  form.append('file', new File([audio], `dictation.${container.extension}`, { type: container.mime }));
   form.append('model', DICTATION_MODEL);
   form.append('response_format', 'json');
   const timeout = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
@@ -166,11 +143,11 @@ export async function transcribeDictation(
   // client's to fix on every deployment.
   // An empty part loses its type in transit: empty is checked first.
   if (audio.size === 0) return refusal(400, 'empty_audio', 'The recording is empty.');
-  const head = new Uint8Array(await audio.slice(0, 16).arrayBuffer());
-  const extension = dictationAudioExtension(head, audio instanceof File ? audio.name : '');
-  if (!extension) {
-    return refusal(415, 'unsupported_audio', 'Send a WebM, Ogg, MP4/M4A, MP3, WAV or FLAC recording.');
-  }
+  const head = new Uint8Array(await audio.slice(0, UPLOAD_SNIFF_BYTES).arrayBuffer());
+  const typed = checkUploadType({ surface: 'audio_clip', filename: audio instanceof File ? audio.name : '', mime: audio.type, head });
+  if (!typed.ok && typed.code === 'upload_type_blocked') return refusal(415, typed.code, typed.message);
+  const container = typed.ok ? CONTAINERS[typed.format] : undefined;
+  if (!container) return refusal(415, 'unsupported_audio', 'Send a WebM, Ogg, MP4/M4A, MP3, WAV or FLAC recording.');
   if (audio.size > DICTATION_MAX_BYTES) return refusal(413, 'audio_too_large', 'The recording is larger than 25 MB.');
 
   const { accountId, projectId, userId } = scope;
@@ -240,7 +217,7 @@ export async function transcribeDictation(
       usage: { promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0 },
       upstreamCost: result.upstreamCost ?? 0,
       finalCost: result.finalCost ?? 0,
-      request: { model: 'dictation', container: extension, bytes: audio.size },
+      request: { model: 'dictation', container: container.extension, bytes: audio.size },
       response: result.seconds === undefined ? null : { seconds: result.seconds },
       metadata: { surface: 'dictation' },
     }).catch((error: unknown) =>
@@ -254,7 +231,7 @@ export async function transcribeDictation(
 
   let answer: UpstreamAnswer;
   try {
-    answer = await callWhisper(audio, extension, requestId, signal);
+    answer = await callWhisper(audio, container, requestId, signal);
   } catch (error) {
     release();
     logger.warn('[dictation] upstream unreachable', {

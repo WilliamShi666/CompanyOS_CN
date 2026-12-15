@@ -13,6 +13,16 @@ import { Fragment } from 'react';
 /** A cell in the compare table: included, not included, or a value. */
 type Mark = boolean | string;
 
+const NUMBER_FORMATS = new Map<string, Intl.NumberFormat>();
+function getNumberFormat(locale: string): Intl.NumberFormat {
+  let formatter = NUMBER_FORMATS.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale);
+    NUMBER_FORMATS.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /**
  * The compare table (Accrue "Compare Plans"). Every row restates a plan
  * feature or an FAQ answer in `billing.pricing`, so the table makes no claim
@@ -22,7 +32,8 @@ type Mark = boolean | string;
 function compareGroups(
   locale: string,
 ): { title: string; rows: { label: string; marks: [Mark, Mark, Mark] }[] }[] {
-  const credits = (usd: number) => new Intl.NumberFormat(locale).format(monthlyCreditsForUsd(usd));
+  const numberFormat = getNumberFormat(locale);
+  const credits = (usd: number) => numberFormat.format(monthlyCreditsForUsd(usd));
   return [
     {
       title: 'Usage',
@@ -31,7 +42,7 @@ function compareGroups(
           // The first column is the signup trial: its credits last its days, not a month.
           label: 'Credits each month',
           marks: [
-            `${new Intl.NumberFormat(locale).format(SIGNUP_TRIAL_TERMS.credits)} for ${SIGNUP_TRIAL_TERMS.days} days`,
+            `${numberFormat.format(SIGNUP_TRIAL_TERMS.credits)} for ${SIGNUP_TRIAL_TERMS.days} days`,
             `${credits(CREDITS_PLAN_MIN_USD)} to ${credits(CREDITS_PLAN_MAX_USD)}`,
             'Volume pricing',
           ],

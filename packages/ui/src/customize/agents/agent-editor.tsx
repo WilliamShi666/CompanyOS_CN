@@ -95,6 +95,7 @@ import { ConfirmDialog } from '../../primitives/confirm-dialog';
 import { FadedScrollArea } from '../../primitives/faded-scroll-area';
 import { SettingsRow, SettingsRowGroup } from '../../primitives/settings-row';
 import { errorToast, successToast } from '../../primitives/toast';
+import { useHeldWriteToast } from '../../internal/lib/held-write-toast';
 import { UiLink as Link, useUiComponents, useUiPathname, useUiRouter, useUiSearchParams, useUiShallowNavigate } from '../../providers/ui-provider';
 import { BotMarkTile } from '../../internal/components/bot-mark';
 import { AgentConnections } from '../access/agent-connections';
@@ -149,6 +150,16 @@ import {
 } from './agent-tabs';
 
 type Agent = ProjectConfigSummary['agents'][number];
+
+const conjunctionListFormatters = new Map<string, Intl.ListFormat>();
+function getConjunctionListFormat(locale: string): Intl.ListFormat {
+  let formatter = conjunctionListFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.ListFormat(locale, { type: 'conjunction' });
+    conjunctionListFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
 
 export type AgentEditorHost = 'page' | 'dialog';
 export type AgentEditorMode = 'config' | 'bot' | 'read';
@@ -367,6 +378,7 @@ export function AgentEditor({
   const tTabs = useTranslations('agentEditor.tabs');
   const tCapabilities = useTranslations('agentCapabilities');
   const tIdentity = useTranslations('agentSettings.identity');
+  const heldToast = useHeldWriteToast();
   const locale = useLocale();
   const queryClient = useQueryClient();
   const pathname = useUiPathname();
@@ -382,6 +394,8 @@ export function AgentEditor({
   const drivesOn = useFeatureFlag(projectId, 'drives').enabled;
   const spacesOn = useSpacesEnabled(projectId);
   const programAgentsOn = useFeatureFlag(projectId, 'program_agents').enabled;
+  // With `kortix_bot` on every agent is a Bot: the editor says Bot, not agent.
+  const botWords = useFeatureFlag(projectId, 'kortix_bot').enabled;
   const capabilities = useAvailableCapabilities(projectId);
   const canManageMembers = useCanManageMembers(projectId);
   const counts = useAgentUseCounts(projectId, agent.name, config);
@@ -490,12 +504,18 @@ export function AgentEditor({
     } catch (error) {
       // The rules went as a suggestion (202): the rules editor said so, and the draft went with it.
       if (connectorRulesHeld(error)) return true;
-      errorToast((error as Error)?.message || t('dialog.saveFailed', { name }));
+      // The block went as a suggestion (202, `path_access` on): the draft is the person's suggestion now.
+      const failed = (error as Error)?.message || t('dialog.saveFailed', { name });
+      if (heldToast.toastWriteFailure(error, failed) === 'held') {
+        editor.commit(editor.draft);
+        void queryClient.invalidateQueries({ queryKey: agentConfigQueryKey(projectId, agent.name) });
+        return true;
+      }
       return false;
     } finally {
       setSaving(false);
     }
-  }, [dirty, pending, editor, mode, updateConfig, bot, instructionsLocked, updateBot, queryClient, projectId, agent.name, rulesDraft, t, name]);
+  }, [dirty, pending, editor, mode, updateConfig, bot, instructionsLocked, updateBot, queryClient, projectId, agent.name, rulesDraft, t, heldToast, name]);
   const saveNow = useCallback(() => void onSave(), [onSave]);
   const discard = useCallback(() => {
     editor.discard();
@@ -515,7 +535,7 @@ export function AgentEditor({
     return rulesDraft && !changed.includes('rules') ? [...changed, 'rules' as const] : changed;
   }, [editor.draft, editor.baseline, rulesDraft]);
   const rowLabel = (row: AgentEditorRow) => t(`nav.rows.${row}`);
-  const changed = new Intl.ListFormat(locale, { type: 'conjunction' }).format(dirtyRows.map(rowLabel));
+  const changed = getConjunctionListFormat(locale).format(dirtyRows.map(rowLabel));
 
   // ── Nav meta: values the editor already holds ──────────────────────────
   const identityActive = bot ? identityKinds(bot, capabilities.available).filter((kind) => identityOn(bot, kind)) : [];
@@ -538,14 +558,18 @@ export function AgentEditor({
   };
 
   const metaLine = [
-    bot ? (bot.personal && bot.visibility !== 'workspace' ? t('general.personal') : t('general.team')) : null,
+    bot
+      ? bot.personal && bot.visibility !== 'workspace'
+        ? t(botWords ? 'general.botPersonal' : 'general.personal')
+        : t(botWords ? 'general.botTeam' : 'general.team')
+      : null,
     bot?.personal ? t('general.ownedByYou') : null,
     isPrimaryAgent(draft.behavior ?? {})
       ? counts.peopleCount !== undefined && bot?.visibility !== 'workspace'
         ? t('general.inSidebarFor', { count: counts.peopleCount })
         : t('general.inSidebar')
       : null,
-    config.default_agent === agent.name ? t('general.defaultAgent') : null,
+    config.default_agent === agent.name ? t(botWords ? 'general.botDefault' : 'general.defaultAgent') : null,
     draft.enabled === false ? t('general.off') : null,
   ]
     .filter(Boolean)
@@ -845,6 +869,7 @@ export function AgentEditor({
       label={rowLabel}
       hrefOf={(row) => agentEditorHref(pathname, row)}
       onSelect={host === 'dialog' ? (row) => go(row) : undefined}
+      botWords={botWords}
       heading={
         host === 'dialog' ? (
           <div className="flex h-8 min-w-0 items-center gap-2 px-2.5">
@@ -944,6 +969,7 @@ function AgentEditorNav({
   hrefOf,
   onSelect,
   heading,
+  botWords = false,
 }: {
   host: AgentEditorHost;
   rows: readonly AgentEditorRow[];
@@ -954,13 +980,18 @@ function AgentEditorNav({
   hrefOf: (row: AgentEditorRow) => string;
   onSelect?: (row: AgentEditorRow) => void;
   heading?: ReactNode;
+  /** `kortix_bot` is on: the nav says Bot, not agent. */
+  botWords?: boolean;
 }) {
   const t = useTranslations('agentSettings.nav');
+  const groupLabel = (key: string) => (botWords && key === 'agent' ? t('groups.bot') : t(`groups.${key}`));
+  const navLabel = botWords ? t('botLabel') : t('label');
   const tTabs = useTranslations('agentEditor.tabs');
   const inPage = useInPageNavigate();
+  const rowSet = new Set(rows);
   const groups = AGENT_EDITOR_GROUPS.map((group) => ({
     key: group.key,
-    rows: (group.rows as readonly AgentEditorRow[]).filter((row) => rows.includes(row)),
+    rows: (group.rows as readonly AgentEditorRow[]).filter((row) => rowSet.has(row)),
   })).filter((group) => group.rows.length > 0);
 
   const item = (row: AgentEditorRow, pill: boolean) => {
@@ -1015,7 +1046,7 @@ function AgentEditorNav({
 
   return (
     <>
-      <nav aria-label={t('label')} className="shrink-0 border-b md:hidden">
+      <nav aria-label={navLabel} className="shrink-0 border-b md:hidden">
         {heading ? <div className="px-2 pt-3">{heading}</div> : null}
         <FadedScrollArea orientation="horizontal" fadeColor="from-background">
           <div className="flex w-max items-center gap-1 px-2 py-2">{groups.flatMap((group) => group.rows.map((row) => item(row, true)))}</div>
@@ -1026,14 +1057,14 @@ function AgentEditorNav({
         style={host === 'page' ? { width: SETTINGS_SIDEBAR_WIDTH_PX } : undefined}
       >
         <nav
-          aria-label={t('label')}
+          aria-label={navLabel}
           className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2 pt-3 pb-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {heading}
           {groups.map((group) => (
-            <div key={group.key} role="group" aria-label={t(`groups.${group.key}`)}>
+            <div key={group.key} role="group" aria-label={groupLabel(group.key)}>
               {(
-                <div className="text-muted-foreground flex h-7 items-center px-2.5 text-xs font-medium">{t(`groups.${group.key}`)}</div>
+                <div className="text-muted-foreground flex h-7 items-center px-2.5 text-xs font-medium">{groupLabel(group.key)}</div>
               )}
               <div className="flex flex-col gap-px">{group.rows.map((row) => item(row, false))}</div>
             </div>

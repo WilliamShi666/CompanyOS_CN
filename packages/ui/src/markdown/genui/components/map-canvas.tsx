@@ -14,7 +14,7 @@
 
 import type { MapOptions } from 'maplibre-gl';
 import { useIsDark } from '../../../hooks/use-is-dark';
-import { useState, type ReactNode } from 'react';
+import { useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
 import { MarkdownImage } from '../../unified-markdown';
 import { Button } from '../../../primitives/button';
@@ -151,6 +151,8 @@ function PlaceCard({ place }: { place: MapPlace }) {
   );
 }
 
+const subscribeNoop = () => () => {};
+
 export default function GenuiMapCanvas({
   places,
   route,
@@ -167,8 +169,10 @@ export default function GenuiMapCanvas({
 }) {
   const t = useTranslations('genui');
   const isDark = useIsDark();
-  // No document in a server render (the share page): the client computes it when it hydrates.
-  const [routeColor] = useState(() => (route && typeof document !== 'undefined' ? routeRgb() : null));
+  const isClient = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const hasRoute = Boolean(route);
+  // No document in a server render (the share page): compute after hydration.
+  const routeColor = useMemo(() => (hasRoute && isClient ? routeRgb() : null), [hasRoute, isClient]);
 
   // Frame every place and every route point.
   // MapLibre reads the view once, at creation; `map.tsx` mounts this only once the block settles.

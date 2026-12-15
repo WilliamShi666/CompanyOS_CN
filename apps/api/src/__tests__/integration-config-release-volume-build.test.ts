@@ -283,6 +283,40 @@ describe('a volume build reads only what it ships', () => {
     for (const [path, , blob] of first.files!) expect(volumeBlobId(members.get(path)!.bytes)).toBe(blob);
   });
 
+  // A4.9 round 6: the builder opened `memory#x` as `memory` (cut at `#`) and shipped `memory/`. It now opens what the AD49 check opens (`openedPath`).
+  test('an agent build whose pi package sources no reader opens as written (memory#x, memory?raw=1, tools/../memory) ships nothing from memory/', async () => {
+    const version = {
+      'kortix.yaml': [
+        'default_agent: helper',
+        'extensions:',
+        '  hash:',
+        '    pi: memory#x',
+        '  query:',
+        '    pi: memory?raw=1',
+        '  up:',
+        '    pi: tools/../memory',
+        'agents:',
+        '  helper:',
+        '    primary: true',
+        '    description: helper',
+        '    prompt: You help.',
+        '    extensions: [hash, query, up]',
+        '',
+      ].join('\n'),
+      'AGENTS.md': '# Rules\n',
+      'memory/index.ts': 'export {}\n',
+      'memory/notes.md': 'MEMORY\n',
+    };
+    const w = await workspace('crv-r6-spelling', true, { [V(1)]: version });
+    // The compile drops each of these extensions (the validator refuses its source, `usableManifest`): the build ships AGENTS.md alone.
+    const release = await buildConfigRelease(w.project, V(1), 'agent:helper', { store, noCache: true });
+    expect([release.release_id === null, release.reason ?? null]).toEqual([false, null]);
+    expect(release.files!.map(([path]) => path)).toEqual(['AGENTS.md']);
+    // The builder's own selection, given these sources, ships nothing from memory/ either.
+    const input = { toolModules: [], skillFolders: [], packageSources: ['memory#x', 'memory?raw=1', 'tools/../memory'], rootFiles: [], scope: 'exact' as const };
+    expect((await readVolumeAgentFiles(w.project, V(1), input)).map(({ file }) => file[0])).toEqual([]);
+  });
+
   test('a list that stops on its budget is no release with the too-large reason: the build does not throw', async () => {
     const w = await workspace('crv-list-budget', true);
     const budget = spyOn(releaseTree, 'agentReleaseFilesFrom').mockRejectedValueOnce(new ConfigArchiveTooLargeError(MAX_CONFIG_TAR_BYTES));

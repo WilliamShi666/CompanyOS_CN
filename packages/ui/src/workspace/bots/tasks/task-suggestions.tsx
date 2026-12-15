@@ -13,7 +13,10 @@ import { EmptyState } from '../../../primitives/empty-state';
 import { ErrorState } from '../../../primitives/error-state';
 import Hint from '../../../primitives/hint';
 import Loading from '../../../primitives/loading';
+import { TextShimmer } from '../../../primitives/text-shimmer';
 import { Skeleton } from '../../../primitives/skeleton';
+import { plainTextFromMarkdown } from '../../../markdown/inline-code-text';
+import { UiLink as Link } from '../../../providers/ui-provider';
 import { BotMarkTile } from '../../../internal/components/bot-mark';
 import { botAnsweredSince, suggestionAppList, suggestionReason, suggestionWaitOver, type BotPostMark } from './task-model';
 import { LEAD } from './task-row';
@@ -84,7 +87,7 @@ export function SuggestButton({ botName, waiting, onAsk }: { botName: string; wa
   return (
     <Hint side="bottom" label={label}>
       <Button variant="ghost" size="icon" aria-label={label} aria-busy={waiting || undefined} disabled={waiting} onClick={onAsk}>
-        <ArrowsClockwiseIcon />
+        {waiting ? <Loading /> : <ArrowsClockwiseIcon />}
       </Button>
     </Hint>
   );
@@ -112,6 +115,11 @@ export interface SuggestionListProps {
   onDismiss: (task: BotTask) => void;
   /** The Bot of a row in a cross-Bot list; null on one Bot's list. */
   botOf: (task: BotTask) => Pick<Bot, 'bot_id' | 'name' | 'color' | 'builtin'> | null;
+  /** The link that opens a suggestion in the detail. */
+  hrefOf: (task: BotTask) => string;
+  /** The open task, drawn selected. */
+  selected: string | null;
+  onPrefetch: (taskId: string) => void;
 }
 
 /**
@@ -124,7 +132,7 @@ export interface SuggestionListProps {
  * "Connect an app" there. One live
  * region, always mounted, reads both to a screen reader.
  */
-export function SuggestionList({ tasks, loading, failed, onRetry, botName, waiting, foundNone, apps, noApps, onConnect, onAsk, onStart, onDismiss, botOf }: SuggestionListProps) {
+export function SuggestionList({ tasks, loading, failed, onRetry, botName, waiting, foundNone, apps, noApps, onConnect, onAsk, onStart, onDismiss, botOf, hrefOf, selected, onPrefetch }: SuggestionListProps) {
   const t = useTranslations('botTasks');
   // One action per beat: the row under the pointer changes as soon as a row leaves.
   const acted = useRef(0);
@@ -164,7 +172,7 @@ export function SuggestionList({ tasks, loading, failed, onRetry, botName, waiti
   } else if (tasks.length === 0 && waiting && botName) {
     body = (
       <div className="px-1.5">
-        <LookingRow text={looking} />
+        <LookingRows text={looking} rows={3} />
       </div>
     );
   } else if (unconnected && botName) {
@@ -202,10 +210,19 @@ export function SuggestionList({ tasks, loading, failed, onRetry, botName, waiti
       <div className="px-1.5 pb-6">
         <ul aria-label={t('tabs.suggested')}>
           {tasks.map((task) => (
-            <SuggestionRow key={task.task_id} task={task} bot={botOf(task)} onStart={once(onStart)} onDismiss={once(onDismiss)} />
+            <SuggestionRow
+              key={task.task_id}
+              task={task}
+              bot={botOf(task)}
+              href={hrefOf(task)}
+              selected={task.task_id === selected}
+              onPrefetch={onPrefetch}
+              onStart={once(onStart)}
+              onDismiss={once(onDismiss)}
+            />
           ))}
         </ul>
-        {waiting && botName ? <LookingRow text={looking} /> : null}
+        {waiting && botName ? <LookingRows text={looking} rows={1} /> : null}
       </div>
     );
   }
@@ -219,14 +236,23 @@ export function SuggestionList({ tasks, loading, failed, onRetry, botName, waiti
   );
 }
 
-/** The Bot looks for suggestions: the spinner in the rows' lead slot and one quiet line. */
-function LookingRow({ text }: { text: string }) {
+/**
+ * The Bot looks for suggestions: one shimmering line that says where it looks,
+ * on the rows' name edge, then placeholder rows in the loaded layout where the
+ * new suggestions land. Under existing rows one placeholder says "more are coming".
+ */
+function LookingRows({ text, rows }: { text: string; rows: number }) {
   return (
-    <div aria-hidden className="flex h-13 items-center gap-3 px-3">
-      <span className={cn(LEAD, 'self-start pt-2')}>
-        <Loading className="size-3.5" />
-      </span>
-      <span className="text-muted-foreground min-w-0 self-start truncate pt-1.5 text-sm leading-5">{text}</span>
+    <div aria-hidden>
+      <div className="flex h-8 items-center gap-3 px-3">
+        <span className={LEAD} />
+        <TextShimmer className="min-w-0 truncate text-sm leading-5">{text}</TextShimmer>
+      </div>
+      <ul>
+        {Array.from({ length: rows }, (_, index) => (
+          <SuggestionRowSkeleton key={index} index={index} />
+        ))}
+      </ul>
     </div>
   );
 }
@@ -237,37 +263,44 @@ function SuggestionRowSkeleton({ index }: { index: number }) {
   return (
     <li aria-hidden className="flex h-13 items-center gap-3 px-3">
       <span className={cn(LEAD, 'self-start pt-2')}>
-        <Skeleton className="size-4 rounded-full" />
+        <Skeleton className="py-0 size-4 rounded-full" />
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <Skeleton className={cn('h-3.5', widths[index % widths.length])} />
-        <Skeleton className="h-3 w-1/3" />
+      <span className="flex min-w-0 flex-1 flex-col gap-2">
+        <Skeleton className={cn('h-3 rounded-full py-0', widths[index % widths.length])} />
+        <Skeleton className="py-0 h-2.5 rounded-full w-1/3" />
       </span>
-      <Skeleton className="h-6 w-13 shrink-0 rounded-lg" />
+      <Skeleton className="py-0 h-6 w-13 shrink-0 rounded-lg" />
     </li>
   );
 }
 
 /**
  * One suggestion, in the task row's two lines and on its grid: the task, then
- * why (and, across Bots, whose it is). Start is always there; the dismiss
- * shows on hover, on focus and on touch, in a slot of its own, so nothing
- * moves. The row opens nothing, so it has no hover fill. After Start or
- * dismiss, focus moves to the next suggestion (else the one before).
+ * why (and, across Bots, whose it is). The row opens the suggestion in the
+ * detail (its plan and Start task); Start on the row starts it without
+ * opening it. The dismiss shows on hover, on focus and on touch, in a slot
+ * of its own, so nothing moves. After Start or dismiss, focus moves to the
+ * next suggestion (else the one before).
  */
-function SuggestionRow({
+export function SuggestionRow({
   task,
   bot,
+  href,
+  selected,
+  onPrefetch,
   onStart,
   onDismiss,
 }: {
   task: BotTask;
   bot: Pick<Bot, 'bot_id' | 'name' | 'color' | 'builtin'> | null;
+  href: string;
+  selected: boolean;
+  onPrefetch: (taskId: string) => void;
   onStart: (task: BotTask) => void;
   onDismiss: (task: BotTask) => void;
 }) {
   const t = useTranslations('botTasks.suggested');
-  const reason = suggestionReason(task);
+  const reason = plainTextFromMarkdown(suggestionReason(task) ?? '');
   const act = (action: (task: BotTask) => void) => (event: MouseEvent<HTMLButtonElement>) => {
     // Before the row leaves: its neighbour takes the focus this button holds.
     const row = event.currentTarget.closest('li');
@@ -276,20 +309,25 @@ function SuggestionRow({
     action(task);
   };
   return (
-    <li data-task-id={task.task_id} className="group/row flex h-13 items-center gap-3 rounded-lg px-3">
+    <li
+      data-task-id={task.task_id}
+      data-selected={selected || undefined}
+      className={cn('group/row relative flex h-13 items-center gap-3 rounded-lg px-3 transition-colors duration-(--duration-fast)', selected ? 'bg-active' : 'hover:bg-hover')}
+      onPointerEnter={() => onPrefetch(task.task_id)}
+    >
       <span className={cn(LEAD, 'self-start pt-2')}>
         <TaskStatusGlyph task={task} />
       </span>
-      <span className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-        <span className="text-foreground truncate text-sm leading-5" title={task.title}>
-          {task.title}
-        </span>
+      <Link
+        href={href}
+        prefetch={false}
+        aria-current={selected ? 'true' : undefined}
+        onFocus={() => onPrefetch(task.task_id)}
+        className="focus-visible:after:ring-ring flex min-w-0 flex-1 flex-col justify-center gap-0.5 outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset"
+      >
+        <span className={cn('text-foreground truncate text-sm leading-5', selected && 'font-medium')}>{task.title}</span>
         <span className="text-muted-foreground flex min-h-4 min-w-0 items-center gap-1.5 text-xs leading-4">
-          {reason ? (
-            <span className="min-w-0 truncate" title={reason}>
-              {reason}
-            </span>
-          ) : null}
+          {reason ? <span className="min-w-0 truncate">{reason}</span> : null}
           {bot ? (
             <span className="flex shrink-0 items-center gap-1">
               {reason ? <span aria-hidden>·</span> : null}
@@ -298,19 +336,21 @@ function SuggestionRow({
             </span>
           ) : null}
         </span>
+      </Link>
+      <span className="relative z-10 flex shrink-0 items-center gap-1">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t('dismiss', { title: task.title })}
+          className="opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100"
+          onClick={act(onDismiss)}
+        >
+          <Close />
+        </Button>
+        <Button data-row-focus variant="secondary" size="xs" aria-label={t('startTask', { title: task.title })} onClick={act(onStart)}>
+          {t('start')}
+        </Button>
       </span>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-label={t('dismiss', { title: task.title })}
-        className="opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(hover:none)]:opacity-100"
-        onClick={act(onDismiss)}
-      >
-        <Close />
-      </Button>
-      <Button data-row-focus variant="secondary" size="xs" aria-label={t('startTask', { title: task.title })} onClick={act(onStart)}>
-        {t('start')}
-      </Button>
     </li>
   );
 }

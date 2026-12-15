@@ -441,6 +441,18 @@ if [ "${KORTIX_DRIVE_SYNC:-}" = "1" ]; then
     { sudo -n mkdir -p /drives && sudo -n chown "$(id -u):$(id -g)" /drives; } 2>/dev/null \
       || echo "[entrypoint] drive sync: cannot hand /drives to $(id -un) (no passwordless sudo); the daemon syncs into ~/drives" >&2
   fi
+  # A Platinum box with copies of single files its person picked
+  # (KORTIX_DRIVE_COPIES=1): the copies land in /drives/me, which Platinum may
+  # have made as root to hold a picked folder's mount. Hand it to the runtime
+  # user unless it is a mount itself.
+  if [ "${KORTIX_DRIVE_COPIES:-}" = "1" ] && ! mountpoint -q /drives/me 2>/dev/null; then
+    if [ "$(id -u)" -eq 0 ]; then
+      mkdir -p /drives/me && chown "$(id -u):$(id -g)" /drives/me || true
+    else
+      { sudo -n mkdir -p /drives/me && sudo -n chown "$(id -u):$(id -g)" /drives/me; } 2>/dev/null \
+        || echo "[entrypoint] drive copies: cannot hand /drives/me to $(id -un)" >&2
+    fi
+  fi
 fi
 
 DEADLINE_S=120

@@ -207,7 +207,7 @@ export function ProfileTabView({
             value={nameDraft}
             onChange={(e) => onNameDraftChange(e.target.value)}
             placeholder={copy.namePlaceholder}
-            className="h-8 w-56"
+            className="w-56"
           />
           {isNameDirty ? (
             <Button type="button" onClick={onSaveName} disabled={isSavingName}>
@@ -240,7 +240,7 @@ export function ProfileTab() {
       ),
     [t],
   );
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -264,15 +264,22 @@ export function ProfileTab() {
 
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const avatarPreviewRef = useRef<string | null>(null);
-  useEffect(() => {
-    avatarPreviewRef.current = avatarPreview;
-  }, [avatarPreview]);
+  const clearAvatarPreview = () => {
+    if (avatarPreviewRef.current) {
+      URL.revokeObjectURL(avatarPreviewRef.current);
+      avatarPreviewRef.current = null;
+    }
+    setAvatarPreview(null);
+  };
   // On unmount (for example, the panel closes mid-upload), revoke the preview
   // blob URL that is current at that moment. The ref tracks every new preview,
   // so the cleanup never revokes a stale URL captured when the effect ran.
   useEffect(() => {
     return () => {
-      if (avatarPreviewRef.current) URL.revokeObjectURL(avatarPreviewRef.current);
+      if (avatarPreviewRef.current) {
+        URL.revokeObjectURL(avatarPreviewRef.current);
+        avatarPreviewRef.current = null;
+      }
     };
   }, []);
 
@@ -301,14 +308,12 @@ export function ProfileTab() {
       return publicUrl;
     },
     onSuccess: () => {
-      if (avatarPreviewRef.current) URL.revokeObjectURL(avatarPreviewRef.current);
-      setAvatarPreview(null);
+      clearAvatarPreview();
       successToast(tI18nComplete('text5f2e85f50ed3'));
       queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY });
     },
     onError: (error: Error, file) => {
-      if (avatarPreviewRef.current) URL.revokeObjectURL(avatarPreviewRef.current);
-      setAvatarPreview(null);
+      clearAvatarPreview();
       // A request that never reached a server: say so and offer a retry, not "Failed to fetch" (KRTX-2838).
       if (isOfflineUploadError(error)) {
         errorToast(t('toasts.avatarUploadOffline'), {
@@ -349,7 +354,9 @@ export function ProfileTab() {
       return;
     }
     if (avatarPreviewRef.current) URL.revokeObjectURL(avatarPreviewRef.current);
-    setAvatarPreview(URL.createObjectURL(file));
+    const nextUrl = URL.createObjectURL(file);
+    avatarPreviewRef.current = nextUrl;
+    setAvatarPreview(nextUrl);
     uploadAvatarMutation.mutate(file);
   };
 

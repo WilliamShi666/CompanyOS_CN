@@ -129,6 +129,9 @@ export function useAutoScroll({ hasContent = false }: UseAutoScrollOptions = {})
     ownScrollUntilRef.current = Math.max(ownScrollUntilRef.current, performance.now() + ms);
   }, []);
 
+  /** Cached height last written to `spacerElRef` — avoids forcing layout with `spacer.offsetHeight` after writes. */
+  const spacerHeightRef = useRef(BOTTOM_GAP_PX);
+  const spacerMeasuredRef = useRef(false);
   /** The one bit, with its reason, mirrored onto the scroll element as `data-follow` /
    *  `data-follow-why`, so "why did it stop following?" is never a guess. */
   const setFollow = useCallback((next: boolean, why: string) => {
@@ -150,16 +153,29 @@ export function useAutoScroll({ hasContent = false }: UseAutoScrollOptions = {})
     return sentElRef.current;
   }, []);
 
-  /** Size the room under the content (`roomUnderSent`). */
-  const sizeRoom = useCallback(() => {
-    const el = scrollRef.current;
+  /** Compute the next spacer height (READ-ONLY — no DOM writes). */
+  const readSpacerPlan = useCallback((el: HTMLElement | null) => {
     const spacer = spacerElRef.current;
-    if (!spacer) return;
+    if (!spacer) return null;
+    if (!spacerMeasuredRef.current) {
+      spacerHeightRef.current = spacer.offsetHeight || BOTTOM_GAP_PX;
+      spacerMeasuredRef.current = true;
+    }
+    const prevRoom = spacerHeightRef.current;
     const sent = el ? sentElement() : null;
     const tail = sent ? spacer.getBoundingClientRect().top - sent.getBoundingClientRect().top : null;
     const room = roomUnderSent({ viewport: el?.clientHeight ?? 0, tail });
-    if (spacer.style.height !== `${room}px`) spacer.style.height = `${room}px`;
+    return { spacer, prevRoom, room };
   }, [sentElement]);
+
+  /** Apply a precomputed spacer plan (WRITE-ONLY — no DOM reads). */
+  const applySpacerPlan = useCallback((plan: { spacer: HTMLElement; prevRoom: number; room: number } | null) => {
+    if (!plan) return;
+    if (plan.room !== plan.prevRoom || plan.spacer.style.height !== `${plan.room}px`) {
+      plan.spacer.style.height = `${plan.room}px`;
+      spacerHeightRef.current = plan.room;
+    }
+  }, []);
 
   const stopGlide = useCallback(() => {
     glideRef.current = null;
@@ -199,29 +215,43 @@ export function useAutoScroll({ hasContent = false }: UseAutoScrollOptions = {})
     glideFrameRef.current = requestAnimationFrame(step);
   }, [stopGlide, markOwnScroll, setFollow]);
 
-  /** Size the room, then put a following viewport at the end. */
+  /** Size the room, then put a following viewport at the end (strict Read -> Write phase separation). */
   const settle = useCallback(() => {
-    sizeRoom();
     const el = scrollRef.current;
-    if (!el) return;
+    // ── READ PHASE ────────────────────────────────────────────────────────
+    const plan = readSpacerPlan(el);
+    if (!el) {
+      applySpacerPlan(plan);
+      return;
+    }
+    const clientHeight = el.clientHeight;
+    const scrollHeight = el.scrollHeight;
+    const scrollTop = el.scrollTop;
+    const room = plan ? plan.room : spacerHeightRef.current;
+    const roomDelta = plan ? plan.room - plan.prevRoom : 0;
+    const expectedScrollHeight = scrollHeight + roomDelta;
+    const hasSentEl = sendWaitRef.current !== null ? Boolean(sentElement()) : false;
+
+    // ── WRITE PHASE (zero layout reads below) ─────────────────────────────
+    applySpacerPlan(plan);
     if (!followRef.current) {
       // A view that does not follow (a pinned send, a reader above the end) is offered the end.
-      setShowScrollButton(chevronVisible(distanceFromEnd(el) - (spacerElRef.current?.offsetHeight ?? BOTTOM_GAP_PX)));
+      setShowScrollButton(chevronVisible(expectedScrollHeight - scrollTop - clientHeight - room));
       return;
     }
     // A send glides once its message renders, and then stays where it lands.
     const waitedSince = sendWaitRef.current;
     if (waitedSince !== null) {
-      if (sentElement() || performance.now() - waitedSince > SENT_WAIT_MS) glide(true);
+      if (hasSentEl || performance.now() - waitedSince > SENT_WAIT_MS) glide(true);
       return;
     }
     // A glide in flight re-aims at the end on its next frame.
     if (glideRef.current) return;
-    const end = el.scrollHeight - el.clientHeight;
-    if (Math.abs(el.scrollTop - end) <= 0.5) return;
+    const end = expectedScrollHeight - clientHeight;
+    if (Math.abs(scrollTop - end) <= 0.5) return;
     markOwnScroll(OWN_SCROLL_MS);
     el.scrollTop = end;
-  }, [sizeRoom, sentElement, glide, markOwnScroll]);
+  }, [readSpacerPlan, applySpacerPlan, sentElement, glide, markOwnScroll]);
 
   const goToEnd = useCallback(
     (behavior: ScrollBehavior, why: string) => {
@@ -229,17 +259,21 @@ export function useAutoScroll({ hasContent = false }: UseAutoScrollOptions = {})
       setFollow(true, why);
       setShowScrollButton(false);
       if (!el) return;
-      // Size the room first: the end is where the content ends with it.
-      sizeRoom();
+      // Read before writing spacer height so we never force a synchronous reflow.
+      const plan = readSpacerPlan(el);
+      const clientHeight = el.clientHeight;
+      const scrollHeight = el.scrollHeight;
+      const roomDelta = plan ? plan.room - plan.prevRoom : 0;
+      applySpacerPlan(plan);
       if (behavior === 'smooth') {
         glide();
         return;
       }
       stopGlide();
       markOwnScroll(OWN_SCROLL_MS);
-      el.scrollTop = el.scrollHeight - el.clientHeight;
+      el.scrollTop = scrollHeight + roomDelta - clientHeight;
     },
-    [setFollow, markOwnScroll, sizeRoom, glide, stopGlide],
+    [setFollow, markOwnScroll, readSpacerPlan, applySpacerPlan, glide, stopGlide],
   );
 
   const scrollToBottom = useCallback(() => goToEnd('auto', 'end'), [goToEnd]);
@@ -269,19 +303,30 @@ export function useAutoScroll({ hasContent = false }: UseAutoScrollOptions = {})
 
   useEffect(() => stopGlide, [stopGlide]);
 
-  // ── Layout observers: content + viewport → settle ──────────────────────
+  // ── Layout observers: content + viewport → settle (rAF-coalesced) ─────
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const content = contentRef.current;
     if (!el || !content) return;
+    let settleRaf = 0;
+    const scheduleSettle = () => {
+      if (settleRaf) return;
+      settleRaf = requestAnimationFrame(() => {
+        settleRaf = 0;
+        settle();
+      });
+    };
     // ResizeObserver fires after layout for the content box (text streamed, a row appeared or
-    // folded, an image loaded) and the viewport (panel resized, composer grew). A DOM change
-    // that keeps the content box's size changes no end, so no MutationObserver is needed.
-    const ro = new ResizeObserver(() => settle());
+    // folded, an image loaded) and the viewport (panel resized, composer grew). Coalescing
+    // into one rAF avoids repeated mid-frame forced reflows when both targets resize together.
+    const ro = new ResizeObserver(scheduleSettle);
     ro.observe(content);
     ro.observe(el);
     settle();
-    return () => ro.disconnect();
+    return () => {
+      if (settleRaf) cancelAnimationFrame(settleRaf);
+      ro.disconnect();
+    };
   }, [settle, hasContent]);
 
   // ── Reader intent ─────────────────────────────────────────────────────
@@ -294,12 +339,13 @@ export function useAutoScroll({ hasContent = false }: UseAutoScrollOptions = {})
       stopGlide();
       setFollow(false, why);
     };
-    const updateChevron = () => {
+    const updateChevron = (dist?: number) => {
       if (followRef.current) {
         setShowScrollButton(false);
         return;
       }
-      setShowScrollButton(chevronVisible(distanceFromEnd(el) - (spacerElRef.current?.offsetHeight ?? BOTTOM_GAP_PX)));
+      const d = dist ?? distanceFromEnd(el);
+      setShowScrollButton(chevronVisible(d - spacerHeightRef.current));
     };
     const maybeResume = (why: string) => {
       if (isAtEnd(distanceFromEnd(el))) {
@@ -355,13 +401,18 @@ export function useAutoScroll({ hasContent = false }: UseAutoScrollOptions = {})
     let lastTop = el.scrollTop;
     let lastScrollHeight = el.scrollHeight;
     let lastClientHeight = el.clientHeight;
-    const onScroll = () => {
+    let scrollRaf = 0;
+    const flushScroll = () => {
+      scrollRaf = 0;
       const top = el.scrollTop;
+      const scrollHeight = el.scrollHeight;
+      const clientHeight = el.clientHeight;
+      const dist = scrollHeight - top - clientHeight;
       const movedTowardEnd = top >= lastTop;
-      const geometryChanged = el.scrollHeight !== lastScrollHeight || el.clientHeight !== lastClientHeight;
+      const geometryChanged = scrollHeight !== lastScrollHeight || clientHeight !== lastClientHeight;
       lastTop = top;
-      lastScrollHeight = el.scrollHeight;
-      lastClientHeight = el.clientHeight;
+      lastScrollHeight = scrollHeight;
+      lastClientHeight = clientHeight;
       // Never fight a scroll we did not make. See `shouldReleaseFollow`.
       if (
         shouldReleaseFollow({
@@ -370,17 +421,21 @@ export function useAutoScroll({ hasContent = false }: UseAutoScrollOptions = {})
           // events after the write's window: the glide's frames are ours while it runs.
           ours: performance.now() < ownScrollUntilRef.current || glideRef.current !== null || sendWaitRef.current !== null,
           geometryChanged,
-          distanceFromEnd: distanceFromEnd(el),
+          distanceFromEnd: dist,
         })
       ) {
         setFollow(false, 'scroll-away');
       }
       // Re-arm only when the viewport ARRIVED at the end moving toward it: the first frame of a
       // keyboard scroll up is 2-3px off the end, inside AT_END_PX.
-      if (!followRef.current && movedTowardEnd && isAtEnd(distanceFromEnd(el))) {
+      if (!followRef.current && movedTowardEnd && isAtEnd(dist)) {
         setFollow(true, 'scroll-to-end');
       }
-      updateChevron();
+      updateChevron(dist);
+    };
+    const onScroll = () => {
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(flushScroll);
     };
     el.dataset.follow = String(followRef.current);
 
@@ -390,6 +445,7 @@ export function useAutoScroll({ hasContent = false }: UseAutoScrollOptions = {})
     document.addEventListener('keydown', onKeyDown, { capture: true, passive: true });
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);

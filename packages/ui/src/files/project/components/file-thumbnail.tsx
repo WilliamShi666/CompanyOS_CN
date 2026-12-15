@@ -59,7 +59,7 @@ export function FileThumbnail({
       <Badge
         variant="transparent"
         size="xs"
-        className="absolute right-2 bottom-2 z-10 font-semibold tracking-wider uppercase backdrop-blur-sm"
+        className="absolute right-2 bottom-2 z-10 font-semibold tracking-wider uppercase"
         style={{
           backgroundColor: extChalk.background,
           color: extChalk.foreground,

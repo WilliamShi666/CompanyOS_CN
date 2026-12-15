@@ -23,7 +23,7 @@
 import { resolveApproval, type SessionAsk } from '@kortix/sdk';
 import { qk, useAnswerSessionAsk, useSessionAsks } from '@kortix/sdk/react';
 import { useQueryClient } from '@tanstack/react-query';
-import { CheckIcon, ShieldWarningIcon } from '@phosphor-icons/react';
+import { CheckIcon, KeyIcon, ShieldWarningIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { agentDisplayName } from '@kortix/shared';
 import { useTranslations } from '../../i18n';
@@ -35,20 +35,16 @@ import { Kbd } from '../../primitives/kbd';
 import { Skeleton } from '../../primitives/skeleton';
 import { errorToast, undoToast } from '../../primitives/toast';
 import type { PermissionRequest, QuestionRequest } from '../../internal/session-types';
-import { COMPOSER_DOCK_TRAY_CLASS } from '../../session/composer/composer';
+import { ASK_DECK_TRAY_CLASS, DECK_KINDS, deckOrder } from './ask-deck-model';
 import { QuestionPrompt } from '../../session/prompts/question-prompt';
 import { SessionPermissionPrompt } from '../../session/prompts/session-permission-prompt';
 import { SessionAccessNotice } from '../../session/prompts/session-access-prompt';
+export { DECK_KINDS, deckOrder } from './ask-deck-model';
 
 /** How long a decision waits for Undo before it is sent. */
 const UNDO_MS = 5_000;
 /** How far a card moves before a swipe decides it. */
 const SWIPE_PX = 96;
-/**
- * The kinds a deck card draws. A connector approval stays in the inbox list.
- * A kind this build does not know is left out, never drawn as an empty card.
- */
-export const DECK_KINDS: ReadonlySet<SessionAsk['kind']> = new Set(['question', 'permission', 'access']);
 
 type Verdict = 'yes' | 'no' | 'always';
 
@@ -66,18 +62,6 @@ function relativeTime(iso: string): string {
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.round(minutes / 60);
   return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
-}
-
-/** The deck's order: oldest first, skipped asks after the rest. Pure; exported for tests. */
-export function deckOrder(asks: readonly SessionAsk[], skipped: readonly string[], hidden: ReadonlySet<string>): SessionAsk[] {
-  const open = asks.filter((ask) => !hidden.has(ask.id));
-  const rank = new Map(skipped.map((id, i) => [id, i]));
-  return [...open].sort((a, b) => {
-    const ra = rank.get(a.id);
-    const rb = rank.get(b.id);
-    if (ra !== undefined || rb !== undefined) return (ra ?? -1) - (rb ?? -1);
-    return a.asked_at < b.asked_at ? -1 : a.asked_at > b.asked_at ? 1 : 0;
-  });
 }
 
 export function AskDeck({
@@ -138,7 +122,7 @@ export function AskDeck({
             askId: entry.ask.id,
             answer: entry.verdict === 'no' || !entry.answers ? { dismiss: true } : { answers: entry.answers },
           });
-        } else if (entry.ask.kind === 'access') {
+        } else if (entry.ask.kind === 'access' || entry.ask.kind === 'grant') {
           await answer.mutateAsync({
             askId: entry.ask.id,
             answer: { decision: entry.verdict === 'no' ? 'deny' : 'allow' },
@@ -302,7 +286,8 @@ function AskCard({
   );
 
   const access = ask.kind === 'access' && ask.access ? ask : null;
-  const yesNo = Boolean(permission || access);
+  const grant = ask.kind === 'grant' && ask.grant ? ask.grant : null;
+  const yesNo = Boolean(permission || access || grant);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -339,7 +324,7 @@ function AskCard({
 
   return (
     <article
-      className={cn(COMPOSER_DOCK_TRAY_CLASS, 'touch-pan-y transition-transform duration-fast ease-out')}
+      className={cn(ASK_DECK_TRAY_CLASS, 'touch-pan-y transition-transform duration-fast ease-out')}
       style={drag ? { transform: `translateX(${drag}px) rotate(${drag / 40}deg)` } : undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -374,6 +359,27 @@ function AskCard({
             onSelect={() => undefined}
             onDecide={(_ask, decision) => onDecide(decision === 'allow' ? 'yes' : 'no')}
           />
+        ) : grant ? (
+          // Standing access a person or an agent asked for: Approve grants it with your own authority.
+          <div className="bg-background border-border flex w-full flex-col gap-3 rounded-xl border p-4">
+            <div className="flex items-start gap-2">
+              <KeyIcon className="text-muted-foreground mt-0.5 size-4 shrink-0" />
+              <div className="flex min-w-0 flex-col gap-1">
+                <p className="text-foreground text-sm font-medium">{ask.title}</p>
+                {grant.reason ? <p className="text-muted-foreground text-sm">{grant.reason}</p> : null}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => onDecide('no')}>
+                {t('deny')}
+                <Kbd className="ml-1">N</Kbd>
+              </Button>
+              <Button onClick={() => onDecide('yes')}>
+                {t('approve')}
+                <Kbd className="ml-1">Y</Kbd>
+              </Button>
+            </div>
+          </div>
         ) : null}
       </div>
       <div className="bg-background border-border text-muted-foreground flex w-full items-center gap-2 rounded-xl border px-3 py-2 text-xs">

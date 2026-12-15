@@ -1,4 +1,4 @@
-import { errorToast, warningToast } from '../../primitives/toast';
+import { errorToast, successToast, warningToast } from '../../primitives/toast';
 import type { UiTranslator } from '../../i18n';
 import {
   isGitMirrorUnavailableNoiseMessage,
@@ -11,7 +11,7 @@ import { projectIdFromPathname } from '../stores/project-switch-store';
 import { capabilityTabHref } from './capability-tab-routes';
 import type { BillingState } from '@kortix/sdk';
 import { BillingError, formatBillingErrorForUI, isBillingError } from '@kortix/sdk/react';
-import { platformConfig } from '@kortix/sdk';
+import { platformConfig, requestAccess, requestAccessOf } from '@kortix/sdk';
 import { captureException } from '../../lib/telemetry';
 
 export interface ApiError extends Error {
@@ -314,6 +314,44 @@ export const handleApiError = (
         },
       ];
       errorToast(v2Message ?? errorMessage, { actions, duration: 10000 });
+    }
+    return;
+  }
+
+  // A refusal a grant can fix (`request_access` on the 403: an agent this
+  // person may not run, an App they may not open): the toast offers
+  // "Request access", which asks whoever may grant it.
+  const ask = v2Status === 403 ? requestAccessOf(error) : null;
+  if (ask) {
+    const message = formatErrorMessage(extractErrorMessage(error), context);
+    if (!context?.silent && !shouldSuppressDuplicate(403, message)) {
+      const projectId =
+        typeof window === 'undefined' ? null : projectIdFromPathname(window.location.pathname);
+      const actions = projectId
+        ? [{
+            label: tI18nComplete('requestAccess'),
+            onClick: () => {
+              requestAccess(projectId, ask).then(
+                () => successToast(tI18nComplete('requestAccessSent')),
+                (failure: unknown) => errorToast(failure instanceof Error ? failure.message : String(failure)),
+              );
+            },
+          }]
+        : undefined;
+      errorToast(message, { actions, duration: 10000 });
+    }
+    return;
+  }
+
+  // Your files (flag `path_access`): a picked path outside the person's own
+  // folder (400 `invalid_file_scope`), or a choice where Drive-style access is
+  // off (400 `file_scope_unavailable`). Plain words, never the code. One toast
+  // per code: the SDK sink and a mutation's own handler may both report it.
+  if (v2Code === 'invalid_file_scope' || v2Code === 'file_scope_unavailable') {
+    if (!context?.silent) {
+      errorToast(tI18nComplete(v2Code === 'invalid_file_scope' ? 'fileScopeInvalid' : 'fileScopeUnavailable'), {
+        id: v2Code,
+      });
     }
     return;
   }

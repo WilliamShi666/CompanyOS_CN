@@ -4,15 +4,18 @@
 // it; the agent's grants in kortix.yaml decide which ones are on.
 
 import { createRoute, z } from '@hono/zod-openapi';
+import type { ManifestOrigins } from '@kortix/manifest-schema';
 import { PROJECT_ACTIONS } from '../../iam/actions';
+import { REGISTERED_FILE } from '../../iam/path-access';
 import { auth, errors, json } from '../../openapi';
 import { listManagedSkills } from '../../skills/catalog';
 import { agentNotDeclaredError } from '../agents';
 import { readProjectSkillDescriptions } from '../git';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { buildAgentCapabilities } from '../lib/agent-capabilities';
+import { agentConfigNotShared } from '../lib/agent-config-access';
 import { projectsApp } from '../lib/app';
-import { type HiddenResources, hiddenResourcesForRequest, skillSlugFromPath } from '../lib/project-resources';
+import { hiddenResourcesForRequest, type ReadScope, skillSlugFromPath } from '../lib/project-resources';
 import { featureFlagsEnvValue } from '../lib/feature-flag-env';
 import { configReaderAt, rethrowConfigVolumeUnavailable } from '../config-source';
 import { enabledBuiltinAgentKey, projectBuiltinAgents } from '../lib/my-kortix-agent';
@@ -48,12 +51,31 @@ const CapabilitiesSchema = z.object({
 
 const ProjectCapabilitiesSchema = CapabilitiesSchema.omit({ agent: true });
 
-/** `manifest` without the skills the caller is scoped out of: a skill is keyed by its folder's slug, as the grant store keys it. */
-function withoutHiddenSkills(manifest: Record<string, unknown>, hidden: HiddenResources): Record<string, unknown> {
-  const skills = manifest.skills;
-  if (!skills || typeof skills !== 'object' || Array.isArray(skills)) return manifest;
-  const visible = Object.entries(skills).filter(([name, folder]) => !hidden.skill(skillSlugFromPath(`${String(folder)}/SKILL.md`) ?? name));
-  return { ...manifest, skills: Object.fromEntries(visible) };
+/**
+ * `manifest` without the registry entries the caller may not see: a skill by
+ * its folder's slug, as the grant store keys it, and its `SKILL.md`; a tool
+ * and an extension by the file that declares it (`origins`, the import
+ * resolver's; `root` with no import) and the workspace file it runs.
+ */
+function withoutHiddenEntries(manifest: Record<string, unknown>, hidden: ReadScope, root: string, origins?: ManifestOrigins): Record<string, unknown> {
+  const visible = (key: 'skills' | 'tools' | 'extensions', shown: (name: string, entry: unknown) => boolean) => {
+    const map = manifest[key];
+    return map && typeof map === 'object' && !Array.isArray(map) ? { [key]: Object.fromEntries(Object.entries(map).filter(([name, entry]) => shown(name, entry))) } : {};
+  };
+  const readable = (key: 'tools' | 'extensions', kind: 'tool' | 'extension') => (name: string, entry: unknown) => {
+    const declared = origins?.[key];
+    const files = [declared && Object.hasOwn(declared, name) ? declared[name]! : root, REGISTERED_FILE[kind](entry)];
+    return !files.some((file) => file !== null && hidden.entry(file));
+  };
+  return {
+    ...manifest,
+    ...visible('skills', (name, folder) => {
+      const file = `${String(folder)}/SKILL.md`;
+      return !hidden.skill(skillSlugFromPath(file) ?? name, file);
+    }),
+    ...visible('tools', readable('tools', 'tool')),
+    ...visible('extensions', readable('extensions', 'extension')),
+  };
 }
 
 /** The project's catalog: every tool, skill and extension any of its agents can be given. */
@@ -81,11 +103,12 @@ async function projectCatalog(c: Parameters<typeof loadProjectForUser>[0], proje
   // An agent or a skill outside the caller's scope answers as an undeclared one,
   // and the catalog leaves it out (the file routes' rule).
   const hidden = await hiddenResourcesForRequest({ actor: loaded.actor, projectId, row: loaded.row });
-  const raw: Record<string, unknown> = hidden ? withoutHiddenSkills(manifest?.raw ?? {}, hidden) : (manifest?.raw ?? {});
+  const raw: Record<string, unknown> = hidden && manifest ? withoutHiddenEntries(manifest.raw, hidden, manifest.path, manifest.imports?.origins) : (manifest?.raw ?? {});
   if (manifest && agentName !== null) {
     const builtin = enabledBuiltinAgentKey(agentName, projectBuiltinAgents(manifest.raw));
     const notDeclared = builtin ? null : agentNotDeclaredError(manifest, agentName, hidden?.agent ?? (() => false));
     if (notDeclared) return { error: { body: notDeclared, status: 404 as const } };
+    if (!builtin && hidden?.agentConfig(agentName)) return { error: { body: agentConfigNotShared(agentName), status: 403 as const } };
   }
 
   const registered = raw.skills;
@@ -136,6 +159,7 @@ export function registerAgentCapabilitiesRoutes(): void {
       'x-kortix-exposure': 'agent',
       tags: ['projects'],
       summary: "List an agent's tools, skills and extensions",
+      description: 'With `path_access` on, an agent the caller may run and whose file is not shared with them answers 403 `agent_config_not_shared`.',
       ...auth,
       request: { params: z.object({ workspaceId: z.string(), agentName: z.string() }) },
       responses: { 200: json(CapabilitiesSchema, 'The agent capability catalog'), ...errors(400, 403, 404) },

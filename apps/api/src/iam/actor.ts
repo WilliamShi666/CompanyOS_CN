@@ -345,17 +345,20 @@ export async function tokenCredential(
   sessionId: string | null,
   /** The token's row as this request already read it, when it did. */
   known?: TokenBinding,
+  /** The token's user as this request authenticated it: a token that names
+   *  its own service account authorizes as its agent, whatever its grant. */
+  userId?: string,
 ): Promise<Credential> {
   const binding = known ?? (await loadTokenBinding(tokenId));
   const serviceAccountId = binding?.serviceAccountId ?? null;
   if (serviceAccountId) {
-    const [activated, agentPrincipal] = await Promise.all([
-      accountId ? loadServiceAccountActivation(serviceAccountId, accountId) : Promise.resolve(false),
-      agentPrincipalModeFor(binding?.projectId ?? null, binding?.agentGrant ?? null),
-    ]);
     // A key that names a service account and no session (`sessionId` read from
     // the row; the request's own value when the seeded binding lacks it).
     const tokenSessionId = binding?.sessionId !== undefined ? binding.sessionId : sessionId;
+    const [activated, agentPrincipal] = await Promise.all([
+      accountId ? loadServiceAccountActivation(serviceAccountId, accountId) : Promise.resolve(false),
+      agentPrincipalModeFor(binding?.projectId ?? null, binding?.agentGrant ?? null, { serviceAccountId, userId, sessionId: tokenSessionId }),
+    ]);
     return {
       kind: 'agent_session',
       tokenId,
@@ -417,7 +420,7 @@ export async function actorForToken(
   return {
     userId,
     accountId,
-    credential: await tokenCredential(tokenId, accountId, opts.sessionId ?? null, opts.known),
+    credential: await tokenCredential(tokenId, accountId, opts.sessionId ?? null, opts.known, userId),
     ctx: opts.ctx ?? {},
   };
 }

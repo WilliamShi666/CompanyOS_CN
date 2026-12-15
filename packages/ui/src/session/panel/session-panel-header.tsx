@@ -1,6 +1,6 @@
 'use client';
 
-import { Badge } from '../../primitives/badge';
+import { CountBadge } from '../../primitives/count-badge';
 import { Button } from '../../primitives/button';
 import Hint from '../../primitives/hint';
 import { Tabs, TabsList, TabsTrigger } from '../../primitives/tabs';
@@ -42,30 +42,25 @@ export function PanelHeaderSwitcher({
         <TabsList
           animate="none"
           size="sm"
-          className="h-7"
           aria-label={tHardcodedUi.raw(
             'componentsSessionSessionLayout.line348JsxAttrAriaLabelSidePanelView',
           )}
         >
-          <TabsTrigger size="xs" value="actions" className="w-fit">
+          <TabsTrigger value="actions" className="w-fit">
             {tHardcodedUi.raw('i18nComplete.textff8059dc6752')}
           </TabsTrigger>
-          <TabsTrigger size="xs" value="browser" className="w-fit">
+          <TabsTrigger value="browser" className="w-fit">
             {tHardcodedUi.raw('i18nComplete.textd31de1a5c5c8')}
           </TabsTrigger>
-          <TabsTrigger size="xs" value="explorer" className="hit-area-2 w-fit">
+          <TabsTrigger value="explorer" className="hit-area-2 w-fit">
             {tHardcodedUi.raw('i18nComplete.textabc7e9892806')}
           </TabsTrigger>
-          <TabsTrigger size="xs" value="terminal" className="hit-area-2 w-fit">
+          <TabsTrigger value="terminal" className="hit-area-2 w-fit">
             {tHardcodedUi.raw('i18nComplete.texte0926fdac700')}
           </TabsTrigger>
-          <TabsTrigger size="xs" value="audit" className="hit-area-2 w-fit gap-1.5">
+          <TabsTrigger value="audit" className="hit-area-2 w-fit gap-1.5">
             {tHardcodedUi.raw('i18nComplete.textbb6aea287396')}
-            {auditBadge > 0 ? (
-              <Badge variant="secondary" size="xs" className="tabular-nums">
-                {auditBadge}
-              </Badge>
-            ) : null}
+            {auditBadge > 0 ? <CountBadge count={auditBadge} /> : null}
           </TabsTrigger>
         </TabsList>
       </Tabs>
@@ -73,7 +68,7 @@ export function PanelHeaderSwitcher({
         <Button
           variant="ghost"
           onClick={onToggleMode}
-          className="text-muted-foreground hover:text-foreground hit-area-2 h-7 cursor-pointer text-xs"
+          className="text-muted-foreground hover:text-foreground hit-area-2 cursor-pointer text-xs"
         >
           {tHardcodedUi.raw('i18nComplete.textd6915875decb')}
         </Button>

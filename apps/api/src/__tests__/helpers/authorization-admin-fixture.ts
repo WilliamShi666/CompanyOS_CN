@@ -75,10 +75,11 @@ export async function expectOrdinaryAdminRefusal(cell: Cell, id: string, input: 
     : { message: 'Admin access required' });
 }
 
-export async function expectAdminMfaRefusals(cell: Cell, operator: MatrixOperator, id: string, input: AdminMatrixInput) {
+export async function expectAdminMfaRefusals(cell: Cell, operator: MatrixOperator, id: string, input: AdminMatrixInput, unchanged?: () => Promise<void>) {
   for (const credential of [operator.aal1, operator.pat]) {
     const refused = await cell.request(id, { ...input, credential });
     expect(refused.status, id).toBe(403);
     expect(await refused.json()).toMatchObject({ code: 'admin_mfa_required' });
+    await unchanged?.();
   }
 }

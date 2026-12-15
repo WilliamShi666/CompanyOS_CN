@@ -363,6 +363,59 @@ describe('terminal protocol v2', () => {
     }
   })
 
+  it('restarts an interactive shell in place when it exits: same id, same stream, a new shell', async () => {
+    const saved = process.env.SHELL
+    process.env.SHELL = '/bin/bash'
+    const daemon = startDaemon()
+    try {
+      const client = new Client(daemon.port, null, { client: 'w1.1' })
+      await client.started()
+      client.type('echo ready-$((1+1))\n')
+      await client.until(() => client.text.includes('ready-2'), 'the first shell')
+      const id = client.start.id
+      const list = async () =>
+        (await (await fetch(`http://127.0.0.1:${daemon.port}/kortix/pty`, { headers: authHeaders() })).json()) as Array<{ id: string; status: string; pid: number }>
+      const before = (await list()).find((row) => row.id === id)!
+      client.type('exit 3\n')
+      await client.until(() => client.messages.some((m) => m.t === 'restart'), 'the restart message')
+      expect(client.messages.find((m) => m.t === 'restart')).toEqual({ t: 'restart', code: 3, signal: null })
+      await client.until(() => client.text.includes('Shell exited (3)'), 'the restart line')
+      client.type('echo again-$((40+2))\n')
+      await client.until(() => client.text.includes('again-42'), 'output of the new shell')
+      expect(client.closed).toBeNull()
+      expect(client.messages.some((m) => m.t === 'exit')).toBe(false)
+      const after = (await list()).find((row) => row.id === id)!
+      expect(after.status).toBe('running')
+      expect(after.pid).not.toBe(before.pid)
+
+      // Removing the terminal ends it for good: no shell comes back.
+      await fetch(`http://127.0.0.1:${daemon.port}/kortix/pty/${id}`, { method: 'DELETE', headers: authHeaders() })
+      await Bun.sleep(300)
+      expect((await list()).some((row) => row.id === id)).toBe(false)
+      client.close()
+    } finally {
+      await daemon.stop()
+      if (saved === undefined) delete process.env.SHELL
+      else process.env.SHELL = saved
+    }
+  })
+
+  it('stops restarting a shell that dies at once, and reports the exit', async () => {
+    const saved = process.env.SHELL
+    process.env.SHELL = '/bin/false'
+    const daemon = startDaemon()
+    try {
+      const client = new Client(daemon.port, null, { client: 'w1.1' })
+      await client.until(() => client.closed !== null, 'the close')
+      expect(client.messages.filter((m) => m.t === 'restart').length).toBe(2)
+      expect(client.messages.at(-1)).toEqual({ t: 'exit', code: 1, signal: null })
+    } finally {
+      await daemon.stop()
+      if (saved === undefined) delete process.env.SHELL
+      else process.env.SHELL = saved
+    }
+  })
+
   it('gives a command that ended before its client connected its whole output from byte 0', async () => {
     const daemon = startDaemon()
     try {

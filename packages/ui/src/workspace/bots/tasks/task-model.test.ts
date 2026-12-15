@@ -65,6 +65,15 @@ describe('groups', () => {
     expect(groups.map((group) => group.id)).toEqual(['needs_you', 'ready', 'working', 'scheduled', 'done']);
   });
 
+  test('a suggestion has its own group, under the open work and over Done', () => {
+    const groups = groupTasks([
+      task('d', { status: 'done', state: 'done', done_at: '2026-12-11T11:00:00.000Z' }),
+      task('g', { status: 'suggested', state: 'suggested' }),
+      task('w', { status: 'working' }),
+    ]);
+    expect(groups.map((group) => group.id)).toEqual(['working', 'suggested', 'done']);
+  });
+
   test('a failed task is its own attention group, after Needs you', () => {
     expect(groupTasks([task('r', { status: 'ready_for_review' }), task('f', { status: 'failed' })]).map((group) => group.id)).toEqual([
       'failed',
@@ -74,6 +83,7 @@ describe('groups', () => {
 
   test('a chat reminder is Scheduled; an archived task rests with Done', () => {
     expect(groupOf({ kind: 'reminder', status: 'working' })).toBe('scheduled');
+    expect(groupOf({ kind: 'reminder', status: 'done' })).toBe('done');
     expect(groupOf({ kind: 'task', status: 'archived' })).toBe('done');
   });
 

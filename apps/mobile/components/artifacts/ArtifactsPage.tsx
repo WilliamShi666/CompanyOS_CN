@@ -489,7 +489,12 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
                     }
                   />
                 ) : (
-                  <SettingsRow
+                  <LibraryArtifactRow
+                    artifact={item.artifact}
+                    onOpen={openArtifact}
+                    onActions={openActions}
+                    longPressLabel={t('artifacts.more')}
+                    accessibilityLabel={`${item.artifact.title}, ${t(`artifacts.type.${item.artifact.type}`)}`}
                     leading={
                       <ArtifactThumbnail
                         artifact={item.artifact}
@@ -500,12 +505,6 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
                         onFail={failPreview}
                       />
                     }
-                    label={item.artifact.title}
-                    value={formatRelativeTime(item.artifact.updated_at)}
-                    onPress={() => openArtifact(item.artifact)}
-                    onLongPress={() => openActions(item.artifact)}
-                    longPressLabel={t('artifacts.more')}
-                    accessibilityLabel={`${item.artifact.title}, ${t(`artifacts.type.${item.artifact.type}`)}`}
                   />
                 )}
               </SettingsGroupItem>
@@ -536,13 +535,43 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
   );
 }
 
+const LibraryArtifactRow = React.memo(function LibraryArtifactRow({
+  artifact,
+  leading,
+  onOpen,
+  onActions,
+  longPressLabel,
+  accessibilityLabel,
+}: {
+  artifact: Artifact;
+  leading: React.ReactNode;
+  onOpen: (artifact: Artifact) => void;
+  onActions: (artifact: Artifact) => void;
+  longPressLabel: string;
+  accessibilityLabel: string;
+}) {
+  const handlePress = React.useCallback(() => onOpen(artifact), [onOpen, artifact]);
+  const handleLongPress = React.useCallback(() => onActions(artifact), [onActions, artifact]);
+  return (
+    <SettingsRow
+      leading={leading}
+      label={artifact.title}
+      value={formatRelativeTime(artifact.updated_at)}
+      onPress={handlePress}
+      onLongPress={handleLongPress}
+      longPressLabel={longPressLabel}
+      accessibilityLabel={accessibilityLabel}
+    />
+  );
+});
+
 /**
  * One App row of the Library, the Apps page's row rules: an App the viewer may
  * not open reads "No access" and ignores taps; one that is not running says
  * so (Not deployed, Suspended) instead of its age. It opens in a browser
  * (arrow, not chevron); while it opens, the spinner replaces the arrow.
  */
-function LibraryAppRow({
+const LibraryAppRow = React.memo(function LibraryAppRow({
   app,
   leading,
   opening,
@@ -562,6 +591,7 @@ function LibraryAppRow({
     : status === 'Running' || app.external_url
       ? formatRelativeTime(app.updated_at)
       : status;
+  const handlePress = React.useCallback(() => onOpen(app), [onOpen, app]);
   return (
     <SettingsRow
       leading={leading}
@@ -570,8 +600,8 @@ function LibraryAppRow({
       disabled={denied}
       external={!denied}
       right={opening ? <KortixLoader size="small" /> : undefined}
-      onPress={() => onOpen(app)}
+      onPress={handlePress}
       accessibilityLabel={`${accessibilityLabel}, ${value}`}
     />
   );
-}
+});

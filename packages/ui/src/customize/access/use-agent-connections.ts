@@ -50,6 +50,8 @@ export interface ConnectionRow {
   siblings: number;
   /** Every account the agent holds on this connector, as saved: what a change rewrites. */
   held: HeldAccount[];
+  /** The agent's default account here is one the viewer is not shown (another member's private account): only its owner moves it. */
+  hasHiddenDefault: boolean;
   /** The connector's rule sets this agent may run under: the shared ones and its own `@<agent>`. */
   ruleSets: readonly string[];
 }
@@ -92,6 +94,7 @@ function rowsOf(agent: string, connector: AccessConnector, cell: Cell, byId: Map
       isDefault: false,
       siblings: 0,
       held,
+      hasHiddenDefault: cell.has_hidden_default === true,
       // Another agent's own set (`@<agent>`) is never this agent's to run under.
       ruleSets: ruleSetsForAgent(connector.policy_sets, agent),
       ...extra,
@@ -119,6 +122,23 @@ function rowsOf(agent: string, connector: AccessConnector, cell: Cell, byId: Map
   };
 }
 
+/**
+ * The accounts a give saves: the agent's accounts as held, then `row`'s. The
+ * new one is the default only when the connector has no default at all: the
+ * agent holds nothing shown, and its default is no hidden account (AD53: only
+ * that account's owner moves it, a mark answers 409).
+ */
+export function accountsAfterGive(row: ConnectionRow, policySet: string | null): HeldAccount[] {
+  return [...row.held, { connection_id: row.connectionId, policy_set: policySet, default: row.held.length === 0 && !row.hasHiddenDefault }];
+}
+
+/** The accounts a remove saves. Removing the default marks the first remaining one; removing another account marks nothing. */
+export function accountsAfterRemove(row: ConnectionRow): HeldAccount[] {
+  const rest = row.held.filter((a) => a.connection_id !== row.connectionId);
+  if (row.isDefault && rest.length > 0 && !rest.some((a) => a.default)) rest[0] = { ...rest[0]!, default: true };
+  return rest;
+}
+
 /** Give, change, remove and make default: each saves at once. */
 function useAccessActions(projectId: string, allSlugs: readonly string[], onSaved?: () => void) {
   const queryClient = useQueryClient();
@@ -132,11 +152,12 @@ function useAccessActions(projectId: string, allSlugs: readonly string[], onSave
     await upsertConnectorPolicySet(projectId, row.slug, name, { template: pick === 'read' ? 'read_access' : 'full_access' });
     return name;
   };
-  // No account left: the connector leaves the agent's kortix.yaml grant too.
+  // No account left: the connector leaves the agent's kortix.yaml grant too. A hidden default stays given (AD53): the grant stays.
   const write = (row: ConnectionRow, accounts: HeldAccount[]) => {
+    const leaves = accounts.length === 0 && !row.hasHiddenDefault;
     // Without the slugs, a grant of every connector would be rewritten as none.
-    if (accounts.length === 0 && allSlugs.length === 0) throw new Error('The connector list has not loaded yet. Try again.');
-    return save.mutateAsync({ agent: row.agent, slug: row.slug, accounts, ...(accounts.length === 0 ? { remove: { allSlugs } } : {}) });
+    if (leaves && allSlugs.length === 0) throw new Error('The connector list has not loaded yet. Try again.');
+    return save.mutateAsync({ agent: row.agent, slug: row.slug, accounts, ...(leaves ? { remove: { allSlugs } } : {}) });
   };
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: qk.project.connectors(projectId) });
@@ -147,8 +168,7 @@ function useAccessActions(projectId: string, allSlugs: readonly string[], onSave
   return {
     give: useMutation({
       mutationFn: async ({ row, pick }: { row: ConnectionRow; pick: LevelPick }) => {
-        const set = await setFor(row, pick);
-        await write(row, [...row.held, { connection_id: row.connectionId, policy_set: set, default: row.held.length === 0 }]);
+        await write(row, accountsAfterGive(row, await setFor(row, pick)));
       },
       onSettled: refresh,
     }),
@@ -163,11 +183,7 @@ function useAccessActions(projectId: string, allSlugs: readonly string[], onSave
       onSettled: refresh,
     }),
     remove: useMutation({
-      mutationFn: async (row: ConnectionRow) => {
-        const rest = row.held.filter((a) => a.connection_id !== row.connectionId);
-        if (rest.length > 0 && !rest.some((a) => a.default)) rest[0] = { ...rest[0]!, default: true };
-        await write(row, rest);
-      },
+      mutationFn: (row: ConnectionRow) => write(row, accountsAfterRemove(row)),
       onSettled: refresh,
     }),
     makeDefault: useMutation({

@@ -23,6 +23,7 @@ import { makeOpenApiApp, json, errors, auth } from '../openapi';
 import { gotrue } from './gotrue';
 import { readJsonObject } from '../shared/http-body';
 import { bearerToken } from '../shared/bearer-token';
+import { checkUploadType, UPLOAD_SNIFF_BYTES, uploadTypeErrorResponse } from '../shared/upload-type-policy';
 
 export const authRouter = makeOpenApiApp<AppEnv>();
 
@@ -367,13 +368,17 @@ authRouter.openapi(
     summary: 'Store a profile picture for the signed-in user', ...auth,
     middleware: [bodyLimit({ maxSize: 5 * 1024 * 1024 })] as const,
     request: { body: { content: { 'application/octet-stream': { schema: z.string().openapi({ format: 'binary' }) } } } },
-    responses: { 200: json(z.object({ publicUrl: z.string() }), 'Avatar URL'), ...errors(400, 401, 413, 503) },
+    responses: { 200: json(z.object({ publicUrl: z.string() }), 'Avatar URL'), ...errors(400, 401, 413, 415, 503) },
   }),
   async c => {
     const id = c.get('userId');
     if (!id || c.get('authType') !== 'supabase') return c.json({ error: 'Session required' }, 401);
     try {
-      const publicUrl = await storeAvatar(id, new Uint8Array(await c.req.arrayBuffer()));
+      const bytes = new Uint8Array(await c.req.arrayBuffer());
+      // The upload type policy: the bytes name the image type, never the client.
+      const typed = checkUploadType({ surface: 'avatar', filename: '', head: bytes.subarray(0, UPLOAD_SNIFF_BYTES) });
+      if (!typed.ok) return uploadTypeErrorResponse(typed) as never;
+      const publicUrl = await storeAvatar(id, bytes);
       if (!publicUrl) return c.json({ error: 'Invalid profile image' }, 400);
       return c.json({ publicUrl }, 200);
     } catch {
