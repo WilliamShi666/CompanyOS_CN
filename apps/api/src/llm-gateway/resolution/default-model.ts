@@ -235,6 +235,7 @@ export async function resolveDefaultModelForPrincipal(
       freeModelsOnly: principal.freeModelsOnly ?? false,
       model,
       sessionId: principal.sessionId,
+      ...(principal.personalUserId !== undefined ? { personalUserId: principal.personalUserId } : {}),
     });
   // Spec 2026-09-22 §2.3: personal overrides of the on-behalf-of human only.
   const personalUserId = (principal.personalUserId === undefined ? principal.userId : principal.personalUserId) ?? undefined;

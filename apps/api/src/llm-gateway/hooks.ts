@@ -24,6 +24,7 @@ import {
 } from '../projects/sandbox-deadline';
 import { validateAccountToken } from '../repositories/account-tokens';
 import { tokenRefusalReason } from '../shared/session-lease-refusal';
+import { tokenNamesItsAgent } from '../iam/agent-principal';
 import { keyScopeAllows } from '../iam/key-scope';
 import { PROJECT_ACTIONS } from '../iam/actions';
 import { isGatewayKey } from '../shared/crypto';
@@ -107,9 +108,9 @@ async function resolvePrincipalWithReason(
     // reaper's activity signal + precise per-session billing.
     // Personal provider keys follow the session's on-behalf-of human in a
     // private session under the agent-principal model (spec 2026-09-22 §2.3).
-    // Flag OFF returns `userId`, and the field stays absent (legacy).
-    const personalUserId =
-      account.projectId && account.sessionId
+    // An unattended token names its service account, never a personal key owner.
+    const personalUserId = tokenNamesItsAgent(account) ? null
+      : account.projectId && account.sessionId
         ? await resolveSessionPersonalOwner({
             projectId: account.projectId,
             sessionId: account.sessionId,

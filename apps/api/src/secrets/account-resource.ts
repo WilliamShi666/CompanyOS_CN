@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
-import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { accountSecretGrants, accountSecretResources, projectSessions, sessionProviderSecretPools } from '@kortix/db';
+import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
+import { accountSecretGrants, accountSecretResources, accountTokens, sessionSandboxes, serviceAccounts, projectSessions, sessionProviderSecretPools } from '@kortix/db';
 import type { SecretValueStatus } from '@kortix/api-contract';
 import { config } from '../config';
 import { masterKeysForReading, openWithMasterKeys } from '../shared/master-key';
@@ -340,6 +340,37 @@ export async function listUsableGatewaySecrets(input: Omit<GatewaySecretQuery, '
     .innerJoin(...accountMemberJoin(input.accountId, input.userId)));
 }
 
+/** A live session bound to its own agent can spend only workspace-shared keys. */
+async function isOwnAgentSession(input: { accountId: string; projectId: string; userId: string; sessionId?: string | null }): Promise<boolean> {
+  if (!input.sessionId) return false;
+  const now = new Date();
+  const [session] = await db.select({ id: accountTokens.tokenId }).from(accountTokens)
+    .innerJoin(serviceAccounts, and(
+      eq(serviceAccounts.serviceAccountId, accountTokens.serviceAccountId),
+      eq(serviceAccounts.accountId, accountTokens.accountId),
+      eq(serviceAccounts.projectId, accountTokens.projectId),
+      eq(serviceAccounts.status, 'active'),
+      or(isNull(serviceAccounts.expiresAt), gt(serviceAccounts.expiresAt, now)),
+    ))
+    .innerJoin(sessionSandboxes, and(
+      eq(sessionSandboxes.sessionId, accountTokens.sessionId),
+      eq(sessionSandboxes.accountId, accountTokens.accountId),
+      eq(sessionSandboxes.projectId, accountTokens.projectId),
+      inArray(sessionSandboxes.status, ['provisioning', 'active']),
+    ))
+    .where(and(
+      eq(accountTokens.sessionId, input.sessionId),
+      eq(accountTokens.accountId, input.accountId),
+      eq(accountTokens.projectId, input.projectId),
+      eq(accountTokens.userId, input.userId),
+      eq(accountTokens.serviceAccountId, input.userId),
+      eq(accountTokens.status, 'active'),
+      isNull(accountTokens.revokedAt),
+      or(isNull(accountTokens.expiresAt), gt(accountTokens.expiresAt, now)),
+    )).limit(1);
+  return Boolean(session);
+}
+
 /** A stored ChatGPT login, read again when the provider refused its token. */
 export interface CodexAccountLogin {
   value: string | null;
@@ -480,10 +511,9 @@ function readyOrWait<T extends { cooldownUntil: Date | null; pausedAt: Date | nu
 
 /**
  * The project's shared provider accounts a session WITHOUT an explicit pool
- * falls back to: the same keys the model picker lists (`listUsableGatewaySecrets`
- * — `userId` must read the project and be an account member; a key is usable
- * when it is shared with the whole project, or granted to `grantUserId`),
- * oldest first, with their values. A key cooling down after a rate limit is
+ * falls back to: a member who may read the project gets workspace-shared keys
+ * and keys granted to `grantUserId`. A live session acting as its own agent
+ * gets only workspace-shared keys. A key cooling down after a rate limit is
  * skipped; when every usable key cools down, `retryAfterSeconds` names the
  * earliest one to free up.
  *
@@ -501,7 +531,10 @@ export async function resolveProjectSharedProviderSecrets(input: Omit<GatewaySec
   /** A probe (a turn gate, the picker) never moves the session's pin. */
   probe?: boolean;
 }): Promise<AccountsWait & { withheld?: number; secrets: ResolvedAccountSecret[] }> {
-  const usable = await listUsableGatewaySecrets(input);
+  const memberKeys = await listUsableGatewaySecrets(input);
+  const usable = memberKeys.length || !(await isOwnAgentSession(input))
+    ? memberKeys
+    : await queryUsableGatewaySecrets({ ...input, grantUserId: null });
   if (!usable.length) {
     // Only a member who may read the project learns that keys are withheld
     // from them. Anyone else gets nothing, not even the count.
@@ -583,7 +616,6 @@ export async function resolveSessionProviderSecrets(input: {
   name: string;
   advanceIndex?: boolean;
 } & ({ sessionId: string; secretIds?: never } | { secretIds: string[]; sessionId?: never })): Promise<AccountsWait & { configured: boolean; secrets: ResolvedAccountSecret[] }> {
-  const grantUserId = input.grantUserId === undefined ? input.userId : input.grantUserId;
   // The pool is the session's selection; which of its accounts serves is routed (sticky,
   // usage-aware), no longer rotated per call (`nextIndex` is kept but unused).
   let pool: { secretIds: string[] } | undefined;
@@ -596,8 +628,10 @@ export async function resolveSessionProviderSecrets(input: {
   }
   if (!pool) return { configured: false, coolingDown: false, secrets: [] };
   if (!pool.secretIds.length) return { configured: true, coolingDown: false, secrets: [] };
-  if (!(await memberMayReadProject(input.accountId, input.projectId, input.userId))) return { configured: true, coolingDown: false, secrets: [] };
-  const rows = await db.select({
+  const member = await memberMayReadProject(input.accountId, input.projectId, input.userId);
+  if (!member && !(await isOwnAgentSession(input))) return { configured: true, coolingDown: false, secrets: [] };
+  const grantUserId = member ? (input.grantUserId === undefined ? input.userId : input.grantUserId) : null;
+  const query = db.select({
     secretId: accountSecretResources.secretId,
     label: accountSecretResources.label,
     valueEnc: accountSecretResources.valueEnc,
@@ -614,8 +648,8 @@ export async function resolveSessionProviderSecrets(input: {
     .leftJoin(accountSecretGrants, and(
       eq(accountSecretGrants.secretId, accountSecretResources.secretId),
       grantUserId ? eq(accountSecretGrants.userId, grantUserId) : sql`false`,
-    ))
-    .innerJoin(...accountMemberJoin(input.accountId, input.userId))
+    )).$dynamic();
+  const rows = await (member ? query.innerJoin(...accountMemberJoin(input.accountId, input.userId)) : query)
     .where(and(
       eq(accountSecretResources.accountId, input.accountId),
       eq(accountSecretResources.providerId, input.providerId),
