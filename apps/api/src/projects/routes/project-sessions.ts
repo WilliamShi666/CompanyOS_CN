@@ -14,7 +14,7 @@ import {
   sharingChangeKeepsEditorAccess,
 } from '../../connectors/share';
 import { PROJECT_ACTIONS } from '../../iam';
-import { isProjectSessionPrincipal } from '../../iam/agent-scope';
+import { agentListAllows, getAgentGrant, isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { isAgentPrincipalActor } from '../../iam/actor';
 import { supabaseAuth } from '../../middleware/auth';
 import { RESPONSE_ISSUE_LIMIT, auth, defaultHook, errors, json, lenientBody } from '../../openapi';
@@ -53,6 +53,7 @@ import { findForkSourceSpace, findSessionSpace } from '../lib/project-spaces';
 import { accountMayUseManagedModels } from '../../billing/services/entitlements';
 import { DEFAULT_AGENT_SENTINEL } from '../agents';
 import { admitSessionSharingChange } from '../lib/session-model-keys';
+import { teamAllowsSessionRead } from '../../iam/team-access';
 import { callerKortixSessionId } from '../../middleware/caller-session';
 import { loadLifecycleSession, readOnlySessionResponse } from './lib/route-bindings';
 import { projectReadView } from '../lib/project-read-view';
@@ -110,18 +111,29 @@ function serverManagedSessionMetadataKey(
 async function sessionReadResponse(c: Context<AppEnv>, projectId: string, sessionId: string) {
   const loaded = await loadProjectForUser(c, projectId, 'read');
   if (!loaded) return c.json({ error: 'Not found' }, 404);
-  await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_SESSION_READ);
+  const boundSessionId = callerKortixSessionId(c);
+  const teamRead = !agentListAllows(getAgentGrant(c), PROJECT_ACTIONS.PROJECT_SESSION_READ) &&
+    await teamAllowsSessionRead({
+      callerSessionId: boundSessionId,
+      targetSessionId: sessionId,
+      projectId,
+      accountId: loaded.row.accountId,
+    });
+  if (!teamRead) {
+    await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_SESSION_READ);
+  }
 
   // A read: a subagent finds the session that spawned it (`kortix sessions log <parent>`).
-  const visible = await loadVisibleSession(loaded, sessionId, c.get('sessionId') ?? null, callerKortixSessionId(c), {
+  const visible = await loadVisibleSession(loaded, sessionId, c.get('sessionId') ?? null, boundSessionId, {
     spawnAncestorRead: true,
     peerRead: true,
+    teamRead: true,
     triggerReaderRead: true,
     personRead: true,
     oversight: true,
   });
   if (!visible) {
-    const refusal = await agentSessionReadRefusal(loaded, sessionId, callerKortixSessionId(c));
+    const refusal = await agentSessionReadRefusal(loaded, sessionId, boundSessionId);
     return refusal ? c.json(refusal, 403) : c.json({ error: 'Not found' }, 404);
   }
   // A soft-deleted session is gone for a read-by-id, exactly as it is for the

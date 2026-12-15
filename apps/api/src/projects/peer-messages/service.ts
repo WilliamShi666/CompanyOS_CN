@@ -61,6 +61,7 @@ import { RESULT_EXCERPT_KEY, RESULT_EXCERPT_MAX_CHARS, plainExcerpt, readSession
 import { projectSessionMetadataMerge } from '../lib/session-metadata-merge';
 import { sessionTitleFromMetadata } from '../lib/session-title-placeholder';
 import { readSessionsWorking } from '../lib/session-working-read';
+import { loadTeamCircleRows, teamAllowsRecipient } from '../../iam/team-access';
 import type { ProjectSessionRow } from '../lib/serializers';
 import { buildContinueSessionCommandValues, drainSessionLifecycleQueue } from '../session-lifecycle';
 import { stopSession } from '../session-lifecycle/stop';
@@ -109,6 +110,12 @@ export interface PeerCaller {
   userId: string;
   /** False when the caller's agent grant lacks `project.session.start`. */
   agentMayPrompt: boolean;
+  /**
+   * Set when the caller is a verified team member whose grant lacks
+   * `project.session.start`. It replaces that grant only inside its own team:
+   * the lead and the lead's verified teammates, never the rest of the project.
+   */
+  teamLeadSessionId?: string | null;
 }
 
 const isLive = (row: Pick<SessionRow, 'metadata'>) =>
@@ -163,9 +170,10 @@ async function describe(self: SessionRow, rows: SessionRow[], caller: PeerCaller
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.sessionId);
   const working = await readSessionsWorking(ids);
+  const mayAskPerson = caller.agentMayPrompt || Boolean(caller.teamLeadSessionId);
   const [boards, promptable] = await Promise.all([
     readSessionBoards(rows, working),
-    caller.agentMayPrompt ? mayPromptSessions(caller.userId, self.accountId, ids) : Promise.resolve(new Set<string>()),
+    mayAskPerson ? mayPromptSessions(caller.userId, self.accountId, ids) : Promise.resolve(new Set<string>()),
   ]);
   return rows.map((row) => {
     const inbound = sessionInbound(row.metadata);
@@ -211,7 +219,14 @@ export async function reachableAgents(input: {
     await requireAccountProject(otherProject, self.accountId);
     if (input.scope !== 'project') throw new PeerMessageError(400, 'project_id needs scope=project', 'project_id_needs_project_scope');
   }
-  const candidates = input.scope === 'project' ? await projectSessionsOf(otherProject ?? self.projectId) : await circleOf(self);
+  const teamOnly = Boolean(caller.teamLeadSessionId);
+  const candidates = teamOnly
+    ? input.scope === 'project' && otherProject
+      ? []
+      : await loadTeamCircleRows({ session: self, teamLeadSessionId: caller.teamLeadSessionId! })
+    : input.scope === 'project'
+      ? await projectSessionsOf(otherProject ?? self.projectId)
+      : await circleOf(self);
   const others = candidates.filter((row) => row.sessionId !== self.sessionId);
   const visible = await maySeeSessions(caller.userId, [...(await loadSessionAccessRows(others.map((row) => row.sessionId))).values()]);
   const described = await describe(self, [self, ...others.filter((row) => visible.has(row.sessionId))], caller);
@@ -285,6 +300,20 @@ async function visibleOnly(found: Resolution, userId: string): Promise<Resolutio
   const rows = found.kind === 'one' ? [found.row] : found.rows;
   const visible = await maySeeSessions(userId, [...(await loadSessionAccessRows(rows.map((row) => row.sessionId))).values()]);
   return one(rows.filter((row) => visible.has(row.sessionId)));
+}
+
+/** Keep only recipients in the caller's verified team circle. */
+function restrictToTeam(
+  found: Resolution,
+  teamLeadSessionId: string,
+  projectId: string,
+  sender: SessionRow,
+): Resolution {
+  if (found.kind === 'none') return { kind: 'none' };
+  const rows = found.kind === 'one' ? [found.row] : found.rows;
+  return one(rows.filter((row) =>
+    teamAllowsRecipient({ teamLeadSessionId, projectId, sender, recipient: row }),
+  ));
 }
 
 // ── Sending ─────────────────────────────────────────────────────────────────
@@ -424,9 +453,12 @@ export async function sendPeerMessage(input: {
     await requireAccountProject(projectId, sender.accountId);
   }
   const found = await resolveRecipient(sender, body.to, projectId);
+  const scoped = caller.teamLeadSessionId
+    ? restrictToTeam(found, caller.teamLeadSessionId, projectId, sender)
+    : found;
   // A session the caller's person may not see does not exist for this send:
   // not as a recipient, not as a candidate, not in a note.
-  const resolved = await visibleOnly(found, caller.userId);
+  const resolved = await visibleOnly(scoped, caller.userId);
   if (resolved.kind === 'none') {
     throw new PeerMessageError(404, `No session "${body.to}" to send to. Call list_agents to see who you can reach.`, 'recipient_not_found');
   }
@@ -475,7 +507,9 @@ export async function sendPeerMessage(input: {
     const row = await storeMessage({ ...base, status: 'refused', decidedAt: new Date() }, receiver);
     return { kind: 'result', result: { status: 'refused', message: serializePeerMessage(row), to: to!, note } };
   };
-  if (!caller.agentMayPrompt) return refuse(`Not sent: this agent may not prompt other sessions, so it cannot message ${to!.handle}.`);
+  if (!caller.agentMayPrompt && !caller.teamLeadSessionId) {
+    return refuse(`Not sent: this agent may not prompt other sessions, so it cannot message ${to!.handle}.`);
+  }
   if (to!.inbound === 'refuse') return refuse(`Not sent: ${to!.handle} refuses messages.`);
   if (!to!.can_receive) return refuse(`Not sent: the person you work for may not prompt ${to!.handle}.`);
 

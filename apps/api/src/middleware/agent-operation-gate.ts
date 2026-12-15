@@ -17,12 +17,14 @@ import type { CallResult } from '../connectors/gateway';
 import { loadPlatformConnectorRules, loadProjectPoliciesFor } from '../connectors/project-policies';
 import type { Policy } from '../connectors/policy';
 import { config } from '../config';
-import { KORTIX_CONNECTOR_SLUG, type KortixRuleDecision, decideKortixOperation, decideListOnly, isKortixPolicy } from '../iam/kortix-rules';
+import { KORTIX_CONNECTOR_SLUG, type KortixRuleDecision, alwaysAsks, decideKortixOperation, decideListOnly, isKortixPolicy } from '../iam/kortix-rules';
 import { type Operation, operationById, pathParams, requestOperation } from '../shared/operation-registry';
 import { enforcedSessionTrust } from '../iam/enforced-session-trust';
 import { agentPolicySet } from '../iam/agent-scope';
 import { isHumanOnlyAction } from '@kortix/shared/workspace-actions';
+import { isTeamOperation, teamAllowsOperation } from '../iam/team-access';
 import { getAgentGrant } from './agent-scope';
+import { callerKortixSessionId } from './caller-session';
 
 /** What the agent tells the approver about a held call (the gateway's `approval_context`). */
 export const APPROVAL_CONTEXT_HEADER = 'x-kortix-approval-context';
@@ -246,6 +248,38 @@ async function askThroughGateway(c: Context, operation: Operation, routePath: st
   return gatewayAnswer(operation, await withPlatformConnector(principal.projectId, principal.accountId, KORTIX_CONNECTOR_SLUG, call));
 }
 
+/**
+ * A verified team member's team-only operations may run when the agent's own
+ * `kortix_permissions` list is the sole refusal. The handler still checks the
+ * team relation and the exact target inside that team.
+ */
+async function teamMayRunOperation(
+  c: Context,
+  operationId: string,
+  routePath: string,
+  tokenProjectId: string | null,
+): Promise<boolean> {
+  if (!isTeamOperation(operationId)) return false;
+  const callerSessionId = callerKortixSessionId(c);
+  if (!callerSessionId) return false;
+  const params = pathParams(routePath, c.req.path);
+  const routeProjectId = typeof params.workspaceId === 'string' && params.workspaceId
+    ? params.workspaceId
+    : typeof params.projectId === 'string' && params.projectId
+      ? params.projectId
+      : null;
+  if (routeProjectId && tokenProjectId && routeProjectId !== tokenProjectId) return false;
+  const projectId = routeProjectId ?? tokenProjectId;
+  if (!projectId) return false;
+  const routeSessionId = typeof params.sessionId === 'string' && params.sessionId ? params.sessionId : null;
+  return teamAllowsOperation({
+    operationId,
+    callerSessionId,
+    routeSessionId,
+    projectId,
+  });
+}
+
 /** Decide the request: nothing for allow, a Response for ask, a thrown 403 for block. */
 export async function gateAgentOperation(c: Context): Promise<Response | undefined> {
   if (!isAgentRequest(c)) return undefined;
@@ -262,10 +296,16 @@ export async function gateAgentOperation(c: Context): Promise<Response | undefin
   const projectId = (c.get('tokenProjectId') as string | undefined) ?? null;
   const grant = getAgentGrant(c);
   if (config.KORTIX_AGENT_RULES === false) {
-    // The kill switch: the checks from before the rules, and nothing read from the database.
+    // The kill switch: the checks from before the rules. Team membership is
+    // still resolved for team-only operations; no rules or policies are read.
     const listOnly = decideListOnly(operation, grant);
     c.set('operation', operation);
     if (listOnly.action === 'always_run') return undefined;
+    if (
+      listOnly.source === 'agent_permissions' &&
+      listOnly.action === 'block' &&
+      await teamMayRunOperation(c, operation.id, path, projectId)
+    ) return undefined;
     throw refusal(operation, listOnly);
   }
   // The same rules the gateway reads for a call through the `kortix`
@@ -283,7 +323,7 @@ export async function gateAgentOperation(c: Context): Promise<Response | undefin
   const conditional = [...projectPolicies, ...own.connectorPolicies, ...(own.setPolicies ?? [])].some(
     (p) => (p.conditions?.length ?? 0) > 0 || p.conditionsInvalid,
   );
-  const decision = decideKortixOperation({
+  const ruleInput = {
     operation,
     grant,
     projectPolicies,
@@ -291,9 +331,22 @@ export async function gateAgentOperation(c: Context): Promise<Response | undefin
     connectorPolicies: own.connectorPolicies,
     trust,
     ...(conditional ? { args: await requestArgs(c, path), argsAvailable: true } : {}),
-  });
+  };
+  const decision = decideKortixOperation(ruleInput);
   c.set('operation', operation);
   if (decision.action === 'always_run') return undefined;
+  if (
+    decision.action === 'block' &&
+    decision.source === 'agent_permissions' &&
+    trust !== 'untrusted' &&
+    grant &&
+    !alwaysAsks(operation) &&
+    decideKortixOperation({
+      ...ruleInput,
+      grant: { ...grant, permissions: 'all' },
+    }).action === 'always_run' &&
+    await teamMayRunOperation(c, operation.id, path, projectId)
+  ) return undefined;
   if (decision.action === 'require_approval') return askThroughGateway(c, operation, path);
   throw refusal(operation, decision);
 }

@@ -15,7 +15,7 @@ import {
 import type { Context } from 'hono';
 import { requireFeatureFlag } from '../../feature-flags/gate';
 import { PROJECT_ACTIONS } from '../../iam';
-import { isProjectSessionPrincipal } from '../../iam/agent-scope';
+import { agentListAllows, getAgentGrant, isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { callerKortixSessionId } from '../../middleware/caller-session';
 import { mayPromptSessions } from '../../notifications/access';
 import { auth, errors, json } from '../../openapi';
@@ -83,13 +83,20 @@ async function authorizeTeam(
   const loaded = await loadProjectForUser(c, projectId, 'read');
   if (!loaded) return fail(404, 'Not found');
   const disabled = requireFeatureFlag(c, loaded.row.metadata, AGENT_TEAMS_FLAG);
-  await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_SESSION_READ);
   const callerSessionId = callerKortixSessionId(c);
   if (isProjectSessionPrincipal(c)) {
     // A session token: the lead itself, or one of its teammates.
     const self = callerSessionId ? await loadPeerSession(callerSessionId) : null;
     const lead = callerSessionId === leadSessionId ? self : await loadPeerSession(leadSessionId);
-    if (!self || !lead || lead.projectId !== projectId || sessionIsTombstoned(lead)) {
+    if (
+      !self ||
+      !lead ||
+      self.projectId !== projectId ||
+      lead.projectId !== projectId ||
+      self.accountId !== lead.accountId ||
+      sessionIsTombstoned(self) ||
+      sessionIsTombstoned(lead)
+    ) {
       return disabled ? { ok: false as const, response: disabled } : fail(404, 'Session not found');
     }
     if (disabled && !sessionSupportsTeamTasks(self) && !sessionSupportsTeamTasks(lead)) {
@@ -97,9 +104,16 @@ async function authorizeTeam(
     }
     const role = self.sessionId === leadSessionId ? 'lead' : isTeammateOf(self.metadata, leadSessionId) ? 'teammate' : null;
     if (!role) return fail(403, 'Only the lead and its teammates use this task list', 'not_in_team');
+    // Team membership carries the team's shared list even when the agent's own
+    // grant omits project.session.read. The project read check above and the
+    // lead/teammate ownership check still run; no non-team session reaches here.
+    if (agentListAllows(getAgentGrant(c), PROJECT_ACTIONS.PROJECT_SESSION_READ)) {
+      await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_SESSION_READ);
+    }
     const caller: TeamCaller = { kind: 'session', sessionId: self.sessionId, handle: teamHandle(self), role };
     return { ok: true as const, empty: false as const, lead, caller };
   }
+  await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_SESSION_READ);
   const visible = await loadVisibleSession(loaded, leadSessionId, c.get('sessionId') ?? null, callerSessionId);
   if (!visible || sessionIsTombstoned(visible.row)) {
     return disabled ? { ok: false as const, response: disabled } : fail(404, 'Session not found');

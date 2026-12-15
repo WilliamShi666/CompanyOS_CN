@@ -26,7 +26,10 @@ import {
 import { projectSessions, sessionTasks } from '@kortix/db';
 import { and, asc, eq, notInArray, sql } from 'drizzle-orm';
 import { db } from '../../shared/db';
-import { sessionAgentHandle, sessionTeamLead } from '../lib/session-board';
+import { sessionAgentHandle } from '../lib/session-board';
+import { isTeammateOf } from '../../iam/team-access';
+
+export { isTeammateOf };
 
 export const AGENT_TEAMS_FLAG = 'agent_teams' as const;
 /** Tasks one team may hold. */
@@ -44,16 +47,6 @@ export class TeamTaskError extends Error {
 export type TeamCaller =
   | { kind: 'session'; sessionId: string; handle: string; role: 'lead' | 'teammate' }
   | { kind: 'person'; userId: string };
-
-/**
- * `true` when `metadata` makes the session a teammate of `leadSessionId`:
- * `team_lead` names the lead AND the lead created it (`spawned_by_session`,
- * server-managed). A `team_lead` alone is never trusted.
- */
-export function isTeammateOf(metadata: unknown, leadSessionId: string): boolean {
-  return sessionTeamLead(metadata) === leadSessionId &&
-    ((metadata ?? {}) as Record<string, unknown>).spawned_by_session === leadSessionId;
-}
 
 /** The handle a team uses for a session: its `agent_handle`, else its agent name and short id. */
 export function teamHandle(row: { sessionId: string; agentName: string | null; metadata: unknown }): string {

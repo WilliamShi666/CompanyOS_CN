@@ -53,6 +53,7 @@ import type { Context } from 'hono';
 import { config } from '../../config';
 import { logger } from '../../lib/logger';
 import { PROJECT_ACTIONS } from '../../iam';
+import { agentListAllows, getAgentGrant } from '../../iam/agent-scope';
 import { callerKortixSessionId } from '../../middleware/caller-session';
 import { isSessionSandboxCredential } from '../../middleware/session-sandbox-credential';
 import { storedLogReadDenial } from '../../middleware/rate-limit';
@@ -62,6 +63,7 @@ import { agentSessionReadRefusal, assertProjectCapability, loadVisibleSession, s
 import { projectsApp } from '../lib/app';
 import { resolveInteractiveCrossSessionContext } from '../lib/interactive-cross-session';
 import { parseBoundedPositiveInt } from '../lib/serializers';
+import { teamAllowsSessionRead } from '../../iam/team-access';
 import { findSessionLogBlob, storeSessionLogBlob } from '../session-log-blobs';
 import { ingestSessionLogJournal, readSessionLogManifest, sessionExists, type SessionLogScope } from '../session-log-ingest';
 import { readLiveSessionLogPage } from '../session-log-live';
@@ -217,8 +219,17 @@ async function sessionReadGate(
   const binding = await resolveSessionBinding(c, projectId, sessionId, 'read');
   if (binding.kind === 'error') return { denied: binding.response };
   const { loaded } = binding;
-  await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_SESSION_READ);
   const boundSessionId = callerKortixSessionId(c);
+  const teamRead = !agentListAllows(getAgentGrant(c), PROJECT_ACTIONS.PROJECT_SESSION_READ) &&
+    await teamAllowsSessionRead({
+      callerSessionId: boundSessionId,
+      targetSessionId: sessionId,
+      projectId,
+      accountId: loaded.row.accountId,
+    });
+  if (!teamRead) {
+    await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_SESSION_READ);
+  }
   const interactive =
     boundSessionId && loaded.actor
       ? await resolveInteractiveCrossSessionContext({
@@ -237,6 +248,7 @@ async function sessionReadGate(
   const visible = await loadVisibleSession(loaded, sessionId, c.get('sessionId') ?? null, boundSessionId, {
     spawnAncestorRead: true,
     peerRead: true,
+    teamRead: true,
     triggerReaderRead: true,
     personRead: true,
     ...(boundSessionId !== null

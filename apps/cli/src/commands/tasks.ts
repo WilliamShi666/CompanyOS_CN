@@ -130,6 +130,19 @@ function taskNumber(raw: string | undefined): number | string {
   return parsed.length === 1 ? parsed[0]! : 'Pass one task number.';
 }
 
+function teamLeadFromSessionContext(): string | null {
+  const raw = process.env.KORTIX_SESSION_CONTEXT?.trim();
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const lead = (parsed as Record<string, unknown>)['kortix.team.lead'];
+    return typeof lead === 'string' && SESSION_UUID_RE.test(lead) ? lead : null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveLead(client: ApiClient, projectId: string, ref: string | undefined): Promise<string | number> {
   if (ref) {
     if (SESSION_UUID_RE.test(ref)) return ref;
@@ -144,6 +157,8 @@ async function resolveLead(client: ApiClient, projectId: string, ref: string | u
   }
   const self = process.env.KORTIX_SESSION_ID;
   if (!self) return fail('Pass the lead session: kortix tasks <lead-session> <subcommand>. Outside a session there is no default team.');
+  const contextLead = teamLeadFromSessionContext();
+  if (contextLead) return contextLead;
   try {
     const session = await client.get<{ team_lead_session_id?: string | null; metadata?: Record<string, unknown> }>(
       `/workspaces/${projectId}/sessions/${self}`,

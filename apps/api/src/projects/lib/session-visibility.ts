@@ -31,6 +31,7 @@ import { foreignDmSpaceIds, myKortixPersonId } from './my-kortix-person';
 import { resolveInteractiveCrossSessionContext } from './interactive-cross-session';
 import type { ProjectRow, ProjectSessionRow } from './serializers';
 import { hiddenSpaceIds, spaceVisibleFor } from '../../shared/space-access';
+import { teamAllowsSessionRead } from '../../iam/team-access';
 
 async function loadProjectSessionRow(
   loaded: { row: ProjectRow },
@@ -491,6 +492,11 @@ export type SessionReadOptions = {
    * does too (a message to a stopped session wakes it).
    */
   peerRead?: boolean;
+  /**
+   * A session token reads its own verified team circle (itself, its lead, and
+   * its teammates). Read routes only; never ownership or lifecycle.
+   */
+  teamRead?: boolean;
   /** Audited content read only. Never set on mutation or writable proxy paths. */
   triggerReaderRead?: boolean;
   /**
@@ -676,8 +682,29 @@ async function sessionReadAccess(
       boundCredentialSessionId,
     }));
   if (peer) visible = true;
+  // A verified team token reads its own team circle. This is narrower than
+  // `peerRead`: the person's visibility rules must already allow the row, and
+  // the caller and target must share a lead with `team_lead` +
+  // `spawned_by_session`. It never opens a sibling outside the team.
+  const team =
+    opts.teamRead === true &&
+    !ancestor &&
+    !peer &&
+    boundCredentialSessionId !== null &&
+    visible &&
+    agentPrincipal &&
+    !agentSessionStanding(boundCredentialSessionId, row, visible).visible &&
+    spaceVisible &&
+    isSessionTargetVisibleToCaller(ownership) &&
+    await teamAllowsSessionRead({
+      callerSessionId: boundCredentialSessionId,
+      targetSessionId: sessionId,
+      projectId: loaded.row.projectId,
+      accountId: loaded.row.accountId,
+    });
+  if (team) visible = true;
   const reader = opts.triggerReaderRead === true &&
-    (!visible || (agentPrincipal && !agentSessionStanding(boundCredentialSessionId, row, visible, ancestor || peer).visible)) && spaceVisible && isSessionTargetVisibleToCaller(ownership) &&
+    (!visible || (agentPrincipal && !agentSessionStanding(boundCredentialSessionId, row, visible, ancestor || peer || team).visible)) && spaceVisible && isSessionTargetVisibleToCaller(ownership) &&
     await mayReadTriggerSession(row, opts.readerPrincipal ?? await triggerReaderPrincipal(loaded.actor, loaded.row.projectId, boundCredentialSessionId), opts.readerSpaceKinds);
   // My Kortix reads with its person's standing, on a read route only. Asked
   // only when every rule above refused, so no other caller pays for it.
@@ -691,14 +718,14 @@ async function sessionReadAccess(
     // Tier 2B read-only self-search: allow verified user's own private and authorized
     // restricted sessions across harnesses, while keeping cross-session reads non-owning.
     if (boundCredentialSessionId !== null) {
-      isOwner = agentSessionStanding(boundCredentialSessionId, row, visible, ancestor || peer).isOwner;
+      isOwner = agentSessionStanding(boundCredentialSessionId, row, visible, ancestor || peer || team).isOwner;
     }
     return { canManageProject: false, isOwner };
   }
   if (agentPrincipal || (interactive.active && boundCredentialSessionId !== null)) {
     // Tier 3 / Spec §2: unattended (`on_behalf_of_user_id IS NULL`) or agent principal
     // narrows to `agentSessionStanding` (`visibility = 'project'` + own descendant chain only).
-    const standing = agentSessionStanding(boundCredentialSessionId, row, visible, ancestor || peer);
+    const standing = agentSessionStanding(boundCredentialSessionId, row, visible, ancestor || peer || team);
     if (!standing.visible && !reader) return null;
     isOwner = standing.isOwner;
   }

@@ -282,6 +282,21 @@ describe('kortix tasks (flag agent_teams)', () => {
     expect(result.stdout).toContain('Added #3 Review the draft @reviewer');
   });
 
+  test('inside a teammate the session context names the lead without reading the teammate session first', async () => {
+    route = (r) => (r.method === 'GET' && r.path.endsWith('/tasks') ? json({ tasks: [] }) : undefined);
+    const result = await runCli(['tasks', 'ls'], {
+      ...IN_BOX,
+      ...TEAM,
+      KORTIX_SESSION_CONTEXT: JSON.stringify({ 'kortix.team.lead': LEAD }),
+    });
+    expect(result.code).toBe(0);
+    expect(seen).toEqual([{
+      method: 'GET',
+      path: `/workspaces/${PROJECT}/sessions/${LEAD}/tasks`,
+      body: null,
+    }]);
+  });
+
   test('ls prints state, owner and what a blocked task waits for', async () => {
     route = (r) =>
       r.path.endsWith('/tasks')

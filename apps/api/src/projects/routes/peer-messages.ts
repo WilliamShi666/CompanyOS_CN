@@ -31,6 +31,7 @@ import { auth, errors, json } from '../../openapi';
 import { assertProjectCapability, loadProjectForUser, loadVisibleSession } from '../lib/access';
 import { projectsApp } from '../lib/app';
 import { sessionIsTombstoned } from '../lib/session-visibility';
+import { loadTeamContext } from '../../iam/team-access';
 import {
   PeerMessageError,
   decideHeldMessage,
@@ -55,11 +56,26 @@ async function authorize(c: Context, projectId: string, sessionId: string, mode:
     ({ ok: false as const, response: c.json({ error, ...(code ? { code } : {}) }, status) });
   const loaded = await loadProjectForUser(c, projectId, 'read');
   if (!loaded) return fail(404, 'Not found');
-  await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_SESSION_READ);
   const callerSessionId = callerKortixSessionId(c);
+  const principal = isProjectSessionPrincipal(c);
+  const agentGrant = getAgentGrant(c);
+  const agentCanRead = agentListAllows(agentGrant, PROJECT_ACTIONS.PROJECT_SESSION_READ);
+  const agentMayPrompt = agentListAllows(agentGrant, PROJECT_ACTIONS.PROJECT_SESSION_START);
+  // A verified teammate without the agent-level session actions may still
+  // speak for itself inside its own team circle. This never applies to another
+  // session id, to a person-only mode, or to a non-team session.
+  const teamSelf = mode !== 'person' &&
+    principal &&
+    callerSessionId !== null &&
+    callerSessionId === sessionId &&
+    (!agentCanRead || (mode === 'speak' && !agentMayPrompt))
+    ? await loadTeamContext(callerSessionId, projectId, loaded.row.accountId, { requireMember: true })
+    : null;
+  if (!(teamSelf && !agentCanRead)) {
+    await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_SESSION_READ);
+  }
   const visible = await loadVisibleSession(loaded, sessionId, c.get('sessionId') ?? null, callerSessionId);
   if (!visible || sessionIsTombstoned(visible.row)) return fail(404, 'Session not found');
-  const principal = isProjectSessionPrincipal(c);
   if (principal && mode === 'person') {
     return fail(403, "Only the session's person decides who may message it", 'person_only');
   }
@@ -73,7 +89,8 @@ async function authorize(c: Context, projectId: string, sessionId: string, mode:
   const caller: PeerCaller = {
     actor: loaded.actor ?? { userId: loaded.userId, accountId: loaded.row.accountId, credential: { kind: 'jwt' }, ctx: {} },
     userId: loaded.userId,
-    agentMayPrompt: agentListAllows(getAgentGrant(c), PROJECT_ACTIONS.PROJECT_SESSION_START),
+    agentMayPrompt,
+    teamLeadSessionId: mode === 'speak' && !agentMayPrompt && teamSelf ? teamSelf.leadSessionId : null,
   };
   return { ok: true as const, loaded, session: visible.row, caller };
 }
