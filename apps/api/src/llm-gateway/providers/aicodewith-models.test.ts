@@ -324,6 +324,95 @@ describe('loadAicodewithCatalogModels', () => {
       warn.mockRestore();
     }
   });
+
+  test('backs off a cold timeout with the fallback catalog and clears the failure on recovery', async () => {
+    const { logger } = await import('../../lib/logger');
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      let timeoutCalls = 0;
+      const timeoutFetch = async (url: string, init?: RequestInit) => {
+        timeoutCalls += 1;
+        calls.push({ url, auth: new Headers(init?.headers).get('authorization') });
+        throw Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' });
+      };
+
+      const first = await loadAicodewithCatalogModels({
+        apiKey: 'key-cold-timeout',
+        baseUrl: 'https://api.aicodewith.test',
+        fetchImpl: timeoutFetch,
+        now: 0,
+      });
+      expect(timeoutCalls).toBe(1);
+      expect(first['aicodewith/claude-opus-5-5']).toBeDefined();
+      expect(getCachedAicodewithModelIds('https://api.aicodewith.test')).toBeNull();
+      expect(warn.mock.calls[0]?.[1]).toMatchObject({
+        status: null,
+        kept: false,
+        error: expect.stringContaining('timeout'),
+      });
+
+      // Inside the 60s cooldown the fallback catalog is served without another upstream request.
+      const duringCooldown = await loadAicodewithCatalogModels({
+        apiKey: 'key-cold-timeout',
+        baseUrl: 'https://api.aicodewith.test',
+        fetchImpl: timeoutFetch,
+        now: 30_000,
+      });
+      expect(timeoutCalls).toBe(1);
+      expect(duringCooldown['aicodewith/claude-opus-5-5']).toBeDefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+
+      // After the cooldown the next request retries and replaces the negative entry.
+      answer = () => Response.json(modelsPayload(['deepseek-flash']));
+      const recovered = await loadAicodewithCatalogModels({
+        apiKey: 'key-cold-timeout',
+        baseUrl: 'https://api.aicodewith.test',
+        fetchImpl: fakeFetch,
+        now: 60_001,
+      });
+      expect(timeoutCalls).toBe(1);
+      expect(calls).toHaveLength(2);
+      expect(Object.keys(recovered)).toEqual(['aicodewith/deepseek-flash']);
+      expect(getCachedAicodewithModelIds('https://api.aicodewith.test')).toEqual(['deepseek-flash']);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('coalesces concurrent cold requests for one credential into a single upstream fetch', async () => {
+    let fetchCalls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slowFetch = async (url: string, init?: RequestInit) => {
+      fetchCalls += 1;
+      calls.push({ url, auth: new Headers(init?.headers).get('authorization') });
+      await gate;
+      return Response.json(modelsPayload(['deepseek-flash']));
+    };
+
+    const first = loadAicodewithCatalogModels({
+      apiKey: 'key-concurrent',
+      baseUrl: 'https://api.aicodewith.test',
+      fetchImpl: slowFetch,
+      now: 0,
+    });
+    const second = loadAicodewithCatalogModels({
+      apiKey: 'key-concurrent',
+      baseUrl: 'https://api.aicodewith.test',
+      fetchImpl: slowFetch,
+      now: 1,
+    });
+    release();
+    const [a, b] = await Promise.all([first, second]);
+
+    expect(fetchCalls).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(Object.keys(a)).toEqual(['aicodewith/deepseek-flash']);
+    expect(Object.keys(b)).toEqual(['aicodewith/deepseek-flash']);
+    expect(getCachedAicodewithModelIds('https://api.aicodewith.test')).toEqual(['deepseek-flash']);
+  });
 });
 
 describe('defaultEnabledAicodewithModelIds', () => {

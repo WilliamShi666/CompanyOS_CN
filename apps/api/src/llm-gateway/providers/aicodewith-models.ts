@@ -83,14 +83,21 @@ interface CacheEntry {
   baseUrl: string;
   at: number;
   ids: readonly string[];
+  /** Marks a failed cold fetch so the fallback catalog is served without refetching. */
+  negative?: boolean;
   nextRetryAt?: number;
 }
 
 const MAX_CACHE_ENTRIES = 128;
 
-// Replica-local bounded cache keyed by `(baseUrl, sha256(apiKey))`; each
-// replica refreshes at most once per TTL per credential.
+// replica-local: a bounded cache keyed by `(baseUrl, sha256(apiKey))`; each
+// replica refreshes at most once per TTL per credential, and a miss only
+// re-reads the public model list.
 const cache = new Map<string, CacheEntry>();
+
+// replica-local: concurrent callers on one replica share one upstream request;
+// another replica may perform its own cold read.
+const inflight = new Map<string, Promise<Record<string, ServableCatalogModel>>>();
 
 function setCacheEntry(key: string, entry: CacheEntry, now: number): void {
   cache.delete(key);
@@ -603,41 +610,77 @@ export async function loadAicodewithCatalogModels(options?: {
   const cacheKey = cacheKeyFor(baseUrl, apiKey);
 
   const hit = cache.get(cacheKey);
-  if (hit && (now - hit.at < TTL_MS || (hit.nextRetryAt !== undefined && now < hit.nextRetryAt))) {
+  if (hit?.negative) {
+    if (hit.nextRetryAt !== undefined && now < hit.nextRetryAt) {
+      return fallbackCatalog(baseUrl, options?.catalog);
+    }
+  } else if (
+    hit &&
+    (now - hit.at < TTL_MS || (hit.nextRetryAt !== undefined && now < hit.nextRetryAt))
+  ) {
     return enrichAicodewithCatalogFromIds(hit.ids, { baseUrl, catalog: options?.catalog });
   }
 
+  const pending = inflight.get(cacheKey);
+  if (pending) return pending;
+
+  const request = (async (): Promise<Record<string, ServableCatalogModel>> => {
+    try {
+      const ids = await fetchAicodewithModelIds(baseUrl, apiKey, fetchImpl);
+      if (ids.length === 0) {
+        const hasLiveHit = Boolean(hit && !hit.negative);
+        logger.warn('[aicodewith-models] /v1/models returned no chat models', { kept: hasLiveHit });
+        if (hasLiveHit && hit) {
+          hit.nextRetryAt = now + FAILURE_RETRY_MS;
+          return enrichAicodewithCatalogFromIds(hit.ids, { baseUrl, catalog: options?.catalog });
+        }
+        setCacheEntry(
+          cacheKey,
+          { baseUrl, at: now, ids: [], negative: true, nextRetryAt: now + FAILURE_RETRY_MS },
+          now,
+        );
+        return fallbackCatalog(baseUrl, options?.catalog);
+      }
+      setCacheEntry(cacheKey, { baseUrl, at: now, ids }, now);
+      return enrichAicodewithCatalogFromIds(ids, { baseUrl, catalog: options?.catalog });
+    } catch (err) {
+      const status = err instanceof AicodewithModelsError ? err.status : null;
+      const rejected = status === 401 || status === 403;
+      const error =
+        err instanceof Error
+          ? err.name === 'TimeoutError'
+            ? `timeout after ${AICODEWITH_MODELS_TIMEOUT_MS}ms`
+            : err.message
+          : String(err);
+      const hasLiveHit = Boolean(hit && !hit.negative);
+      if (rejected) {
+        cache.delete(cacheKey);
+      } else if (hasLiveHit && hit) {
+        hit.nextRetryAt = now + FAILURE_RETRY_MS;
+      } else {
+        setCacheEntry(
+          cacheKey,
+          { baseUrl, at: now, ids: [], negative: true, nextRetryAt: now + FAILURE_RETRY_MS },
+          now,
+        );
+      }
+      logger.warn('[aicodewith-models] /v1/models failed', {
+        status,
+        error,
+        kept: !rejected && hasLiveHit,
+      });
+      if (!rejected && hasLiveHit && hit) {
+        return enrichAicodewithCatalogFromIds(hit.ids, { baseUrl, catalog: options?.catalog });
+      }
+      return fallbackCatalog(baseUrl, options?.catalog);
+    }
+  })();
+
+  inflight.set(cacheKey, request);
   try {
-    const ids = await fetchAicodewithModelIds(baseUrl, apiKey, fetchImpl);
-    if (ids.length === 0) {
-      logger.warn('[aicodewith-models] /v1/models returned no chat models', { kept: Boolean(hit) });
-      if (hit) hit.nextRetryAt = now + FAILURE_RETRY_MS;
-      return hit
-        ? enrichAicodewithCatalogFromIds(hit.ids, { baseUrl, catalog: options?.catalog })
-        : fallbackCatalog(baseUrl, options?.catalog);
-    }
-    setCacheEntry(cacheKey, { baseUrl, at: now, ids }, now);
-    return enrichAicodewithCatalogFromIds(ids, { baseUrl, catalog: options?.catalog });
-  } catch (err) {
-    const status = err instanceof AicodewithModelsError ? err.status : null;
-    const rejected = status === 401 || status === 403;
-    const error =
-      err instanceof Error
-        ? err.name === 'TimeoutError'
-          ? `timeout after ${AICODEWITH_MODELS_TIMEOUT_MS}ms`
-          : err.message
-        : String(err);
-    if (rejected) cache.delete(cacheKey);
-    else if (hit) hit.nextRetryAt = now + FAILURE_RETRY_MS;
-    logger.warn('[aicodewith-models] /v1/models failed', {
-      status,
-      error,
-      kept: !rejected && Boolean(hit),
-    });
-    if (!rejected && hit) {
-      return enrichAicodewithCatalogFromIds(hit.ids, { baseUrl, catalog: options?.catalog });
-    }
-    return fallbackCatalog(baseUrl, options?.catalog);
+    return await request;
+  } finally {
+    if (inflight.get(cacheKey) === request) inflight.delete(cacheKey);
   }
 }
 
@@ -649,7 +692,7 @@ export function getCachedAicodewithModelIds(baseUrl?: string | null): readonly s
   const normalized = normalizeAicodewithBaseUrl(baseUrl);
   let freshest: CacheEntry | null = null;
   for (const entry of cache.values()) {
-    if (entry.baseUrl !== normalized) continue;
+    if (entry.baseUrl !== normalized || entry.negative) continue;
     if (!freshest || entry.at > freshest.at) freshest = entry;
   }
   return freshest ? freshest.ids : null;
