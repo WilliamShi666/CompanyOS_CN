@@ -30,8 +30,18 @@ const DISPLAY_PROPERTIES = new Set([
   'tooltip',
 ]);
 
-/** Structural keys: a discriminant or an address, never copy. Translating one breaks the shape (2026-10-28: Italian turned `kind: 'steps'` into 'passaggi' and the /it/slack build crashed). */
-const STRUCTURAL_PROPERTIES = new Set(['kind', 'type', 'id', 'href', 'variant', 'icon', 'tone', 'status']);
+/** Structural keys: a discriminant, choice value, or address, never copy. Translating one breaks the shape (2026-10-28: Italian turned `kind: 'steps'` into 'passaggi'; 2026-12-16: a localized budget action turned `value: 'block'` into translated copy and failed API validation). */
+const STRUCTURAL_PROPERTIES = new Set([
+  'kind',
+  'type',
+  'id',
+  'href',
+  'variant',
+  'icon',
+  'tone',
+  'status',
+  'value',
+]);
 
 export function translateUiCatalogText(
   value: string,

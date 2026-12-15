@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { UiProvider, type UiI18nHost } from '../../../../providers/ui-provider';
 
 // `act` needs the flag React 18+ expects (the same line apps/web act tests set).
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
@@ -46,6 +49,14 @@ mock.module(
 );
 
 const { GatewayBudgetSection, budgetLimitInput, budgetLimitUsd } = await import('./gateway-budgets');
+
+const zhMessages = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL('../../../../../../../apps/web/translations/zh.json', import.meta.url)),
+    'utf8',
+  ),
+) as UiI18nHost['messages'];
+const ZH_I18N: UiI18nHost = { locale: 'zh', messages: zhMessages };
 
 const RESET = '2026-10-14T00:00:00.000Z';
 const budget = (row: Partial<GatewayBudgetRow>): GatewayBudgetRow => ({
@@ -265,6 +276,61 @@ describe('the budget dialog’s segmented controls', () => {
       'Monthly',
       'Block',
       'Warn only',
+    ]);
+  });
+
+  test('Chinese labels keep the wire values for the saved budget', async () => {
+    data = {
+      project_spend: { requests: 0, cost: 0 },
+      budgets: [],
+      members: [{ user_id: 'u1', email: 'alice@example.test', requests: 0, cost: 0, tokens: 0 }],
+    };
+    writes.length = 0;
+    let renderer: ReactTestRenderer | undefined;
+    await act(async () => {
+      renderer = create(
+        <UiProvider i18n={ZH_I18N}>
+          <GatewayBudgetSection projectId="p1" canWrite />
+        </UiProvider>,
+      );
+    });
+    if (!renderer) throw new Error('Renderer was not created');
+    const setCap = renderer.root
+      .findAllByType('button')
+      .find((node) => node.children.includes('设置上限'));
+    if (!setCap) throw new Error('Missing button: 设置上限');
+    await act(async () => setCap.props.onClick());
+    const input = renderer.root.findByType('input');
+    await act(async () => input.props.onChange({ target: { value: '200' } }));
+    const isHost = (node: { type: unknown }) => typeof node.type === 'string';
+    const pressTab = async (label: string) => {
+      const tab = renderer?.root.find(
+        (node) => isHost(node) && node.props.role === 'tab' && node.props.children === label,
+      );
+      if (!tab) throw new Error(`Missing tab: ${label}`);
+      await act(async () => {
+        tab.props.onMouseDown({
+          button: 0,
+          ctrlKey: false,
+          defaultPrevented: false,
+        });
+      });
+    };
+    await pressTab('每周');
+    await pressTab('阻止');
+    const save = renderer.root
+      .findAllByType('button')
+      .find((node) => node.children.includes('保存预算'));
+    if (!save) throw new Error('Missing button: 保存预算');
+    await act(async () => save.props.onClick());
+    expect(writes).toEqual([
+      {
+        scope: 'member',
+        subject_user_id: 'u1',
+        limit_usd: 2,
+        period: 'week',
+        action: 'block',
+      },
     ]);
   });
 });
