@@ -70,11 +70,28 @@ describe('in-sandbox auth resolution', () => {
     expect(loadEnvAuth()).toBeNull();
   });
 
-  it('prefers a real KORTIX_TOKEN over the control-proxy placeholder', () => {
+  it('prefers the loopback control-proxy placeholder over a real KORTIX_TOKEN in a daemon PTY shell', () => {
     process.env.KORTIX_API_URL = 'http://127.0.0.1:4322/v1';
     process.env.KORTIX_TOKEN = 'kortix_pat_real';
     process.env.KORTIX_CONTROL_PROXY_TOKEN = 'kortix-control-proxy-placeholder';
+    const host = activeHost();
+    expect(host?.token).toBe('kortix-control-proxy-placeholder');
+    expect(host?.url).toBe('http://127.0.0.1:4322/v1');
+  });
+
+  it('uses the real KORTIX_TOKEN on loopback when no control-proxy placeholder is present', () => {
+    process.env.KORTIX_API_URL = 'http://127.0.0.1:4322/v1';
+    process.env.KORTIX_TOKEN = 'kortix_pat_real';
     expect(activeHost()?.token).toBe('kortix_pat_real');
+  });
+
+  it('uses the real KORTIX_TOKEN for a non-loopback API even when a control-proxy placeholder is present', () => {
+    process.env.KORTIX_API_URL = 'https://tunnel.example/v1';
+    process.env.KORTIX_TOKEN = 'kortix_pat_real';
+    process.env.KORTIX_CONTROL_PROXY_TOKEN = 'kortix-control-proxy-placeholder';
+    const host = activeHost();
+    expect(host?.token).toBe('kortix_pat_real');
+    expect(host?.url).toBe('https://tunnel.example/v1');
   });
 
   it('loads sandbox CLI auth from BASH_ENV agent-env.sh when non-interactive shells did not source it', async () => {

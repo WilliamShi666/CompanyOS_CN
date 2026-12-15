@@ -227,9 +227,11 @@ function isLoopbackHttpUrl(value: string | undefined): boolean {
  * A normal session injects `KORTIX_TOKEN`. An external harness session strips
  * that real credential from its subprocess environment and receives only the
  * loopback control-proxy capability (`KORTIX_CONTROL_PROXY_TOKEN` plus a
- * loopback `KORTIX_API_URL`). The local daemon proxy validates that fixed
- * placeholder and injects the real session token upstream. Never return the
- * placeholder for a non-loopback API URL: it must not leave the sandbox.
+ * loopback `KORTIX_API_URL`). A daemon PTY can inherit the real `KORTIX_TOKEN`
+ * alongside that capability, so the loopback proxy credential wins when both
+ * are present. The local daemon proxy validates that fixed placeholder and
+ * injects the real session token upstream. Never return the placeholder for a
+ * non-loopback API URL: it must not leave the sandbox.
  *
  * `activeHost()` then resolves to a synthetic env host, which must outrank a
  * checkout link's host — inside a sandbox the named host has no stored
@@ -237,11 +239,11 @@ function isLoopbackHttpUrl(value: string | undefined): boolean {
  * "not logged in".
  */
 function sandboxCliToken(): string | undefined {
+  const proxyToken = sandboxEnvValue('KORTIX_CONTROL_PROXY_TOKEN')?.trim();
+  if (proxyToken && isLoopbackHttpUrl(sandboxEnvValue('KORTIX_API_URL'))) return proxyToken;
   const direct = sandboxEnvValue('KORTIX_TOKEN');
   if (direct) return direct;
-  const proxyToken = sandboxEnvValue('KORTIX_CONTROL_PROXY_TOKEN')?.trim();
-  if (!proxyToken) return undefined;
-  return isLoopbackHttpUrl(sandboxEnvValue('KORTIX_API_URL')) ? proxyToken : undefined;
+  return undefined;
 }
 
 export function hasEnvTokenHost(): boolean {
