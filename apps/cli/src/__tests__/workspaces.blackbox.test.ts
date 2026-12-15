@@ -9,6 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -19,6 +20,7 @@ const NO_WORKSPACE =
 let tmp: string;
 let server: ReturnType<typeof Bun.serve> | null = null;
 let paths: string[] = [];
+let authHeaders: string[] = [];
 let listed: unknown[] = [];
 let accounts: Array<{ account_id: string; workspace_id?: string | null; slug: string; name: string; role: string }> = [];
 
@@ -43,6 +45,7 @@ function startServer(): string {
     fetch(req) {
       const url = new URL(req.url);
       paths.push(url.pathname);
+      authHeaders.push(req.headers.get('authorization') ?? '');
       if (url.pathname === '/v1/me') {
         return Response.json({ user_id: 'user_1', email: 'user@example.test', accounts });
       }
@@ -90,6 +93,7 @@ async function runCli(args: string[], config: string, env: Record<string, string
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'kortix-workspaces-'));
   paths = [];
+  authHeaders = [];
   accounts = [];
   listed = [];
 });
@@ -243,6 +247,179 @@ describe('workspaces info', () => {
       const r = await runCli(['workspaces', 'info', flag, 'proj_flag', '--json'], config);
       expect(r.code).toBe(0);
       expect(JSON.parse(r.stdout).project_id).toBe('proj_flag');
+    }
+  });
+
+  test('external harness loopback control-proxy auth resolves the workspace', async () => {
+    const apiBase = startServer();
+    const config = join(tmp, 'empty-config.json');
+    writeFileSync(config, JSON.stringify({ active: 'cloud', hosts: {} }));
+    const r = await runCli(['workspaces', 'info', '--json'], config, {
+      KORTIX_API_URL: apiBase,
+      KORTIX_CONTROL_PROXY_TOKEN: 'kortix-control-proxy-placeholder',
+      KORTIX_PROJECT_ID: 'proj_box',
+    });
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.stdout).project_id).toBe('proj_box');
+    expect(paths).toContain('/v1/workspaces/proj_box');
+    expect(authHeaders).toContain('Bearer kortix-control-proxy-placeholder');
+  });
+
+  test('control-proxy placeholder is never sent to a non-loopback API URL', async () => {
+    const apiBase = startServer();
+    const config = join(tmp, 'empty-config.json');
+    writeFileSync(config, JSON.stringify({ active: 'cloud', hosts: {} }));
+    const nonLoopback = apiBase.replace('127.0.0.1', '198.51.100.10');
+    const r = await runCli(['workspaces', 'info', '--json'], config, {
+      KORTIX_API_URL: nonLoopback,
+      KORTIX_CONTROL_PROXY_TOKEN: 'kortix-control-proxy-placeholder',
+      KORTIX_PROJECT_ID: 'proj_box',
+    });
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain('Not logged in');
+    expect(paths).toHaveLength(0);
+  });
+
+  test('sandbox env host still scans a stored host that holds the workspace', async () => {
+    const envHost = Bun.serve({
+      port: 0,
+      fetch() {
+        return Response.json({ error: 'not found' }, { status: 404 });
+      },
+    });
+    const storedHost = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === '/v1/workspaces/ws_on_stored') {
+          return Response.json(project('ws_on_stored'));
+        }
+        return Response.json({ error: 'not found' }, { status: 404 });
+      },
+    });
+    try {
+      const config = join(tmp, 'stored-host.json');
+      writeFileSync(
+        config,
+        JSON.stringify({
+          active: 'stored',
+          hosts: {
+            stored: {
+              url: `http://127.0.0.1:${storedHost.port}/v1`,
+              token: 'tok_stored',
+              user_id: 'user_1',
+              account_id: 'account_1',
+              logged_in_at: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        }),
+      );
+      const r = await runCli(['workspaces', 'info', '--json'], config, {
+        KORTIX_API_URL: `http://127.0.0.1:${envHost.port}/v1`,
+        KORTIX_CONTROL_PROXY_TOKEN: 'kortix-control-proxy-placeholder',
+        KORTIX_PROJECT_ID: 'ws_on_stored',
+      });
+      expect(r.code).toBe(0);
+      expect(JSON.parse(r.stdout).project_id).toBe('ws_on_stored');
+    } finally {
+      envHost.stop(true);
+      storedHost.stop(true);
+    }
+  });
+
+  test('a network error on another host is surfaced, not reported as not found', async () => {
+    const primary = Bun.serve({
+      port: 0,
+      fetch() {
+        return Response.json({ error: 'not found' }, { status: 404 });
+      },
+    });
+    const resetting = createServer((socket) => socket.destroy());
+    const deadPort = await new Promise<number>((resolvePort, reject) => {
+      resetting.once('error', reject);
+      resetting.listen(0, '127.0.0.1', () => {
+        const addr = resetting.address();
+        resolvePort(typeof addr === 'object' && addr ? addr.port : 0);
+      });
+    });
+    try {
+      const config = join(tmp, 'unreachable-host.json');
+      writeFileSync(
+        config,
+        JSON.stringify({
+          active: 'primary',
+          hosts: {
+            primary: {
+              url: `http://127.0.0.1:${primary.port}/v1`,
+              token: 'tok_primary',
+              user_id: 'user_1',
+              account_id: 'account_1',
+              logged_in_at: '2026-01-01T00:00:00.000Z',
+            },
+            unreachable: {
+              url: `http://127.0.0.1:${deadPort}/v1`,
+              token: 'tok_unreachable',
+              user_id: 'user_1',
+              account_id: 'account_1',
+              logged_in_at: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        }),
+      );
+      const r = await runCli(['workspaces', 'info', 'proj_x', '--json'], config);
+      expect(r.code).toBe(1);
+      expect(r.stderr).not.toContain('not found on any host');
+      expect(r.stderr).toMatch(/ECONNRESET|connection|socket|fetch/i);
+    } finally {
+      resetting.close();
+      primary.stop(true);
+    }
+  });
+
+  test('a non-404 API error on another host is surfaced, not reported as not found', async () => {
+    const primary = Bun.serve({
+      port: 0,
+      fetch() {
+        return Response.json({ error: 'not found' }, { status: 404 });
+      },
+    });
+    const broken = Bun.serve({
+      port: 0,
+      fetch() {
+        return Response.json({ message: 'synthetic outage' }, { status: 500 });
+      },
+    });
+    try {
+      const config = join(tmp, 'broken-host.json');
+      writeFileSync(
+        config,
+        JSON.stringify({
+          active: 'primary',
+          hosts: {
+            primary: {
+              url: `http://127.0.0.1:${primary.port}/v1`,
+              token: 'tok_primary',
+              user_id: 'user_1',
+              account_id: 'account_1',
+              logged_in_at: '2026-01-01T00:00:00.000Z',
+            },
+            broken: {
+              url: `http://127.0.0.1:${broken.port}/v1`,
+              token: 'tok_broken',
+              user_id: 'user_1',
+              account_id: 'account_1',
+              logged_in_at: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        }),
+      );
+      const r = await runCli(['workspaces', 'info', 'proj_x', '--json'], config);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain('synthetic outage');
+      expect(r.stderr).not.toContain('not found on any host');
+    } finally {
+      primary.stop(true);
+      broken.stop(true);
     }
   });
 });

@@ -541,7 +541,7 @@ export async function locateProjectAnywhere(
   retryCommand: (hostName: string) => string,
 ): Promise<{ located: LocatedProject; switched: boolean } | null> {
   const pinned = Boolean(opts.hostArg);
-  const primaryHostName = opts.hostArg ?? activeHostName() ?? undefined;
+  const primaryHostName = opts.hostArg ?? activeHostEntry().name;
   const primaryAuth = opts.hostArg ? loadAuthForHost(opts.hostArg) : loadAuth();
 
   if (!primaryAuth?.token && pinned) {
@@ -552,10 +552,10 @@ export async function locateProjectAnywhere(
   }
   if (primaryAuth?.token) {
     const probed = await probeProject(clientFromAuth(primaryAuth), projectId);
-    if (probed !== false && !(probed instanceof ApiError)) {
+    if (probed !== false && !(probed instanceof Error)) {
       return { located: { client: clientFromAuth(primaryAuth), auth: primaryAuth, project: probed }, switched: false };
     }
-    if (probed instanceof ApiError) {
+    if (probed instanceof Error) {
       surfaceApiError(probed);
       return null;
     }
@@ -569,7 +569,7 @@ export async function locateProjectAnywhere(
     `${C.dim}Not on the active host — checking your other logged-in hosts…${C.reset}\n`,
   );
   const others = listHosts().filter((h) => h.host.token && h.name !== primaryHostName);
-  const hit = await probeConcurrently(others, async (h) => {
+  const { hit, error } = await probeConcurrently(others, async (h) => {
     const auth = loadAuthForHost(h.name);
     if (!auth) return false as const;
     return probeProject(clientFromAuth(auth), projectId);
@@ -580,6 +580,10 @@ export async function locateProjectAnywhere(
       located: { client: clientFromAuth(auth), auth, project: hit.result, hostName: hit.item.name },
       switched: true,
     };
+  }
+  if (error) {
+    surfaceApiError(error);
+    return null;
   }
 
   process.stderr.write(`${status.err(`Workspace ${projectId} not found on any host you're logged into.`)}\n`);
@@ -666,12 +670,15 @@ async function probeSession(
 async function probeProject(
   client: ApiClient,
   projectId: string,
-): Promise<ProjectSummary | false | ApiError> {
+): Promise<ProjectSummary | false | Error> {
   try {
     return await client.get<ProjectSummary>(`/workspaces/${projectId}`);
   } catch (err) {
+    // A 404 means this host does not hold the workspace; keep scanning other
+    // hosts. Every other failure must reach the caller so the command reports
+    // it instead of claiming the workspace is on no host.
     if (err instanceof ApiError) return err.status === 404 ? false : err;
-    return false;
+    return err instanceof Error ? err : new Error(String(err));
   }
 }
 
@@ -711,7 +718,7 @@ async function scanHostForSession(hostName: string, sessionId: string): Promise<
     }
     // A short id is expanded per workspace, never sent as an id.
     const isFullId = SESSION_UUID_RE.test(sessionId);
-    const hit = await probeConcurrently(projects, async (p) => {
+    const { hit } = await probeConcurrently<ProjectSummary, ProjectSession>(projects, async (p) => {
       if (isFullId) return probeSession(client, p.project_id, sessionId);
       const expanded = await expandSessionIdPrefix(client, p.project_id, sessionId);
       return expanded && expanded !== 'ambiguous' ? expanded : false;
@@ -730,25 +737,32 @@ async function scanHostForSession(hostName: string, sessionId: string): Promise<
   return null;
 }
 
-/** Probe `items` with bounded concurrency; returns the first item whose
- *  probe resolves to a truthy, non-error result (short-circuits new work,
- *  but in-flight probes at the moment of the hit still finish). */
+/** Probe `items` with bounded concurrency; finds the first item whose probe
+ *  resolves to a result, and records the first error seen on the way.
+ *  Short-circuits new work on a hit, but in-flight probes at the moment of
+ *  the hit still finish. */
 async function probeConcurrently<Item, Result>(
   items: Item[],
-  probe: (item: Item) => Promise<Result | false | ApiError>,
-): Promise<{ item: Item; result: Result } | null> {
+  probe: (item: Item) => Promise<Result | false | Error>,
+): Promise<{ hit: { item: Item; result: Result } | null; error: Error | null }> {
   const CONCURRENCY = 8;
   let idx = 0;
-  let found: { item: Item; result: Result } | null = null;
+  let hit: { item: Item; result: Result } | null = null;
+  let error: Error | null = null;
   const worker = async (): Promise<void> => {
-    while (idx < items.length && !found) {
+    while (idx < items.length && !hit) {
       const i = idx++;
       const r = await probe(items[i]!);
-      if (r !== false && !(r instanceof ApiError)) found = { item: items[i]!, result: r };
+      if (r === false) continue;
+      if (r instanceof Error) {
+        error ??= r;
+        continue;
+      }
+      hit = { item: items[i]!, result: r };
     }
   };
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker));
-  return found;
+  return { hit, error };
 }
 
 /**
