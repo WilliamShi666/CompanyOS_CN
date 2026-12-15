@@ -1868,6 +1868,9 @@ export const projectGoals = kortixSchema.table(
     createdByUserId: uuid('created_by_user_id').notNull(),
     agent: text('agent'),
     space: text('space'),
+    /** Selected harness for the goal's owner and verifier sessions. Null inherits the agent config. */
+    harness: text('harness'),
+    harnessOptions: jsonb('harness_options').$type<Record<string, unknown>>().default({}).notNull(),
     driveId: uuid('drive_id').notNull(),
     /** The canonical Files path, `/Users/<handle>/Goals/<slug>`. */
     folder: text('folder').notNull(),

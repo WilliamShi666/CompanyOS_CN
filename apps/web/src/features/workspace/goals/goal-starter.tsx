@@ -5,7 +5,7 @@ import { defaultGoalAgent } from '@kortix/sdk';
 import { useProjectConfig } from '@kortix/sdk/react';
 import { cn } from '@kortix/ui';
 import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription} from '@kortix/ui/alert';
-import { ComposerChatInput } from '@kortix/ui/session/composer/composer-chat-input';
+import { ComposerChatInput, type ComposerOptions } from '@kortix/ui/session/composer/composer-chat-input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@kortix/ui/tabs';
 import { errorToast } from '@kortix/ui/toast';
 import { ArrowRightIcon } from '@phosphor-icons/react';
@@ -74,7 +74,7 @@ export function GoalStarter({
   });
   const criterion = pickedId ? t(`templates.${pickedId}.criterion`) : null;
 
-  const send = async (text: string, files: unknown[] | undefined, agent: string | undefined) => {
+  const send = async (text: string, files: unknown[] | undefined, options: ComposerOptions) => {
     const outcome = text.trim();
     if (!outcome) return;
     // A goal starts from words: rejecting keeps the files in the composer.
@@ -94,7 +94,9 @@ export function GoalStarter({
       await start.mutateAsync({
         outcome,
         criteria: criterion && opening !== null && outcome.startsWith(opening) ? [criterion] : [],
-        agent,
+        agent: options.agent,
+        harness: options.harness,
+        harnessOptions: options.harness_options,
       });
     } catch {
       failedOutcome.current = outcome;
@@ -115,7 +117,7 @@ export function GoalStarter({
     <div className={cn('flex flex-col gap-6', className)}>
       <div className="flex flex-col gap-2">
         <ComposerChatInput
-          onSend={(text, files, options) => send(text, files, options.agent)}
+          onSend={(text, files, options) => send(text, files, options)}
           projectId={projectId}
           defaultAgentName={goalAgent}
           // A start in flight: spinner in the send slot, input locked; the text stays until the goal page opens.

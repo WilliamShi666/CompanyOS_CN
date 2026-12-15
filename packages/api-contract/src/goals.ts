@@ -21,6 +21,7 @@
  * current goal.
  */
 import { z } from 'zod';
+import { HarnessIdSchema } from './harness-registry';
 
 export const GOAL_LIMITS = {
   title_chars: 200,
@@ -126,6 +127,10 @@ export const GoalSchema = z.object({
   assigned_user_id: z.string().nullable(),
   created_by_user_id: z.string(),
   agent: z.string().nullable(),
+  /** Harness selected for the goal's owner and verifier sessions; null inherits the agent config. */
+  harness: HarnessIdSchema.nullable().optional(),
+  /** Options for the selected harness. */
+  harness_options: z.record(z.string(), z.unknown()).optional(),
   space: z.string().nullable(),
   drive_id: z.string(),
   /** The folder in Files, for example `/Users/<user_id>/Goals/<slug>`. */
@@ -193,6 +198,8 @@ export const CreateGoalRequestSchema = z.object({
   brief: z.string().min(1).max(GOAL_LIMITS.brief_chars),
   criteria: z.array(z.string().min(1).max(GOAL_LIMITS.criterion_chars)).max(GOAL_LIMITS.criteria_max).optional(),
   agent: z.string().optional(),
+  harness: HarnessIdSchema.nullable().optional(),
+  harness_options: z.record(z.string(), z.unknown()).optional(),
   assigned_user_id: z.string().optional(),
   /**
    * Goal mode: the calling chat session owns the goal itself, needs no `goals`

@@ -36,6 +36,15 @@ export function isBoundGoal(goal: { setup: Record<string, unknown> }): boolean {
   return goal.setup?.bound === true;
 }
 
+/** Harness fields for a session that runs a goal: explicit when selected, else inherit the agent config. */
+export function goalHarnessBody(goal: {
+  harness?: string | null;
+  harnessOptions?: Record<string, unknown> | null;
+}): { harness?: string; harness_options?: Record<string, unknown> } {
+  if (!goal.harness) return {};
+  return { harness: goal.harness, harness_options: goal.harnessOptions ?? {} };
+}
+
 /** The marker every prompt the goal engine writes starts with (`goalWakePrompt`). */
 const wakeMarker = (boxFolder: string): string => `Goal wake: ${boxFolder}.`;
 const NAMED_GOAL = /\bgoal ([0-9a-f-]{36})\b/g;

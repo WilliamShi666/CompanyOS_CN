@@ -2171,6 +2171,13 @@
       "when": 1796711187096,
       "tag": "20261208062627_merged_cn_schema",
       "breakpoints": true
+    },
+    {
+      "idx": 310,
+      "version": "7",
+      "when": 1797347025643,
+      "tag": "20261215150345_add_goal_harness",
+      "breakpoints": true
     }
   ]
 }

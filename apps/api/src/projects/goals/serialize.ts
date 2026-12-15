@@ -22,6 +22,8 @@ export function serializeGoal(row: GoalRow, actor: GoalActor): Goal {
     assigned_user_id: row.assignedUserId,
     created_by_user_id: row.createdByUserId,
     agent: row.agent,
+    harness: (row.harness ?? null) as Goal['harness'],
+    harness_options: row.harnessOptions ?? {},
     space: row.space,
     drive_id: row.driveId,
     folder: row.folder,

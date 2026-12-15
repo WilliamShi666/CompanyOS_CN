@@ -31,6 +31,7 @@ import { ensurePersonalFolder, ensureProjectDrive, getDrive, type DriveRow } fro
 import { accountMemberRow } from '../../iam/membership-read';
 import { logger } from '../../lib/logger';
 import { volumeOps } from '../../memory/volume-ops';
+import { parseSessionHarnessCreate } from '../lib/session-harness';
 import type { ProjectRow } from '../lib/serializers';
 import { resolveUserIdentities } from '../lib/user-identity';
 import {
@@ -114,6 +115,27 @@ function forbidden(message: string): never {
 }
 function invalid(message: string, violations?: string[]): never {
   throw new GoalError(422, 'goal_invalid', message, violations);
+}
+
+function goalHarnessInput(input: Pick<CreateGoalRequest, 'harness' | 'harness_options'>): {
+  harness: string | null;
+  harnessOptions: Record<string, unknown>;
+} {
+  if (input.harness === undefined || input.harness === null) {
+    if (input.harness_options && Object.keys(input.harness_options).length > 0) {
+      invalid('Select a harness before setting harness_options.');
+    }
+    return { harness: null, harnessOptions: {} };
+  }
+  const checked = parseSessionHarnessCreate({
+    harness: input.harness,
+    harness_options: input.harness_options,
+  });
+  if (!checked.ok) {
+    const detail = typeof checked.body.error === 'string' ? checked.body.error : 'Invalid harness options.';
+    invalid('The harness selection is invalid.', [detail]);
+  }
+  return { harness: checked.harness, harnessOptions: checked.harnessOptions };
 }
 
 function checkRevision(goal: GoalRow, revision: number): void {
@@ -251,6 +273,7 @@ export async function createGoal(
     const err = criteriaTextsValid(input.criteria);
     if (err) invalid(err);
   }
+  const harness = goalHarnessInput(input);
   if (input.assigned_user_id && !(await accountMemberRow(project.accountId, input.assigned_user_id))[0]) {
     invalid('The assigned person is not a member of this account.');
   }
@@ -277,6 +300,8 @@ export async function createGoal(
         assignedUserId: input.assigned_user_id ?? null,
         createdByUserId: actor.userId,
         agent: input.agent,
+        harness: harness.harness,
+        harnessOptions: harness.harnessOptions,
         driveId: drive.driveId,
         folder,
         boxFolder: `/drives/me/Goals/${slug}`,
@@ -330,6 +355,8 @@ export async function finishGoalSetup(project: ProjectRow, goal: GoalRow): Promi
           userId: goal.createdByUserId,
           sessionId: ownerId,
           agent: goal.agent ?? 'default',
+          harness: goal.harness,
+          harnessOptions: goal.harnessOptions,
           name: goal.title,
           metadata: ownerMetadata(goal, 'owner'),
         });
@@ -598,6 +625,8 @@ export async function requestVerification(ctx: GoalContext, goalId: string, req:
       userId: goal.createdByUserId,
       sessionId: verifierId,
       agent: goal.agent ?? 'default',
+      harness: goal.harness,
+      harnessOptions: goal.harnessOptions,
       name: `Verify: ${goal.title}`,
       metadata: ownerMetadata(goal, 'verifier'),
     });
@@ -783,6 +812,8 @@ async function ensureOwnerSession(project: ProjectRow, goal: GoalRow, sessionId:
     userId: goal.createdByUserId,
     sessionId,
     agent: goal.agent ?? 'default',
+    harness: goal.harness,
+    harnessOptions: goal.harnessOptions,
     name: goal.title,
     metadata: ownerMetadata(goal, 'owner'),
     parentSessionId: parent,

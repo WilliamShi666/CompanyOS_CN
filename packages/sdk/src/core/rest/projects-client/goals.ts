@@ -27,6 +27,7 @@ import type { ProjectConfigSummary } from './projects';
 import { createSessionPrompt } from './sessions';
 import type { ProjectReminder } from './session-reminders';
 import { unwrap } from './shared';
+import type { HarnessId } from '../../harness-registry';
 
 /** @deprecated Use `WorkspaceGoalStatus`. Kept permanently. */
 export type ProjectGoalStatus =
@@ -340,6 +341,10 @@ export interface ProjectGoalRecord {
   assigned_user_id: string | null;
   created_by_user_id: string;
   agent: string | null;
+  /** Harness selected for the goal's owner and verifier sessions; null inherits the agent config. */
+  harness?: HarnessId | null;
+  /** Options for the selected harness. */
+  harness_options?: Record<string, unknown>;
   space: string | null;
   drive_id: string;
   /** The folder in Files, for example `/Users/<user_id>/Goals/<slug>`. */
@@ -821,6 +826,10 @@ export interface CreateProjectGoalInput {
   criteria?: string[];
   /** The agent that works it. It needs Files, so never My Kortix. Omitted: the server picks the project's default agent, else the first agent that can. */
   agent?: string | null;
+  /** Execution harness for the goal's owner and verifier sessions. Omitted or null: inherit the agent config. */
+  harness?: HarnessId | null;
+  /** Options for the selected harness. */
+  harnessOptions?: Record<string, unknown>;
   /** The person it is for: a user id. Omitted: nobody. */
   assignedUser?: string | null;
   /**
@@ -860,7 +869,16 @@ export interface CreatedProjectGoal {
 export type CreatedWorkspaceGoal = CreatedProjectGoal;
 
 /** `here`: goal mode, the calling chat session owns the goal (a session token only). */
-type GoalCreateBody = { goal_id: string; brief: string; criteria?: string[]; agent?: string; assigned_user_id?: string; here?: boolean };
+type GoalCreateBody = {
+  goal_id: string;
+  brief: string;
+  criteria?: string[];
+  agent?: string;
+  harness?: HarnessId | null;
+  harness_options?: Record<string, unknown>;
+  assigned_user_id?: string;
+  here?: boolean;
+};
 
 /** The create (`POST /workspaces/:projectId/goals`) sent as given, no trim or limit check: `createWorkspaceGoal` is the person flow on top. `goal_id` is the idempotency key. */
 export async function createWorkspaceGoalRecord(projectId: string, body: GoalCreateBody): Promise<ProjectGoalRecord> {
@@ -887,6 +905,8 @@ export async function createWorkspaceGoal(projectId: string, input: CreateProjec
   const payload: GoalCreateBody = { goal_id: goalId, brief };
   if (criteria.length) payload.criteria = criteria;
   if (input.agent) payload.agent = input.agent;
+  if (input.harness !== undefined) payload.harness = input.harness;
+  if (input.harnessOptions && Object.keys(input.harnessOptions).length > 0) payload.harness_options = input.harnessOptions;
   if (input.assignedUser) payload.assigned_user_id = input.assignedUser;
   const goal = toProjectGoal(await createWorkspaceGoalRecord(projectId, payload));
   return {

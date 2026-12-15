@@ -30,6 +30,7 @@ import { triggerChecksOverlap, triggerOverlapReason } from './trigger-overlap';
 import { captureAccountProductEvent } from '../../iam/account-analytics';
 import { admitReminderFire, goalForSession, goalSuccessorAllowed, goalSuccessorMetadata } from '../goals/admission';
 import { GOAL_SESSION_SOURCE } from '../goals/effects';
+import { goalHarnessBody } from '../goals/rules';
 
 /**
  * Find a user we can attribute trigger-spawned sessions to. Git-backed
@@ -700,6 +701,7 @@ async function fireReminderSuccessor(
     }
   }
   const goalMetadata = goal.goal ? goalSuccessorMetadata(goal.goal) : {};
+  const goalHarness = goal.goal ? goalHarnessBody(goal.goal) : {};
   const result = await createSession({
     // A goal's successor works in its creator's own folder, so it is that person's
     // own private session (origin user), as the first owner is: a trigger origin
@@ -714,6 +716,7 @@ async function fireReminderSuccessor(
     idempotencyKey: input.idempotencyKey ?? null,
     body: {
       agent_name: spec.agent,
+      ...goalHarness,
       initial_prompt:
         `${reminderPromptText(spec, input.renderedPrompt)}\n\n` +
         `This loop belonged to session ${failedSessionId}, which failed. You continue its work: ` +

@@ -19,6 +19,13 @@ const eventsByGoal = new Map<string, Array<GoalEventInput & { fromState: string 
 const driveFiles = new Map<string, string>();
 const sessionState = new Map<string, { exists: boolean; health: 'ok' | 'failed' | 'missing'; error: string | null }>();
 const queuedPrompts: Array<{ sessionId: string; key: string; text: string }> = [];
+const sessionCreates: Array<{
+  sessionId: string;
+  agent?: string;
+  harness?: string | null;
+  harnessOptions?: Record<string, unknown> | null;
+  parentSessionId?: string | null;
+}> = [];
 const notices: Array<{ goalId: string; kind: string; detail: string }> = [];
 const heartbeats = new Map<string, { enabled: boolean; nextFireAt: Date | null; sessionId: string }>();
 
@@ -66,6 +73,8 @@ function makeGoal(overrides: Partial<GoalRow> = {}): GoalRow {
     assignedUserId: USER_ID,
     createdByUserId: USER_ID,
     agent: 'worker',
+    harness: null,
+    harnessOptions: {},
     space: null,
     driveId: DRIVE_ID,
     folder: '/Users/synthetic/Goals/synthetic-sla-summary',
@@ -157,7 +166,14 @@ const realEffects = await import('./effects');
 mock.module('./effects', () => ({
   ...realEffects,
   goalEffects: () => ({
-    async createSession(input: { sessionId: string }) {
+    async createSession(input: {
+      sessionId: string;
+      agent?: string;
+      harness?: string | null;
+      harnessOptions?: Record<string, unknown> | null;
+      parentSessionId?: string | null;
+    }) {
+      sessionCreates.push(input);
       if (nextCreateSessionError) {
         const err = nextCreateSessionError;
         nextCreateSessionError = null;
@@ -226,7 +242,7 @@ mock.module('../../memory/volume-ops', () => ({
   }),
 }));
 
-const { finishGoalSetup, setCriteria, activateGoal } = await import('./service');
+const { finishGoalSetup, setCriteria, activateGoal, requestVerification, restartGoal } = await import('./service');
 const { notifyGoalOwnerSessionFailed } = await import('./reconcile');
 
 beforeEach(() => {
@@ -235,6 +251,7 @@ beforeEach(() => {
   driveFiles.clear();
   sessionState.clear();
   queuedPrompts.length = 0;
+  sessionCreates.length = 0;
   notices.length = 0;
   heartbeats.clear();
   nextCreateSessionError = null;
@@ -291,6 +308,81 @@ describe('Goal setup, Draft -> Active transition, and owner failure surfacing', 
       message: 'Goal setup failed during session: sandbox provider quota exceeded',
       data: { step: 'session', error: 'sandbox provider quota exceeded' },
     });
+  });
+
+  test('finishGoalSetup starts the owner on the harness and options selected for the goal', async () => {
+    const project = makeProject();
+    const initial = makeGoal({
+      harness: 'hermes',
+      harnessOptions: { approval_policy: 'accept-edits' },
+    });
+    goalsById.set(initial.goalId, initial);
+
+    await finishGoalSetup(project, initial);
+
+    expect(sessionCreates).toEqual([
+      expect.objectContaining({
+        sessionId: initial.ownerSessionId,
+        agent: 'worker',
+        harness: 'hermes',
+        harnessOptions: { approval_policy: 'accept-edits' },
+      }),
+    ]);
+  });
+
+  test('requestVerification starts the independent verifier on the goal harness and options', async () => {
+    const project = makeProject();
+    const initial = makeGoal({
+      state: 'active',
+      blockedReason: null,
+      harness: 'hermes',
+      harnessOptions: { approval_policy: 'accept-edits' },
+      criteriaRevision: 1,
+      criteria: [
+        {
+          id: 'c1',
+          text: 'The SLA summary exists',
+          reported_met: true,
+          evidence: 'evidence/proof.md',
+          verified: false,
+        },
+      ],
+    });
+    driveFiles.set(`${initial.folder}/evidence/proof.md`, '# Proof\n');
+    goalsById.set(initial.goalId, initial);
+    const ownerActor = { kind: 'session' as const, sessionId: initial.ownerSessionId!, userId: USER_ID };
+
+    await requestVerification({ project, actor: ownerActor }, initial.goalId, { revision: initial.revision });
+
+    const verifier = sessionCreates.find((input) => input.agent === 'worker');
+    expect(verifier).toEqual(
+      expect.objectContaining({
+        harness: 'hermes',
+        harnessOptions: { approval_policy: 'accept-edits' },
+      }),
+    );
+  });
+
+  test('restartGoal starts a replacement owner on the goal harness and options', async () => {
+    const project = makeProject();
+    const initial = makeGoal({
+      state: 'stopped',
+      blockedReason: null,
+      harness: 'hermes',
+      harnessOptions: { approval_policy: 'accept-edits' },
+    });
+    goalsById.set(initial.goalId, initial);
+    const actor = { kind: 'user' as const, userId: USER_ID, isAdmin: false };
+
+    await restartGoal({ project, actor }, initial.goalId, { revision: initial.revision });
+
+    expect(sessionCreates).toEqual([
+      expect.objectContaining({
+        agent: 'worker',
+        harness: 'hermes',
+        harnessOptions: { approval_policy: 'accept-edits' },
+      }),
+    ]);
   });
 
   test('setup does not emit setup_finished when the owner session already failed; it blocks as owner_lost with the error', async () => {

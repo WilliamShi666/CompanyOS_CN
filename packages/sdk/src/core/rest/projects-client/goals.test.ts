@@ -382,6 +382,34 @@ describe('goal record: a person creates and controls a goal', () => {
     });
   });
 
+  test('createProjectGoal forwards the selected harness and its options', async () => {
+    routes['POST /workspaces/p1/goals'] = {
+      status: 201,
+      body: {
+        goal: {
+          ...RECORD,
+          state: 'draft',
+          harness: 'hermes',
+          harness_options: { approval_policy: 'accept-edits' },
+        },
+      },
+    };
+    await createWorkspaceGoal('p1', {
+      outcome: 'Run the quarterly review on Hermes',
+      agent: 'worker',
+      harness: 'hermes',
+      harnessOptions: { approval_policy: 'accept-edits' },
+      goalId: RECORD.goal_id,
+    });
+    expect(calls[0]!.body).toEqual({
+      goal_id: RECORD.goal_id,
+      brief: 'Run the quarterly review on Hermes',
+      agent: 'worker',
+      harness: 'hermes',
+      harness_options: { approval_policy: 'accept-edits' },
+    });
+  });
+
   test('createProjectGoal maps the deprecated sessionId to goal_id, and generates one when neither is given', async () => {
     routes['POST /workspaces/p1/goals'] = { status: 201, body: { goal: RECORD } };
     await createWorkspaceGoal('p1', { outcome: 'A', sessionId: '0b6c7c55-8f3e-4b8a-9d55-0e0f6a1c2d3e' });

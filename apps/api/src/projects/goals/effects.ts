@@ -19,7 +19,7 @@ import {
   reminderSpec,
   setSessionReminderEnabled,
 } from '../lib/session-reminders';
-import { goalWakePrompt, heartbeatSeconds } from './rules';
+import { goalHarnessBody, goalWakePrompt, heartbeatSeconds } from './rules';
 
 /** The source of every prompt the goal engine queues. */
 export const GOAL_SOURCE = 'system:goal' as const;
@@ -38,6 +38,9 @@ export interface GoalSessionInput {
   userId: string;
   sessionId: string;
   agent: string;
+  /** Selected harness for the goal session; null inherits the agent config. */
+  harness?: string | null;
+  harnessOptions?: Record<string, unknown> | null;
   name: string;
   metadata: Record<string, unknown>;
   /** The session this one continues (a successor, a handover). */
@@ -60,7 +63,12 @@ const liveEffects: GoalEffects = {
       project: input.project,
       userId: input.userId,
       requestingPrincipalType: 'human',
-      body: { session_id: input.sessionId, agent_name: input.agent, name: input.name.slice(0, 120) },
+      body: {
+        session_id: input.sessionId,
+        agent_name: input.agent,
+        name: input.name.slice(0, 120),
+        ...goalHarnessBody(input),
+      },
       metadata: input.metadata,
       inSession: false,
       callerSessionId: input.parentSessionId ?? null,

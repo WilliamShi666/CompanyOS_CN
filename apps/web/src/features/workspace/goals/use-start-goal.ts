@@ -1,7 +1,7 @@
 'use client';
 
 import { useTranslations } from '@/i18n/use-translations';
-import { createProjectGoal, generateSessionId } from '@kortix/sdk';
+import { createProjectGoal, generateSessionId, type HarnessId } from '@kortix/sdk';
 import { qk } from '@kortix/sdk/react';
 import { useUiViewerId } from '@kortix/ui';
 import { successToast } from '@kortix/ui/toast';
@@ -24,12 +24,20 @@ export function useStartGoal(projectId: string, onStarted?: () => void) {
   const viewerId = useUiViewerId();
   const goalId = useRef(generateSessionId());
   const start = useMutation({
-    mutationFn: (input: { outcome: string; criteria?: string[]; agent?: string }) =>
+    mutationFn: (input: {
+      outcome: string;
+      criteria?: string[];
+      agent?: string;
+      harness?: HarnessId;
+      harnessOptions?: Record<string, unknown>;
+    }) =>
       createProjectGoal(projectId, {
         outcome: input.outcome,
         criteria: input.criteria ?? [],
         // The composer's agent owns the goal; unset, the API picks the project's default.
         agent: input.agent ?? null,
+        harness: input.harness,
+        harnessOptions: input.harnessOptions,
         assignedUser: viewerId ?? null,
         goalId: goalId.current,
       }),
