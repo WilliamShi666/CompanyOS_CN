@@ -320,6 +320,7 @@ export async function syncEnvBeforeTurnStart(
   state: ForwardState,
   previewUrl: string,
   providerHeaders: Record<string, string>,
+  deadlineAt?: number,
 ): Promise<Response | null> {
   const { record, sandboxId, port, userId, origin, serviceKey, access, incomingHeaders, promptDedupeKey } = req;
   const requestedAgent = requestedPromptAgent(state.requestBody);
@@ -352,6 +353,7 @@ export async function syncEnvBeforeTurnStart(
           : undefined,
       body: state.requestBody,
       incomingHeaders,
+      deadlineAt,
     },
     REAL_PRE_PROMPT_DEPS,
   );

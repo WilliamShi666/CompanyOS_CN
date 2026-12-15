@@ -36,6 +36,7 @@
  * path keeps working.
  */
 import { claudeSubscriptionRequiredBody, type ClaudeSubscriptionMissing } from '../llm-gateway/resolution/claude-agent';
+import { logger } from '../lib/logger';
 import type { ProviderName } from '../platform/providers';
 import type { bindSessionTurnIdentity } from '../projects/lib/on-behalf-of';
 import type { syncSandboxEnvForPrompt } from '../projects/lib/sandbox-env-sync';
@@ -105,6 +106,76 @@ export function isRetryableEnvSyncFailure(err: unknown): boolean {
 const GRANT_REFUSAL_LOG_INTERVAL_MS = 60_000;
 let grantRefusalLastLoggedAt = 0;
 let grantRefusalsSinceLog = 0;
+
+/**
+ * How long the env push and grant re-mint may take before the proxy refuses
+ * the turn.
+ *
+ * The env push and grant re-mint resolve the project manifest through the
+ * serialized git mirror refresh. An unreachable git host must not hold a prompt
+ * open for minutes: the proxy's whole request budget is 50 s, and a refusal
+ * before the upstream fetch is safe to retry (the prompt dedupe claim is
+ * released). This matches the drive follow budget (`ENFORCE_ANSWER_BUDGET_MS`)
+ * and leaves the upstream attempt room inside the proxy budget.
+ */
+export const PROMPT_PREP_BUDGET_MS = 10_000;
+
+const PREP_TIMEOUT_LOG_INTERVAL_MS = 60_000;
+let prepTimeoutLastLoggedAt = 0;
+let prepTimeoutsSinceLog = 0;
+
+function logPrepTimeout(sandboxId: string, port: number, step: string, now = Date.now()): void {
+  prepTimeoutsSinceLog += 1;
+  if (now - prepTimeoutLastLoggedAt < PREP_TIMEOUT_LOG_INTERVAL_MS) return;
+  const suppressed = prepTimeoutsSinceLog - 1;
+  prepTimeoutLastLoggedAt = now;
+  prepTimeoutsSinceLog = 0;
+  logger.warn(
+    '[PREVIEW] Prompt preparation timed out',
+    {
+      sandbox_id: sandboxId,
+      port,
+      step,
+      suppressed,
+    },
+  );
+}
+
+class PrePromptBudgetExceededError extends Error {
+  constructor(readonly step: string) {
+    super(`prompt preparation exceeded its budget during ${step}`);
+    this.name = 'PrePromptBudgetExceededError';
+  }
+}
+
+/**
+ * Race one pre-prompt step against the turn's wall-clock deadline.
+ *
+ * A race (rather than cancelling the underlying work) stops every later step
+ * from running: the callback throws at this await, so a slow `syncEnv` can
+ * never be followed by `remintGrant` after the turn was already refused. The
+ * losing promise stays detached and its later settlement is ignored. The
+ * timeout error is our own class so an underlying `TimeoutError` from the step
+ * keeps its existing retry/refusal classification.
+ */
+async function runWithinPrepDeadline<T>(
+  run: () => Promise<T>,
+  deadlineAt: number | undefined,
+  step: string,
+): Promise<T> {
+  if (deadlineAt === undefined) return run();
+  const remainingMs = deadlineAt - Date.now();
+  if (remainingMs <= 0) throw new PrePromptBudgetExceededError(step);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new PrePromptBudgetExceededError(step)), remainingMs);
+  });
+  try {
+    return await Promise.race([run(), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export function logSecretGrantRefusal(
   sandboxId: string,
@@ -273,10 +344,15 @@ export async function runPrePromptEnvSync(
     reachTurn?: { viaSessionId: string | null };
     body: ArrayBuffer | undefined;
     incomingHeaders: Headers;
+    /**
+     * Absolute epoch-ms deadline for the pre-prompt preparation, derived from
+     * the proxy request's remaining wall-clock budget. Omitted: no extra bound.
+     */
+    deadlineAt?: number;
   },
   deps: PrePromptEnvSyncDeps,
 ): Promise<Response | null> {
-  const { record, sandboxId, port, userId, origin, requestedAgent } = input;
+  const { record, sandboxId, port, userId, origin, requestedAgent, deadlineAt } = input;
   const sessionAgent = record.agentName ?? DEFAULT_AGENT_SENTINEL;
   // A prompt is the one moment this sandbox is guaranteed awake, so off it we
   // (1) generate the Kortix-owned session title from this first prompt, using
@@ -377,18 +453,23 @@ export async function runPrePromptEnvSync(
           : turnRefusal(new Error('no reach check is wired'), 'Turn reach check', 'could not check who this turn reaches');
         if (failed) return failed;
       }
-      await deps.syncEnv({
-        projectId: record.projectId,
-        sessionId: record.sessionId,
-        externalId: record.externalId,
-        serviceKey: input.serviceKey,
-        previewUrl: input.previewUrl,
-        providerHeaders: input.providerHeaders,
-        providerName: record.provider as ProviderName,
-        // The secret grant is resolved from the agent this prompt actually runs,
-        // not the session's create-time column — see projects/lib/secret-grant.ts.
-        requestedAgent,
-      });
+      await runWithinPrepDeadline(
+        () =>
+          deps.syncEnv({
+            projectId: record.projectId,
+            sessionId: record.sessionId,
+            externalId: record.externalId,
+            serviceKey: input.serviceKey,
+            previewUrl: input.previewUrl,
+            providerHeaders: input.providerHeaders,
+            providerName: record.provider as ProviderName,
+            // The secret grant is resolved from the agent this prompt actually runs,
+            // not the session's create-time column — see projects/lib/secret-grant.ts.
+            requestedAgent,
+          }),
+        deadlineAt,
+        'env sync',
+      );
       // The env sync above applied the running agent's secret grant, or refused it
       // when the optional strict lock is enabled. Re-point the token's
       // connector/CLI grant at the agent that will actually run — it was frozen at
@@ -396,15 +477,23 @@ export async function runPrePromptEnvSync(
       // the token row at call time. Synchronous, same-agent case included: a
       // manifest that narrowed the grant in the previous turn must be enforced
       // from the first call of this one (see `remintGrantForAgentSwitch`).
-      await deps.remintGrant({
-        projectId: record.projectId,
-        sessionId: record.sessionId,
-        sessionAgent,
-        requestedAgent,
-      });
+      await runWithinPrepDeadline(
+        () =>
+          deps.remintGrant({
+            projectId: record.projectId,
+            sessionId: record.sessionId,
+            sessionAgent,
+            requestedAgent,
+          }),
+        deadlineAt,
+        'grant re-mint',
+      );
       // After the re-mint, whose own follow may already have brought the box in
       // line: a box with no pending revocation costs one read here. A box that
       // still holds `/Project` above this turn's level after the budget refuses the turn.
+      // This follow is best-effort on its own follow budget (drives/service.ts
+      // `followWithinBudget`): it logs and lets the prompt go on. It is not
+      // bounded by the env/grant deadline here.
       const leveled = deps.followPendingMounts
         ? await deps.followPendingMounts({ sessionId: record.sessionId }).then(
             () => null,
@@ -416,6 +505,18 @@ export async function runPrePromptEnvSync(
     });
     if (refused) return refused;
   } catch (err) {
+    if (err instanceof PrePromptBudgetExceededError) {
+      logPrepTimeout(sandboxId, port, err.step);
+      return jsonProxyError(
+        {
+          error: 'The turn preparation timed out before the prompt was sent. Retry the request.',
+          code: 'PROMPT_PREP_TIMEOUT',
+          retry: true,
+        },
+        503,
+        origin,
+      );
+    }
     // Fail closed on anything to do with the secret grant: refuse the prompt
     // rather than forwarding it against an env we can't vouch for.
     const grantResponse = secretGrantErrorResponse(err, origin);

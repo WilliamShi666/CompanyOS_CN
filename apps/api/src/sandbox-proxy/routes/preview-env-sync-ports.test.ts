@@ -17,11 +17,12 @@
 // `mock.module` is process-global; the `--isolate` runner gives this file its
 // own module graph. Same stub set as ./forward.test.ts, plus counters on the two
 // collaborators `runPrePromptEnvSync` drives.
-import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test';
 import * as realSandboxProxyBackend from '../backend';
 import * as realRequestContext from '../../lib/request-context';
 import * as realKortixUserContext from '../../shared/kortix-user-context';
 import * as realPreviewOwnership from '../../shared/preview-ownership';
+import { PROMPT_PREP_BUDGET_MS } from '../pre-prompt-env-sync';
 
 const ACTIVE_RECORD = {
   status: 'active',
@@ -36,6 +37,7 @@ const ACTIVE_RECORD = {
 
 let envSyncCalls: Array<{ sessionId: string; requestedAgent: string | null }> = [];
 let remintCalls: Array<{ sessionAgent: string; requestedAgent: string | null }> = [];
+let envSyncImpl: () => Promise<void> = async () => {};
 
 mock.module('../../config', () => ({ config: {} }));
 mock.module('../../lib/request-context', () => ({
@@ -62,6 +64,7 @@ mock.module('../../projects/lib/sandbox-env-sync', () => ({
   ...realSandboxEnvSync,
   syncSandboxEnvForPrompt: async (input: { sessionId: string; requestedAgent: string | null }) => {
     envSyncCalls.push({ sessionId: input.sessionId, requestedAgent: input.requestedAgent ?? null });
+    await envSyncImpl();
   },
 }));
 mock.module('../../projects/lib/session-token-grant', () => ({
@@ -84,6 +87,14 @@ mock.module('../../projects/lib/turn-start-convergence', () => ({
   convergeConfigIfBehind: async () => ({ decision: 'skipped', outcome: null, ms: 0 }),
   scheduleAssetConvergence: () => {},
   convergeModelCatalogForTurnStart: async () => ({ decision: 'skipped' }),
+}));
+const realDrivesService = await import('../../drives/service');
+mock.module('../../drives/service', () => ({
+  // No database in this file; the real pending mount pass waits out the
+  // driver's 10 s connect timeout on every prompt. This suite is about env sync.
+  ...realDrivesService,
+  followPendingMountPass: async () => {},
+  withinPromptFollowBudget: <T,>(run: () => Promise<T>) => run(),
 }));
 const realTurnLifecycle = await import('../../projects/sandbox-turn-lifecycle');
 const realSessionOpen = await import('../../projects/session-open');
@@ -148,8 +159,10 @@ beforeEach(() => {
   __resetPromptDedupe();
   envSyncCalls = [];
   remintCalls = [];
+  envSyncImpl = async () => {};
 });
 afterEach(() => {
+  jest.useRealTimers();
   (globalThis as { fetch: unknown }).fetch = ORIGINAL_FETCH;
 });
 afterAll(() => {
@@ -226,5 +239,62 @@ describe('the pre-prompt env sync runs on every port a turn can start on', () =>
     await prompt(3000, '/session/sess-1/prompt_async');
     expect(envSyncCalls).toHaveLength(0);
     expect(remintCalls).toHaveLength(0);
+  });
+});
+
+describe('a pre-prompt timeout refuses before upstream and releases the dedupe claim', () => {
+  const flush = async () => {
+    for (let i = 0; i < 30; i += 1) await Promise.resolve();
+  };
+
+  test('a hanging env sync returns 503 with zero upstream fetches, and the same-key retry delivers', async () => {
+    jest.useFakeTimers();
+    envSyncImpl = () => new Promise<void>(() => {});
+    fetchCalls = 0;
+    (globalThis as { fetch: unknown }).fetch = async () => {
+      fetchCalls += 1;
+      throw new Error('upstream fetch must not run before the pre-prompt preparation completes');
+    };
+
+    const headers = jsonHeaders();
+    headers.set('idempotency-key', 'prep-timeout-key');
+    const pending = forwardToSandbox(
+      'sb-1',
+      8000,
+      principal,
+      'POST',
+      '/session/sess-1/prompt_async',
+      '',
+      headers,
+      PROMPT_BODY,
+      'http://app.local',
+    );
+    await flush();
+    jest.advanceTimersByTime(PROMPT_PREP_BUDGET_MS);
+    const refused = await pending;
+
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({ code: 'PROMPT_PREP_TIMEOUT', retry: true });
+    expect(fetchCalls).toBe(0);
+    expect(envSyncCalls).toHaveLength(1);
+    expect(remintCalls).toHaveLength(0);
+
+    jest.useRealTimers();
+    envSyncImpl = async () => {};
+    queueFetch(new Response('{"ok":true}', { status: 200 }));
+    const retry = await forwardToSandbox(
+      'sb-1',
+      8000,
+      principal,
+      'POST',
+      '/session/sess-1/prompt_async',
+      '',
+      headers,
+      PROMPT_BODY,
+      'http://app.local',
+    );
+    expect(retry.status).toBe(200);
+    expect(fetchCalls).toBe(1);
+    expect(await retry.json()).not.toEqual({ status: 'duplicate', deduplicated: true });
   });
 });

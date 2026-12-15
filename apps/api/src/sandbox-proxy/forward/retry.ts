@@ -16,7 +16,7 @@ import {
   resolveSandboxIngress,
   wakeSandbox,
 } from '../backend';
-import { jsonProxyError } from '../pre-prompt-env-sync';
+import { PROMPT_PREP_BUDGET_MS, jsonProxyError } from '../pre-prompt-env-sync';
 import {
   clientResponseHeaders,
   isBrowserNavigation,
@@ -54,6 +54,8 @@ import { countProxyResponseBytes, proxyByteClass } from '../proxy-bytes';
 
 const RETRY_DELAYS_MS = PROXY_RETRY_DELAYS_MS;
 const MAX_RETRIES = RETRY_DELAYS_MS.length;
+/** Keep at least the attempt-timeout floor for the upstream fetch after prep. */
+const PROXY_MIN_UPSTREAM_BUDGET_MS = 1_000;
 const providerCredentialsRefreshed = new WeakSet<ForwardState>();
 
 /** The request-scoped values the attempts share but never change. */
@@ -124,6 +126,7 @@ export async function forwardWithRetry(
   // Wall-clock budget so a cold/dead sandbox returns our friendly page BEFORE
   // the 60s ALB idle timeout severs the connection (→ Cloudflare's bare 502).
   const proxyStartedAt = Date.now();
+  const proxyDeadlineAt = proxyStartedAt + PROXY_RETRY_BUDGET_MS;
 
   // `isSseEventStreamRequest` is computed earlier now (see the R2 comment
   // above `prefetchedIngress`) — its streams still get a byte-counting
@@ -136,10 +139,10 @@ export async function forwardWithRetry(
   const plan: RetryPlan = { nonReplayableWrite, sseStallKey };
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    const budgetRemainingMs = PROXY_RETRY_BUDGET_MS - (Date.now() - proxyStartedAt);
+    const budgetRemainingMs = proxyDeadlineAt - Date.now();
     if (budgetRemainingMs <= 500) break; // out of budget → friendly page below
     try {
-      const outcome = await forwardAttempt(req, state, plan, attempt, budgetRemainingMs);
+      const outcome = await forwardAttempt(req, state, plan, attempt, proxyDeadlineAt);
       if (outcome === 'retry') continue;
       return outcome;
     } catch (err) {
@@ -233,7 +236,7 @@ async function forwardAttempt(
   state: ForwardState,
   plan: RetryPlan,
   attempt: number,
-  budgetRemainingMs: number,
+  proxyDeadlineAt: number,
 ): Promise<Response | 'retry'> {
   const { sandboxId, port, method, remainingPath, queryString, upstreamPort, record, ingressRequest, ptl, userId, serviceKey } = req;
   const dialKey = dialDeadKey(sandboxId, port);
@@ -297,7 +300,24 @@ async function forwardAttempt(
   }
 
   if (req.turnStartEnvSync) {
-    const refusal = await syncEnvBeforeTurnStart(req, state, previewUrl, ingress.headers);
+    // The pre-prompt env sync and grant re-mint can wait on the serialized git
+    // mirror refresh. Bound them by the request's wall-clock budget and leave
+    // the attempt-timeout floor for the upstream fetch; a refusal here happens
+    // before any prompt reaches the runtime, so the dedupe claim is released
+    // and a retry is safe.
+    const prepRemainingMs = proxyDeadlineAt - Date.now();
+    if (prepRemainingMs <= PROXY_MIN_UPSTREAM_BUDGET_MS) return giveUpForward(req, state);
+    const prepBudgetMs = Math.min(
+      PROMPT_PREP_BUDGET_MS,
+      prepRemainingMs - PROXY_MIN_UPSTREAM_BUDGET_MS,
+    );
+    const refusal = await syncEnvBeforeTurnStart(
+      req,
+      state,
+      previewUrl,
+      ingress.headers,
+      Date.now() + prepBudgetMs,
+    );
     if (refusal) return refusal;
   }
 
@@ -327,12 +347,17 @@ async function forwardAttempt(
     );
   }
 
+  // Recompute after ingress, env sync and wire-id placement: the upstream
+  // attempt must consume only the budget that is actually left.
+  const upstreamBudgetRemainingMs = proxyDeadlineAt - Date.now();
+  if (upstreamBudgetRemainingMs <= 500) return giveUpForward(req, state);
+
   const sent = await sendUpstreamAttempt(
     req,
     state,
     targetUrl,
     headers,
-    budgetRemainingMs,
+    upstreamBudgetRemainingMs,
     plan.nonReplayableWrite,
   );
   if ('refusal' in sent) return sent.refusal;
@@ -473,7 +498,7 @@ async function handleUpstreamFailureStatus(
     if ((!nonReplayableWrite || classification.safeToRetryWrite) && attempt < MAX_RETRIES) {
       if (!state.wakeTriggered) {
         logger.warn(`[PREVIEW] Sandbox ${sandboxId} is not running (${classification.reason ?? 'provider'}), triggering wake`);
-        await wakeSandbox(sandboxId);
+        await wakeSandbox(sandboxId, classification.reason);
         state.wakeTriggered = true;
       }
       invalidatePreviewLink(sandboxId, port);

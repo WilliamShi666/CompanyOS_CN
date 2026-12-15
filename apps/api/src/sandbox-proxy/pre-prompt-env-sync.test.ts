@@ -19,9 +19,15 @@
  *    same "optimization" fails loudly here too, not only in the sibling
  *    suite.
  */
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { config } from '../config';
-import { isRetryableEnvSyncFailure, jsonProxyError, runPrePromptEnvSync, type PrePromptEnvSyncDeps } from './pre-prompt-env-sync';
+import {
+  PROMPT_PREP_BUDGET_MS,
+  isRetryableEnvSyncFailure,
+  jsonProxyError,
+  runPrePromptEnvSync,
+  type PrePromptEnvSyncDeps,
+} from './pre-prompt-env-sync';
 
 const RECORD = {
   accountId: 'acct-1',
@@ -90,6 +96,69 @@ describe('runPrePromptEnvSync — syncEnv/remintGrant stay sequential and fail-f
     const result = await runPrePromptEnvSync(baseInput(), deps);
     expect(result).toBeNull();
     expect(log.filter((e) => e === 'syncEnv:called' || e === 'remintGrant:called')).toEqual([
+      'syncEnv:called',
+      'remintGrant:called',
+    ]);
+  });
+});
+
+describe('runPrePromptEnvSync — the pre-prompt preparation obeys its wall-clock deadline', () => {
+  afterEach(() => jest.useRealTimers());
+  const flush = async () => {
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  };
+
+  test('an expired deadline refuses with 503 before starting env sync or grant re-mint', async () => {
+    const log: string[] = [];
+    const res = await runPrePromptEnvSync(baseInput({ deadlineAt: Date.now() - 1 }), recordingDeps(log));
+    expect(res?.status).toBe(503);
+    expect(await res?.json()).toMatchObject({ code: 'PROMPT_PREP_TIMEOUT', retry: true });
+    expect(log).toEqual([]);
+  });
+
+  test('a hanging env sync times out with a retryable 503 and never starts the grant re-mint', async () => {
+    jest.useFakeTimers();
+    const log: string[] = [];
+    const deps: PrePromptEnvSyncDeps = {
+      ...recordingDeps(log),
+      syncEnv: (async () => {
+        log.push('syncEnv:called');
+        await new Promise(() => {});
+      }) as PrePromptEnvSyncDeps['syncEnv'],
+    };
+    const pending = runPrePromptEnvSync(
+      baseInput({ deadlineAt: Date.now() + PROMPT_PREP_BUDGET_MS }),
+      deps,
+    );
+    await flush();
+    jest.advanceTimersByTime(PROMPT_PREP_BUDGET_MS);
+    const res = await pending;
+    expect(res?.status).toBe(503);
+    expect(await res?.json()).toMatchObject({ code: 'PROMPT_PREP_TIMEOUT', retry: true });
+    expect(log).toEqual(['syncEnv:called']);
+  });
+
+  test('a hanging grant re-mint times out after env sync', async () => {
+    jest.useFakeTimers();
+    const log: string[] = [];
+    const deps: PrePromptEnvSyncDeps = {
+      ...recordingDeps(log),
+      remintGrant: (async () => {
+        log.push('remintGrant:called');
+        await new Promise(() => {});
+        return { action: 'skip' } as never;
+      }) as PrePromptEnvSyncDeps['remintGrant'],
+    };
+    const pending = runPrePromptEnvSync(
+      baseInput({ deadlineAt: Date.now() + PROMPT_PREP_BUDGET_MS }),
+      deps,
+    );
+    await flush();
+    jest.advanceTimersByTime(PROMPT_PREP_BUDGET_MS);
+    const res = await pending;
+    expect(res?.status).toBe(503);
+    expect(await res?.json()).toMatchObject({ code: 'PROMPT_PREP_TIMEOUT', retry: true });
+    expect(log.filter((entry) => entry === 'syncEnv:called' || entry === 'remintGrant:called')).toEqual([
       'syncEnv:called',
       'remintGrant:called',
     ]);

@@ -174,6 +174,18 @@ mock.module('../../projects/surface', () => ({
   refusesSelfMerge: () => false,
   repositoryAccessFromSessionMetadata: () => true,
   resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
+  // Answering an ask closes its stored copy; there is no database here.
+  clearOpenQuestions: async () => 0,
+  closeRepliedPermission: async () => {},
+}));
+const realDrivesService = await import('../../drives/service');
+mock.module('../../drives/service', () => ({
+  // The prompt path's pending mount pass reads the DB. There is no database in
+  // this file, so each call would wait out the driver's connect timeout and
+  // time every prompt case out. This suite is about forward delivery/dedupe.
+  ...realDrivesService,
+  followPendingMountPass: async () => {},
+  withinPromptFollowBudget: <T,>(run: () => Promise<T>) => run(),
 }));
 
 const { forwardToSandbox } = await import('./preview');

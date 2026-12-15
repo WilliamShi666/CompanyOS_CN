@@ -6,6 +6,7 @@ import * as realRetryBudget from '../preview-retry-budget';
 import type { ForwardRequest } from './context';
 
 let nextClassification: ProxyResponseClassification | null = null;
+const wakeReasons: unknown[] = [];
 const counts = {
   wakeSandbox: 0,
   markSandboxErrored: 0,
@@ -27,7 +28,10 @@ mock.module('../backend', () => ({
   markSandboxErrored: async () => { counts.markSandboxErrored += 1; },
   markSandboxUsed: () => {},
   resolveSandboxIngress: async () => ({ url: 'http://sandbox.local', headers: {} }),
-  wakeSandbox: async () => { counts.wakeSandbox += 1; },
+  wakeSandbox: async (_sandboxId: string, reason?: unknown) => {
+    counts.wakeSandbox += 1;
+    wakeReasons.push(reason);
+  },
 }));
 
 const { forwardWithRetry } = await import('./retry');
@@ -89,6 +93,7 @@ function makeReq(): ForwardRequest {
 
 beforeEach(() => {
   nextClassification = null;
+  wakeReasons.length = 0;
   counts.wakeSandbox = 0;
   counts.markSandboxErrored = 0;
   counts.invalidatePreviewLink = 0;
@@ -109,7 +114,11 @@ afterAll(() => {
 
 describe('forwardWithRetry provider response classifications', () => {
   test('not-running on 503 wakes sandbox and retries instead of falling into generic 503 retry', async () => {
-    nextClassification = { kind: 'not-running', safeToRetryWrite: true, reason: 'paused' };
+    nextClassification = {
+      kind: 'not-running',
+      safeToRetryWrite: true,
+      reason: 'cn_e2b_sandbox_paused',
+    };
     fetchResponses = [
       new Response('gateway paused error', { status: 503 }),
       new Response('ok', { status: 200 }),
@@ -129,6 +138,7 @@ describe('forwardWithRetry provider response classifications', () => {
     expect(await res.text()).toBe('ok');
     expect(fetchCalls).toBe(2);
     expect(counts.wakeSandbox).toBe(1);
+    expect(wakeReasons).toEqual(['cn_e2b_sandbox_paused']);
     expect(counts.invalidatePreviewLink).toBe(1);
     expect(counts.markSandboxErrored).toBe(0);
   });

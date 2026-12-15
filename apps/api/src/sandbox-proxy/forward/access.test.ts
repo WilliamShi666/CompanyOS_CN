@@ -51,6 +51,7 @@ mock.module('../../iam/actor', () => ({
 // graph fails to load before any test runs.
 mock.module('../pre-prompt-env-sync', () => ({
   DEFAULT_AGENT_SENTINEL: 'default',
+  PROMPT_PREP_BUDGET_MS: 10_000,
   jsonProxyError: (body: unknown, status: number) =>
     new Response(JSON.stringify(body), { status }),
   bodyWithoutPromptAgent: (body: unknown) => body,
