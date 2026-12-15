@@ -134,6 +134,7 @@ import {
 import { useAccountPanelId, useHubSearchParams } from '@kortix/ui/internal/account-hub/account-hub-location';
 import { AccountPane, AccountPaneSkeleton } from './account-pane';
 import { MemberTableHead, MemberTableRow, ROLE_TONE, memberHandle, type RoleTone } from './member-table';
+import { pendingInviteExpiryLines } from './pending-invite-expiry';
 import { type AccountSection, localizedAccountPaneMeta, paneWidth } from '@kortix/ui/internal/account-hub/sections';
 import { useAccountDetail } from '@kortix/ui/internal/account-hub/use-account-detail';
 import { useAccountHubSection } from '@kortix/ui/internal/account-hub/use-account-hub-access';
@@ -1690,6 +1691,7 @@ function PendingInvitesSection({
   search?: string;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tInvite = useTranslations('workspaces.invite');
   const queryClient = useQueryClient();
   // Per-invite spinner state. Set rather than scalar so resending one
   // invite + cancelling another (or rapid clicks across rows) don't
@@ -1769,61 +1771,78 @@ function PendingInvitesSection({
   return (
     <>
       <>
-        {invites.map((invite) => (
-          <MemberTableRow
-            key={invite.invite_id}
-            invited
-            // Invites are not bulk-selectable; the gutter keeps them aligned.
-            avatar={
-              <span
-                aria-hidden
-                className="text-muted-foreground flex size-6 shrink-0 items-center justify-center rounded-full border border-dashed text-xs"
-              >
-                {invite.email.charAt(0).toUpperCase()}
-              </span>
-            }
-            name={memberHandle(invite.email, invite.email)}
-            email={invite.email}
-            // "Admin (Invited)": the role the invite carries, marked.
-            role={`${tI18nComplete.raw(ACCOUNT_ROLE_KEY[invite.initial_role] ?? ACCOUNT_ROLE_KEY.member)} (${tI18nComplete.raw('text63b17becd812')})`}
-            roleTone="muted"
-            tags={
-              <Hint label={`${tI18nComplete.raw('text2a91147eb974')} ${formatDate(invite.expires_at)}`}>
-                <ClockIcon aria-label={tI18nComplete.raw('text2a91147eb974')} className="text-muted-foreground size-3.5" />
-              </Hint>
-            }
-            pending={pendingIds.has(invite.invite_id)}
-            kebabLabel={tI18nComplete('text33da220b1a34', { value0: invite.email })}
-            kebab={
-              canManage
-                ? [
-                    {
-                      label: tI18nComplete.raw('text60ca7b35a944'),
-                      icon: <RefreshCw className="size-3.5" />,
-                      onSelect: () => resendMutation.mutate(invite.invite_id),
-                    },
-                    {
-                      label: tI18nComplete.raw('text5c58cd7963ca'),
-                      icon: <LinkIcon className="size-3.5" />,
-                      onSelect: () =>
-                        void copyInviteLink(
-                          invite.invite_url,
-                          tI18nComplete.raw('text0dc2f4c75de6'),
-                          tI18nComplete.raw('textfa6453683837'),
-                        ),
-                    },
-                    {
-                      label: tI18nComplete.raw('textd1a5371a1e08'),
-                      icon: <Close className="size-3.5" />,
-                      variant: 'destructive',
-                      separated: true,
-                      onSelect: () => setCancelTarget(invite),
-                    },
-                  ]
-                : undefined
-            }
-          />
-        ))}
+        {invites.map((invite) => {
+          const expiryLines = pendingInviteExpiryLines(invite, {
+            accessEnds: tInvite('expiresLabel'),
+            inviteExpires: tI18nComplete.raw('text2a91147eb974'),
+          });
+          return (
+            <MemberTableRow
+              key={invite.invite_id}
+              invited
+              // Invites are not bulk-selectable; the gutter keeps them aligned.
+              avatar={
+                <span
+                  aria-hidden
+                  className="text-muted-foreground flex size-6 shrink-0 items-center justify-center rounded-full border border-dashed text-xs"
+                >
+                  {invite.email.charAt(0).toUpperCase()}
+                </span>
+              }
+              name={memberHandle(invite.email, invite.email)}
+              email={invite.email}
+              // "Admin (Invited)": the role the invite carries, marked.
+              role={`${tI18nComplete.raw(ACCOUNT_ROLE_KEY[invite.initial_role] ?? ACCOUNT_ROLE_KEY.member)} (${tI18nComplete.raw('text63b17becd812')})`}
+              roleTone="muted"
+              tags={
+                <Hint
+                  label={
+                    <span className="grid gap-0.5">
+                      {expiryLines.map((line, index) => (
+                        <span key={`${index}:${line}`}>{line}</span>
+                      ))}
+                    </span>
+                  }
+                >
+                  <ClockIcon
+                    aria-label={expiryLines.join('. ')}
+                    className="text-muted-foreground size-3.5"
+                  />
+                </Hint>
+              }
+              pending={pendingIds.has(invite.invite_id)}
+              kebabLabel={tI18nComplete('text33da220b1a34', { value0: invite.email })}
+              kebab={
+                canManage
+                  ? [
+                      {
+                        label: tI18nComplete.raw('text60ca7b35a944'),
+                        icon: <RefreshCw className="size-3.5" />,
+                        onSelect: () => resendMutation.mutate(invite.invite_id),
+                      },
+                      {
+                        label: tI18nComplete.raw('text5c58cd7963ca'),
+                        icon: <LinkIcon className="size-3.5" />,
+                        onSelect: () =>
+                          void copyInviteLink(
+                            invite.invite_url,
+                            tI18nComplete.raw('text0dc2f4c75de6'),
+                            tI18nComplete.raw('textfa6453683837'),
+                          ),
+                      },
+                      {
+                        label: tI18nComplete.raw('textd1a5371a1e08'),
+                        icon: <Close className="size-3.5" />,
+                        variant: 'destructive',
+                        separated: true,
+                        onSelect: () => setCancelTarget(invite),
+                      },
+                    ]
+                  : undefined
+              }
+            />
+          );
+        })}
       </>
 
       <ConfirmDialog

@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { configureKortix } from '../../http/config';
 import {
+  type AccountInvitation,
   acceptAccountInviteAndLand,
   accountInviteLanding,
+  listAccountInvites,
   listMyAccountInvites,
   validateToken,
 } from './accounts';
@@ -160,4 +162,22 @@ test('acceptAccountInviteAndLand falls back to the projects of the invite it is 
   const invite = { projects: [{ project_id: 'p-7', name: 'Ops', role: 'manager' }] };
   const result = await acceptAccountInviteAndLand('inv-2', invite);
   expect(result.landing).toEqual({ kind: 'project', projectId: 'p-7', accountId: 'acc-1' });
+});
+
+test('AccountInvitation keeps the selected access end separate from the invite-link expiry', async () => {
+  const invite: AccountInvitation = {
+    invite_id: 'inv-1',
+    email: 'invitee@example.test',
+    initial_role: 'member',
+    invited_by: 'owner-1',
+    created_at: '2026-12-15T20:11:05.336Z',
+    expires_at: '2026-12-29T20:11:05.335Z',
+    access_expires_at: '2026-12-24T15:59:59.999Z',
+    invite_url: 'https://app.example.test/invites/inv-1',
+  };
+  nextResponse = { status: 200, body: [invite] };
+  const invites = await listAccountInvites('acc-1');
+  expect(last().url).toMatch(/\/accounts\/acc-1\/invites$/);
+  expect(last().method).toBe('GET');
+  expect(invites).toEqual([invite]);
 });

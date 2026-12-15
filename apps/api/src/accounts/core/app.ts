@@ -143,7 +143,14 @@ export const AccountInviteSchema = z
     initial_role: z.string(),
     invited_by: z.string().nullable(),
     created_at: z.string(),
-    expires_at: z.string(),
+    expires_at: z.string().openapi({ description: 'When the invitation link expires.' }),
+    access_expires_at: z
+      .string()
+      .nullable()
+      .optional()
+      .openapi({
+        description: "When the invited member's access ends after acceptance; null when access does not expire.",
+      }),
     invite_url: z.string(),
   })
   .openapi('AccountInvite');

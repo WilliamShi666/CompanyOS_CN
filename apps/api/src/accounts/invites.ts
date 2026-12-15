@@ -19,6 +19,7 @@ import { isUuid } from '../shared/validate';
 import { logger } from '../lib/logger';
 import { captureProductEvent } from '../shared/product-analytics';
 import { accountsView, projectsView } from '../workspaces/rows';
+import { inviteAccessExpiresAt } from './invite-expiry';
 
 export const accountInvitesRouter = makeOpenApiApp<AppEnv>();
 
@@ -236,13 +237,8 @@ export function validateBootstrapGroup(raw: unknown): { group_id: string } | nul
 // validateBootstrapGrant) so a bad jsonb write can't break acceptance.
 /** A time-boxed invite's membership end (`{account_expires_at}` in bootstrap_grants), or null. */
 function inviteMembershipExpiry(invite: typeof accountInvitations.$inferSelect): Date | null {
-  for (const raw of (invite.bootstrapGrants ?? []) as unknown[]) {
-    if (raw && typeof raw === 'object' && 'account_expires_at' in raw) {
-      const at = new Date(String((raw as { account_expires_at: unknown }).account_expires_at));
-      if (!Number.isNaN(at.getTime())) return at;
-    }
-  }
-  return null;
+  const iso = inviteAccessExpiresAt(invite.bootstrapGrants);
+  return iso ? new Date(iso) : null;
 }
 
 async function applyBootstrapGrants(

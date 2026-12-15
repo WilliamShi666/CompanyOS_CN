@@ -18,6 +18,7 @@ import { parseExpiresAtBody } from '../../projects/lib/access';
 import { db } from '../../shared/db';
 import { readJsonObject } from '../../shared/http-body';
 import { buildInviteUrl, sendAccountInviteEmail } from '../email';
+import { inviteAccessExpiresAt } from '../invite-expiry';
 import { lookupUserLocale } from '../../shared/user-locale';
 import { AccountIdParam, AccountInviteSchema, type AccountRole, OkSchema, accountsRouter, getMembership, normalizeEmail } from './app';
 import { logger } from '../../lib/logger';
@@ -44,6 +45,27 @@ export function inviteLadderRole(invite: {
     (grant) => grant !== null && typeof grant === 'object' && (grant as { role?: unknown }).role === 'manager',
   );
   return manages ? 'manager' : 'member';
+}
+
+export function serializeAccountInvite(r: {
+  inviteId: string;
+  email: string;
+  initialRole: string;
+  invitedBy: string | null;
+  createdAt: Date;
+  expiresAt: Date;
+  bootstrapGrants?: unknown;
+}) {
+  return {
+    invite_id: r.inviteId,
+    email: r.email,
+    initial_role: r.initialRole,
+    invited_by: r.invitedBy,
+    created_at: r.createdAt.toISOString(),
+    expires_at: r.expiresAt.toISOString(),
+    access_expires_at: inviteAccessExpiresAt(r.bootstrapGrants),
+    invite_url: buildInviteUrl(r.inviteId),
+  };
 }
 
 export function registerMemberInviteRoute(): void {
@@ -378,17 +400,7 @@ export function registerInviteRoutes(): void {
           ),
         );
 
-      return c.json(
-        rows.map((r) => ({
-          invite_id: r.inviteId,
-          email: r.email,
-          initial_role: r.initialRole,
-          invited_by: r.invitedBy,
-          created_at: r.createdAt.toISOString(),
-          expires_at: r.expiresAt.toISOString(),
-          invite_url: buildInviteUrl(r.inviteId),
-        })),
-      );
+      return c.json(rows.map(serializeAccountInvite));
     },
   );
 

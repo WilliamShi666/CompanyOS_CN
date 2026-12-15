@@ -162,7 +162,10 @@ export interface AccountInvitation {
   initial_role: AccountRole;
   invited_by: string;
   created_at: string;
+  /** When the invitation link expires. */
   expires_at: string;
+  /** When the invited member's access ends after acceptance; null when access does not expire. */
+  access_expires_at?: string | null;
   invite_url: string;
 }
 
