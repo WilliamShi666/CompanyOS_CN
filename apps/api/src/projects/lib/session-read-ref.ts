@@ -2,8 +2,25 @@ import { projectSessions } from '@kortix/db';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../../shared/db';
 import { isUuid } from '../../shared/validate';
-import { mirrorHoldsBranch } from '../git/mirror';
+import { localProjectMirrorPath, mirrorHoldsBranch } from '../git/mirror';
+import { runLocalMirrorGit } from '../git/local-mirror';
 import type { GitBackedProject } from '../git/types';
+
+/** The session's base ref, or the default branch / the asked ref when no session row matches. */
+async function sessionBaseRef(project: GitBackedProject, ref: string): Promise<string> {
+  const [session] = await db
+    .select({ baseRef: projectSessions.baseRef })
+    .from(projectSessions)
+    .where(
+      and(
+        eq(projectSessions.projectId, project.projectId),
+        eq(projectSessions.sessionId, ref),
+        eq(projectSessions.branchName, ref),
+      ),
+    )
+    .limit(1);
+  return session ? session.baseRef || project.defaultBranch : ref;
+}
 
 /**
  * The ref a repository read uses for the ref a client asked for.
@@ -26,16 +43,25 @@ export async function sessionReadRef(project: GitBackedProject, ref: string): Pr
     // The read reports the mirror failure itself.
     return ref;
   }
-  const [session] = await db
-    .select({ baseRef: projectSessions.baseRef })
-    .from(projectSessions)
-    .where(
-      and(
-        eq(projectSessions.projectId, project.projectId),
-        eq(projectSessions.sessionId, ref),
-        eq(projectSessions.branchName, ref),
-      ),
-    )
-    .limit(1);
-  return session ? session.baseRef || project.defaultBranch : ref;
+  return sessionBaseRef(project, ref);
+}
+
+/**
+ * {@link sessionReadRef} without a mirror refresh or fetch.
+ *
+ * A session branch counts only when the existing local mirror already holds
+ * it; otherwise its base ref answers. Used by the stale-mirror fallback, which
+ * must never contact the remote.
+ */
+export async function sessionReadRefLocal(project: GitBackedProject, ref: string): Promise<string> {
+  if (!isUuid(ref)) return ref;
+  const repoPath = localProjectMirrorPath(project);
+  if (repoPath) {
+    const held = await runLocalMirrorGit(
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/heads/${ref}^{commit}`],
+      repoPath,
+    );
+    if (held.exitCode === 0) return ref;
+  }
+  return sessionBaseRef(project, ref);
 }

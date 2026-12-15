@@ -21,6 +21,7 @@ import { HTTPException } from 'hono/http-exception';
 import { validateRef } from '../git-ref';
 import { listCommits } from './commits';
 import {
+  GitOperationError,
   type MirrorRefresh,
   ensureCommitTrees,
   ensurePathObjects,
@@ -30,17 +31,23 @@ import {
   isGitOperationError,
   isGitPathNotFoundError,
   isGitRefNotFoundError,
+  isTransientGitMirrorError,
+  localProjectMirrorPath,
   lsTreeBlobs,
   normalizeTreePath,
+  refFetchTimeoutMs,
   refreshMirror,
   runGit,
   runGitBuffer,
   runGitCapture,
   spawn,
+  staleMirrorManifestFallbackEnabled,
+  transientGitMirrorCause,
 } from './mirror';
-import { isObjectFetchTooLargeError, partialStoresEnabled } from './object-store';
+import { blobSizes, isObjectFetchTooLargeError, missingObjects, partialStoresEnabled } from './object-store';
 import { cachedGitRead, resolveRefSha } from './read-cache';
 import { traceGitCall } from '../../lib/git-trace';
+import { runLocalMirrorGit, runLocalMirrorGitBuffer } from './local-mirror';
 import type {
   GetFileHistoryOptions,
   GitBackedProject,
@@ -62,6 +69,11 @@ const TEXT_READ_MAX_BYTES = 10 * 1024 * 1024;
 const CONTENT_SEARCH_MAX_BYTES = 64 * 1024 * 1024;
 /** Every file in one zip download. */
 const ARCHIVE_MAX_BYTES = 512 * 1024 * 1024;
+/** How long a file-list or search request waits for the normal refresh before serving the local mirror. */
+const DEFAULT_FILES_STALE_FALLBACK_WAIT_MS = 5_000;
+/** After a transient mirror failure, serve the local mirror without retrying the refresh for this long. */
+const FILES_STALE_FALLBACK_COOLDOWN_MS = 15_000;
+const MAX_FILES_FALLBACK_STATES = 1_000;
 
 /** The repository is too large for the operation: a request for less (a folder, one file) can still succeed. */
 export class RepoContentTooLargeError extends Error {
@@ -73,6 +85,19 @@ export class RepoContentTooLargeError extends Error {
 
 export function isRepoContentTooLargeError(err: unknown): err is RepoContentTooLargeError {
   return err instanceof RepoContentTooLargeError;
+}
+
+/** Parse `git ls-tree -r -z` output into repository file entries (blobs only). */
+function parseRepoFileEntries(stdout: string): ProjectFileEntry[] {
+  if (!stdout.trim()) return [];
+  return stdout
+    .split('\0')
+    .map<ProjectFileEntry | null>((line) => {
+      const match = line.match(/^\d+\s+(\w+)\s+[0-9a-f]+\t([\s\S]+)$/);
+      if (!match || match[1] !== 'blob') return null;
+      return { path: match[2] || '', type: 'file', size: null };
+    })
+    .filter((entry): entry is ProjectFileEntry => Boolean(entry));
 }
 
 export async function listRepoFiles(
@@ -96,15 +121,7 @@ export async function listRepoFiles(
     const stdout = sha
       ? await cachedGitRead(repoPath, sha, 'ls-tree-r', treePath ?? '', () => listTree(sha))
       : await listTree(treeRef);
-    if (!stdout.trim()) return [];
-    return stdout
-      .split('\0')
-      .map<ProjectFileEntry | null>((line) => {
-        const match = line.match(/^\d+\s+(\w+)\s+[0-9a-f]+\t([\s\S]+)$/);
-        if (!match || match[1] !== 'blob') return null;
-        return { path: match[2] || '', type: 'file', size: null };
-      })
-      .filter((entry): entry is ProjectFileEntry => Boolean(entry));
+    return parseRepoFileEntries(stdout);
   };
   const first = await list(await refreshMirror(project, false, { freshRef: treeRef })).catch((err) => {
     if (isMissingAtRef(err) && isExplicitBranch(project, ref, opts)) return null;
@@ -204,6 +221,28 @@ function pageStart(entries: readonly ProjectDirectoryEntry[], key: string): numb
  * per page, no git process while the output stays cached (up to
  * `DIRECTORY_CACHE_MAX_BYTES`).
  */
+function parseDirectoryEntries(stdout: string, withSizes: boolean): ProjectDirectoryEntry[] {
+  return stdout
+    .split('\0')
+    .map<ProjectDirectoryEntry | null>((line) => {
+      if (withSizes) {
+        const match = line.match(/^\d+\s+(\w+)\s+[0-9a-f]+\s+(\d+|-|BAD)\t([\s\S]+)$/);
+        if (!match) return null;
+        if (match[1] === 'blob') {
+          return /^\d+$/.test(match[2]!) ? { path: match[3]!, type: 'file', size: Number(match[2]) } : { path: match[3]!, type: 'file' };
+        }
+        if (match[1] === 'tree') return { path: match[3]!, type: 'directory' };
+        return null;
+      }
+      const match = line.match(/^\d+\s+(\w+)\s+[0-9a-f]+\t([\s\S]+)$/);
+      if (!match) return null;
+      if (match[1] === 'blob') return { path: match[2]!, type: 'file' };
+      if (match[1] === 'tree') return { path: match[2]!, type: 'directory' };
+      return null;
+    })
+    .filter((entry): entry is ProjectDirectoryEntry => Boolean(entry));
+}
+
 export async function listRepoDirectory(
   project: GitBackedProject,
   ref?: string,
@@ -249,18 +288,7 @@ export async function listRepoDirectory(
           maxEntryBytes: DIRECTORY_CACHE_MAX_BYTES,
         })
       : await listLevel(treeRef);
-    const entries = stdout
-      .split('\0')
-      .map<ProjectDirectoryEntry | null>((line) => {
-        const match = line.match(/^\d+\s+(\w+)\s+[0-9a-f]+\s+(\d+|-|BAD)\t([\s\S]+)$/);
-        if (!match) return null;
-        if (match[1] === 'blob') {
-          return /^\d+$/.test(match[2]!) ? { path: match[3]!, type: 'file', size: Number(match[2]) } : { path: match[3]!, type: 'file' };
-        }
-        if (match[1] === 'tree') return { path: match[3]!, type: 'directory' };
-        return null;
-      })
-      .filter((entry): entry is ProjectDirectoryEntry => Boolean(entry));
+    const entries = parseDirectoryEntries(stdout, true);
     return { sha, entries };
   };
   const listAtRef = async () => {
@@ -379,6 +407,338 @@ export async function grepRepoFiles(
     if (matches.length >= limit) break;
   }
   return matches;
+}
+
+/* ─── Local-mirror fallback for file listings and search ─────────────────── */
+
+/**
+ * A transient Git mirror failure that may serve the local mirror: the mirror
+ * module's classifier plus object-store fetch failures (plain Errors, not
+ * `GitOperationError`) with the same network or timeout signatures.
+ */
+function isTransientFilesMirrorError(error: unknown): boolean {
+  if (isTransientGitMirrorError(error) || transientGitMirrorCause(error)) return true;
+  if (!(error instanceof Error) || !/^git fetch of \d+ objects /.test(error.message)) return false;
+  return isTransientGitMirrorError(
+    new GitOperationError({
+      kind: /timed out after \d+ms/.test(error.message) ? 'timeout' : 'failed',
+      message: error.message,
+      gitArgs: ['fetch'],
+      stderr: error.message,
+    }),
+  );
+}
+
+export interface LocalRepoRef {
+  repoPath: string;
+  commit: string;
+}
+
+/** Resolve `ref` to a commit in the existing local mirror, without a clone, fetch, or object fetch. */
+export async function resolveLocalRepoRef(project: GitBackedProject, ref?: string): Promise<LocalRepoRef | null> {
+  const treeRef = validateRef(ref || project.defaultBranch);
+  const repoPath = localProjectMirrorPath(project);
+  if (!repoPath) return null;
+  const resolved = await runLocalMirrorGit(
+    ['rev-parse', '--verify', '--quiet', '--end-of-options', `${treeRef}^{commit}`],
+    repoPath,
+  );
+  const commit = resolved.stdout.trim().toLowerCase();
+  if (resolved.exitCode !== 0 || !/^[0-9a-f]{40}$/.test(commit)) return null;
+  return { repoPath, commit };
+}
+
+/**
+ * Read a file's exact bytes from the existing local mirror without a fetch,
+ * clone, or object fetch.
+ *
+ * Returns null when the mirror or ref is not held, the path is absent, or the
+ * blob object is missing locally. A path that resolves to a tree or commit is
+ * not a file (`RepoFileNotFoundError`). A blob over `FILE_READ_MAX_BYTES`
+ * throws `RepoContentTooLargeError`, matching `readRepoFileBytes`.
+ */
+export async function readLocalRepoFileBytes(
+  project: GitBackedProject,
+  filePath: string,
+  ref?: string,
+): Promise<Buffer | null> {
+  const normalized = normalizeTreePath(filePath);
+  if (!normalized) return null;
+  const local = await resolveLocalRepoRef(project, ref);
+  if (!local) return null;
+  const object = `${local.commit}:${normalized}`;
+  const resolved = await runLocalMirrorGit(
+    ['rev-parse', '--verify', '--quiet', '--end-of-options', object],
+    local.repoPath,
+  );
+  const oid = resolved.stdout.trim().toLowerCase();
+  if (resolved.exitCode !== 0 || !/^[0-9a-f]{40}$/.test(oid)) return null;
+  const type = await runLocalMirrorGit(['cat-file', '-t', oid], local.repoPath);
+  if (type.exitCode !== 0) return null;
+  const kind = type.stdout.trim();
+  if (kind !== 'blob') {
+    throw new RepoFileNotFoundError(normalized, local.commit);
+  }
+  const sized = await runLocalMirrorGit(['cat-file', '-s', oid], local.repoPath);
+  const size = Number(sized.stdout.trim());
+  if (sized.exitCode !== 0 || !Number.isFinite(size) || size < 0) return null;
+  if (size > FILE_READ_MAX_BYTES) throw new RepoContentTooLargeError(FILE_READ_MAX_BYTES);
+  const blob = await runLocalMirrorGitBuffer(['cat-file', 'blob', oid], local.repoPath, Math.max(size + 1024, 1024));
+  if (blob.exitCode !== 0) return null;
+  return blob.stdout;
+}
+
+/** Does `path` exist in `commit` in the local mirror? Reads trees only; a missing object answers false. */
+async function localPathExists(repoPath: string, commit: string, treePath: string): Promise<boolean> {
+  const found = await runLocalMirrorGit(
+    ['rev-parse', '--verify', '--quiet', '--end-of-options', `${commit}:${treePath}`],
+    repoPath,
+  );
+  return found.exitCode === 0 && Boolean(found.stdout.trim());
+}
+
+/**
+ * List repository files from the existing local mirror.
+ *
+ * Returns null when the mirror is missing or shallow, the ref or path is not
+ * held locally, or the tree cannot be read. It never returns an empty list
+ * for a missing path or ref.
+ */
+export async function listLocalRepoFiles(
+  project: GitBackedProject,
+  ref?: string,
+  path?: string | null,
+): Promise<{ commit: string; files: ProjectFileEntry[] } | null> {
+  const treePath = normalizeTreePath(path);
+  const local = await resolveLocalRepoRef(project, ref);
+  if (!local) return null;
+  if (treePath && !(await localPathExists(local.repoPath, local.commit, treePath))) return null;
+  const args = ['--literal-pathspecs', 'ls-tree', '-r', '-z', local.commit, '--'];
+  if (treePath) args.push(treePath);
+  const listed = await cachedGitRead(local.repoPath, local.commit, 'ls-tree-r', treePath ?? '', () =>
+    runLocalMirrorGit(args, local.repoPath).then((result) => {
+      if (result.exitCode !== 0) throw new Error(result.stderr.trim() || `git ls-tree exited ${result.exitCode}`);
+      return result.stdout;
+    }),
+  ).catch(() => null);
+  if (listed === null) return null;
+  return { commit: local.commit, files: parseRepoFileEntries(listed) };
+}
+
+/**
+ * List one folder level from the existing local mirror.
+ *
+ * Lists trees only (`ls-tree`, no `-l`): the listing omits file sizes rather
+ * than read a blob, so a partial store never needs a blob to list a folder.
+ * A missing ref, missing folder, or missing tree returns null.
+ */
+export async function listLocalRepoDirectory(
+  project: GitBackedProject,
+  ref?: string,
+  path?: string | null,
+  opts?: {
+    limit?: number;
+    after?: DirectoryPageStart;
+    visible?: (path: string) => boolean;
+    visibleAt?: (commit: string | null) => Promise<((path: string) => boolean) | null>;
+  },
+): Promise<{ entries: ProjectDirectoryEntry[]; truncated: boolean; commit: string | null; nextKey: string | null } | null> {
+  const treePath = normalizeTreePath(path);
+  const local = await resolveLocalRepoRef(project, ref);
+  if (!local) return null;
+  let at = local.commit;
+  if (opts?.after) {
+    if (!/^[0-9a-f]{40}$/.test(opts.after.commit)) return null;
+    const held = await runLocalMirrorGit(
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', `${opts.after.commit}^{commit}`],
+      local.repoPath,
+    );
+    if (held.exitCode !== 0 || held.stdout.trim().toLowerCase() !== opts.after.commit) return null;
+    at = opts.after.commit;
+  }
+  if (treePath && !(await localPathExists(local.repoPath, at, treePath))) return null;
+  const pathspec = treePath ? [`${treePath}/`] : [];
+  const listed = await runLocalMirrorGit(['--literal-pathspecs', 'ls-tree', '-z', at, '--', ...pathspec], local.repoPath);
+  if (listed.exitCode !== 0) return null;
+  let all = parseDirectoryEntries(listed.stdout, false);
+  if (opts?.visible) all = all.filter((entry) => opts.visible!(entry.path));
+  const visibleAtRead = opts?.visibleAt && all.length > 0 ? await opts.visibleAt(at) : null;
+  if (visibleAtRead) all = all.filter((entry) => visibleAtRead(entry.path));
+  if (opts?.after) all = all.slice(pageStart(all, opts.after.key));
+  const limit = opts?.limit ?? DIRECTORY_LISTING_LIMIT;
+  const entries = all.slice(0, limit);
+  const truncated = all.length > limit;
+  return { entries, truncated, commit: at, nextKey: truncated ? entryKey(entries.at(-1)!) : null };
+}
+
+/**
+ * Content search from the existing local mirror.
+ *
+ * Missing blobs are checked with `missingObjects` (which never fetches) before
+ * `git grep` runs. Any missing blob returns null: a partial search would be
+ * indistinguishable from an empty one, and the fallback must not fetch.
+ */
+export async function grepLocalRepoFiles(
+  project: GitBackedProject,
+  pattern: string,
+  ref?: string,
+  limit = 50,
+): Promise<{ commit: string; matches: RepoGrepMatch[] } | null> {
+  const q = pattern.trim();
+  if (!q) return null;
+  const local = await resolveLocalRepoRef(project, ref);
+  if (!local) return null;
+  const listed = await runLocalMirrorGit(['--literal-pathspecs', 'ls-tree', '-r', '-z', local.commit], local.repoPath);
+  if (listed.exitCode !== 0) return null;
+  const blobs = lsTreeBlobs(listed.stdout).map((entry) => entry.revision);
+  if (blobs.length > 0 && (await missingObjects(local.repoPath, blobs)).length > 0) return null;
+  const result = await runLocalMirrorGit(
+    ['grep', '-n', '-I', '-i', '-F', '-m', '10', '-e', q, local.commit],
+    local.repoPath,
+  );
+  if (result.exitCode !== 0 && result.exitCode !== 1) return null;
+  if (!result.stdout.trim()) return { commit: local.commit, matches: [] };
+  const matches: RepoGrepMatch[] = [];
+  const prefix = `${local.commit}:`;
+  for (const line of result.stdout.split('\n')) {
+    if (!line.trim()) continue;
+    const match = line.match(/^(.+?):(\d+):(.*)$/);
+    if (!match) continue;
+    let path = match[1]!;
+    if (path.startsWith(prefix)) path = path.slice(prefix.length);
+    matches.push({
+      path,
+      line_number: Number(match[2]),
+      line_text: (match[3] || '').slice(0, 400),
+    });
+    if (matches.length >= limit) break;
+  }
+  return { commit: local.commit, matches };
+}
+
+interface FilesFallbackState {
+  /** File-read primaries currently waiting on the mirror refresh. */
+  active: number;
+  /** A primary timed out, so later requests serve the local mirror while it runs. */
+  timedOut: boolean;
+  retryAt: number;
+  lastError: unknown;
+}
+
+// replica-local: the refresh state of this process's file-list and search fallbacks.
+const filesFallbackStates = new Map<string, FilesFallbackState>();
+
+function filesFallbackState(projectId: string): FilesFallbackState {
+  let state = filesFallbackStates.get(projectId);
+  if (!state) {
+    state = { active: 0, timedOut: false, retryAt: 0, lastError: null };
+    filesFallbackStates.set(projectId, state);
+    if (filesFallbackStates.size > MAX_FILES_FALLBACK_STATES) {
+      filesFallbackStates.delete(filesFallbackStates.keys().next().value!);
+    }
+  }
+  return state;
+}
+
+/** Drop the replica-local fallback state. Used by tests. */
+export function resetFilesStaleFallbackStateForTests(): void {
+  filesFallbackStates.clear();
+}
+
+function timeoutFallbackError(waitMs: number): GitOperationError {
+  return new GitOperationError({
+    kind: 'timeout',
+    message: `git mirror refresh did not finish within ${waitMs}ms; the local mirror cannot serve this read`,
+    gitArgs: ['fetch'],
+  });
+}
+
+/**
+ * Run a file-list or file-search read, falling back to the existing local
+ * bare mirror when the upstream refresh fails transiently.
+ *
+ * The fallback requires both `KORTIX_GIT_ALLOW_STALE_MIRROR` and a non-shallow
+ * local mirror. Without the opt-in, without a mirror, or on a permanent git
+ * failure, `primary` runs unchanged and its error propagates. The request
+ * waits at most `waitMs` for `primary`; a refresh still
+ * running after that stays in the background and later requests read locally
+ * until it settles.
+ */
+export async function withFilesStaleMirrorFallback<T>(
+  project: GitBackedProject,
+  primary: () => Promise<T>,
+  local: () => Promise<T | null>,
+  opts?: { waitMs?: number },
+): Promise<T> {
+  const waitMs = opts?.waitMs && opts.waitMs > 0 ? opts.waitMs : DEFAULT_FILES_STALE_FALLBACK_WAIT_MS;
+  if (!staleMirrorManifestFallbackEnabled() || !localProjectMirrorPath(project)) {
+    return primary();
+  }
+  const state = filesFallbackState(project.projectId);
+  if ((state.active > 0 && state.timedOut) || Date.now() < state.retryAt) {
+    const served = await local();
+    if (served !== null) return served;
+    const lastError = state.lastError ?? timeoutFallbackError(waitMs);
+    throw lastError;
+  }
+
+  state.active += 1;
+  let settled = false;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    state.active = Math.max(0, state.active - 1);
+    if (state.active === 0) state.timedOut = false;
+  };
+  const tracked = primary().then(
+    (value) => {
+      finish();
+      if (state.active === 0) {
+        state.retryAt = 0;
+        state.lastError = null;
+      }
+      return value;
+    },
+    (error) => {
+      finish();
+      if (isTransientFilesMirrorError(error)) {
+        state.lastError = error;
+        state.retryAt = Date.now() + FILES_STALE_FALLBACK_COOLDOWN_MS;
+      } else if (state.active === 0) {
+        state.lastError = null;
+        state.retryAt = 0;
+      }
+      throw error;
+    },
+  );
+  // The request may stop waiting before the refresh settles; a late rejection must not be unhandled.
+  void tracked.catch(() => {});
+
+  const timedOut = Symbol('files-stale-fallback-timeout');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outcome = await Promise.race<T | typeof timedOut>([
+      tracked as Promise<T | typeof timedOut>,
+      new Promise<typeof timedOut>((resolve) => {
+        timer = setTimeout(() => resolve(timedOut), waitMs);
+      }),
+    ]);
+    if (outcome !== timedOut) return outcome;
+  } catch (error) {
+    if (!isTransientFilesMirrorError(error)) throw error;
+    const served = await local();
+    if (served !== null) return served;
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  state.timedOut = true;
+  state.lastError = state.lastError ?? timeoutFallbackError(waitMs);
+  state.retryAt = Date.now() + FILES_STALE_FALLBACK_COOLDOWN_MS;
+  const served = await local();
+  if (served !== null) return served;
+  throw state.lastError;
 }
 
 /**
@@ -681,6 +1041,8 @@ export async function readManifestFromRepo(
     /** Default true. False returns the root file alone, unresolved — for a
      *  caller degrading after a `ManifestImportError`, never as a first read. */
     resolveImports?: boolean;
+    /** Read only the existing local mirror: no clone, fetch, or object fetch. */
+    localMirrorOnly?: boolean;
   },
 ): Promise<{
   path: string;
@@ -712,7 +1074,29 @@ export async function readManifestFromRepo(
   // per-prompt grant read is the hot caller), so the mirror only has to prove
   // that one branch is at the remote's tip. When it is, the fetch is skipped;
   // when it moved, or the ref is a sha, the full fetch runs as before.
-  const repoPath = await refreshMirror(project, opts?.forceRefresh, { freshRef: treeRef });
+  // With the stale-mirror opt-in, a forced branch read is bounded and falls
+  // back to the warm mirror on a transient upstream failure. A sha cannot be
+  // fetched as `refs/heads/*`, so it keeps the full-refresh path.
+  const staleForcedRead =
+    opts?.forceRefresh === true &&
+    staleMirrorManifestFallbackEnabled() &&
+    localProjectMirrorPath(project) !== null &&
+    !/^[0-9a-f]{7,40}$/i.test(treeRef);
+  const repoPath = opts?.localMirrorOnly
+    ? localProjectMirrorPath(project)
+    : await refreshMirror(
+        project,
+        opts?.forceRefresh,
+        staleForcedRead
+          ? {
+              freshRef: treeRef,
+              branchOnly: true,
+              fetchTimeoutMs: refFetchTimeoutMs(),
+              throwOnPermanentRefFetchError: true,
+            }
+          : { freshRef: treeRef },
+      );
+  if (!repoPath) return null;
   // A pathspec-scoped ls-tree prints only the candidates present at this ref
   // (order-agnostic), so we pick the highest-priority one ourselves.
   const treeSha = await resolveRefSha(repoPath, treeRef);
@@ -739,7 +1123,7 @@ export async function readManifestFromRepo(
   if (!revision) return null;
   // A blob is addressed by its own id: the same bytes at every commit.
   const shown = await cachedGitRead(repoPath, revision, 'blob', winner, async () => {
-    await ensureStoreObjects(repoPath, [revision], { maxBytes: FILE_READ_MAX_BYTES });
+    if (!opts?.localMirrorOnly) await ensureStoreObjects(repoPath, [revision], { maxBytes: FILE_READ_MAX_BYTES });
     return runGit(['show', `${treeSha ?? treeRef}:${winner}`], repoPath, false);
   });
   const resolveCommit = () =>
@@ -764,7 +1148,7 @@ export async function readManifestFromRepo(
     winner === tomlPath ||
     !/^imports\s*:/m.test(shown.stdout)
   ) {
-    return legacyFrom ? convertLegacyRead(found, legacyFrom, repoPath, commit ?? treeRef) : found;
+    return legacyFrom ? convertLegacyRead(found, legacyFrom, repoPath, commit ?? treeRef, undefined, opts?.localMirrorOnly) : found;
   }
   let rootRaw: Record<string, unknown>;
   try {
@@ -773,15 +1157,17 @@ export async function readManifestFromRepo(
     // A root syntax error is the caller's to report, from the same text.
     return found;
   }
-  if (!hasManifestImports(rootRaw)) return legacyFrom ? convertLegacyRead(found, legacyFrom, repoPath, commit ?? treeRef) : found;
+  if (!hasManifestImports(rootRaw)) {
+    return legacyFrom ? convertLegacyRead(found, legacyFrom, repoPath, commit ?? treeRef, undefined, opts?.localMirrorOnly) : found;
+  }
   const mergeImports = async () => {
     // Read imports at the commit the root was read at, not the branch name: a
     // push landing between the two reads would otherwise mix two revisions.
-    await prefetchDeclaredImports(repoPath, commit ?? treeRef, rootRaw);
+    if (!opts?.localMirrorOnly) await prefetchDeclaredImports(repoPath, commit ?? treeRef, rootRaw);
     // The root's text counts toward the characters the root and its imports may hold together.
     const imports = await resolveManifestImports(
       { path: winner, raw: rootRaw, revision, text: shown.stdout },
-      gitManifestImportReader(repoPath, commit ?? treeRef),
+      gitManifestImportReader(repoPath, commit ?? treeRef, opts?.localMirrorOnly === true),
     );
     const content = serializeManifestObject(imports.raw);
     // Every reader parses `content` or reads `imports.raw`: past the parse bound, none of them reads it.
@@ -798,7 +1184,9 @@ export async function readManifestFromRepo(
     ? await cachedGitRead(repoPath, commit, 'manifest-imports', winner, mergeImports, { maxEntryBytes: MERGED_MANIFEST_CACHE_BYTES })
     : await mergeImports();
   const merged = { ...found, content, imports };
-  return legacyFrom ? convertLegacyRead(merged, legacyFrom, repoPath, commit ?? treeRef, imports.raw) : merged;
+  return legacyFrom
+    ? convertLegacyRead(merged, legacyFrom, repoPath, commit ?? treeRef, imports.raw, opts?.localMirrorOnly)
+    : merged;
 }
 
 /** A merged `imports:` manifest kept per commit (`readManifestFromRepo`): its text and its merged tree, both counted. */
@@ -885,6 +1273,7 @@ async function convertLegacyRead<T extends { path: string; content: string; root
   repoPath: string,
   ref: string,
   merged?: Record<string, unknown>,
+  localMirrorOnly = false,
 ): Promise<T & { legacy: ManifestLegacy }> {
   let raw: Record<string, unknown>;
   try {
@@ -907,7 +1296,7 @@ async function convertLegacyRead<T extends { path: string; content: string; root
   const conversion = await convertLegacyManifestAsync(raw, from, found.path, paths, async (path) => {
     if (!paths.includes(path)) return null;
     const shown = await cache('legacy-show', path, async () => {
-      await ensurePathObjects(repoPath, ref, [path], { maxBytes: FILE_READ_MAX_BYTES });
+      if (!localMirrorOnly) await ensurePathObjects(repoPath, ref, [path], { maxBytes: FILE_READ_MAX_BYTES });
       return runGitCapture(['show', `${ref}:${path}`], repoPath);
     });
     return shown.exitCode === 0 ? shown.stdout : null;
@@ -965,7 +1354,7 @@ async function fetchDeclaredImports(repoPath: string, ref: string, paths: string
 }
 
 /** `ManifestImportReader` over a bare mirror at one fixed ref. */
-function gitManifestImportReader(repoPath: string, ref: string): ManifestImportReader {
+function gitManifestImportReader(repoPath: string, ref: string, localMirrorOnly = false): ManifestImportReader {
   // `ref` is the commit the root manifest was read at, so reads are cacheable
   // under it whenever it is a full SHA.
   const cache = <T>(op: string, arg: string, load: () => Promise<T>) =>
@@ -985,14 +1374,16 @@ function gitManifestImportReader(repoPath: string, ref: string): ManifestImportR
         // path. Outside the cache it was a `git cat-file` process per import on every read, warm
         // or not (13 per connector call on a 13-import workspace, dev 2026-12-07). A read whose
         // own answer is no longer cached fetches its file first (`read`, below).
-        await ensureStoreObjects(repoPath, lsTreeBlobs(captured.stdout).map((entry) => entry.revision), { maxBytes: FILE_READ_MAX_BYTES });
+        if (!localMirrorOnly) {
+          await ensureStoreObjects(repoPath, lsTreeBlobs(captured.stdout).map((entry) => entry.revision), { maxBytes: FILE_READ_MAX_BYTES });
+        }
         return captured;
       });
       return lsTreeBlobs(listed.stdout);
     },
     async read(path) {
       return cache('import-show', path, async () => {
-        await ensurePathObjects(repoPath, ref, [path], { maxBytes: FILE_READ_MAX_BYTES });
+        if (!localMirrorOnly) await ensurePathObjects(repoPath, ref, [path], { maxBytes: FILE_READ_MAX_BYTES });
         return (await runGit(['show', `${ref}:${path}`], repoPath, false)).stdout;
       });
     },
@@ -1023,11 +1414,55 @@ export async function archiveRepoSubtree(
     if (isObjectFetchTooLargeError(err)) throw new RepoContentTooLargeError(ARCHIVE_MAX_BYTES);
     throw err;
   }
+  return streamZipArchive(repoPath, treeish);
+}
 
+/**
+ * Archive a subtree from the existing local mirror as a zip stream.
+ *
+ * Returns null when the mirror is missing, the ref or path is not held
+ * locally, or any tree or blob under the path is missing. Never fetches,
+ * clones, or runs a remote git command. Over `ARCHIVE_MAX_BYTES` throws
+ * `RepoContentTooLargeError` to preserve the 413 contract.
+ */
+export async function archiveLocalRepoSubtree(
+  project: GitBackedProject,
+  ref: string | undefined,
+  path?: string | null,
+): Promise<ReadableStream<Uint8Array> | null> {
+  const local = await resolveLocalRepoRef(project, ref);
+  if (!local) return null;
+  const normalized = path ? normalizeTreePath(path) : null;
+  if (path && !normalized) return null;
+  if (normalized && !(await localPathExists(local.repoPath, local.commit, normalized))) return null;
+  const treeish = normalized ? `${local.commit}:${normalized}` : local.commit;
+  const listed = await runLocalMirrorGit(['--literal-pathspecs', 'ls-tree', '-r', '-z', treeish], local.repoPath);
+  if (listed.exitCode !== 0) return null;
+  const blobs = lsTreeBlobs(listed.stdout);
+  const revisions = blobs.map((entry) => entry.revision);
+  if (revisions.length > 0) {
+    if ((await missingObjects(local.repoPath, revisions)).length > 0) return null;
+    const sizes = await blobSizes(local.repoPath, revisions);
+    let total = 0;
+    for (const entry of blobs) {
+      const size = sizes.get(entry.revision);
+      if (size === undefined) return null;
+      total += size;
+      if (total > ARCHIVE_MAX_BYTES) throw new RepoContentTooLargeError(ARCHIVE_MAX_BYTES);
+    }
+  }
+  return streamZipArchive(local.repoPath, treeish, { GIT_NO_LAZY_FETCH: '1' });
+}
+
+function streamZipArchive(
+  repoPath: string,
+  treeish: string,
+  extraEnv: Record<string, string> = {},
+): ReadableStream<Uint8Array> {
   traceGitCall(['archive'], repoPath);
   const proc = spawn('git', ['archive', '--format=zip', treeish], {
     cwd: repoPath,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extraEnv },
   });
 
   let stderr = '';

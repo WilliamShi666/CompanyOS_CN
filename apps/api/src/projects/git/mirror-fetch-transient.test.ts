@@ -59,11 +59,14 @@ const realGit = (() => {
 
 const previousPath = process.env.PATH;
 const previousCacheDir = process.env.KORTIX_GIT_CACHE_DIR;
+const previousRefFetchTimeout = process.env.KORTIX_GIT_REF_FETCH_TIMEOUT_MS;
 
 afterAll(() => {
   process.env.PATH = previousPath;
   if (previousCacheDir === undefined) delete process.env.KORTIX_GIT_CACHE_DIR;
   else process.env.KORTIX_GIT_CACHE_DIR = previousCacheDir;
+  if (previousRefFetchTimeout === undefined) delete process.env.KORTIX_GIT_REF_FETCH_TIMEOUT_MS;
+  else process.env.KORTIX_GIT_REF_FETCH_TIMEOUT_MS = previousRefFetchTimeout;
 });
 
 /** Install a `git` shim ahead of the real git that fails the first
@@ -105,6 +108,29 @@ esac
     fetchCount: () => Number(readFileSync(countPath, 'utf8') || '0'),
     invocations: () => readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean),
   };
+}
+
+function installSlowFetchShim(root: string, delayMs: number) {
+  const binDir = join(root, 'bin');
+  mkdirSync(binDir, { recursive: true });
+  const shimPath = join(binDir, 'git');
+  const seconds = (delayMs / 1000).toFixed(3);
+  writeFileSync(
+    shimPath,
+    `#!/bin/sh
+case "$1" in
+  fetch)
+    sleep ${seconds}
+    exit 0
+    ;;
+  *)
+    exec "${realGit}" "$@"
+    ;;
+esac
+`,
+  );
+  chmodSync(shimPath, 0o755);
+  process.env.PATH = `${binDir}:${previousPath}`;
 }
 
 async function makeWarmMirror(root: string): Promise<GitBackedProject> {
@@ -180,6 +206,130 @@ esac
     expect(caught).toBeInstanceOf(Error);
     expect(isTransientGitMirrorError(caught)).toBe(false);
     expect(Number(readFileSync(countPath, 'utf8'))).toBe(1);
+  });
+});
+
+describe('refreshMirror tip-proof — bounded fallback', () => {
+  test('a failed branch proof makes one full-fetch fallback, not five retries', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mirror-tip-proof-bounded-'));
+    const project = await makeWarmMirror(root);
+    const shim = installFetchShim(root, Number.MAX_SAFE_INTEGER);
+
+    const failure = await refreshMirror(project, 'tip-proof', { freshRef: 'main' }).catch(
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(Error);
+    // One branch-scoped fetch followed by one non-retried full-mirror fallback.
+    expect(shim.fetchCount()).toBe(2);
+  });
+
+  test('concurrent tip-proof reads share one failed proof attempt', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mirror-tip-proof-shared-failure-'));
+    const project = await makeWarmMirror(root);
+    const shim = installFetchShim(root, Number.MAX_SAFE_INTEGER);
+
+    const results = await Promise.allSettled([
+      refreshMirror(project, 'tip-proof', { freshRef: 'main' }),
+      refreshMirror(project, 'tip-proof', { freshRef: 'main' }),
+    ]);
+
+    expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected']);
+    // Both callers waited on the same branch fetch + bounded fallback pair.
+    expect(shim.fetchCount()).toBe(2);
+  });
+
+  test('a tip-proof read bounds its wait behind a slow full refresh', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mirror-tip-proof-wait-bound-'));
+    const project = await makeWarmMirror(root);
+    process.env.KORTIX_GIT_REF_FETCH_TIMEOUT_MS = '60';
+    installSlowFetchShim(root, 400);
+
+    const fullRefresh = refreshMirror(project, true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const startedAt = Date.now();
+    const failure = await refreshMirror(project, 'tip-proof', { freshRef: 'main' }).catch(
+      (error: unknown) => error,
+    );
+
+    expect(Date.now() - startedAt).toBeLessThan(300);
+    expect(isTransientGitMirrorError(failure)).toBe(true);
+    expect((failure as Error).message).toContain('waiting for another refresh');
+    await fullRefresh;
+  });
+});
+
+describe('refreshMirror full fetch — bounded retry and lock wait', () => {
+  test('fullFetchMaxAttempts caps a warm full fetch to one attempt', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mirror-bounded-full-'));
+    const project = await makeWarmMirror(root);
+    const shim = installFetchShim(root, Number.MAX_SAFE_INTEGER);
+
+    const failure = await refreshMirror(project, true, {
+      fullFetchTimeoutMs: 1_000,
+      fullFetchMaxAttempts: 1,
+    }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(shim.fetchCount()).toBe(1);
+  });
+
+  test('fullFetchTimeoutMs bounds the warm full-fetch git timeout', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mirror-bounded-timeout-'));
+    const project = await makeWarmMirror(root);
+    installSlowFetchShim(root, 400);
+
+    const startedAt = Date.now();
+    const failure = await refreshMirror(project, true, {
+      fullFetchTimeoutMs: 60,
+      fullFetchMaxAttempts: 1,
+    }).catch((error: unknown) => error);
+
+    expect(Date.now() - startedAt).toBeLessThan(300);
+    expect(isTransientGitMirrorError(failure)).toBe(true);
+    expect((failure as Error).message).toContain('timed out after 60ms');
+  });
+
+  test('a forced bounded full read does not wait out a slow in-flight refresh', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mirror-bounded-wait-'));
+    const project = await makeWarmMirror(root);
+    installSlowFetchShim(root, 400);
+
+    const fullRefresh = refreshMirror(project, true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const startedAt = Date.now();
+    const failure = await refreshMirror(project, true, {
+      fullFetchTimeoutMs: 60,
+      fullFetchMaxAttempts: 1,
+    }).catch((error: unknown) => error);
+
+    expect(Date.now() - startedAt).toBeLessThan(300);
+    expect(isTransientGitMirrorError(failure)).toBe(true);
+    expect((failure as Error).message).toContain('waiting for another refresh');
+    await fullRefresh;
+  });
+
+  test('a bounded branch-only read falls back to the warm mirror behind a slow refresh', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'mirror-bounded-branch-wait-'));
+    const project = await makeWarmMirror(root);
+    installSlowFetchShim(root, 400);
+
+    const fullRefresh = refreshMirror(project, true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const startedAt = Date.now();
+    const repoPath = await refreshMirror(project, true, {
+      freshRef: 'main',
+      branchOnly: true,
+      fetchTimeoutMs: 60,
+      throwOnPermanentRefFetchError: true,
+    });
+
+    expect(repoPath).toBe(repoCachePath(project));
+    expect(Date.now() - startedAt).toBeLessThan(300);
+    await fullRefresh;
   });
 });
 

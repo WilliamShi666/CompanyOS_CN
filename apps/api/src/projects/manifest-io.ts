@@ -22,6 +22,7 @@ import {
 import { isDeepStrictEqual } from 'node:util';
 import { stringify as stringifyYaml } from 'yaml';
 import { type GitBackedProject, type MirrorRefresh, findLastGoodManifestCommit, readManifestFromRepo, resolveRemoteBranchTip } from './git';
+import { isTransientGitMirrorError, staleMirrorManifestFallbackEnabled } from './git/mirror';
 import type { ManifestFallback, ParsedManifest } from './trigger-types';
 
 /** Where the manifest lives (`kortix.yaml`, or `kortix.yml`). */
@@ -42,9 +43,26 @@ const readsAtTip = new Map<string, { tip: string; candidates: string; found: Man
  * `ls-remote` of the default branch proves an earlier read is still current.
  */
 async function readManifestAtRemoteTip(project: GitBackedProject, candidates: string[]): Promise<ManifestRead> {
-  const tip = await resolveRemoteBranchTip(project, project.defaultBranch).catch(() => null);
   const key = candidates.join('\u0000');
   const hit = readsAtTip.get(project.projectId);
+  let tip: string | null;
+  try {
+    tip = await resolveRemoteBranchTip(project, project.defaultBranch);
+  } catch (error) {
+    // A failed tip probe must not turn the sweep into a per-project full
+    // fetch storm. With the explicit stale-mirror opt-in, a transient
+    // network failure reads the existing local mirror without fetching.
+    if (staleMirrorManifestFallbackEnabled()) {
+      if (!isTransientGitMirrorError(error)) throw error;
+      const local = await readManifestFromRepo(project, candidates, project.defaultBranch, {
+        localMirrorOnly: true,
+        strictRef: true,
+      });
+      if (local) return local;
+      throw error;
+    }
+    tip = null;
+  }
   if (tip && hit?.tip === tip && hit.candidates === key) return hit.found;
   const found = await readManifestFromRepo(project, candidates, project.defaultBranch, { forceRefresh: true });
   // A push between the ls-remote and the read: keep nothing, the next sweep reads again.
@@ -124,6 +142,10 @@ async function readLastGoodManifest(
  * `kortix.yaml` wins over `kortix.yml`; a custom `manifest_path` keeps its
  * directory. The resolved file rides along on the ParsedManifest so the commit
  * path writes back to the exact same file.
+ *
+ * With `KORTIX_GIT_ALLOW_STALE_MIRROR` set, a transient git failure falls back
+ * to the existing local mirror only when it holds a readable manifest at the
+ * default branch. A missing or invalid local manifest keeps the original error.
  */
 export async function readManifest(
   project: GitBackedProject,
@@ -134,9 +156,9 @@ export async function readManifest(
     reuseAtTip?: boolean;
   },
 ): Promise<ParsedManifest | null> {
+  const candidates = manifestCandidatePaths(project.manifestPath);
   let found: ManifestRead;
   try {
-    const candidates = manifestCandidatePaths(project.manifestPath);
     found = opts?.reuseAtTip
       ? await readManifestAtRemoteTip(project, candidates)
       : await readManifestFromRepo(project, candidates, project.defaultBranch, {
@@ -156,6 +178,10 @@ export async function readManifest(
     // like a root syntax error does (thrown by `parseManifestString` below),
     // never laundered into the synthesized permissive manifest.
     if (err instanceof ManifestImportError) throw err;
+    if (staleMirrorManifestFallbackEnabled() && isTransientGitMirrorError(err)) {
+      const stale = await readManifestFromStaleMirror(project, candidates);
+      if (stale) return stale;
+    }
     if (opts?.rethrowReadErrors) throw err;
     return null;
   }
@@ -170,6 +196,25 @@ export async function readManifest(
     const lastGood = await readLastGoodManifest(project, found, found.commit, err);
     if (!lastGood) throw err;
     return lastGood;
+  }
+}
+
+/**
+ * Read a manifest from the existing local mirror without refresh or object
+ * fetches. Returns null when the mirror, branch, manifest, or YAML is unusable.
+ */
+async function readManifestFromStaleMirror(
+  project: GitBackedProject,
+  candidates: string[],
+): Promise<ParsedManifest | null> {
+  try {
+    const found = await readManifestFromRepo(project, candidates, project.defaultBranch, {
+      localMirrorOnly: true,
+      strictRef: true,
+    });
+    return found ? parsedManifestFromFile(found) : null;
+  } catch {
+    return null;
   }
 }
 

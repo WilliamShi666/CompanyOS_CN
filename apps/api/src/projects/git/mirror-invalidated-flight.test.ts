@@ -86,3 +86,50 @@ test('continuous invalidation fails a fresh read instead of fetching indefinitel
     touch.mockRestore();
   }
 });
+
+test('continuous invalidation also bounds tip-proof retries', async () => {
+  root = await fs.mkdtemp(join(tmpdir(), 'kortix-mirror-tip-proof-churn-'));
+  process.env.KORTIX_GIT_CACHE_DIR = join(root, 'cache');
+  const remote = join(root, 'remote.git');
+  const work = join(root, 'work');
+  const git = async (...args: string[]) => (await exec('git', args)).stdout.trim();
+  await git('init', '--bare', '--initial-branch=main', remote);
+  await git('init', '--initial-branch=main', work);
+  await git(
+    '-C',
+    work,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=agent@kortix.ai',
+    'commit',
+    '--allow-empty',
+    '-m',
+    'seed',
+  );
+  await git('-C', work, 'push', remote, 'main');
+  const project = {
+    projectId: crypto.randomUUID(),
+    repoUrl: remote,
+    defaultBranch: 'main',
+    manifestPath: 'kortix.yaml',
+    gitAuthToken: 'synthetic',
+  };
+  const original = fs.utimes;
+  let moves = 0;
+  const touch = spyOn(fs, 'utimes').mockImplementation(async (...args) => {
+    if (moves++ < 12) invalidateProjectMirror(project.projectId);
+    return original(...args);
+  });
+  try {
+    const failure = await refreshMirror(project, 'tip-proof', { freshRef: 'main' }).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe('Project mirror changed repeatedly during refresh');
+    expect(transientGitMirrorCause(failure)).not.toBeNull();
+    expect(moves).toBe(4);
+  } finally {
+    touch.mockRestore();
+  }
+});

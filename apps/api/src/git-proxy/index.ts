@@ -51,6 +51,16 @@ import {
   scopeForService,
 } from './parse';
 import { fetchUpstreamBuffered } from './upstream';
+import {
+  gitProtocolFromHeader,
+  isFallbackWorthyUpstreamError,
+  localFallbackFetchTimeoutMs,
+  localReadFallbackEnabled,
+  MAX_LOCAL_UPLOAD_PACK_REQUEST_BYTES,
+  readBoundedRequestBody,
+  serveLocalInfoRefs,
+  serveLocalUploadPack,
+} from './local-mirror-fallback';
 import { withProjectGitWrite, GitMigrationBusyError } from '../projects/surface';
 import { db } from '../shared/db';
 import { projectsView } from '../workspaces/rows';
@@ -273,6 +283,27 @@ async function forwardAuthorized(
   // A read forwarded to the git host starts no git process here: count it for
   // the project (config-git-reads.ts). A push is a write; a refusal above never gets here.
   if (scope === 'read') recordConfigGitRead({ op: suffix === '/git-upload-pack' ? 'upload-pack' : 'info-refs', projectId });
+  // Opt-in local read fallback: only clone/fetch traffic (info/refs for
+  // upload-pack and POST /git-upload-pack). Push traffic never falls back.
+  const localRead = scope === 'read' && localReadFallbackEnabled(suffix, search);
+  const protocol = localRead ? gitProtocolFromHeader(c.req.header('git-protocol')) : undefined;
+  let localRequestBytes: Uint8Array | null = null;
+  if (localRead && suffix === '/git-upload-pack') {
+    localRequestBytes = body
+      ? await readBoundedRequestBody(body, MAX_LOCAL_UPLOAD_PACK_REQUEST_BYTES)
+      : new Uint8Array();
+    if (!localRequestBytes) return c.text('git upload-pack request too large', 413);
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  if (localRead) {
+    fallbackTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, localFallbackFetchTimeoutMs());
+    (fallbackTimer as { unref?: () => void }).unref?.();
+  }
   // Idempotent ref discovery (GET /info/refs) → buffer + bounded retry, so a
   // transient upstream socket-close is caught here instead of escaping Bun's
   // fetch streamer to the global uncaught handler (Better Stack `df7a31d4…`).
@@ -287,12 +318,13 @@ async function forwardAuthorized(
         redirect: 'manual',
         // @ts-ignore — Bun extension: don't decompress the git smart-HTTP body.
         decompress: false,
+        ...(localRead ? { signal: controller.signal } : {}),
       });
     } else {
       res = await fetch(target, {
         method,
         headers,
-        body,
+        body: localRequestBytes ? (localRequestBytes.buffer as ArrayBuffer) : body,
         redirect: 'manual',
         // A push never shares its upstream connection. An upstream may answer a
         // push before reading the whole body (a rejection, a size limit); Bun
@@ -304,12 +336,30 @@ async function forwardAuthorized(
         // @ts-ignore — Bun extensions: stream the request body, don't decompress.
         duplex: 'half',
         decompress: false,
-        ...(signal ? { signal } : {}),
+        ...(localRead ? { signal: controller.signal } : signal ? { signal } : {}),
       });
     }
   } catch (err) {
+    if (localRead && isFallbackWorthyUpstreamError(err, timedOut)) {
+      const local =
+        suffix === '/git-upload-pack'
+          ? await serveLocalUploadPack(auth.project, localRequestBytes ?? new Uint8Array(), protocol, c.req.raw.signal)
+          : suffix === '/info/refs'
+            ? await serveLocalInfoRefs(auth.project, protocol)
+            : null;
+      if (local) {
+        logger.warn('[git-proxy] served local mirror after upstream failure', {
+          projectId,
+          suffix,
+          error: err instanceof Error ? err.message : String(err),
+        });
+        return local;
+      }
+    }
     console.warn(`[git-proxy] upstream fetch failed for ${projectId}:`, err);
     return c.text('git upstream unreachable', 502);
+  } finally {
+    if (fallbackTimer) clearTimeout(fallbackTimer);
   }
 
   if (suffix === '/git-receive-pack' && res.ok) {

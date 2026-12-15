@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -15,7 +15,13 @@ let remotePath = '';
 let repositoryPath = '';
 let project: GitBackedProject;
 const savedEnv: Record<string, string | undefined> = {};
-const ENV_KEYS = ['KORTIX_GIT_CACHE_DIR', 'KORTIX_GIT_REFRESH_INTERVAL_MS', 'KORTIX_GIT_VIEW_MAX_STALE_MS'];
+const ENV_KEYS = [
+  'KORTIX_GIT_CACHE_DIR',
+  'KORTIX_GIT_REFRESH_INTERVAL_MS',
+  'KORTIX_GIT_VIEW_FETCH_TIMEOUT_MS',
+  'KORTIX_GIT_VIEW_MAX_STALE_MS',
+  'PATH',
+];
 
 async function git(args: string[], cwd?: string): Promise<string> {
   const { stdout } = await exec('git', args, { cwd });
@@ -52,6 +58,33 @@ async function waitForTip(repoPath: string, sha: string): Promise<string> {
   return tip;
 }
 
+async function installSlowFetchShim(delaySeconds: number): Promise<() => Promise<string[]>> {
+  const realGit = (await exec('which', ['git'])).stdout.trim();
+  const binDir = join(testRoot, 'bin');
+  const logPath = join(testRoot, 'fetch-calls.log');
+  await mkdir(binDir, { recursive: true });
+  await writeFile(logPath, '');
+  await writeFile(
+    join(binDir, 'git'),
+    `#!/bin/sh
+case "$1" in
+  fetch)
+    printf '%s\\n' "$*" >> "${logPath}"
+    sleep ${delaySeconds}
+    ;;
+esac
+exec "${realGit}" "$@"
+`,
+  );
+  await chmod(join(binDir, 'git'), 0o755);
+  process.env.PATH = `${binDir}:${process.env.PATH ?? ''}`;
+  return async () =>
+    (await readFile(logPath, 'utf8'))
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+}
+
 beforeEach(async () => {
   for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
   testRoot = await mkdtemp(join(tmpdir(), 'kortix-mirror-view-stale-'));
@@ -60,6 +93,7 @@ beforeEach(async () => {
   process.env.KORTIX_GIT_CACHE_DIR = join(testRoot, 'git-cache');
   // Every read is past the refresh interval, so only the view opt-in can skip a fetch.
   process.env.KORTIX_GIT_REFRESH_INTERVAL_MS = '0';
+  delete process.env.KORTIX_GIT_VIEW_FETCH_TIMEOUT_MS;
   delete process.env.KORTIX_GIT_VIEW_MAX_STALE_MS;
 
   await mkdir(repositoryPath);
@@ -120,6 +154,27 @@ describe('page-view mirror reads', () => {
     await viewRead();
 
     expect(await mirrorTip(repoPath)).toBe(pushed);
+  });
+
+  test('a slow unproven refresh falls back to the warm mirror within one bounded fetch', async () => {
+    const repoPath = await viewRead();
+    const seeded = await mirrorTip(repoPath);
+    await commit('upstream moved while GitHub is slow');
+    invalidateProjectMirror(project.projectId);
+    process.env.KORTIX_GIT_VIEW_FETCH_TIMEOUT_MS = '120';
+    const fetchCalls = await installSlowFetchShim(1.5);
+
+    const startedAt = Date.now();
+    const paths = await Promise.all([viewRead(), viewRead(), viewRead()]);
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(paths).toEqual([repoPath, repoPath, repoPath]);
+    expect(elapsedMs).toBeLessThan(1_000);
+    expect(await mirrorTip(repoPath)).toBe(seeded);
+    const calls = await fetchCalls();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('refs/heads/main');
+    expect(calls[0]).not.toContain('--prune');
   });
 
   test('readers that did not opt in keep fetching past the interval', async () => {

@@ -17,14 +17,29 @@ import type { Actor } from '../../iam/actor';
 import { loadProjectConfig } from '../git';
 import { configReaderAt } from '../config-source';
 import type { ProjectFileEntry } from '../git/types';
-import { canonicalTreePath, refreshMirror } from '../git/mirror';
+import { canonicalTreePath, localProjectMirrorPath, lsTreeBlobs, normalizeTreePath, refreshMirror } from '../git/mirror';
+import { runLocalMirrorGit } from '../git/local-mirror';
+import { VOLUME_VERSION_ID } from '../config-source/volume';
 import { withProjectGitAuth } from './git';
-import { declaredResourcesAt, headDeclaredResources, scopeDeclarations, type DeclaredResources } from './resource-config-at';
+import {
+  declaredResourcesAt,
+  declaredResourcesOf,
+  headDeclaredResources,
+  scopeDeclarations,
+  type DeclaredResources,
+} from './resource-config-at';
 import { savedProjectConfig } from '../config-summary/service';
 import { ttlMemo } from '../../shared/ttl-memo';
 import { errorMessage } from '../../shared/error-message';
 import { logger } from '../../lib/logger';
-import { legacyAgentPromptFiles, manifestCandidatePaths } from '@kortix/manifest-schema';
+import {
+  hasManifestImports,
+  legacyAgentPromptFiles,
+  manifestCandidatePaths,
+  parseManifestText,
+  resolveManifestImports,
+  type ResolvedManifest,
+} from '@kortix/manifest-schema';
 
 /**
  * Load a project's config WITH its repo file list: a registered skill's
@@ -374,7 +389,7 @@ export async function headFileDenier(config: ProjectConfigSummary, ctx: Resource
   return deniedBy(declared, rules);
 }
 
-type ScopedRequest = ResourceAccessContext & { row: Parameters<typeof withProjectGitAuth>[0] & { defaultBranch: string } };
+export type ScopedRequest = ResourceAccessContext & { row: Parameters<typeof withProjectGitAuth>[0] & { defaultBranch: string } };
 
 /**
  * After {@link scopeRules}: the resources the head config declares, and the
@@ -393,6 +408,122 @@ async function headScope(ctx: ScopedRequest, opts: { forceRefresh?: boolean } = 
     logFailClosed(ctx, 'the head config', err);
     return null;
   }
+}
+
+const LEGACY_MANIFEST_LINE = /^kortix_version[ \t]*:[ \t]*['"]?[12]['"]?[ \t]*(?:#.*)?$/m;
+
+/**
+ * The manifest a local mirror holds at `ref`, read without a clone, fetch,
+ * object fetch, or remote query. Returns null when the mirror, ref, blob,
+ * imports, or legacy conversion cannot decide the scope.
+ */
+async function localManifestScope(row: ScopedRequest['row'], ref: string): Promise<{ declared: DeclaredResources; commit: string } | null> {
+  if (VOLUME_VERSION_ID.test(ref)) {
+    try {
+      return {
+        declared: await declaredResourcesAt(row, ref, async () => {
+          throw new Error('local scope reads no git refs');
+        }),
+        commit: ref,
+      };
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const repoPath = localProjectMirrorPath(row);
+    if (!repoPath) return null;
+    const resolved = await runLocalMirrorGit(
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`],
+      repoPath,
+    );
+    const commit = resolved.stdout.trim().toLowerCase();
+    if (resolved.exitCode !== 0 || !/^[0-9a-f]{40}$/.test(commit)) return null;
+    const candidates = manifestCandidatePaths(row.manifestPath)
+      .map((path) => normalizeTreePath(path))
+      .filter((path): path is string => !!path);
+    if (candidates.length === 0) return null;
+    const tomlPath = /\.ya?ml$/i.test(candidates[0]!) ? candidates[0]!.replace(/\.ya?ml$/i, '.toml') : null;
+    const lookup = tomlPath ? [...candidates, tomlPath] : candidates;
+    const listed = await runLocalMirrorGit(
+      ['--literal-pathspecs', 'ls-tree', '-z', commit, '--', ...lookup],
+      repoPath,
+    );
+    if (listed.exitCode !== 0) return null;
+    const blobs = new Map(lsTreeBlobs(listed.stdout).map((entry) => [entry.path, entry.revision]));
+    const winner = candidates.find((path) => blobs.has(path)) ?? (tomlPath && blobs.has(tomlPath) ? tomlPath : undefined);
+    if (!winner) {
+      const declared = declaredResourcesOf(null);
+      return declared ? { declared, commit } : null;
+    }
+    if (winner === tomlPath) return null;
+    const revision = blobs.get(winner);
+    if (!revision) return null;
+    const shown = await runLocalMirrorGit(['cat-file', 'blob', revision], repoPath);
+    if (shown.exitCode !== 0) return null;
+    const content = shown.stdout;
+    if (LEGACY_MANIFEST_LINE.test(content)) return null;
+    let raw: Record<string, unknown>;
+    try {
+      raw = parseManifestText(content);
+    } catch {
+      return null;
+    }
+    let imports: ResolvedManifest | undefined;
+    if (hasManifestImports(raw)) {
+      const revisions = new Map<string, string>();
+      imports = await resolveManifestImports(
+        { path: winner, raw, revision, text: content },
+        {
+          async list(path) {
+            const listed = await runLocalMirrorGit(
+              ['--literal-pathspecs', 'ls-tree', '-r', '-z', commit, '--', path],
+              repoPath,
+            );
+            if (listed.exitCode !== 0) {
+              throw new Error(`git ls-tree ${commit} -- ${path} failed (exit ${listed.exitCode})`);
+            }
+            const entries = lsTreeBlobs(listed.stdout);
+            for (const entry of entries) revisions.set(entry.path, entry.revision);
+            return entries;
+          },
+          async read(path) {
+            const importedRevision = revisions.get(path);
+            const imported = importedRevision
+              ? await runLocalMirrorGit(['cat-file', 'blob', importedRevision], repoPath)
+              : await runLocalMirrorGit(['show', `${commit}:${path}`], repoPath);
+            if (imported.exitCode !== 0) {
+              throw new Error(`the local mirror cannot read import ${path} at ${commit}`);
+            }
+            return imported.stdout;
+          },
+        },
+      );
+    }
+    const declared = declaredResourcesOf({
+      path: winner,
+      content,
+      sha: revision,
+      candidatePaths: candidates,
+      commit,
+      rootContent: content,
+      ...(imports ? { imports } : {}),
+    });
+    return declared ? { declared, commit } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function headScopeLocal(ctx: ScopedRequest): Promise<{ declared: DeclaredResources; at: string | null } | null> {
+  const found = await localManifestScope(ctx.row, ctx.row.defaultBranch);
+  return found ? { declared: found.declared, at: found.commit } : null;
+}
+
+async function declaredResourcesAtLocal(row: ScopedRequest['row'], ref: string): Promise<DeclaredResources> {
+  const found = await localManifestScope(row, ref);
+  if (!found) throw new Error(`the local mirror cannot decide the agent and skill scope at ${ref}`);
+  return found.declared;
 }
 
 /** The agents and skills a caller is scoped out of, by id: an agent by name, a skill by its slug. */
@@ -475,11 +606,13 @@ const MAX_VERSION_CONFIGS = 3;
 export async function resourceDenierAtRef(
   ctx: ScopedRequest,
   refs: string | (() => Promise<Array<string | null | undefined>>),
+  opts?: { localMirrorOnly?: boolean },
 ): Promise<ResourceDenier | null> {
   const rules = await scopeRules(ctx);
   if (!rules) return null;
+  const localOnly = opts?.localMirrorOnly === true;
   const failClosed = failClosedDenier(ctx.row.manifestPath);
-  const head = await headScope(ctx);
+  const head = localOnly ? await headScopeLocal(ctx) : await headScope(ctx);
   if (!head) return failClosed;
   let versions: string[];
   try {
@@ -493,7 +626,14 @@ export async function resourceDenierAtRef(
   }
   let gitProject: ReturnType<typeof withProjectGitAuth> | undefined;
   const git = () => (gitProject ??= withProjectGitAuth(ctx.row));
-  const atRefs = await Promise.allSettled(versions.map(async (ref) => deniedBy(await declaredResourcesAt(ctx.row, ref, git), rules)));
+  const atRefs = await Promise.allSettled(
+    versions.map(async (ref) =>
+      deniedBy(
+        localOnly ? await declaredResourcesAtLocal(ctx.row, ref) : await declaredResourcesAt(ctx.row, ref, git),
+        rules,
+      ),
+    ),
+  );
   const failed = atRefs.find((result) => result.status === 'rejected');
   if (failed) {
     logFailClosed(ctx, 'the config at a version', failed.reason);
@@ -506,6 +646,14 @@ export async function resourceDenierAtRef(
     containsDenied: (subtree) => deniers.some((d) => d.containsDenied(subtree)),
     denied: deniers.flatMap((d) => d.denied),
   };
+}
+
+/** {@link resourceDenierAtRef} over database state and the existing local mirror only. */
+export async function resourceDenierAtRefLocal(
+  ctx: ScopedRequest,
+  refs: string | (() => Promise<Array<string | null | undefined>>),
+): Promise<ResourceDenier | null> {
+  return resourceDenierAtRef(ctx, refs, { localMirrorOnly: true });
 }
 
 /** Whether the agent and skill scope applies to this caller ({@link scopeRules}): no config is read. */

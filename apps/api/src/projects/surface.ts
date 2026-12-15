@@ -157,6 +157,8 @@ export {
   resolveProjectAutomationActor,
 } from './session-lifecycle';
 export type { CreateSessionCommand } from './session-lifecycle';
+export { STOP_CLAIM_KEY } from './session-lifecycle/stop-claim';
+export { sandboxStopClaimLeaseMs } from './sandbox-deadline-policy';
 export type { PromptPartWire } from './session-lifecycle/prompt-payload';
 export { promptWireModel } from './lib/effort-default';
 export { continuationOverrides } from './session-lifecycle/queued-continue-delivery';
@@ -336,7 +338,15 @@ export { LIVE as liveClosedAccountSql } from './session-log-purge';
 
 // Git reads (consumed by config-releases/publish.ts and config-releases/base-tip.ts).
 export { resolveCommitSha, resolveCommitShaAt } from './git/commits';
-export { publishTipProofsTo, refreshIntervalMs, refreshMirror, useSharedTipProof } from './git/mirror';
+export {
+  localProjectMirrorPath,
+  publishTipProofsTo,
+  refFetchTimeoutMs,
+  refreshIntervalMs,
+  refreshMirror,
+  staleMirrorManifestFallbackEnabled,
+  useSharedTipProof,
+} from './git/mirror';
 export type { GitBackedProject } from './git/types';
 // Saved config summaries, rebuilt when a base ref moves (consumed by ../config-releases/publish).
 export { savedProjectConfig, scheduleConfigSummary } from './config-summary/service';

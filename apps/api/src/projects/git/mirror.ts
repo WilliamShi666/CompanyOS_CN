@@ -55,10 +55,21 @@ const MAX_FAULTS_PER_COMMAND = 32;
 
 const refreshLocks = new Map<
   string,
-  { promise: Promise<string>; forced: boolean; freshRefs: ReadonlySet<string> | null; epoch: number }
+  {
+    promise: Promise<string>;
+    forced: boolean;
+    freshRefs: ReadonlySet<string> | null;
+    tipProof: boolean;
+    epoch: number;
+  }
 >();
 /** When the last whole-mirror fetch landed. Unforced reads fetch again once it is an interval old. */
 const lastRefreshAt = new Map<string, number>();
+/**
+ * When a page-view branch refresh last started. A failed or timed-out refresh
+ * still counts, so concurrent/retrying page loads do not each wait on GitHub.
+ */
+const viewRefreshAttemptAt = new Map<string, number>();
 /**
  * When the last whole-mirror fetch landed, as proof for base-branch reads.
  * Equals `lastRefreshAt` except after a session-branch push, which makes the
@@ -301,6 +312,30 @@ function gitAuthEnv(
 
 /** Default per-op timeout for `runGit` (ms). Bare clones override this via `timeoutMs`. */
 const GIT_DEFAULT_TIMEOUT_MS = 30_000;
+/**
+ * A forced, branch-scoped read must answer before the API's 25 s request
+ * deadline. The default git timeout above is intentionally longer than that
+ * deadline for standalone operations, but a CR read that waits it out leaves
+ * the request no room to serve the warm mirror. Callers that can use existing
+ * refs pass this budget and `branchOnly: true`.
+ */
+const DEFAULT_REF_FETCH_TIMEOUT_MS = 5_000;
+/** A page view may wait this long for a branch refresh before serving its local mirror. */
+const DEFAULT_VIEW_FETCH_TIMEOUT_MS = 3_000;
+/** After a failed view refresh, serve the local mirror for this long before trying again. */
+const VIEW_REFRESH_RETRY_MS = 15_000;
+
+/** Test/operator override for bounded branch-scoped fetches on CR paths. */
+export function refFetchTimeoutMs(): number {
+  const value = Number(process.env.KORTIX_GIT_REF_FETCH_TIMEOUT_MS || DEFAULT_REF_FETCH_TIMEOUT_MS);
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_REF_FETCH_TIMEOUT_MS;
+}
+
+/** Test/operator override for the bounded branch refresh behind a page view. */
+export function viewFetchTimeoutMs(): number {
+  const value = Number(process.env.KORTIX_GIT_VIEW_FETCH_TIMEOUT_MS || DEFAULT_VIEW_FETCH_TIMEOUT_MS);
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_VIEW_FETCH_TIMEOUT_MS;
+}
 
 /**
  * Benign git progress / informational lines that git writes to **stderr** even
@@ -735,6 +770,122 @@ export function isGitRefNotFoundError(err: unknown): boolean {
   return /invalid object name|not a valid object name|unknown revision|bad revision/i.test(`${err.message}\n${err.stderr}`);
 }
 
+interface GitProcessResult {
+  stdout: Buffer;
+  stderr: Buffer;
+}
+
+/**
+ * Run git in its own process group so a timeout also kills remote helpers.
+ * Node's `execFile` timeout kills only the direct child; `git-remote-https`
+ * can then survive as an orphan and keep loading the host after the request
+ * answered. The group kill is Linux/macOS only; Windows keeps the direct-child
+ * fallback.
+ */
+function runGitChild(
+  args: string[],
+  cwd: string | undefined,
+  env: NodeJS.ProcessEnv,
+  timeoutMs: number,
+  maxBufferBytes: number,
+): Promise<GitProcessResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    let closed = false;
+    let killReason: { kind: 'timeout' } | { kind: 'max-buffer' } | null = null;
+
+    const killGroup = () => {
+      if (closed || child.pid === undefined) return;
+      try {
+        if (process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
+    };
+    const stop = (reason: NonNullable<typeof killReason>) => {
+      if (killReason || closed) return;
+      killReason = reason;
+      killGroup();
+    };
+    const timer = setTimeout(() => stop({ kind: 'timeout' }), timeoutMs);
+    timer.unref?.();
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes > maxBufferBytes) {
+        stop({ kind: 'max-buffer' });
+        return;
+      }
+      stdout.push(chunk);
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderrBytes += chunk.length;
+      if (stderrBytes > maxBufferBytes) {
+        stop({ kind: 'max-buffer' });
+        return;
+      }
+      stderr.push(chunk);
+    });
+
+    let spawnError: (Error & { code?: string }) | null = null;
+    child.on('error', (error: Error & { code?: string }) => {
+      spawnError = error;
+    });
+    child.on('close', (code, signal) => {
+      closed = true;
+      clearTimeout(timer);
+      const out = Buffer.concat(stdout);
+      const err = Buffer.concat(stderr);
+      if (spawnError) {
+        reject(Object.assign(spawnError, { stdout: out, stderr: err }));
+        return;
+      }
+      if (killReason?.kind === 'timeout') {
+        reject(
+          Object.assign(new Error(`git ${args[0] || 'git'} timed out after ${timeoutMs}ms (signal SIGKILL)`), {
+            killed: true,
+            signal: 'SIGKILL',
+            stdout: out,
+            stderr: err,
+          }),
+        );
+        return;
+      }
+      if (killReason?.kind === 'max-buffer') {
+        reject(
+          Object.assign(new Error(`git ${args[0] || 'git'} output exceeded the read buffer`), {
+            code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+            stdout: out,
+            stderr: err,
+          }),
+        );
+        return;
+      }
+      if (code !== 0) {
+        reject(Object.assign(new Error(`git ${args[0] || 'git'} failed (exit ${code ?? 'signal'})`), {
+          code: code ?? 1,
+          signal,
+          stdout: out,
+          stderr: err,
+        }));
+        return;
+      }
+      resolve({ stdout: out, stderr: err });
+    });
+  });
+}
+
 /** Like runGit, but stdout stays bytes: the only capture a binary blob survives. */
 export async function runGitBuffer(
   args: string[],
@@ -752,16 +903,17 @@ export async function runGitBuffer(
   for (;;) {
     try {
       traceGitCall(args, cwd);
-      const result = await timeStage('git', () => execFileAsync('git', args, {
-        cwd,
-        encoding: 'buffer',
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...authEnv, ...(extraEnv || {}), ...NO_LAZY_FETCH_ENV },
-        maxBuffer: maxBufferBytes,
-        timeout: timeoutMs,
-      }));
-      const raw = result.stdout;
+      const result = await timeStage('git', () =>
+        runGitChild(
+          args,
+          cwd,
+          { ...process.env, GIT_TERMINAL_PROMPT: '0', ...authEnv, ...(extraEnv || {}), ...NO_LAZY_FETCH_ENV },
+          timeoutMs,
+          maxBufferBytes,
+        ),
+      );
       return {
-        stdout: Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw), 'utf8'),
+        stdout: result.stdout,
         stderr: result.stderr.toString(),
       };
     } catch (error) {
@@ -829,12 +981,15 @@ export async function runGitCapture(
   for (;;) {
     try {
       traceGitCall(args, cwd);
-      const result = await timeStage('git', () => execFileAsync('git', args, {
-        cwd,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...gitAuthEnv(authToken, authHost, authHeaders), ...(extraEnv || {}), ...NO_LAZY_FETCH_ENV },
-        maxBuffer: 10 * 1024 * 1024,
-        timeout: timeoutMs,
-      }));
+      const result = await timeStage('git', () =>
+        runGitChild(
+          args,
+          cwd,
+          { ...process.env, GIT_TERMINAL_PROMPT: '0', ...gitAuthEnv(authToken, authHost, authHeaders), ...(extraEnv || {}), ...NO_LAZY_FETCH_ENV },
+          timeoutMs,
+          10 * 1024 * 1024,
+        ),
+      );
       return { stdout: result.stdout.toString(), stderr: result.stderr.toString(), exitCode: 0 };
     } catch (error) {
       const err = error as { stderr?: Buffer | string; stdout?: Buffer | string; code?: number };
@@ -922,7 +1077,9 @@ export async function ensureStoreObjects(
       fetchObjects(repoPath, missing, {
         env: gitAuthEnv(access.token, hostFromRepoUrl(access.repoUrl), access.headers),
         maxBytes: options.maxBytes ?? DEFAULT_OBJECT_FETCH_MAX_BYTES,
-        timeoutMs: options.timeoutMs,
+        // A page view already has a local mirror; a missing object must not
+        // turn a dead upstream into a 25 s request.
+        timeoutMs: options.timeoutMs ?? (staleMirrorReadsAllowed() ? viewFetchTimeoutMs() : undefined),
         filterBlobs,
       }),
     );
@@ -1152,6 +1309,22 @@ export function existingProjectMirrorPath(project: GitBackedProject): string | n
   return looksLikeBareMirror(repoPath) ? repoPath : null;
 }
 
+/** The warm bare mirror path when it can be read without a remote call, else null. */
+export function localProjectMirrorPath(project: GitBackedProject): string | null {
+  const repoPath = repoCachePath(project);
+  if (existsSync(join(repoPath, 'shallow')) || !looksLikeBareMirror(repoPath)) return null;
+  return repoPath;
+}
+
+/**
+ * Whether `KORTIX_GIT_ALLOW_STALE_MIRROR` opts manifest reads into falling back
+ * to an existing local mirror after a transient upstream git failure.
+ */
+export function staleMirrorManifestFallbackEnabled(): boolean {
+  const value = (process.env.KORTIX_GIT_ALLOW_STALE_MIRROR ?? '').trim().toLowerCase();
+  return /^(1|on|true|yes)$/.test(value);
+}
+
 /** repoPath -> last configured origin URL so warm refreshes skip redundant `remote set-url` + `config` spawns. */
 const configuredOriginUrls = new Map<string, string>();
 const MAX_CONFIGURED_MIRRORS = 5_000;
@@ -1178,12 +1351,15 @@ async function fetchBranchTips(
   access: ResolvedMirrorAccess,
   authHost: string | undefined,
   refs: readonly string[],
-): Promise<boolean> {
+  timeoutMs: number,
+): Promise<{ ok: true } | { ok: false; error: unknown }> {
   const unique = [...new Set(refs)];
-  if (unique.length === 0) return false;
+  if (unique.length === 0) return { ok: false, error: new Error('No branch refs to fetch') };
   for (const ref of unique) {
     // Branch names only: a sha or a tag is not a `refs/heads/` ref.
-    if (/^[0-9a-f]{7,40}$/i.test(ref) || !/^[\w.\-\/]+$/.test(ref)) return false;
+    if (/^[0-9a-f]{7,40}$/i.test(ref) || !/^[\w.\-\/]+$/.test(ref)) {
+      return { ok: false, error: new Error(`Not a branch ref: ${ref}`) };
+    }
   }
   const refspecs = unique.map((ref) => `+refs/heads/${ref}:refs/heads/${ref}`);
   try {
@@ -1194,12 +1370,12 @@ async function fetchBranchTips(
       access.token,
       undefined,
       authHost,
-      GIT_DEFAULT_TIMEOUT_MS,
+      timeoutMs,
       access.headers,
     );
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error };
   }
 }
 
@@ -1232,6 +1408,10 @@ async function doRefreshMirror(
   freshRef?: string,
   branchOnly = false,
   freshRefs?: readonly string[],
+  fetchTimeoutMs = force === 'tip-proof' ? refFetchTimeoutMs() : GIT_DEFAULT_TIMEOUT_MS,
+  throwOnPermanentRefFetchError = false,
+  fullFetchTimeoutMs?: number,
+  fullFetchMaxAttempts?: number,
 ) {
   const epoch = invalidations.get(project.projectId) ?? 0;
   const unmoved = () => (invalidations.get(project.projectId) ?? 0) === epoch;
@@ -1343,7 +1523,8 @@ async function doRefreshMirror(
   const targetRefs = freshRefs && freshRefs.length > 0 ? freshRefs : freshRef ? [freshRef] : [];
   if (force && targetRefs.length > 0) {
     const askedAt = Date.now();
-    if (await fetchBranchTips(repoPath, access, authHost, targetRefs)) {
+    const fetched = await fetchBranchTips(repoPath, access, authHost, targetRefs, fetchTimeoutMs);
+    if (fetched.ok) {
       if (unmoved()) {
         const provenAt = Date.now();
         for (const ref of targetRefs) {
@@ -1353,17 +1534,41 @@ async function doRefreshMirror(
       }
       return repoPath;
     }
-    // The remote has no such branch (or the fetch failed): the caller asked
-    // about these branches only, so the rest of the mirror is not fetched.
-    if (branchOnly) return repoPath;
+    // The fetch failed. A branch-only caller can serve the warm refs for a
+    // transient upstream failure, but a permanent failure (auth, missing
+    // repo/ref) is an answer, not a stale read, when the caller asks for it.
+    if (branchOnly) {
+      if (!throwOnPermanentRefFetchError || isTransientGitMirrorError(fetched.error)) return repoPath;
+      throw fetched.error;
+    }
   }
   // A warm fetch hits the SAME transient upstream class as a cold clone (see
-  // `fetchMirrorWithRetry`). Retry it in place — a failed fetch leaves the warm
-  // mirror usable, so no cleanup is needed.
+  // `fetchMirrorWithRetry`). A normal full refresh keeps the bounded retry. A
+  // tip-proof read is only trying to prove one ref: after its branch fetch
+  // failed, give it ONE bounded full-fetch fallback rather than multiplying an
+  // unreachable upstream into five long attempts per caller.
   const askedAt = Date.now();
+  const fullFetchTimeout =
+    force === 'tip-proof' ? fetchTimeoutMs : fullFetchTimeoutMs ?? GIT_DEFAULT_TIMEOUT_MS;
+  const fullFetchAttempts = force === 'tip-proof' ? 1 : fullFetchMaxAttempts;
   await fetchMirrorWithRetry({
     run: () =>
-      runGit(['fetch', '--prune', 'origin'], repoPath, true, access.token, undefined, authHost, GIT_DEFAULT_TIMEOUT_MS, access.headers),
+      // A bare clone has no `remote.origin.fetch` by default. Without this
+      // refspec, `git fetch` updates only FETCH_HEAD and leaves refs/heads
+      // stale, so an ordinary refresh would report success without advancing
+      // the branch. Use an explicit refspec so this also repairs existing
+      // mirrors that were cloned with the old setup.
+      runGit(
+        ['fetch', '--prune', 'origin', '+refs/heads/*:refs/heads/*'],
+        repoPath,
+        true,
+        access.token,
+        undefined,
+        authHost,
+        fullFetchTimeout,
+        access.headers,
+      ),
+    maxAttempts: fullFetchAttempts,
   });
   if (unmoved()) {
     recordFullFetch(project.projectId, noSessionPush());
@@ -1389,8 +1594,9 @@ async function doRefreshMirror(
  *  - the last fetch is younger than {@link viewMaxStaleMs} (default 5 min).
  *    This bounds a push that bypassed Kortix (straight to GitHub).
  *
- * Otherwise the read blocks on the fetch exactly as before. Session boot,
- * triggers, sweeps and every read-modify-write never opt in.
+ * Otherwise the read makes one bounded branch fetch and, if that times out,
+ * serves the warm mirror. Session boot, sweeps and every read-modify-write
+ * never opt in; the list/read endpoints used by page loads do.
  */
 const STALE_MIRROR_READS = Symbol.for('kortix.git-mirror-stale-reads');
 
@@ -1421,14 +1627,38 @@ export function viewTipProofSince(projectId: string, now = Date.now()): number {
 }
 
 /** The warm mirror path when a view may read it without fetching, else null. */
-function viewableWarmMirror(project: GitBackedProject): string | null {
+function viewableWarmMirror(project: GitBackedProject, ref: string): string | null {
+  const now = Date.now();
   const lastRefresh = lastRefreshAt.get(project.projectId);
-  if (lastRefresh === undefined) return null;
-  if (Date.now() - lastRefresh >= viewMaxStaleMs()) return null;
+  const recentAttempt = now - (viewRefreshAttemptAt.get(project.projectId) ?? 0) < VIEW_REFRESH_RETRY_MS;
+  const recentFullFetch = lastRefresh !== undefined && now - lastRefresh < viewMaxStaleMs();
+  if (!recentAttempt && !recentFullFetch && !tipProven(project.projectId, ref)) return null;
   const repoPath = repoCachePath(project);
   if (!existsSync(repoPath) || existsSync(join(repoPath, 'shallow'))) return null;
   if (!looksLikeBareMirror(repoPath)) return null;
   return repoPath;
+}
+
+/** One bounded branch refresh for a page view; the mirror stays usable if it fails. */
+async function refreshViewMirror(
+  project: GitBackedProject,
+  ref: string,
+  epochRetries = 0,
+): Promise<string> {
+  viewRefreshAttemptAt.set(project.projectId, Date.now());
+  return lockedRefreshMirror(
+    project,
+    true,
+    { freshRef: ref, branchOnly: true, fetchTimeoutMs: viewFetchTimeoutMs() },
+    epochRetries,
+  );
+}
+
+/** Refresh behind a page answer. The attempt marker makes a burst share one fetch. */
+function scheduleViewRefresh(project: GitBackedProject, ref: string): void {
+  const previous = viewRefreshAttemptAt.get(project.projectId);
+  if (previous !== undefined && Date.now() - previous < VIEW_REFRESH_RETRY_MS) return;
+  void refreshViewMirror(project, ref).catch(() => {});
 }
 
 type RefreshOptions = {
@@ -1442,6 +1672,16 @@ type RefreshOptions = {
   /** Forced with `freshRef`/`freshRefs`: when fetching fails, stop there
    *  instead of fetching the whole mirror. */
   branchOnly?: boolean;
+  /** Forced with `freshRef`/`freshRefs`: bound the branch fetch itself.
+   *  Callers with a request deadline pass a value below that deadline. */
+  fetchTimeoutMs?: number;
+  /** Forced with `branchOnly`: fall back only on transient upstream errors;
+   *  rethrow auth, missing-ref and other permanent git failures. */
+  throwOnPermanentRefFetchError?: boolean;
+  /** Forced full refresh: bound each full-mirror fetch attempt. */
+  fullFetchTimeoutMs?: number;
+  /** Forced full refresh: cap the full-mirror fetch attempts (1 = one attempt, no retry). */
+  fullFetchMaxAttempts?: number;
   /** Skip per-call `ensureRefTrees` when the caller batches commit-tree fetches itself. */
   skipEnsureTrees?: boolean;
 };
@@ -1494,17 +1734,31 @@ async function refreshStore(
     if (held) return held;
   }
   if (!force && staleMirrorReadsAllowed()) {
-    const warm = viewableWarmMirror(project);
+    const ref = opts?.freshRef ?? opts?.freshRefs?.[0] ?? project.defaultBranch;
+    const warm = viewableWarmMirror(project, ref);
     if (warm) {
-      const lastRefresh = lastRefreshAt.get(project.projectId) ?? 0;
-      if (Date.now() - lastRefresh >= refreshIntervalMs()) {
-        // Behind the response. The lock makes concurrent views share one fetch.
-        void lockedRefreshMirror(project, false).catch(() => {});
-      } else {
+      if (
+        tipProven(project.projectId, ref) ||
+        Date.now() - (lastRefreshAt.get(project.projectId) ?? 0) < refreshIntervalMs()
+      ) {
         const now = new Date();
         void utimes(warm, now, now).catch(() => {});
+      } else {
+        // Behind the response. The lock makes concurrent views share one fetch.
+        scheduleViewRefresh(project, ref);
       }
       return warm;
+    }
+    const existing = existingProjectMirrorPath(project);
+    if (existing) {
+      try {
+        return await refreshViewMirror(project, ref, epochRetries);
+      } catch (error) {
+        // The local mirror is the page-view fallback. Only a timeout/busy git
+        // failure gets here; branch-only fetches already return on other errors.
+        if (isTransientGitMirrorError(error)) return existing;
+        throw error;
+      }
     }
   }
   const epoch = invalidations.get(project.projectId) ?? 0;
@@ -1551,10 +1805,79 @@ function requestedRefreshRefs(opts?: { freshRef?: string; freshRefs?: readonly s
   return [];
 }
 
+type SharedRefreshResult =
+  | { kind: 'resolved'; repoPath: string }
+  | { kind: 'rejected'; error: unknown }
+  | { kind: 'timed-out'; repoPath: string | null; timeoutMs: number };
+
+/**
+ * Wait for another caller's refresh, but let a deadline-bound branch-only read
+ * fall back to the existing mirror. The shared fetch can be a whole-mirror
+ * fetch with the 30 s git timeout; a CR request must not inherit that wait
+ * merely because it coalesced onto the lock.
+ */
+async function awaitSharedRefresh(
+  project: GitBackedProject,
+  promise: Promise<string>,
+  opts?: {
+    branchOnly?: boolean;
+    fetchTimeoutMs?: number;
+    /** Bound the wait even when no stale mirror fallback is allowed. */
+    boundedWait?: boolean;
+  },
+): Promise<SharedRefreshResult> {
+  const timeoutMs = opts?.fetchTimeoutMs;
+  const fallback = !opts?.boundedWait && opts?.branchOnly && timeoutMs
+    ? existingProjectMirrorPath(project)
+    : null;
+  if (!timeoutMs || (!fallback && !opts?.boundedWait)) {
+    try {
+      return { kind: 'resolved', repoPath: await timeStage('git', () => promise) };
+    } catch (error) {
+      return { kind: 'rejected', error };
+    }
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await timeStage('git', () =>
+      Promise.race<SharedRefreshResult>([
+        promise.then(
+          (repoPath) => ({ kind: 'resolved', repoPath }),
+          (error) => ({ kind: 'rejected', error }),
+        ),
+        new Promise<SharedRefreshResult>((resolve) => {
+          timer = setTimeout(() => resolve({ kind: 'timed-out', repoPath: fallback, timeoutMs }), timeoutMs);
+        }),
+      ]),
+    );
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Return the branch-only mirror fallback, or turn a missing fallback into a transient error. */
+function resolveSharedRefreshTimeout(shared: Extract<SharedRefreshResult, { kind: 'timed-out' }>): string {
+  if (shared.repoPath) return shared.repoPath;
+  throw new GitOperationError({
+    kind: 'timeout',
+    message: `git refresh timed out after ${shared.timeoutMs}ms waiting for another refresh`,
+    gitArgs: ['fetch'],
+  });
+}
+
 async function lockedRefreshMirror(
   project: GitBackedProject,
   force: MirrorRefresh,
-  opts?: { freshRef?: string; freshRefs?: readonly string[]; branchOnly?: boolean },
+  opts?: {
+    freshRef?: string;
+    freshRefs?: readonly string[];
+    branchOnly?: boolean;
+    fetchTimeoutMs?: number;
+    throwOnPermanentRefFetchError?: boolean;
+    fullFetchTimeoutMs?: number;
+    fullFetchMaxAttempts?: number;
+  },
   epochRetries = 0,
 ): Promise<string> {
   const requestedRefs = requestedRefreshRefs(opts);
@@ -1565,8 +1888,26 @@ async function lockedRefreshMirror(
   // together) share one remote fetch instead of serializing two identical ones.
   const lockForced = force === true && requestedRefs.length === 0;
   const lockFreshRefs =
-    force === true && !opts?.branchOnly && requestedRefs.length > 0 ? new Set(requestedRefs) : null;
+    (force === true || force === 'tip-proof') && requestedRefs.length > 0 ? new Set(requestedRefs) : null;
+  const lockTipProof = force === 'tip-proof';
   const current = refreshLocks.get(project.projectId);
+  // A tip-proof read must not inherit a full refresh's retry budget. Bound its
+  // lock wait so readManifest can apply the opt-in stale fallback quickly. A
+  // forced full read with `fullFetchTimeoutMs` fails after that bound instead
+  // of waiting out another caller's 95 s fetch. A deadline-bound branch-only
+  // read keeps its existing warm-mirror fallback.
+  const waitTimeoutMs = opts?.fetchTimeoutMs ?? opts?.fullFetchTimeoutMs;
+  const sharedWaitOpts =
+    force === 'tip-proof'
+      ? {
+          fetchTimeoutMs: opts?.fetchTimeoutMs ?? refFetchTimeoutMs(),
+          boundedWait: true,
+        }
+      : opts?.branchOnly && opts?.fetchTimeoutMs !== undefined
+        ? opts
+        : waitTimeoutMs !== undefined
+          ? { fetchTimeoutMs: waitTimeoutMs, boundedWait: true }
+          : opts;
   // A tip-proof read whose proof stands answers now, not after another
   // caller's fetch. Dev 2026-11-03: a session create spent 5.1 s outside every
   // timed stage behind a page view's background fetch. An invalidation drops
@@ -1579,7 +1920,10 @@ async function lockedRefreshMirror(
   if (current) {
     if (!force || current.forced) {
       // Timed as git: a request that waits out another caller's fetch shows the wait.
-      const repoPath = await timeStage('git', () => current.promise);
+      const shared = await awaitSharedRefresh(project, current.promise, sharedWaitOpts);
+      if (shared.kind === 'timed-out') return resolveSharedRefreshTimeout(shared);
+      if (shared.kind === 'rejected') throw shared.error;
+      const { repoPath } = shared;
       if (current.epoch === (invalidations.get(project.projectId) ?? 0)) return repoPath;
       if (epochRetries >= MIRROR_EPOCH_MAX_ATTEMPTS) throw new GitOperationError({ kind: 'busy', message: 'Project mirror changed repeatedly during refresh', gitArgs: [] });
       return refreshMirror(project, force, opts, epochRetries + 1);
@@ -1591,12 +1935,16 @@ async function lockedRefreshMirror(
     if (coveredByInFlightRefs) {
       // Share the concurrent ref-scoped fetch when it succeeds; if it fails
       // (e.g. another caller's credential), fall through and run our own attempt.
-      let repoPath: string;
-      try {
-        repoPath = await timeStage('git', () => current.promise);
-      } catch {
+      const shared = await awaitSharedRefresh(project, current.promise, sharedWaitOpts);
+      if (shared.kind === 'timed-out') return resolveSharedRefreshTimeout(shared);
+      if (shared.kind === 'rejected') {
+        // A tip-proof read that joined another tip-proof refresh for the same
+        // ref already waited for the complete bounded proof attempt. Re-running
+        // it here serialized every session-env reader behind a fresh retry chain.
+        if (force === 'tip-proof' && current.tipProof) throw shared.error;
         return refreshMirror(project, force, opts, epochRetries);
       }
+      const { repoPath } = shared;
       if (current.epoch === (invalidations.get(project.projectId) ?? 0)) return repoPath;
       if (epochRetries >= MIRROR_EPOCH_MAX_ATTEMPTS) throw new GitOperationError({ kind: 'busy', message: 'Project mirror changed repeatedly during refresh', gitArgs: [] });
       return refreshMirror(project, force, opts, epochRetries + 1);
@@ -1606,11 +1954,22 @@ async function lockedRefreshMirror(
     // held. Its failure is not this caller's. Wait for it to settle, then run
     // this caller's own forced refresh — rethrowing it failed the first
     // session on a new project with 503 git_mirror_unavailable.
-    await timeStage('git', () => current.promise).catch(() => {});
+    const shared = await awaitSharedRefresh(project, current.promise, sharedWaitOpts);
+    if (shared.kind === 'timed-out') return resolveSharedRefreshTimeout(shared);
     return refreshMirror(project, force, opts, epochRetries);
   }
   const epoch = invalidations.get(project.projectId) ?? 0;
-  const next = doRefreshMirror(project, force, opts?.freshRef, opts?.branchOnly, opts?.freshRefs)
+  const next = doRefreshMirror(
+    project,
+    force,
+    opts?.freshRef,
+    opts?.branchOnly,
+    opts?.freshRefs,
+    opts?.fetchTimeoutMs,
+    opts?.throwOnPermanentRefFetchError,
+    opts?.fullFetchTimeoutMs,
+    opts?.fullFetchMaxAttempts,
+  )
     .then(async (repoPath) => {
       // Bump the mirror dir's mtime on EVERY access (warm hits included) — the
       // size-budget reaper below uses it as the LRU signal, and a warm read
@@ -1624,7 +1983,13 @@ async function lockedRefreshMirror(
         refreshLocks.delete(project.projectId);
       }
     });
-  refreshLocks.set(project.projectId, { promise: next, forced: lockForced, freshRefs: lockFreshRefs, epoch });
+  refreshLocks.set(project.projectId, {
+    promise: next,
+    forced: lockForced,
+    freshRefs: lockFreshRefs,
+    tipProof: lockTipProof,
+    epoch,
+  });
   return next;
 }
 
@@ -1721,6 +2086,7 @@ export async function reapGitCacheOverBudget(
  */
 export function invalidateProjectMirror(projectId: string): void {
   lastRefreshAt.delete(projectId);
+  viewRefreshAttemptAt.delete(projectId);
   baseRefsProvenAt.delete(projectId);
   tipProvenAt.delete(projectId);
   invalidations.set(projectId, (invalidations.get(projectId) ?? 0) + 1);

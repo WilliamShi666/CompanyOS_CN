@@ -32,24 +32,31 @@ import {
 import { remoteBranchExists, BRANCH_LIST_MAX_LIMIT, filterBranchesForResponse, isSessionBranchName } from '../git/branches';
 import { CommitDiffTooLargeError, commitParents } from '../git/commits';
 import {
+  archiveLocalRepoSubtree,
   DIRECTORY_LISTING_LIMIT,
   DIRECTORY_PAGE_LIMIT,
   DIRECTORY_PAGE_MAX_LIMIT,
   decodeDirectoryCursor,
   encodeDirectoryCursor,
+  grepLocalRepoFiles,
   isRepoContentTooLargeError,
+  listLocalRepoDirectory,
+  listLocalRepoFiles,
   listRepoDirectory,
+  readLocalRepoFileBytes,
+  resolveLocalRepoRef,
   resolveServedCommit,
+  withFilesStaleMirrorFallback,
 } from '../git/files';
 import { createRoute, z } from '@hono/zod-openapi';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
-import { resourceDenierAtRef } from '../lib/project-resources';
+import { resourceDenierAtRef, resourceDenierAtRefLocal } from '../lib/project-resources';
 import { CommitSchema, projectsApp } from '../lib/app';
 import { HELD_CHANGE_DESCRIPTION, HeldChangeFieldsSchema } from '../lib/held-change-response';
 import { isGitRefNotFoundError } from '../git/mirror';
 import { withProjectGitAuth } from '../lib/git';
 import { recordServerBranchMove } from '../lib/session-foreign-push';
-import { sessionReadRef } from '../lib/session-read-ref';
+import { sessionReadRef, sessionReadRefLocal } from '../lib/session-read-ref';
 import { NO_SUCH_REF, projectReadView, type ProjectReadView } from '../lib/project-read-view';
 import { withSessionLabels } from '../lib/session-branch-labels';
 import { normalizeString } from '../lib/serializers';
@@ -187,6 +194,13 @@ async function readableReadRef(view: ProjectReadView, project: GitRead['project'
   return readRef === ref || (await view.refsVisible(readRef)) ? readRef : NO_SUCH_REF;
 }
 
+/** {@link readableReadRef} over the existing local mirror only: no branch fetch. */
+async function readableReadRefLocal(view: ProjectReadView, project: GitRead['project'], ref: string): Promise<string> {
+  if (!(await view.refsVisible(ref))) return NO_SUCH_REF;
+  const readRef = await sessionReadRefLocal(project, ref);
+  return readRef === ref || (await view.refsVisible(readRef)) ? readRef : NO_SUCH_REF;
+}
+
 /** The message of a failed git read, with the asked ref where the read used `NO_SUCH_REF` (`readableReadRef`). */
 function gitReadMessage(error: unknown, ref: string, fallback: string): string {
   return error instanceof Error ? error.message.replaceAll(NO_SUCH_REF, ref) : fallback;
@@ -207,9 +221,10 @@ async function gitReadAt(
   loaded: NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>,
   ref: string,
   opts?: { freshOnMiss?: boolean; path?: string | null },
+  prepared?: { project: GitRead['project']; view: ProjectReadView },
 ): Promise<GitRead> {
-  const project = await withProjectGitAuth(loaded.row);
-  const readRef = await readableReadRef(await projectReadView(c, loaded), project, ref);
+  const project = prepared?.project ?? (await withProjectGitAuth(loaded.row));
+  const readRef = await readableReadRef(prepared?.view ?? (await projectReadView(c, loaded)), project, ref);
   return { project, at: (await resolveServedCommit(project, readRef, opts)) ?? readRef };
 }
 
@@ -229,6 +244,50 @@ function gitFileReadFailure(c: Context<AppEnv>, error: unknown): Response {
   if (isRepoContentTooLargeError(error)) return c.json({ error: error.message }, 413);
   if (isRepoFileNotFoundError(error) || isMissingGitPathError(error)) return c.json({ error: 'File not found' }, 404);
   throw error;
+}
+
+type GitFileBytesRead =
+  | { kind: 'bytes'; bytes: Buffer }
+  | { kind: 'denied' }
+  | { kind: 'ref_not_found' };
+
+/**
+ * Read one repository file's bytes at `ref`, using the existing local mirror
+ * when `KORTIX_GIT_ALLOW_STALE_MIRROR` is on and the upstream refresh fails
+ * transiently. The fallback resolves the ref locally, applies the caller's
+ * visibility scope, and reads the blob without a remote git command.
+ */
+async function readGitFileBytes(
+  c: Context<AppEnv>,
+  loaded: NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>,
+  ref: string,
+  treePath: string,
+): Promise<GitFileBytesRead> {
+  const project = await withProjectGitAuth(loaded.row);
+  const view = await projectReadView(c, loaded);
+  const projectId = loaded.row.projectId;
+  return withFilesStaleMirrorFallback(
+    project,
+    async () => {
+      const read = await gitReadAt(c, loaded, ref, { freshOnMiss: true, path: treePath }, { project, view });
+      if ((await resourceDenierAtRef(denierContext(loaded, projectId), read.at))?.isDenied(treePath)) {
+        return { kind: 'denied' as const };
+      }
+      const bytes = await readRepoFileBytes(read.project, treePath, read.at, { freshOnMiss: true });
+      return { kind: 'bytes' as const, bytes };
+    },
+    async () => {
+      const readRef = await readableReadRefLocal(view, project, ref);
+      if (readRef === NO_SUCH_REF) return { kind: 'ref_not_found' as const };
+      const local = await resolveLocalRepoRef(project, readRef);
+      if (!local) return null;
+      if ((await resourceDenierAtRefLocal(denierContext(loaded, projectId), local.commit))?.isDenied(treePath)) {
+        return { kind: 'denied' as const };
+      }
+      const bytes = await readLocalRepoFileBytes(project, treePath, local.commit);
+      return bytes === null ? null : { kind: 'bytes' as const, bytes };
+    },
+  );
 }
 
 /** The request context of the caller's agent and skill scope: the request's own actor, as `loadProjectForUser` built it. */
@@ -514,8 +573,10 @@ export function registerProjectFilesRoutes(): void {
     const store = await fileStoreFor(loaded.row, cursorAt && VOLUME_VERSION_ID.test(cursorAt) ? cursorAt : query.ref || undefined);
     if (store.kind !== 'git') return (await listVolumeFolder(c, loaded, store, query)) as never;
     const gitProject = await withProjectGitAuth(loaded.row);
+    const view = await projectReadView(c, loaded);
+    const askedRef = query.ref || loaded.row.defaultBranch;
     // A branch the caller may not open, as asked or as resolved, lists as a missing ref (`readableReadRef`).
-    const ref = await readableReadRef(await projectReadView(c, loaded), gitProject, query.ref || loaded.row.defaultBranch);
+    let ref = NO_SUCH_REF;
     const unavailable = (error: unknown) => {
       console.warn('[projects] repo file listing unavailable', {
         projectId,
@@ -528,6 +589,14 @@ export function registerProjectFilesRoutes(): void {
     // reads (a folder page's cursor names its own). No-op (one memo check) when
     // the project scopes nothing.
     const scopeAt = (at: string | null) => resourceDenierAtRef(denierContext(loaded, projectId), at ?? ref);
+    const scopeVisibleAt = (fallbackRef: string) => async (commit: string | null) => {
+      const denier = await scopeAt(commit ?? fallbackRef);
+      return denier ? (path: string) => !denier.isDenied(path) : null;
+    };
+    const scopeVisibleAtLocal = (fallbackRef: string) => async (commit: string | null) => {
+      const denier = await resourceDenierAtRefLocal(denierContext(loaded, projectId), commit ?? fallbackRef);
+      return denier ? (path: string) => !denier.isDenied(path) : null;
+    };
 
     // `depth=1`: one folder level, complete up to its own entry cap. The Files
     // tree reads this; the recursive list below cuts at 1,000 files (KRTX-1723).
@@ -540,17 +609,33 @@ export function registerProjectFilesRoutes(): void {
       const after = query.cursor === undefined ? undefined : decodeDirectoryCursor(query.cursor, query.path);
       if (after === null) return c.json({ error: 'Invalid cursor' }, 400);
       try {
-        // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace lists its volume above.
-        const listing = await listRepoDirectory(gitProject, ref, query.path, {
-          freshOnMiss: true,
-          limit: paged ? limit : undefined,
-          after,
-          // At the commit the page reads, before the cut, so a page stays full and a cursor never names a hidden entry.
-          visibleAt: async (commit) => {
-            const denier = await scopeAt(commit);
-            return denier ? (path) => !denier.isDenied(path) : null;
+        const read = await withFilesStaleMirrorFallback(
+          gitProject,
+          async () => {
+            // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace lists its volume above.
+            const readRef = await readableReadRef(view, gitProject, askedRef);
+            const listing = await listRepoDirectory(gitProject, readRef, query.path, {
+              freshOnMiss: true,
+              limit: paged ? limit : undefined,
+              after,
+              // At the commit the page reads, before the cut, so a page stays full and a cursor never names a hidden entry.
+              visibleAt: scopeVisibleAt(readRef),
+            });
+            return { readRef, listing };
           },
-        });
+          async () => {
+            const readRef = await readableReadRefLocal(view, gitProject, askedRef);
+            if (readRef === NO_SUCH_REF) return null;
+            const listing = await listLocalRepoDirectory(gitProject, readRef, query.path, {
+              limit: paged ? limit : undefined,
+              after,
+              visibleAt: scopeVisibleAtLocal(readRef),
+            });
+            return listing ? { readRef, listing } : null;
+          },
+        );
+        ref = read.readRef;
+        const listing = read.listing;
         const nextCursor =
           paged && listing.nextKey && listing.commit ? encodeDirectoryCursor(listing.commit, query.path, listing.nextKey) : null;
         return c.json({ entries: listing.entries, truncated: listing.truncated, next_cursor: nextCursor, source: fileStoreSource(store) }, 200);
@@ -565,20 +650,36 @@ export function registerProjectFilesRoutes(): void {
     }
 
     let files: Awaited<ReturnType<typeof listRepoFiles>> = [];
-    // The commit the list reads, resolved first with the list's own fresh-on-miss rule.
-    let listedAt: string | null = null;
     try {
-      // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace lists its volume above.
-      listedAt = await resolveServedCommit(gitProject, ref, { freshOnMiss: true, path: query.path });
-      files = await listRepoFiles(gitProject, listedAt ?? ref, query.path, { freshOnMiss: true });
+      const read = await withFilesStaleMirrorFallback(
+        gitProject,
+        async () => {
+          // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace lists its volume above.
+          const readRef = await readableReadRef(view, gitProject, askedRef);
+          const at = await resolveServedCommit(gitProject, readRef, { freshOnMiss: true, path: query.path });
+          const listed = await listRepoFiles(gitProject, at ?? readRef, query.path, { freshOnMiss: true });
+          if (listed.length === 0) return { files: listed };
+          const denier = await resourceDenierAtRef(denierContext(loaded, projectId), at ?? readRef);
+          return { files: denier ? listed.filter((f) => !denier.isDenied(f.path)) : listed };
+        },
+        async () => {
+          const readRef = await readableReadRefLocal(view, gitProject, askedRef);
+          if (readRef === NO_SUCH_REF) return null;
+          const local = await listLocalRepoFiles(gitProject, readRef, query.path);
+          if (!local) return null;
+          if (local.files.length === 0) return { files: local.files };
+          const denier = await resourceDenierAtRefLocal(denierContext(loaded, projectId), local.commit);
+          return { files: denier ? local.files.filter((f) => !denier.isDenied(f.path)) : local.files };
+        },
+      );
+      files = read.files;
     } catch (error) {
+      rethrowDatabaseError(error);
       unavailable(error);
     }
-    const denier = await scopeAt(listedAt);
-    const visible = denier ? files.filter((f) => !denier.isDenied(f.path)) : files;
     // The recursive list stays capped for its callers; it says so when it is.
-    if (visible.length > RECURSIVE_LIST_LIMIT) c.header('X-Kortix-Truncated', '1');
-    return c.json(visible.slice(0, RECURSIVE_LIST_LIMIT), 200);
+    if (files.length > RECURSIVE_LIST_LIMIT) c.header('X-Kortix-Truncated', '1');
+    return c.json(files.slice(0, RECURSIVE_LIST_LIMIT), 200);
   },
   );
 
@@ -668,19 +769,38 @@ export function registerProjectFilesRoutes(): void {
       if (isRepoContentTooLargeError(error)) return c.json({ error: error.message }, 413);
       return c.json({ error: gitReadMessage(error, ref, 'Failed to archive directory') }, 400);
     };
-    let read: GitRead;
+    const gitProject = await withProjectGitAuth(loaded.row);
+    const refusedLocal = async (at: string) =>
+      !!(await resourceDenierAtRefLocal(denierContext(loaded, projectId), at))?.containsDenied(path ?? '');
+    type ArchiveOutcome = { refusal: true } | { refusal: false; stream: ReadableStream<Uint8Array> };
+    let outcome: ArchiveOutcome;
     try {
-      read = await gitReadAt(c, loaded, ref);
+      outcome = await withFilesStaleMirrorFallback<ArchiveOutcome>(
+        gitProject,
+        async () => {
+          const read = await gitReadAt(c, loaded, ref);
+          if (await refused(read.at)) return { refusal: true };
+          const stream = await archiveRepoSubtree(read.project, read.at, path);
+          return { refusal: false, stream };
+        },
+        async () => {
+          const view = await projectReadView(c, loaded);
+          const project = await withProjectGitAuth(loaded.row);
+          const readRef = await readableReadRefLocal(view, project, ref);
+          if (readRef === NO_SUCH_REF) return null;
+          const localRef = await resolveLocalRepoRef(project, readRef);
+          if (!localRef) return null;
+          if (await refusedLocal(localRef.commit)) return { refusal: true };
+          const stream = await archiveLocalRepoSubtree(project, localRef.commit, path);
+          if (!stream) return null;
+          return { refusal: false, stream };
+        },
+      );
     } catch (error) {
       return failed(error);
     }
-    if (await refused(read.at)) return refusal();
-    try {
-      const stream = await archiveRepoSubtree(read.project, read.at, path);
-      return new Response(stream, { status: 200, headers: zipHeaders });
-    } catch (error) {
-      return failed(error);
-    }
+    if (outcome.refusal) return refusal();
+    return new Response(outcome.stream, { status: 200, headers: zipHeaders });
   },
   );
 
@@ -738,26 +858,50 @@ export function registerProjectFilesRoutes(): void {
     }
 
     try {
-      const read = await gitReadAt(c, loaded, ref);
-      // Visibility isolation: never surface (path or content) a scoped-out
-      // agent/skill in search results, at the head's paths and at the searched
-      // commit's, resolved first (`gitReadAt`). One memo check when nothing is scoped.
-      const denier = await resourceDenierAtRef(denierContext(loaded, projectId), read.at);
-      if (contentSearch) {
-        // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace searches its volume above.
-        const matches = await grepRepoFiles(read.project, query, read.at, limit);
-        const results = denier ? matches.filter((m) => !denier.isDenied(m.path)) : matches;
-        return c.json({ query, ref, content_search: true, results }, 200);
-      }
-      // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace searches its volume above.
-      const files = await searchRepoFileNames(read.project, query, read.at, limit);
-      const visible = denier ? files.filter((f) => !denier.isDenied(f.path)) : files;
-      return c.json({
-        query,
-        ref,
-        content_search: false,
-        results: visible.map((f) => ({ path: f.path })),
-      }, 200);
+      const result = await withFilesStaleMirrorFallback(
+        loaded.row,
+        async () => {
+          const read = await gitReadAt(c, loaded, ref);
+          // Visibility isolation: never surface (path or content) a scoped-out
+          // agent/skill in search results, at the head's paths and at the searched
+          // commit's, resolved first (`gitReadAt`). One memo check when nothing is scoped.
+          const denier = await resourceDenierAtRef(denierContext(loaded, projectId), read.at);
+          if (contentSearch) {
+            // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace searches its volume above.
+            const matches = await grepRepoFiles(read.project, query, read.at, limit);
+            return {
+              contentSearch: true,
+              results: denier ? matches.filter((m) => !denier.isDenied(m.path)) : matches,
+            };
+          }
+          // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace searches its volume above.
+          const files = await searchRepoFileNames(read.project, query, read.at, limit);
+          const visible = denier ? files.filter((f) => !denier.isDenied(f.path)) : files;
+          return { contentSearch: false, results: visible.map((f) => ({ path: f.path })) };
+        },
+        async () => {
+          const view = await projectReadView(c, loaded);
+          const project = await withProjectGitAuth(loaded.row);
+          const readRef = await readableReadRefLocal(view, project, ref);
+          if (readRef === NO_SUCH_REF) return null;
+          if (contentSearch) {
+            const local = await grepLocalRepoFiles(project, query, readRef, limit);
+            if (!local) return null;
+            const denier = await resourceDenierAtRefLocal(denierContext(loaded, projectId), local.commit);
+            return {
+              contentSearch: true,
+              results: denier ? local.matches.filter((m) => !denier.isDenied(m.path)) : local.matches,
+            };
+          }
+          const local = await listLocalRepoFiles(project, readRef);
+          if (!local) return null;
+          const ranked = rankFileNameMatches(local.files, query, limit);
+          const denier = await resourceDenierAtRefLocal(denierContext(loaded, projectId), local.commit);
+          const visible = denier ? ranked.filter((f) => !denier.isDenied(f.path)) : ranked;
+          return { contentSearch: false, results: visible.map((f) => ({ path: f.path })) };
+        },
+      );
+      return c.json({ query, ref, content_search: result.contentSearch, results: result.results }, 200);
     } catch (error) {
       console.warn('[projects] file search unavailable', {
         projectId,
@@ -829,17 +973,12 @@ export function registerProjectFilesRoutes(): void {
       }
     }
     // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace reads its volume above.
-    let read: GitRead;
     try {
-      read = await gitReadAt(c, loaded, ref, { freshOnMiss: true, path: treePath });
-    } catch (error) {
-      return gitFileReadFailure(c, error) as never;
-    }
-    if ((await resourceDenierAtRef(denierContext(loaded, projectId), read.at))?.isDenied(treePath)) return c.json({ error: 'File not found' }, 404);
-    try {
-      const bytes = await readRepoFileBytes(read.project, treePath, read.at, { freshOnMiss: true });
-      const revision = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-      return c.json({ path, ref, content: bytes.toString('utf8'), revision }, 200);
+      const read = await readGitFileBytes(c, loaded, ref, treePath);
+      if (read.kind === 'denied') return c.json({ error: 'File not found' }, 404);
+      if (read.kind === 'ref_not_found') return c.json({ error: 'ref not found' }, 404);
+      const revision = createHash('sha1').update(`blob ${read.bytes.length}\0`).update(read.bytes).digest('hex');
+      return c.json({ path, ref, content: read.bytes.toString('utf8'), revision }, 200);
     } catch (error) {
       return gitFileReadFailure(c, error) as never;
     }
@@ -905,16 +1044,11 @@ export function registerProjectFilesRoutes(): void {
       }
     }
     // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace reads its volume above.
-    let read: GitRead;
     try {
-      read = await gitReadAt(c, loaded, ref, { freshOnMiss: true, path: treePath });
-    } catch (error) {
-      return gitFileReadFailure(c, error) as never;
-    }
-    if ((await resourceDenierAtRef(denierContext(loaded, projectId), read.at))?.isDenied(treePath)) return c.json({ error: 'File not found' }, 404);
-    try {
-      const bytes = await readRepoFileBytes(read.project, treePath, read.at, { freshOnMiss: true });
-      return new Response(new Uint8Array(bytes), {
+      const read = await readGitFileBytes(c, loaded, ref, treePath);
+      if (read.kind === 'denied') return c.json({ error: 'File not found' }, 404);
+      if (read.kind === 'ref_not_found') return c.json({ error: 'ref not found' }, 404);
+      return new Response(new Uint8Array(read.bytes), {
         status: 200,
         headers: {
           'Content-Type': 'application/octet-stream',
