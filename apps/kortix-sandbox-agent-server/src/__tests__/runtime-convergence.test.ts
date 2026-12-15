@@ -138,9 +138,27 @@ function stubFetch(opts: ManifestOptions & { agentBody?: string; agentStatus?: n
   return { impl, calls }
 }
 
+function pacedResponse(bytes: Uint8Array, intervalMs: number): Response {
+  let offset = 0
+  return new Response(
+    new ReadableStream({
+      async pull(controller) {
+        if (offset >= bytes.length) {
+          controller.close()
+          return
+        }
+        const next = bytes.slice(offset, offset + 1)
+        offset += 1
+        await new Promise((resolve) => setTimeout(resolve, intervalMs))
+        controller.enqueue(next)
+      },
+    }),
+  )
+}
+
 async function run(
   ws: Awaited<ReturnType<typeof workspace>>,
-  stub: ReturnType<typeof stubFetch>,
+  stub: { impl: typeof fetch },
   shared: RuntimeAssetsOptions = {},
 ) {
   return reconcileRuntimeAssets({
@@ -239,6 +257,34 @@ describe('agent convergence — stage only', () => {
     expect(result.agent).toBe('current')
     expect(result.agentSwapPending).toBeUndefined()
     expect(stub.calls.some((url) => url.endsWith('/runtime-assets/agent'))).toBe(false)
+  })
+
+  test('a slow agent download that keeps progressing is staged', async () => {
+    const ws = await workspace()
+    await Bun.write(ws.cliPath, CLI_BYTES)
+    await Bun.write(ws.agentBakedPath, 'AGENT-BYTES-v1')
+    const impl = (async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.endsWith('/runtime-assets/manifest')) return Response.json(buildManifest())
+      if (url.endsWith('/runtime-assets/cli')) return new Response(CLI_BYTES)
+      if (url.endsWith('/runtime-assets/agent')) {
+        return pacedResponse(Buffer.from(AGENT_BYTES), 5)
+      }
+      if (url.endsWith('/runtime-assets/managed-skills')) {
+        return Response.json({ hash: SKILLS_HASH, files: SKILL_FILES })
+      }
+      if (url.includes('/runtime-assets/chunks/')) return new Response('missing', { status: 404 })
+      return new Response('unexpected', { status: 500 })
+    }) as unknown as typeof fetch
+
+    const result = await run(ws, { impl }, {
+      localChunkSources: [],
+      downloadTimeoutMs: 2000,
+      downloadIdleTimeoutMs: 25,
+    })
+
+    expect(result.agent).toBe('staged')
+    expect(await readFile(ws.agentNext, 'utf8')).toBe(AGENT_BYTES)
   })
 
   test('agent.current is what gets hashed once an update is installed', async () => {

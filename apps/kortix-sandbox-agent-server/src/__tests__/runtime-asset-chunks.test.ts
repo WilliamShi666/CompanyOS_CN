@@ -16,6 +16,22 @@ afterEach(async () => {
 
 const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex')
 
+function pacedStream(bytes: Uint8Array, intervalMs: number): ReadableStream<Uint8Array> {
+  let offset = 0
+  return new ReadableStream({
+    async pull(controller) {
+      if (offset >= bytes.length) {
+        controller.close()
+        return
+      }
+      const next = bytes.slice(offset, offset + 1)
+      offset += 1
+      await new Promise((resolve) => setTimeout(resolve, intervalMs))
+      controller.enqueue(next)
+    },
+  })
+}
+
 /** A body built from 8-byte chunks, one letter each. `'abc'` → 24 bytes. */
 const body = (letters: string) =>
   Buffer.concat([...letters].map((ch) => Buffer.alloc(CHUNK, ch.charCodeAt(0))))
@@ -140,5 +156,32 @@ describe('fetchArtifactByChunks', () => {
     const s = stub({ served: 'abcdefghijk' })
     expect(await run(s, [await onDisk('kortix', 'zzzzzzzzzzz')])).toBeNull()
     expect(s.calls.filter((u) => u.includes('/chunk/'))).toEqual([])
+  })
+
+  test('a slow chunk response stays alive while its bytes keep arriving', async () => {
+    const s = stub({ served: 'aaaaaXaaaaa' })
+    const local = await onDisk('kortix', 'aaaaaaaaaaa')
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.includes('/chunk/')) {
+        const digest = url.slice(url.lastIndexOf('/') + 1)
+        const index = s.chunks.indexOf(digest)
+        return new Response(pacedStream(s.served.subarray(index * CHUNK, (index + 1) * CHUNK), 6))
+      }
+      return s.impl(input)
+    }) as unknown as typeof fetch
+
+    const assembled = await fetchArtifactByChunks({
+      fetchImpl,
+      base: BASE,
+      token: TOKEN,
+      component: 'cli',
+      expectedSha: sha(s.served),
+      localSources: [local],
+      timeouts: { totalMs: 2000, idleMs: 25 },
+    })
+
+    expect(assembled).not.toBeNull()
+    expect(Buffer.compare(assembled!, s.served)).toBe(0)
   })
 })

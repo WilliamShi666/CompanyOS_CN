@@ -6,7 +6,11 @@ import { fetchArtifactByChunks } from './runtime-asset-chunks'
 import { resolveRunningAgentPath } from './runtime-assets'
 import { isSafeOverlayPath } from './runtime-assets-state'
 import { noteControlPlaneResponse } from '@/lib/kortix-api/session-token-health'
-const DOWNLOAD_TIMEOUT_MS = 180_000
+import {
+  fetchRuntimeAsset,
+  RUNTIME_ASSET_DOWNLOAD_TIMEOUTS,
+  type RuntimeAssetFetchTimeouts,
+} from './runtime-assets-http'
 import { agentStateDirOf, agentBakedPathOf } from './runtime-assets-manifest'
 import type { OverlayFile, RuntimeAssetsOptions } from './runtime-assets'
 
@@ -39,24 +43,30 @@ export async function fetchJson<T>(
   fetchImpl: typeof fetch,
   url: string,
   token: string,
-  timeoutMs: number,
+  timeouts: RuntimeAssetFetchTimeouts,
 ): Promise<T | null> {
-  const res = await fetchImpl(url, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(timeoutMs),
-  })
-  if (!res.ok) {
-    const body = await res.text().catch(() => '')
-    noteControlPlaneResponse(res.status, body)
-    logger.warn('[runtime-assets] non-ok response', { url, status: res.status })
-    return null
+  const timed = await fetchRuntimeAsset(
+    fetchImpl,
+    url,
+    { headers: { Authorization: `Bearer ${token}` } },
+    timeouts,
+  )
+  try {
+    if (!timed.response.ok) {
+      const body = await timed.readText().catch(() => '')
+      noteControlPlaneResponse(timed.response.status, body)
+      logger.warn('[runtime-assets] non-ok response', { url, status: timed.response.status })
+      return null
+    }
+    // A 2xx is proof the control plane answers this box again — a rotated
+    // credential, or a repaired sandbox row. Clear the shared dead-token breaker
+    // so the surfaces gated on it (config-release convergence) resume. Reporting
+    // only failures would leave the breaker tripped forever.
+    noteControlPlaneResponse(timed.response.status, null)
+    return JSON.parse(await timed.readText()) as T
+  } finally {
+    await timed.dispose()
   }
-  // A 2xx is proof the control plane answers this box again — a rotated
-  // credential, or a repaired sandbox row. Clear the shared dead-token breaker
-  // so the surfaces gated on it (config-release convergence) resume. Reporting
-  // only failures would leave the breaker tripped forever.
-  noteControlPlaneResponse(res.status, null)
-  return (await res.json()) as T
 }
 
 /**
@@ -83,6 +93,7 @@ export async function fetchArtifact(
   expectedSha: string,
   url: string,
   localSources: string[],
+  timeouts: RuntimeAssetFetchTimeouts = RUNTIME_ASSET_DOWNLOAD_TIMEOUTS,
 ): Promise<ArtifactFetch> {
   const chunked = await fetchArtifactByChunks({
     fetchImpl,
@@ -91,7 +102,7 @@ export async function fetchArtifact(
     component,
     expectedSha,
     localSources,
-    timeoutMs: DOWNLOAD_TIMEOUT_MS,
+    timeouts,
   }).catch((err) => {
     // Never fatal. The full download below is the path this one is trying to
     // save, and it is still there.
@@ -102,12 +113,18 @@ export async function fetchArtifact(
     return null
   })
   if (chunked) return { bytes: chunked }
-  const res = await fetchImpl(url, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-  })
-  if (!res.ok) return { status: res.status }
-  return { bytes: Buffer.from(await res.arrayBuffer()) }
+  const timed = await fetchRuntimeAsset(
+    fetchImpl,
+    url,
+    { headers: { Authorization: `Bearer ${token}` } },
+    timeouts,
+  )
+  try {
+    if (!timed.response.ok) return { status: timed.response.status }
+    return { bytes: await timed.readBytes() }
+  } finally {
+    await timed.dispose()
+  }
 }
 
 /**

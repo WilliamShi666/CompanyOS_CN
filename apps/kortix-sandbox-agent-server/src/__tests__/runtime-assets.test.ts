@@ -108,7 +108,29 @@ function stubFetch(opts: StubOptions = {}) {
   return { impl, calls }
 }
 
-async function run(ws: Awaited<ReturnType<typeof workspace>>, stub: ReturnType<typeof stubFetch>, extra: Record<string, unknown> = {}) {
+function pacedResponse(bytes: Uint8Array, intervalMs: number): Response {
+  let offset = 0
+  return new Response(
+    new ReadableStream({
+      async pull(controller) {
+        if (offset >= bytes.length) {
+          controller.close()
+          return
+        }
+        const next = bytes.slice(offset, offset + 1)
+        offset += 1
+        await new Promise((resolve) => setTimeout(resolve, intervalMs))
+        controller.enqueue(next)
+      },
+    }),
+  )
+}
+
+async function run(
+  ws: Awaited<ReturnType<typeof workspace>>,
+  stub: { impl: typeof fetch },
+  extra: Record<string, unknown> = {},
+) {
   return reconcileRuntimeAssets({
     apiUrl: API_URL,
     token: TOKEN,
@@ -640,5 +662,39 @@ describe('reconcileRuntimeAssets over chunks', () => {
     expect(result.cli).toBe('updated')
     expect(await Bun.file(ws.cliPath).text()).toBe('NEW-CLI-BYTES')
     expect(stub.calls).toContain(`${API_URL}/v1/runtime-assets/cli`)
+  })
+})
+
+describe('reconcileRuntimeAssets download progress', () => {
+  test('a slow CLI download that keeps progressing still installs', async () => {
+    const ws = await workspace()
+    await Bun.write(ws.cliPath, 'OLD-CLI-BYTES')
+    const newCli = Buffer.from('NEW-CLI-BYTES')
+    const impl = (async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url.endsWith('/runtime-assets/manifest')) {
+        return Response.json({
+          cli_version: '0.12.9+abc12345',
+          cli_sha256: sha(newCli.toString()),
+          cli_size: newCli.length,
+          managed_skills_hash: SKILLS_HASH,
+        })
+      }
+      if (url.endsWith('/runtime-assets/managed-skills')) {
+        return Response.json({ hash: SKILLS_HASH, files: SKILL_FILES })
+      }
+      if (url.includes('/runtime-assets/chunks/')) return new Response('missing', { status: 404 })
+      if (url.endsWith('/runtime-assets/cli')) return pacedResponse(newCli, 5)
+      return new Response('unexpected', { status: 500 })
+    }) as unknown as typeof fetch
+
+    const result = await run(ws, { impl }, {
+      localChunkSources: [],
+      downloadTimeoutMs: 2000,
+      downloadIdleTimeoutMs: 25,
+    })
+
+    expect(result.cli).toBe('updated')
+    expect(await Bun.file(ws.cliPath).text()).toBe('NEW-CLI-BYTES')
   })
 })

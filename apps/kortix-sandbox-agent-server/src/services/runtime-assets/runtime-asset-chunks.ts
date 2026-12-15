@@ -48,6 +48,11 @@
 import { createHash } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import { logger } from '@/lib/log/logger'
+import {
+  fetchRuntimeAsset,
+  RUNTIME_ASSET_DOWNLOAD_TIMEOUTS,
+  type RuntimeAssetFetchTimeouts,
+} from './runtime-assets-http'
 
 /** What the API serves at `GET /v1/runtime-assets/chunks/{component}`. */
 interface ChunkManifest {
@@ -67,10 +72,9 @@ export interface ChunkedFetchOptions {
   expectedSha: string
   /** Files already on this box whose chunks may be reused. Missing ones are skipped. */
   localSources: string[]
-  timeoutMs?: number
+  /** Shared total and idle deadlines for the whole chunked assembly. */
+  timeouts?: RuntimeAssetFetchTimeouts
 }
-
-const DEFAULT_TIMEOUT_MS = 180_000
 
 /**
  * Below this much reuse a chunked transfer is strictly worse than the plain
@@ -155,20 +159,33 @@ export async function fetchArtifactByChunks(
   options: ChunkedFetchOptions,
 ): Promise<Buffer | null> {
   const { fetchImpl, base, token, component, expectedSha } = options
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const timeouts = options.timeouts ?? RUNTIME_ASSET_DOWNLOAD_TIMEOUTS
   const headers = { Authorization: `Bearer ${token}` }
+  const deadlineAt = Date.now() + timeouts.totalMs
+  const remainingBudget = (): RuntimeAssetFetchTimeouts | null => {
+    const totalMs = deadlineAt - Date.now()
+    return totalMs > 0 ? { totalMs, idleMs: timeouts.idleMs } : null
+  }
 
   let manifest: unknown
   try {
-    const res = await fetchImpl(`${base}/chunks/${component}`, {
-      headers,
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    // 404 is the ordinary answer from an API that predates these routes. A box
-    // must roll forward against an older control plane, so this is not a
-    // failure — it is the fallback path.
-    if (!res.ok) return null
-    manifest = await res.json()
+    const budget = remainingBudget()
+    if (!budget) return null
+    const timed = await fetchRuntimeAsset(
+      fetchImpl,
+      `${base}/chunks/${component}`,
+      { headers },
+      budget,
+    )
+    try {
+      // 404 is the ordinary answer from an API that predates these routes. A box
+      // must roll forward against an older control plane, so this is not a
+      // failure — it is the fallback path.
+      if (!timed.response.ok) return null
+      manifest = JSON.parse(await timed.readText()) as unknown
+    } finally {
+      await timed.dispose()
+    }
   } catch {
     return null
   }
@@ -203,15 +220,23 @@ export async function fetchArtifactByChunks(
       // Sequential on purpose. This runs off the readiness path, the common
       // case is a handful of chunks, and one request at a time is one fewer
       // thing to reason about beside a live turn.
-      const res = await fetchImpl(`${base}/chunk/${digest}`, {
-        headers,
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      if (!res.ok) return null
-      const bytes = Buffer.from(await res.arrayBuffer())
-      if (bytes.length !== length) return null
-      bytes.copy(out, offset)
-      moved += bytes.length
+      const budget = remainingBudget()
+      if (!budget) return null
+      const timed = await fetchRuntimeAsset(
+        fetchImpl,
+        `${base}/chunk/${digest}`,
+        { headers },
+        budget,
+      )
+      try {
+        if (!timed.response.ok) return null
+        const bytes = await timed.readBytes()
+        if (bytes.length !== length) return null
+        bytes.copy(out, offset)
+        moved += bytes.length
+      } finally {
+        await timed.dispose()
+      }
     } catch {
       return null
     }

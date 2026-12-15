@@ -33,6 +33,12 @@ export { replaceCli } from './runtime-assets-cli'
 export type { ReplaceCliDeps } from './runtime-assets-cli'
 import { optionalString, manifestComponent, isV2Manifest, manifestBuild, agentSelfUpdateAllowed, resolveArtifactUrl, agentStateDirOf, agentBakedPathOf, isCompiledStandalone } from './runtime-assets-manifest'
 import { writeOverlay, fetchJson, fetchArtifact, chunkStoreSources } from './runtime-assets-download'
+import {
+  RUNTIME_ASSET_DOWNLOAD_IDLE_TIMEOUT_MS,
+  RUNTIME_ASSET_DOWNLOAD_TOTAL_TIMEOUT_MS,
+  RUNTIME_ASSET_MANIFEST_TIMEOUTS,
+  type RuntimeAssetFetchTimeouts,
+} from './runtime-assets-http'
 import { withReleaseStoreLock } from '@/lib/release-store-lock'
 
 /**
@@ -143,9 +149,6 @@ const DEFAULT_AGENT_STATE_DIR = '/opt/kortix'
  * triggers rollback. Keep this in lockstep with `SWAP_CODE` in
  * apps/sandbox/entrypoint.sh.
  */
-
-const MANIFEST_TIMEOUT_MS = 15_000
-const DOWNLOAD_TIMEOUT_MS = 180_000
 
 /**
  * `staged` is agent-only: the bytes are verified and on disk, and the swap
@@ -258,6 +261,10 @@ export interface RuntimeAssetsOptions {
    *  binaries (see {@link chunkStoreSources}); injectable for tests, whose box
    *  can carry real multi-megabyte binaries the indexer would hash for minutes. */
   localChunkSources?: string[]
+  /** Total wall-clock ceiling for one runtime-asset transfer. */
+  downloadTimeoutMs?: number
+  /** Maximum silence while one runtime-asset transfer is in flight. */
+  downloadIdleTimeoutMs?: number
 }
 
 /** One entry of the v2 `components` map. Every field is optional by contract. */
@@ -446,6 +453,10 @@ export async function reconcileRuntimeAssets(
   }
   const apiRoot = rawApiUrl.endsWith('/v1') ? rawApiUrl : `${rawApiUrl}/v1`
   const base = `${apiRoot}/runtime-assets`
+  const downloadTimeouts: RuntimeAssetFetchTimeouts = {
+    totalMs: options.downloadTimeoutMs ?? RUNTIME_ASSET_DOWNLOAD_TOTAL_TIMEOUT_MS,
+    idleMs: options.downloadIdleTimeoutMs ?? RUNTIME_ASSET_DOWNLOAD_IDLE_TIMEOUT_MS,
+  }
 
   let manifest: RuntimeAssetsManifest | null
   try {
@@ -453,7 +464,7 @@ export async function reconcileRuntimeAssets(
       fetchImpl,
       `${base}/manifest`,
       token,
-      MANIFEST_TIMEOUT_MS,
+      RUNTIME_ASSET_MANIFEST_TIMEOUTS,
     )
   } catch (err) {
     return { cli: 'skipped', skills: 'skipped', reason: `manifest fetch failed: ${String(err)}` }
@@ -527,6 +538,7 @@ export async function reconcileRuntimeAssets(
           cliSha,
           resolveArtifactUrl(apiRoot, cliComponent?.path, `${base}/cli`),
           await chunkStoreSources(effectiveCliPath, options),
+          downloadTimeouts,
         )
         if (!('bytes' in fetched)) {
           logger.warn('[runtime-assets] CLI download non-ok', { status: fetched.status })
@@ -634,7 +646,7 @@ export async function reconcileRuntimeAssets(
           fetchImpl,
           `${base}/managed-skills`,
           token,
-          DOWNLOAD_TIMEOUT_MS,
+          downloadTimeouts,
         )
         if (!payload || !Array.isArray(payload.files)) {
           skills = 'failed'
@@ -742,6 +754,7 @@ export async function reconcileRuntimeAssets(
             expectedSha,
             resolveArtifactUrl(apiRoot, component?.path, `${base}/agent`),
             await chunkStoreSources(cliPath, options),
+            downloadTimeouts,
           )
           if (!('bytes' in fetched)) {
             logger.warn('[runtime-assets] agent download non-ok', { status: fetched.status })
