@@ -147,7 +147,7 @@ export function AgentSelector({
   const setOpen = onOpenChange ?? setInternalOpen;
   const [search, setSearch] = useState('');
 
-  const { offered, primaryAgents, startable, label, agentLabels } = useComposerAgentChoices(agents, selectedAgent, defaultAgent);
+  const { offered, primaryAgents, startable, label } = useComposerAgentChoices(agents, selectedAgent, defaultAgent);
 
   // A `flash` state, a `prevAgentRef` feeding it, two effects and a 400ms
   // timer used to live here. Nothing ever READ `flash` — it was written on
@@ -165,11 +165,11 @@ export function AgentSelector({
     return startable.filter(
       (a) =>
         a.name.toLowerCase().includes(q) ||
-        (agentLabels?.[a.name] ?? '').toLowerCase().includes(q) ||
+        label(a.name).toLowerCase().includes(q) ||
         (a.title ?? '').toLowerCase().includes(q) ||
         (a.description || '').toLowerCase().includes(q),
     );
-  }, [primaryAgents, startable, search, agentLabels]);
+  }, [primaryAgents, startable, search, label]);
 
   const filteredMeta = useMemo(
     () => filteredPrimary.filter((a) => isMyKortixAgentName(a.name)),
