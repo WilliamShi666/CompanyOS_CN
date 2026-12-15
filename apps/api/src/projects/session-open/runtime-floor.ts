@@ -61,6 +61,7 @@ export async function holdBelowRuntimeFloor(
   booting: boolean,
 ): Promise<SessionStartResult | null> {
   const record = readRuntimeFloorRecord(row.metadata as Record<string, unknown> | null);
+  const stageBudgetMs = args.runtimeFloorStageBudgetMs ?? RUNTIME_FLOOR_STAGE_BUDGET_MS;
   if (booting) {
     const nowMs = Date.now();
     const whileBooting = decideRuntimeFloorWhileBooting(record, externalId, nowMs);
@@ -84,6 +85,7 @@ export async function holdBelowRuntimeFloor(
         turnHeld: sessionHoldsAcceptedTurn(row),
         canExec: providerCanExec(row.provider),
         nowMs,
+        stageBudgetMs,
       });
       if (decision.action === 'restart') {
         logger.info('[runtime-floor] box below the runtime floor', {
@@ -133,6 +135,7 @@ export async function holdBelowRuntimeFloor(
     turnHeld: sessionHoldsAcceptedTurn(row),
     canExec: providerCanExec(row.provider),
     nowMs,
+    stageBudgetMs,
   });
   // A box that cannot reach the floor refuses on every open of its session
   // (prod 2026-11-07: retry bursts every ~10 min for days). One naming of the

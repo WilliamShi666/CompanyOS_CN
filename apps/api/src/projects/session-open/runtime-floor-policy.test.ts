@@ -108,6 +108,28 @@ describe('decideRuntimeFloor', () => {
     })).toEqual({ action: 'refuse', why: 'not_staged' });
   });
 
+  test('a longer staging budget never delays pinned or failed-restart refusals', () => {
+    expect(decideRuntimeFloor({
+      health: oldDaemon({ pinned: true }),
+      spell: spell(),
+      turnHeld: false,
+      canExec: true,
+      nowMs: NOW,
+      stageBudgetMs: RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS,
+    })).toEqual({ action: 'refuse', why: 'pinned' });
+    expect(decideRuntimeFloor({
+      health: oldDaemon(),
+      spell: spell({
+        since: iso(-RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS),
+        restartedAt: iso(-RUNTIME_FLOOR_RESTART_BUDGET_MS - 1),
+      }),
+      turnHeld: false,
+      canExec: true,
+      nowMs: NOW,
+      stageBudgetMs: RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS,
+    })).toEqual({ action: 'refuse', why: 'restart_did_not_land' });
+  });
+
   test('a pinned daemon never updates: refused at once', () => {
     expect(decide(oldDaemon({ pinned: true }), spell())).toEqual({ action: 'refuse', why: 'pinned' });
     expect(decide(staged({ runtime: { pinned: true, agentSwapPending: true } }), spell())).toEqual({ action: 'refuse', why: 'pinned' });

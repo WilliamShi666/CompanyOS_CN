@@ -11,7 +11,10 @@ import { deliveryCountsAsActivity } from './delivery-activity';
 import { PromptNeverLandedError } from './runtime-client';
 import { armSessionRuntimeActive } from './runtime-active-signal';
 import { transitionSession } from './status-transitions';
-import { boxServesRuntimeFloor } from '../session-open/runtime-floor-policy';
+import {
+  boxServesRuntimeFloor,
+  RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS,
+} from '../session-open/runtime-floor-policy';
 import { stampIfBoxServesRuntimeFloor } from '../session-open/runtime-floor';
 import { projectsView } from '../../workspaces/rows';
 
@@ -176,12 +179,14 @@ export async function deliverAfterWake(ctx: WakeDeliveryContext): Promise<Sessio
       if (!fresh) return null;
       // A message can wake a stopped box without /start; heal its token first.
       await healSupersededSessionToken(sessionId);
+      const stageBudgetMs = backgroundDeliveryStageBudgetMs(command);
       return openSession({
         loaded,
         visible: { row: fresh },
         projectId: session.projectId,
         sessionId,
         ...(command.queuedAt ? { wakeIntentAt: command.queuedAt } : {}),
+        ...(stageBudgetMs ? { runtimeFloorStageBudgetMs: stageBudgetMs } : {}),
       });
     };
 
@@ -397,3 +402,17 @@ function sandboxExternalId(
   return (result.sandbox as { external_id?: string } | null)?.external_id ?? null;
 }
 
+/**
+ * A server-queued background prompt has no client polling `/start` to retry a
+ * runtime-floor hold. Give its open the first-turn staging budget so a slow
+ * runtime download does not park the prompt as unreachable at 120 seconds.
+ * Client prompts keep the default open budget.
+ */
+function backgroundDeliveryStageBudgetMs(command: ContinueSessionCommand): number | undefined {
+  const source = typeof command.source === 'string' ? command.source : '';
+  const background =
+    command.queuedAt !== undefined ||
+    source.startsWith('system:') ||
+    source.startsWith('trigger:');
+  return background ? RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS : undefined;
+}

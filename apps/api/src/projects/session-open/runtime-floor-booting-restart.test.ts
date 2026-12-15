@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { sessionSandboxes } from '@kortix/db';
+import {
+  RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS,
+  RUNTIME_FLOOR_STAGE_BUDGET_MS,
+} from './runtime-floor-policy';
 
 let healthBodies: Array<Record<string, unknown>> = [];
 let providerExecCalls = 0;
@@ -125,6 +129,11 @@ const stagedHealth = {
   runtime: { agentSwapPending: true, pinned: false, components: { agent: 'staged' } },
 };
 
+const unstagedHealth = {
+  capabilities: ['runtime.log.v1'],
+  runtime: { agentSwapPending: false, pinned: false },
+};
+
 beforeEach(() => {
   healthBodies = [];
   providerExecCalls = 0;
@@ -205,5 +214,42 @@ describe('holdBelowRuntimeFloor while the harness is booting', () => {
 
     expect(providerExecCalls).toBe(0);
     expect(result).toBeNull();
+  });
+});
+
+describe('holdBelowRuntimeFloor — delivery staging budget', () => {
+  const lateSince = new Date(NOW - RUNTIME_FLOOR_STAGE_BUDGET_MS - 30_000).toISOString();
+  const lateSpell = {
+    runtimeFloor: {
+      below: { externalId: 'ext-1', since: lateSince, seenAt: lateSince },
+    },
+  };
+  const firstTurnArgs = {
+    ...args,
+    runtimeFloorStageBudgetMs: RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS,
+  };
+
+  test('a booting daemon still staging after 120 seconds is held for a background delivery', async () => {
+    healthBodies = [unstagedHealth, unstagedHealth];
+
+    const refused = await holdBelowRuntimeFloor(args, row(lateSpell), 'ext-1', null, true);
+    expect(refused?.stage).toBe('failed');
+    expect(refused?.failure?.evidence?.check).toContain('runtime_below_floor:not_staged');
+
+    const held = await holdBelowRuntimeFloor(firstTurnArgs, row(lateSpell), 'ext-1', null, true);
+    expect(held?.stage).toBe('starting');
+    expect(held?.reason).toBe('runtime_updating');
+  });
+
+  test('a running daemon still staging after 120 seconds is held for a background delivery', async () => {
+    healthBodies = [unstagedHealth, unstagedHealth];
+
+    const refused = await holdBelowRuntimeFloor(args, row(lateSpell), 'ext-1', null, false);
+    expect(refused?.stage).toBe('failed');
+    expect(refused?.failure?.evidence?.check).toContain('runtime_below_floor:not_staged');
+
+    const held = await holdBelowRuntimeFloor(firstTurnArgs, row(lateSpell), 'ext-1', null, false);
+    expect(held?.stage).toBe('starting');
+    expect(held?.reason).toBe('runtime_updating');
   });
 });

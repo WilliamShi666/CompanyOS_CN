@@ -36,6 +36,12 @@ export type OpenSessionArgs = {
    * stopped instead of waking it. Absent = an open formed now.
    */
   wakeIntentAt?: Date;
+  /**
+   * Override the runtime-floor staging wait for a server-side delivery that
+   * has no client polling `/start`. A person's open leaves this unset and
+   * keeps `RUNTIME_FLOOR_STAGE_BUDGET_MS`.
+   */
+  runtimeFloorStageBudgetMs?: number;
   /** A sandbox row the caller read milliseconds ago — the `/start` prologue's
    *  joined read (session + sandbox in one statement) and every long-poll
    *  tick's fresh pair. The open acts on it instead of re-reading the same row

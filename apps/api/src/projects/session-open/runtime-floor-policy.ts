@@ -61,12 +61,12 @@ export const RUNTIME_FLOOR_RESTART_METADATA_KEY = 'runtimeFloorRestart';
 export const RUNTIME_FLOOR_STAGE_BUDGET_MS = 120_000;
 
 /**
- * How long a first-turn background watch may wait for a box to stage the
- * current daemon. A first-turn session has no client open to retry the floor
- * check, and a cn-e2b box downloads ~286 MB (cli + agent) before it stages.
- * Concurrent child sessions measured 195 s on cn-e2b, past the open-path
- * budget. Waiting longer here recovers the turn without delaying a person's
- * open.
+ * How long a first-turn watch or background prompt delivery may wait for a
+ * box to stage the current daemon. Neither has a client open to retry the
+ * floor check, and a cn-e2b box downloads ~286 MB (cli + agent) before it
+ * stages. Concurrent child sessions measured 195 s on cn-e2b, past the
+ * open-path budget. Waiting longer here recovers the turn without delaying a
+ * person's open.
  */
 export const RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS = 10 * 60_000;
 
