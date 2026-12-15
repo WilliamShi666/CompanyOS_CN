@@ -28,6 +28,25 @@ function encodeFrame(msg: unknown): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+function makeScriptedProvider(
+  handler: (path: string, method: string, call: number) => Response | Promise<Response>,
+) {
+  const requests: Array<{ method: string; path: string }> = [];
+  const provider = new CnE2bProvider({
+    resolveConfig: () => makeConfig(),
+    pollIntervalMs: 1,
+    startTimeoutMs: 200,
+    retryDelayMs: () => 0,
+    fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+      const parsed = new URL(String(url));
+      const method = init?.method ?? 'GET';
+      requests.push({ method, path: parsed.pathname });
+      return handler(parsed.pathname, method, requests.length);
+    }) as typeof fetch,
+  });
+  return { provider, requests };
+}
+
 describe('CnE2bProvider', () => {
   afterEach(() => {
     setSystemTime();
@@ -47,6 +66,9 @@ describe('CnE2bProvider', () => {
       wsProactiveRotateMs: 48_000,
       stripAttachmentDisposition: true,
       autoResumeOnHttp: true,
+      appEnvOnRestart: true,
+      appPauseSupported: false,
+      outboundNetworkPolicy: true,
     });
   });
 
@@ -210,6 +232,214 @@ describe('CnE2bProvider', () => {
     }
     expect(thrown).toBeInstanceOf(SnapshotStillBuildingError);
     expect((thrown as Error).message).not.toContain('e2b_test_secret_key_123456');
+  });
+
+  test('create() merges the environment network policy with privateTraffic', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      ownershipMarker: async () => 'v2-owner-hash',
+      fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({ sandboxID: 'sbx-net-1', templateID: 'tpl-default-1' }),
+          { status: 201 },
+        );
+      }) as typeof fetch,
+    });
+
+    await provider.create({
+      accountId: 'a',
+      userId: 'u',
+      name: 'restricted',
+      envVars: { KORTIX_TOKEN: 'tok' },
+      network: { allowOut: ['registry.npmjs.org'], denyOut: ['0.0.0.0/0'] },
+    });
+
+    expect(bodies[0]?.network).toEqual({
+      allowPublicTraffic: false,
+      allowOut: ['registry.npmjs.org'],
+      denyOut: ['0.0.0.0/0'],
+    });
+
+    const publicBodies: Array<Record<string, unknown>> = [];
+    const publicProvider = new CnE2bProvider({
+      resolveConfig: () => makeConfig({ privateTraffic: false }),
+      ownershipMarker: async () => 'v2-owner-hash',
+      fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+        publicBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(
+          JSON.stringify({ sandboxID: 'sbx-net-2', templateID: 'tpl-default-1' }),
+          { status: 201 },
+        );
+      }) as typeof fetch,
+    });
+
+    await publicProvider.create({
+      accountId: 'a',
+      userId: 'u',
+      name: 'deny-only',
+      envVars: { KORTIX_TOKEN: 'tok' },
+      network: { allowOut: [], denyOut: ['10.0.0.0/8'] },
+    });
+
+    expect(publicBodies[0]?.network).toEqual({
+      denyOut: ['10.0.0.0/8'],
+    });
+  });
+
+  test('create() refuses a network policy on a preset that does not enforce it', async () => {
+    let requested = false;
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig({ preset: 'tencent-ags' }),
+      ownershipMarker: async () => 'v2-owner-hash',
+      fetch: (async () => {
+        requested = true;
+        return new Response('{}', { status: 201 });
+      }) as unknown as typeof fetch,
+    });
+
+    await expect(
+      provider.create({
+        accountId: 'a',
+        userId: 'u',
+        name: 'restricted',
+        envVars: { KORTIX_TOKEN: 'tok' },
+        network: { allowOut: ['registry.npmjs.org'], denyOut: ['0.0.0.0/0'] },
+      }),
+    ).rejects.toThrow('[network-policy]');
+    expect(requested).toBe(false);
+  });
+
+  test('updateNetwork() PUTs the flat egress policy and maps paused 409 to not-running', async () => {
+    const requests: Array<{ url: string; method: string; body: unknown }> = [];
+    let response: Response = new Response(null, { status: 204 });
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        requests.push({
+          url: String(url),
+          method: init?.method ?? 'GET',
+          body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        });
+        return response;
+      }) as typeof fetch,
+    });
+
+    expect(
+      await provider.updateNetwork('sbx-net-1', {
+        network: { allowOut: ['registry.npmjs.org'], denyOut: ['0.0.0.0/0'] },
+      }),
+    ).toBe('applied');
+    expect(requests[0]).toEqual({
+      url: 'https://api.cn-hangzhou.sandbox.aliyuncs.com/sandboxes/sbx-net-1/network',
+      method: 'PUT',
+      body: { allowOut: ['registry.npmjs.org'], denyOut: ['0.0.0.0/0'] },
+    });
+
+    expect(await provider.updateNetwork('sbx-net-1', {})).toBe('applied');
+    expect(requests[1]).toEqual({
+      url: 'https://api.cn-hangzhou.sandbox.aliyuncs.com/sandboxes/sbx-net-1/network',
+      method: 'PUT',
+      body: {},
+    });
+
+    response = new Response(
+      JSON.stringify({ code: 409, message: 'network update is only supported for running sandboxes' }),
+      { status: 409 },
+    );
+    expect(
+      await provider.updateNetwork('sbx-net-1', {
+        network: { allowOut: [], denyOut: ['10.0.0.0/8'] },
+      }),
+    ).toBe('not-running');
+    expect(requests[2]?.body).toEqual({ denyOut: ['10.0.0.0/8'] });
+
+    response = new Response('conflict', { status: 409 });
+    await expect(
+      provider.updateNetwork('sbx-net-1', {
+        network: { allowOut: [], denyOut: ['10.0.0.0/8'] },
+      }),
+    ).rejects.toThrow('network update failed (409)');
+
+    response = new Response('sandbox missing e2b_test_secret_key_123456', { status: 404 });
+    let thrown: unknown;
+    try {
+      await provider.updateNetwork('sbx-net-1', {
+        network: { allowOut: [], denyOut: ['10.0.0.0/8'] },
+      });
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toContain('network update failed (404)');
+    expect((thrown as Error).message).not.toContain('e2b_test_secret_key_123456');
+  });
+
+  test('updateNetwork() refuses a network policy on a preset that does not enforce it', async () => {
+    let requested = false;
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig({ preset: 'tencent-ags' }),
+      fetch: (async () => {
+        requested = true;
+        return new Response(null, { status: 204 });
+      }) as unknown as typeof fetch,
+    });
+
+    await expect(
+      provider.updateNetwork('sbx-net-1', {
+        network: { allowOut: [], denyOut: ['10.0.0.0/8'] },
+      }),
+    ).rejects.toThrow('[network-policy]');
+    expect(requested).toBe(false);
+  });
+
+  test('create() resolves known internal snapshot namespaces to configured cn-e2b template ids', async () => {
+    const sentTemplateIds: unknown[] = [];
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      ownershipMarker: async () => 'v2-owner-hash',
+      fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        sentTemplateIds.push(body.templateID);
+        return new Response(
+          JSON.stringify({
+            sandboxID: `sbx-template-${sentTemplateIds.length}`,
+            templateID: body.templateID,
+            envdAccessToken: `envd_tok_${sentTemplateIds.length}`,
+          }),
+          { status: 201 },
+        );
+      }) as typeof fetch,
+    });
+
+    await provider.create({
+      accountId: 'acct-1',
+      userId: 'user-1',
+      name: 'session-default',
+      snapshot: 'kortix-default-2ecbdb078bc4',
+      envVars: { KORTIX_TOKEN: 'tok-default' },
+    });
+    await provider.create({
+      accountId: 'acct-1',
+      userId: 'user-1',
+      name: 'session-mykortix',
+      snapshot: 'kortix-mykortix-dev-hash1',
+      envVars: { KORTIX_TOKEN: 'tok-mykortix' },
+    });
+    await provider.create({
+      accountId: 'acct-1',
+      userId: 'user-1',
+      name: 'session-unknown',
+      snapshot: 'kortix-tpl-custom-hash1',
+      envVars: { KORTIX_TOKEN: 'tok-custom' },
+    });
+
+    expect(sentTemplateIds).toEqual([
+      'tpl-default-1',
+      'tpl-mykortix-1',
+      'kortix-tpl-custom-hash1',
+    ]);
   });
 
   test('resolveIngress fails closed when privateTraffic is true and trafficAccessToken is missing', async () => {
@@ -537,6 +767,140 @@ describe('CnE2bProvider', () => {
     expect(abortPolls).toBe(1);
   });
 
+  test('ensureRunning() returns without resuming a running sandbox', async () => {
+    const { provider, requests } = makeScriptedProvider(() =>
+      Response.json({ sandboxID: 'sbx-running', state: 'running' }),
+    );
+
+    await provider.ensureRunning('sbx-running');
+
+    expect(requests).toEqual([{ method: 'GET', path: '/sandboxes/sbx-running' }]);
+  });
+
+  test('ensureRunning() resumes a paused sandbox and waits for running', async () => {
+    const { provider, requests } = makeScriptedProvider((_path, method) =>
+      Response.json({
+        sandboxID: 'sbx-paused',
+        state: method === 'POST' ? 'running' : 'paused',
+      }),
+    );
+
+    await provider.ensureRunning('sbx-paused');
+
+    expect(requests).toEqual([
+      { method: 'GET', path: '/sandboxes/sbx-paused' },
+      { method: 'POST', path: '/sandboxes/sbx-paused/resume' },
+    ]);
+  });
+
+  test('ensureRunning() waits through starting, pausing, resuming, and pending states', async () => {
+    for (const transitional of ['starting', 'pausing', 'resuming', 'pending']) {
+      let gets = 0;
+      const { provider, requests } = makeScriptedProvider((_path, method) => {
+        if (method !== 'GET') throw new Error('unexpected resume');
+        gets += 1;
+        return Response.json({
+          sandboxID: 'sbx-transition',
+          state: gets === 1 ? transitional : 'running',
+        });
+      });
+
+      await provider.ensureRunning('sbx-transition');
+
+      expect(gets).toBe(2);
+      expect(requests).toEqual([
+        { method: 'GET', path: '/sandboxes/sbx-transition' },
+        { method: 'GET', path: '/sandboxes/sbx-transition' },
+      ]);
+    }
+  });
+
+  test('ensureRunning() starts once a pausing sandbox settles to paused', async () => {
+    let gets = 0;
+    const { provider, requests } = makeScriptedProvider((_path, method) => {
+      if (method === 'POST') {
+        return Response.json({ sandboxID: 'sbx-pausing', state: 'running' });
+      }
+      gets += 1;
+      return Response.json({
+        sandboxID: 'sbx-pausing',
+        state: gets === 1 ? 'pausing' : 'paused',
+      });
+    });
+
+    await provider.ensureRunning('sbx-pausing');
+
+    expect(requests).toEqual([
+      { method: 'GET', path: '/sandboxes/sbx-pausing' },
+      { method: 'GET', path: '/sandboxes/sbx-pausing' },
+      { method: 'POST', path: '/sandboxes/sbx-pausing/resume' },
+    ]);
+  });
+
+  test('ensureRunning() fails closed for removed, terminal, unknown, and unreadable state', async () => {
+    const cases = [
+      {
+        handler: () => new Response('not found', { status: 404 }),
+        message: 'not found',
+      },
+      {
+        handler: () => Response.json({ sandboxID: 'sbx-failed', state: 'failed' }),
+        message: 'refusing to start',
+      },
+      {
+        handler: () => Response.json({ sandboxID: 'sbx-weird', state: 'mystery' }),
+        message: 'unknown state',
+      },
+      {
+        handler: () => new Response('denied', { status: 403 }),
+        message: 'cannot verify',
+      },
+    ];
+
+    for (const item of cases) {
+      const { provider, requests } = makeScriptedProvider(() => item.handler());
+
+      await expect(provider.ensureRunning('sbx-check')).rejects.toThrow(item.message);
+      expect(requests.some((request) => request.method === 'POST')).toBe(false);
+    }
+  });
+
+  test('ensureRunning() fails closed when the control plane throws', async () => {
+    const { provider, requests } = makeScriptedProvider(() => {
+      throw new Error('network down');
+    });
+
+    await expect(provider.ensureRunning('sbx-down')).rejects.toThrow('cannot verify');
+    expect(requests).toHaveLength(3);
+    expect(requests.every((request) => request.method === 'GET')).toBe(true);
+  });
+
+  test('ensureRunning() starts directly when the wake reason is cn_e2b_sandbox_paused', async () => {
+    const { provider, requests } = makeScriptedProvider((_path, method) => {
+      if (method === 'POST') {
+        return Response.json({ sandboxID: 'sbx-paused-reason', state: 'running' });
+      }
+      throw new Error('GET should not run');
+    });
+
+    await provider.ensureRunning('sbx-paused-reason', 'cn_e2b_sandbox_paused');
+
+    expect(requests).toEqual([
+      { method: 'POST', path: '/sandboxes/sbx-paused-reason/resume' },
+    ]);
+  });
+
+  test('isNotRunningError() recognizes the cn-e2b paused verdict in strings, objects, and errors', () => {
+    const provider = new CnE2bProvider({ resolveConfig: () => makeConfig() });
+
+    expect(provider.isNotRunningError('cn_e2b_sandbox_paused')).toBe(true);
+    expect(provider.isNotRunningError({ reason: 'cn_e2b_sandbox_paused' })).toBe(true);
+    expect(provider.isNotRunningError(new Error('gateway: cn_e2b_sandbox_paused'))).toBe(true);
+    expect(provider.isNotRunningError('paused')).toBe(false);
+    expect(provider.isNotRunningError({ message: 'something else' })).toBe(false);
+    expect(provider.isNotRunningError(null)).toBe(false);
+  });
+
   test('create() wire-serializes cpuCount, memoryMB, and diskSizeMB when resourceSpec is set and omits them otherwise (Aliyun ignores them on 201)', async () => {
     const bodies: Array<Record<string, unknown>> = [];
     const provider = new CnE2bProvider({
@@ -582,6 +946,61 @@ describe('CnE2bProvider', () => {
     expect('memoryMB' in (bodies[1] ?? {})).toBe(false);
     expect('diskSizeMB' in (bodies[1] ?? {})).toBe(false);
   });
+
+  test('create() only injects env when CN_SANDBOX_ENV_INJECT is on and reports the outcome', async () => {
+    const { config } = await import('../../config');
+    const previous = config.CN_SANDBOX_ENV_INJECT;
+    let created = 0;
+    const execCalls: Array<{ externalId: string; command: string[]; timeoutMs: number }> = [];
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      ownershipMarker: async () => 'v2-owner-hash',
+      fetch: (async () => {
+        created += 1;
+        return new Response(
+          JSON.stringify({
+            sandboxID: `sbx-env-${created}`,
+            templateID: 'tpl-default-1',
+            envdAccessToken: 'envd_tok_env',
+          }),
+          { status: 201 },
+        );
+      }) as unknown as typeof fetch,
+    });
+    provider.exec = async (externalId, command, opts) => {
+      execCalls.push({ externalId, command, timeoutMs: opts.timeoutMs });
+      return { exitCode: 0, stdout: '', stderr: '' };
+    };
+
+    try {
+      (config as { CN_SANDBOX_ENV_INJECT: boolean }).CN_SANDBOX_ENV_INJECT = true;
+      const injected = await provider.create({
+        accountId: 'acct-1',
+        userId: 'user-1',
+        name: 'session-env-on',
+        envVars: { KORTIX_TOKEN: 'tok-env-on' },
+      });
+      expect(injected.metadata.cnE2bEnvInject).toBe('ok');
+      expect(execCalls).toHaveLength(1);
+      expect(execCalls[0]?.externalId).toBe('sbx-env-1');
+      expect(execCalls[0]?.command[0]).toBe('bash');
+      expect(execCalls[0]?.command.at(-1)).toContain("KORTIX_TOKEN='tok-env-on'");
+      expect(execCalls[0]?.command.at(-1)).toContain('KORTIX_LLM_BASE_URL=');
+      expect(execCalls[0]?.command.at(-1)).toContain('KORTIX_API_URL=');
+
+      (config as { CN_SANDBOX_ENV_INJECT: boolean }).CN_SANDBOX_ENV_INJECT = false;
+      const skipped = await provider.create({
+        accountId: 'acct-1',
+        userId: 'user-1',
+        name: 'session-env-off',
+        envVars: { KORTIX_TOKEN: 'tok-env-off' },
+      });
+      expect(skipped.metadata.cnE2bEnvInject).toBe('off');
+      expect(execCalls).toHaveLength(1);
+    } finally {
+      (config as { CN_SANDBOX_ENV_INJECT: boolean }).CN_SANDBOX_ENV_INJECT = previous;
+    }
+  });
 });
 
 describe('CnE2bProvider App runtime exec', () => {
@@ -598,6 +1017,7 @@ describe('CnE2bProvider App runtime exec', () => {
     const provider = new CnE2bProvider({
       resolveConfig: () => makeConfig(),
       ownershipMarker: async () => 'v2-owner-hash',
+      loadSandboxMetadata: async () => null,
       fetch: (async (url: string | URL | Request, init?: RequestInit) => {
         if (String(url).endsWith('/sandboxes')) {
           return new Response(
@@ -661,6 +1081,59 @@ describe('CnE2bProvider App runtime exec', () => {
       expect(process.cmd).not.toBe('sudo');
       expect(process.args).not.toContain('sudo');
     }
+  });
+
+  test('ensureAppRuntimeStarted supplies the App env after an API restart cleared the cache', async () => {
+    const envdRequests: Array<Record<string, unknown>> = [];
+    const startEvent = encodeFrame({ event: { start: { pid: 5151 } } });
+    const failedExit = encodeFrame({ event: { end: { exitCode: 1, exited: true } } });
+    const provider = new CnE2bProvider({
+      resolveConfig: () => makeConfig(),
+      ownershipMarker: async () => 'v2-owner-hash',
+      loadSandboxMetadata: async () => null,
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).includes('/sandboxes/sbx-app-restart')) {
+          return new Response(
+            JSON.stringify({
+              sandboxID: 'sbx-app-restart',
+              templateID: 'kortix-appimg-test-1',
+              domain: 'cn-hangzhou.sandbox.aliyuncs.com',
+              envdAccessToken: 'envd_restart_tok',
+              trafficAccessToken: 'traffic_restart_tok',
+            }),
+            { status: 200 },
+          );
+        }
+        if (String(url).endsWith('/sandboxes')) throw new Error('unexpected create');
+        const request = decodeConnectBody(init?.body);
+        envdRequests.push(request);
+        const process = request.process as { cmd?: string } | undefined;
+        return new Response(
+          process?.cmd === '/kortix/bin/kortix-appd' ? startEvent : failedExit,
+          { status: 200, headers: { 'content-type': 'application/connect+json' } },
+        );
+      }) as typeof fetch,
+    });
+
+    const restoredEnv = {
+      KORTIX_APPD_TOKEN: 'appd_token_with_at_least_32_characters_restart',
+      KORTIX_APP_SPEC: JSON.stringify({ target_port: 3000 }),
+      DATABASE_URL: 'postgres://synthetic',
+    };
+    await provider.ensureAppRuntimeStarted('sbx-app-restart', { envVars: restoredEnv });
+
+    expect(envdRequests).toHaveLength(2);
+    const launch = envdRequests[1]?.process as {
+      cmd: string;
+      args: string[];
+      envs?: Record<string, string>;
+    };
+    expect(launch.cmd).toBe('/kortix/bin/kortix-appd');
+    expect(launch.args).toEqual(['--daemon']);
+    expect(launch.envs).toMatchObject(restoredEnv);
+    expect(launch.envs?.KORTIX_WORKLOAD_TYPE).toBe('app');
+    expect(launch.envs?.KORTIX_SANDBOX_PROVIDER).toBe('cn-e2b');
+    expect(launch.envs?.KORTIX_API_URL).toContain('/v1');
   });
 
   test('session exec keeps sudo -n after workload caching', async () => {

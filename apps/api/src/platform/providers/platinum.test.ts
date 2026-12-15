@@ -33,6 +33,7 @@ test('ALLOWED_SANDBOX_PROVIDERS=platinum makes Platinum the active provider', as
     wsKeepaliveMs: 25_000,
     stripAttachmentDisposition: false,
     autoResumeOnHttp: false,
+    outboundNetworkPolicy: true,
   });
   expect(await p.classifyProxyResponse!(
     new Response(null, { status: 404, headers: { 'x-pt-edge-verdict': 'port-not-exposed' } }),

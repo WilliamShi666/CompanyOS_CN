@@ -21,6 +21,7 @@ export interface ResolvedCnE2bConfig {
   wsProactiveRotateMs: number;
   wsMaxLifetimeMs: number;
   stripAttachmentDisposition: boolean;
+  outboundNetworkPolicy: boolean;
   defaultTemplate: string;
   myKortixTemplate: string;
   defaultCpu: number;
@@ -35,6 +36,7 @@ interface PresetDefaults {
   wsMaxLifetimeMs: number;
   defaultWsProactiveRotateMs: number;
   stripAttachmentDisposition: boolean;
+  outboundNetworkPolicy: boolean;
 }
 
 const PRESET_TABLE: Record<CnSandboxPreset, PresetDefaults> = {
@@ -45,6 +47,7 @@ const PRESET_TABLE: Record<CnSandboxPreset, PresetDefaults> = {
     wsMaxLifetimeMs: 58_000,
     defaultWsProactiveRotateMs: 48_000,
     stripAttachmentDisposition: true,
+    outboundNetworkPolicy: true,
   },
   'tencent-ags': {
     defaultRegion: 'ap-guangzhou',
@@ -53,6 +56,7 @@ const PRESET_TABLE: Record<CnSandboxPreset, PresetDefaults> = {
     wsMaxLifetimeMs: 0,
     defaultWsProactiveRotateMs: 0,
     stripAttachmentDisposition: false,
+    outboundNetworkPolicy: false,
   },
   ppio: {
     defaultRegion: 'cn-east',
@@ -61,6 +65,7 @@ const PRESET_TABLE: Record<CnSandboxPreset, PresetDefaults> = {
     wsMaxLifetimeMs: 0,
     defaultWsProactiveRotateMs: 0,
     stripAttachmentDisposition: false,
+    outboundNetworkPolicy: false,
   },
   'huawei-agentsphere': {
     defaultRegion: 'cn-north-4',
@@ -69,6 +74,7 @@ const PRESET_TABLE: Record<CnSandboxPreset, PresetDefaults> = {
     wsMaxLifetimeMs: 0,
     defaultWsProactiveRotateMs: 0,
     stripAttachmentDisposition: false,
+    outboundNetworkPolicy: false,
   },
   'baidu-ax': {
     defaultRegion: 'bj',
@@ -77,6 +83,7 @@ const PRESET_TABLE: Record<CnSandboxPreset, PresetDefaults> = {
     wsMaxLifetimeMs: 0,
     defaultWsProactiveRotateMs: 0,
     stripAttachmentDisposition: false,
+    outboundNetworkPolicy: false,
   },
   ucloud: {
     defaultRegion: 'cn-sh',
@@ -85,6 +92,7 @@ const PRESET_TABLE: Record<CnSandboxPreset, PresetDefaults> = {
     wsMaxLifetimeMs: 0,
     defaultWsProactiveRotateMs: 0,
     stripAttachmentDisposition: false,
+    outboundNetworkPolicy: false,
   },
   cubesandbox: {
     defaultRegion: 'cn-east',
@@ -93,6 +101,7 @@ const PRESET_TABLE: Record<CnSandboxPreset, PresetDefaults> = {
     wsMaxLifetimeMs: 0,
     defaultWsProactiveRotateMs: 0,
     stripAttachmentDisposition: false,
+    outboundNetworkPolicy: false,
   },
   custom: {
     defaultRegion: '',
@@ -101,6 +110,7 @@ const PRESET_TABLE: Record<CnSandboxPreset, PresetDefaults> = {
     wsMaxLifetimeMs: 0,
     defaultWsProactiveRotateMs: 0,
     stripAttachmentDisposition: false,
+    outboundNetworkPolicy: false,
   },
 };
 
@@ -175,6 +185,7 @@ export function resolveCnE2bConfig(overrides?: CnE2bPresetEnvOverrides): Resolve
     wsProactiveRotateMs,
     wsMaxLifetimeMs: defaults.wsMaxLifetimeMs,
     stripAttachmentDisposition: defaults.stripAttachmentDisposition,
+    outboundNetworkPolicy: defaults.outboundNetworkPolicy,
     defaultTemplate: (overrides?.defaultTemplate ?? config.CN_SANDBOX_TEMPLATE ?? '').trim(),
     myKortixTemplate: (overrides?.myKortixTemplate ?? config.CN_SANDBOX_MYKORTIX_TEMPLATE ?? '').trim(),
     defaultCpu: Math.max(1, overrides?.defaultCpu ?? config.CN_SANDBOX_DEFAULT_CPU ?? 4),

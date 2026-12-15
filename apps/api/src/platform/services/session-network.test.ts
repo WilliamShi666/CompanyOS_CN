@@ -35,6 +35,15 @@ describe('resolveSessionNetwork', () => {
     await expect(resolveSessionNetwork({ deny: ['10.0.0.0/8'] }, 'daytona')).rejects.toThrow('[network-policy]');
   });
 
+  test('a restricted network runs on a provider that reports outboundNetworkPolicy', async () => {
+    expect(
+      await resolveSessionNetwork({ deny: ['10.0.0.0/8'] }, 'cn-e2b', { outboundNetworkPolicy: true }),
+    ).toEqual({ allowOut: [], denyOut: ['10.0.0.0/8'] });
+    await expect(
+      resolveSessionNetwork({ deny: ['10.0.0.0/8'] }, 'cn-e2b', { outboundNetworkPolicy: false }),
+    ).rejects.toThrow('[network-policy]');
+  });
+
   test('an invalid network throws instead of booting open', async () => {
     await expect(resolveSessionNetwork({ allow: ['https://x.example.com'] }, 'platinum')).rejects.toThrow('invalid network');
   });

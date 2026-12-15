@@ -33,6 +33,7 @@ describe('cn-e2b presets', () => {
     expect(cfg.wsMaxLifetimeMs).toBe(58_000);
     expect(cfg.wsProactiveRotateMs).toBe(48_000);
     expect(cfg.stripAttachmentDisposition).toBe(true);
+    expect(cfg.outboundNetworkPolicy).toBe(true);
     expect(cfg.defaultCpu).toBe(4);
     expect(cfg.defaultMemoryGb).toBe(8);
     expect(cfg.defaultDiskGb).toBe(20);
@@ -62,6 +63,7 @@ describe('cn-e2b presets', () => {
       expect(cfg.domain.length).toBeGreaterThan(0);
       if (preset !== 'aliyun-acs') {
         expect(cfg.stripAttachmentDisposition).toBe(false);
+        expect(cfg.outboundNetworkPolicy).toBe(false);
         expect(cfg.wsProactiveRotateMs).toBe(0);
       }
     }

@@ -21,6 +21,24 @@ export interface SandboxProviderCapabilities {
   stripAttachmentDisposition?: boolean;
   /** True when provider natively wakes a paused box on first HTTP ingress request. */
   autoResumeOnHttp?: boolean;
+  /**
+   * True when the provider starts `kortix-appd` in a fresh process environment
+   * and therefore needs the App environment supplied again after a restart or
+   * cold wake. Providers that keep the environment in the box omit it.
+   */
+  appEnvOnRestart?: boolean;
+  /**
+   * False when the provider cannot pause and resume App sandboxes (for example,
+   * when the Aliyun data plane has `pauseSession` disabled for App workloads).
+   * Callers then restart the App supervisor in place instead of stopping the box.
+   */
+  appPauseSupported?: boolean;
+  /**
+   * True when the provider enforces the agent environment's outbound `network`
+   * policy outside the box. Omit (or false) on a provider that cannot enforce
+   * it: a session with a restricted network then does not start.
+   */
+  outboundNetworkPolicy?: boolean;
 }
 
 export type ProxyResponseClassification = {
@@ -143,8 +161,9 @@ export interface CreateSandboxOpts {
   /**
    * The agent environment's `network` (platform/services/session-network.ts):
    * outbound destinations the provider enforces outside the box, applied
-   * before its first packet. Absent: open internet. Platinum only; a session
-   * with it does not start elsewhere.
+   * before its first packet. Absent: open internet. Only a provider whose
+   * capabilities.outboundNetworkPolicy is true accepts it; a session with it
+   * does not start elsewhere.
    */
   network?: { allowOut: string[]; denyOut: string[] };
 }
@@ -162,7 +181,7 @@ export interface BlockedConnection {
   lastSeen: string;
 }
 
-/** The whole outbound policy of one box: Platinum replaces it as a unit. */
+/** The whole outbound policy of one box: a provider replaces it as a unit. */
 export interface SandboxNetworkPolicy {
   network?: CreateSandboxOpts['network'];
   residentialProxy?: CreateSandboxOpts['residentialProxy'];
@@ -325,6 +344,15 @@ export interface SandboxStartOptions {
   onProgress?: (kind: 'archive' | 'wait') => Promise<void>;
 }
 
+export interface EnsureAppRuntimeStartedOptions {
+  /**
+   * The App environment to launch the supervisor with. Providers with
+   * `capabilities.appEnvOnRestart` apply it to the fresh process; other
+   * providers may ignore it.
+   */
+  envVars?: Record<string, string>;
+}
+
 export interface SandboxProvider {
   readonly name: ProviderName;
   readonly provisioning: ProvisioningTraits;
@@ -365,7 +393,10 @@ export interface SandboxProvider {
    * Providers that replace ENTRYPOINT must start `/kortix/bin/kortix-appd`
    * through their native process API. The operation must be idempotent.
    */
-  ensureAppRuntimeStarted(externalId: string): Promise<void>;
+  ensureAppRuntimeStarted(
+    externalId: string,
+    opts?: EnsureAppRuntimeStartedOptions,
+  ): Promise<void>;
   /**
    * FIX-A: boot a sandbox from an EXACT provider template id (not a name). The
    * boot path uses this to honor a project's activated

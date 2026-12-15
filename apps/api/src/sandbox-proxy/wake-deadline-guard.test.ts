@@ -15,6 +15,11 @@ import * as realKortixUserContext from '../shared/kortix-user-context';
 let ensureRunningCalls: string[] = [];
 let ensureRunningReasons: unknown[] = [];
 let deadlineAt: Date | null = new Date(Date.now() + 60 * 60_000);
+type LiveRowStatus = 'active' | 'stopped' | 'provisioning' | 'error' | 'archived';
+let liveStatus: LiveRowStatus = 'active';
+let liveMetadata: Record<string, unknown> = {};
+let providerStatusCalls = 0;
+let providerIsNotRunningError: ((reason: unknown) => boolean) | undefined;
 
 mock.module('../config', () => ({ config: {} }));
 mock.module('../shared/preview-ownership', () => ({
@@ -42,7 +47,9 @@ mock.module('../projects/session-lifecycle/runtime-restart-recovery', () => ({
 mock.module('../platform/providers', () => ({
   ...realProviders,
   getProvider: () => ({
+    ...(providerIsNotRunningError ? { isNotRunningError: providerIsNotRunningError } : {}),
     async getStatus() {
+      providerStatusCalls += 1;
       return providerStatusBeforeWake;
     },
     async ensureRunning(externalId: string, wakeReason?: unknown) {
@@ -62,7 +69,7 @@ mock.module('../shared/db', () => ({
       const rows = isDeadlineProbe
         ? deadlineAt === null
           ? []
-          : [{ deadlineAt }]
+          : [{ deadlineAt, status: liveStatus, metadata: liveMetadata }]
         : [
             {
               sandboxId: 'sb-1',
@@ -91,11 +98,22 @@ mock.module('../shared/db', () => ({
 
 const { wakeSandbox } = await import('./backend');
 
-function reset(nextDeadline: Date | null) {
+function reset(
+  nextDeadline: Date | null,
+  opts: {
+    status?: LiveRowStatus;
+    metadata?: Record<string, unknown>;
+    providerIsNotRunningError?: (reason: unknown) => boolean;
+  } = {},
+) {
   ensureRunningCalls = [];
   ensureRunningReasons = [];
   recoveryCalls.length = 0;
   providerStatusBeforeWake = 'running';
+  providerStatusCalls = 0;
+  providerIsNotRunningError = opts.providerIsNotRunningError;
+  liveStatus = opts.status ?? 'active';
+  liveMetadata = opts.metadata ?? {};
   deadlineAt = nextDeadline;
 }
 
@@ -143,6 +161,41 @@ describe('wakeSandbox — a provider start obeys the deadline', () => {
     expect(ensureRunningCalls).toEqual([]);
   });
 
+  test('defers a wake while the durable row is stopped or provisioning', async () => {
+    for (const status of ['stopped', 'provisioning'] as const) {
+      reset(new Date(Date.now() + 60 * 60_000), { status });
+
+      await wakeSandbox('ext-1');
+
+      expect(ensureRunningCalls).toEqual([]);
+      expect(providerStatusCalls).toBe(0);
+    }
+  });
+
+  test('defers a wake while a stop claim is live on the active row', async () => {
+    reset(new Date(Date.now() + 60 * 60_000), {
+      metadata: { lifecycleStopClaim: { token: 'stop-1', claimedAtMs: Date.now() } },
+    });
+
+    await wakeSandbox('ext-1');
+
+    expect(ensureRunningCalls).toEqual([]);
+    expect(providerStatusCalls).toBe(0);
+  });
+
+  test('wakes after the stop claim lease has expired', async () => {
+    reset(new Date(Date.now() + 60 * 60_000), {
+      metadata: {
+        lifecycleStopClaim: { token: 'stop-1', claimedAtMs: Date.now() - 24 * 60 * 60_000 },
+      },
+    });
+
+    await wakeSandbox('ext-1');
+
+    expect(ensureRunningCalls).toEqual(['ext-1']);
+    expect(providerStatusCalls).toBe(1);
+  });
+
   test('refuses when the deadline row cannot be read, rather than failing open', async () => {
     reset(null);
 
@@ -187,5 +240,19 @@ describe('wakeSandbox — a provider start obeys the deadline', () => {
 
     expect(ensureRunningCalls).toEqual(['ext-1']);
     expect(ensureRunningReasons[0]).toBe(reason);
+  });
+
+  test('a cn-e2b paused verdict triggers turn recovery even when the status read says running', async () => {
+    reset(new Date(Date.now() + 60 * 60_000), {
+      providerIsNotRunningError: (reason) => reason === 'cn_e2b_sandbox_paused',
+    });
+
+    await wakeSandbox('ext-1', 'cn_e2b_sandbox_paused');
+
+    expect(ensureRunningCalls).toEqual(['ext-1']);
+    expect(ensureRunningReasons).toEqual(['cn_e2b_sandbox_paused']);
+    expect(recoveryCalls).toEqual([
+      { sandboxId: 'sb-1', sessionId: 'sess-1', externalId: 'ext-1', hold: false },
+    ]);
   });
 });

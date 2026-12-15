@@ -39,9 +39,9 @@ export const RESIDENTIAL_PROXY_PLATINUM_ONLY_MESSAGE =
 
 /** An environment's `network` restricts egress: only a provider that enforces it outside the box may run it. */
 const NETWORK_POLICY_PREFIX = '[network-policy] ';
-export const NETWORK_POLICY_PLATINUM_ONLY_MESSAGE =
-  `${NETWORK_POLICY_PREFIX}This agent's environment restricts its network, which only Platinum enforces, and this session's sandbox provider is not Platinum, so it did not start. ` +
-  'Switch the sandbox provider to Platinum, or remove `network` from the environment.';
+export const NETWORK_POLICY_UNSUPPORTED_PROVIDER_MESSAGE =
+  `${NETWORK_POLICY_PREFIX}This agent's environment restricts its network, which this session's sandbox provider does not enforce, so the session did not start. ` +
+  'Switch to a sandbox provider that enforces network policies, or remove `network` from the environment.';
 
 export const SANDBOX_PROVIDER_CAPACITY_MESSAGE =
   'The sandbox provider is at capacity right now. Try again in a minute.';

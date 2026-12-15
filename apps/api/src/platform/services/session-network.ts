@@ -3,11 +3,12 @@
  * `network` (kortix.yaml), compiled for the provider.
  *
  * Omitted is open internet, and no policy is sent. `allow` and `deny` are
- * enforced by Platinum outside the box (host nftables plus the SNI/Host egress
- * proxy), so a restricted environment runs on Platinum only and never fails
- * over to a provider that cannot enforce it. An `allow` policy always keeps
- * the Kortix hosts the box itself calls reachable (`kortixBoxHosts`), so the
- * session's model calls, CLI, git and secrets relay keep working.
+ * enforced by a provider outside the box (Platinum's host nftables and
+ * SNI/Host egress proxy; cn-e2b on Aliyun through its sandbox network API), so
+ * a restricted environment only runs on a provider that enforces it and never
+ * fails over to one that cannot. An `allow` policy always keeps the Kortix
+ * hosts the box itself calls reachable (`kortixBoxHosts`), so the session's
+ * model calls, CLI, git and secrets relay keep working.
  */
 import { isIP } from 'node:net';
 import { sessionSandboxes } from '@kortix/db';
@@ -18,9 +19,10 @@ import { db } from '../../shared/db';
 import { getConfigArchiveStore } from '../../config-releases/store';
 import { presignProjectSnapshotDownload } from '../../git-proxy/project-snapshot-store';
 import { resolveLlmGatewayBaseUrl } from '../../llm-gateway/sandbox-base-url';
-import { NETWORK_POLICY_PLATINUM_ONLY_MESSAGE } from './sandbox-provisioning-error';
+import type { SandboxProviderCapabilities } from '../providers/contract';
+import { NETWORK_POLICY_UNSUPPORTED_PROVIDER_MESSAGE } from './sandbox-provisioning-error';
 
-/** What a provider enforces: Platinum's `allow_out` / `deny_out`. */
+/** What a provider enforces: `allowOut` / `denyOut` (Platinum's `allow_out` / `deny_out`). */
 export interface SessionNetworkOption {
   allowOut: string[];
   denyOut: string[];
@@ -75,17 +77,28 @@ export function providerNetworkOption(policy: CompiledNetworkPolicy): SessionNet
 /**
  * The provider option for a session whose environment sets `network`, or
  * undefined for open internet. Fails closed: a restricted environment on a
- * provider other than Platinum throws a `[network-policy]` configuration error
- * and the session does not start; it never boots with open internet.
+ * provider that cannot enforce it throws a `[network-policy]` configuration
+ * error and the session does not start; it never boots with open internet.
  */
 export async function resolveSessionNetwork(
   network: EnvironmentNetwork | null | undefined,
   providerName: string,
+  capabilities?: Pick<SandboxProviderCapabilities, 'outboundNetworkPolicy'>,
 ): Promise<SessionNetworkOption | undefined> {
   const policy = compileNetworkPolicy(network ?? undefined, network?.allow !== undefined ? await kortixBoxHosts() : []);
   const option = providerNetworkOption(policy);
-  if (option && providerName !== 'platinum') throw new Error(NETWORK_POLICY_PLATINUM_ONLY_MESSAGE);
+  if (option && !providerEnforcesNetworkPolicy(providerName, capabilities)) {
+    throw new Error(NETWORK_POLICY_UNSUPPORTED_PROVIDER_MESSAGE);
+  }
   return option;
+}
+
+/** Whether a provider enforces the environment's outbound network policy. */
+export function providerEnforcesNetworkPolicy(
+  providerName: string,
+  capabilities?: Pick<SandboxProviderCapabilities, 'outboundNetworkPolicy'>,
+): boolean {
+  return providerName === 'platinum' || capabilities?.outboundNetworkPolicy === true;
 }
 
 /** `session_sandboxes.metadata` keys: what the box enforces, for a later full-replace update. */

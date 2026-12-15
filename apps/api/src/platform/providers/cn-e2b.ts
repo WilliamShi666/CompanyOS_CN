@@ -26,6 +26,7 @@ import {
   providerAutoStopBackstopMinutes,
   sandboxWorkloadType,
   type CreateSandboxOpts,
+  type EnsureAppRuntimeStartedOptions,
   type ProviderName,
   type ProvisionResult,
   type ProvisioningStatus,
@@ -37,6 +38,7 @@ import {
   type SandboxExecResult,
   type SandboxIngressRequest,
   type SandboxIngressRoute,
+  type SandboxNetworkPolicy,
   type SandboxProvider,
   type SandboxProviderCapabilities,
   type SandboxStartOptions,
@@ -145,18 +147,41 @@ export async function classifyCnE2bProxyResponseStateless(
   return null;
 }
 
-function normalizeE2bState(rawState: unknown): SandboxStatus {
+type E2bStateClass = 'running' | 'stopped' | 'starting' | 'pausing' | 'terminal' | 'unknown';
+
+function classifyE2bState(rawState: unknown): E2bStateClass {
   const state = String(rawState ?? '').trim().toLowerCase();
   if (state === 'running') return 'running';
   if (state === 'paused' || state === 'stopped') return 'stopped';
   if (state === 'starting' || state === 'pausing' || state === 'resuming' || state === 'pending') {
-    return 'unknown';
+    return state === 'pausing' ? 'pausing' : 'starting';
   }
   if (state === 'failed' || state === 'error' || state === 'killed' || state === 'deleted') {
     return 'terminal';
   }
   return 'unknown';
 }
+
+function normalizeE2bState(rawState: unknown): SandboxStatus {
+  const state = classifyE2bState(rawState);
+  if (state === 'running') return 'running';
+  if (state === 'stopped') return 'stopped';
+  if (state === 'terminal') return 'terminal';
+  return 'unknown';
+}
+
+function isCnE2bNotRunningReason(reason: unknown): boolean {
+  if (typeof reason === 'string') return reason === 'cn_e2b_sandbox_paused';
+  if (!reason || typeof reason !== 'object') return false;
+  const record = reason as Record<string, unknown>;
+  if (record.reason === 'cn_e2b_sandbox_paused') return true;
+  return typeof record.message === 'string' && record.message.includes('cn_e2b_sandbox_paused');
+}
+
+type ObservedCnE2bState =
+  | { kind: 'state'; raw: string; classification: E2bStateClass }
+  | { kind: 'removed' }
+  | { kind: 'unavailable' };
 
 function encodeConnectJsonFrame(payload: unknown): Uint8Array<ArrayBuffer> {
   const jsonBytes = new TextEncoder().encode(JSON.stringify(payload));
@@ -231,6 +256,20 @@ export function parseConnectProcessFrames(bytes: Uint8Array): ParsedConnectProce
     applyConnectMessage(parsed, acc);
   }
   return acc;
+}
+
+function resolveTemplateId(
+  requested: string,
+  cfg: ResolvedCnE2bConfig,
+  isMyKortix: boolean,
+): string {
+  // Snapshot images carry internal, content-addressed names. Aliyun's API only
+  // accepts a provider template id, so normalize known internal namespaces at
+  // the provider boundary. Unknown namespaces may already be provider ids.
+  if (requested.startsWith('kortix-default-')) return cfg.defaultTemplate;
+  if (requested.startsWith('kortix-mykortix-')) return cfg.myKortixTemplate;
+  if (requested) return requested;
+  return isMyKortix ? cfg.myKortixTemplate || cfg.defaultTemplate : cfg.defaultTemplate;
 }
 
 async function defaultLoadSandboxMetadata(externalId: string): Promise<Record<string, unknown> | null> {
@@ -321,6 +360,9 @@ export class CnE2bProvider implements SandboxProvider {
       wsProactiveRotateMs: cfg.wsProactiveRotateMs,
       stripAttachmentDisposition: cfg.stripAttachmentDisposition,
       autoResumeOnHttp: cfg.autoResume,
+      appEnvOnRestart: true,
+      appPauseSupported: false,
+      outboundNetworkPolicy: cfg.outboundNetworkPolicy,
     };
   }
 
@@ -541,6 +583,33 @@ export class CnE2bProvider implements SandboxProvider {
     return resolved;
   }
 
+  private sandboxApiBase(): string {
+    return (config.KORTIX_URL || 'https://api.kortix.com')
+      .replace(/\/+$/, '')
+      .replace(/\/v1\/router$/, '')
+      .replace(/\/v1$/, '');
+  }
+
+  private composeEnvVars(input: {
+    workloadType: SandboxWorkloadType;
+    envVars?: Record<string, string>;
+    sandboxApiBase: string;
+  }): Record<string, string> {
+    const cfg = this.cfg;
+    const envVars: Record<string, string> = {
+      KORTIX_API_URL: `${input.sandboxApiBase}/v1`,
+      KORTIX_FRONTEND_URL: sandboxFrontendBaseUrl(),
+      ...(input.workloadType === 'app' ? { KORTIX_WORKLOAD_TYPE: input.workloadType } : {}),
+      ...input.envVars,
+    };
+    envVars.KORTIX_DESKTOP_ALLOWED_HOSTS = mergeDesktopAllowedHosts(
+      envVars.KORTIX_DESKTOP_ALLOWED_HOSTS,
+      cfg.domain,
+    );
+    envVars.KORTIX_SANDBOX_PROVIDER = this.name;
+    return envVars;
+  }
+
   async create(opts: CreateSandboxOpts): Promise<ProvisionResult> {
     if (opts.residentialProxy) {
       throw new Error(RESIDENTIAL_PROXY_NOT_OFFERED_MESSAGE);
@@ -548,37 +617,33 @@ export class CnE2bProvider implements SandboxProvider {
 
     const cfg = this.cfg;
     this.assertApiConfigured(cfg);
+    if (opts.network && !cfg.outboundNetworkPolicy) {
+      throw new Error(
+        `[network-policy] cn-e2b preset "${cfg.preset}" does not enforce outbound network policies, so the sandbox did not start.`,
+      );
+    }
     const workloadType = sandboxWorkloadType(opts);
     const ingressPort = workloadType === 'app' ? APP_INGRESS_PORT : AGENT_PORT;
 
-    const sandboxApiBase = (config.KORTIX_URL || 'https://api.kortix.com')
-      .replace(/\/+$/, '')
-      .replace(/\/v1\/router$/, '')
-      .replace(/\/v1$/, '');
-
-    const envVars: Record<string, string> = {
-      KORTIX_API_URL: `${sandboxApiBase}/v1`,
-      KORTIX_FRONTEND_URL: sandboxFrontendBaseUrl(),
-      ...(workloadType === 'app' ? { KORTIX_WORKLOAD_TYPE: workloadType } : {}),
-      ...opts.envVars,
-    };
-    envVars.KORTIX_DESKTOP_ALLOWED_HOSTS = mergeDesktopAllowedHosts(
-      envVars.KORTIX_DESKTOP_ALLOWED_HOSTS,
-      cfg.domain,
-    );
-    envVars.KORTIX_SANDBOX_PROVIDER = this.name;
+    const sandboxApiBase = this.sandboxApiBase();
+    const envVars = this.composeEnvVars({
+      workloadType,
+      envVars: opts.envVars,
+      sandboxApiBase,
+    });
 
     assertWorkloadCredential(this.name, opts, envVars);
 
     const isMyKortix =
       envVars.KORTIX_PROJECT_AUTO_CLONE === '0' ||
       opts.name.toLowerCase().includes('mykortix');
-    const templateID =
-      (opts.snapshot ?? '').trim() ||
-      (isMyKortix ? cfg.myKortixTemplate || cfg.defaultTemplate : cfg.defaultTemplate);
+    const requestedTemplate = (opts.snapshot ?? '').trim();
+    const templateID = resolveTemplateId(requestedTemplate, cfg, isMyKortix);
     if (!templateID) {
       throw new SandboxTemplateNotFoundError(
-        '[cn-e2b] create() called without opts.snapshot or CN_SANDBOX_TEMPLATE',
+        requestedTemplate.startsWith('kortix-mykortix-')
+          ? `[cn-e2b] cannot resolve internal template "${requestedTemplate}": CN_SANDBOX_MYKORTIX_TEMPLATE is not configured`
+          : `[cn-e2b] cannot resolve template "${requestedTemplate || '(none)'}": CN_SANDBOX_TEMPLATE is not configured`,
       );
     }
 
@@ -602,6 +667,12 @@ export class CnE2bProvider implements SandboxProvider {
       ...(currentInstanceId() ? { 'kortix.instance': currentInstanceId()! } : {}),
     };
 
+    const networkBody = {
+      ...(cfg.privateTraffic ? { allowPublicTraffic: false } : {}),
+      ...(opts.network?.allowOut.length ? { allowOut: opts.network.allowOut } : {}),
+      ...(opts.network?.denyOut.length ? { denyOut: opts.network.denyOut } : {}),
+    };
+
     const payload: Record<string, unknown> = {
       templateID,
       timeout: timeoutSeconds,
@@ -620,7 +691,7 @@ export class CnE2bProvider implements SandboxProvider {
             diskSizeMB: Math.round(opts.resourceSpec.diskGb * 1024),
           }
         : {}),
-      ...(cfg.privateTraffic ? { network: { allowPublicTraffic: false } } : {}),
+      ...(Object.keys(networkBody).length ? { network: networkBody } : {}),
       // App templates are built without snapshot support, so `autoPause: true`
       // returns 400. Apps wake through ensureRunning(); E2B defaults both
       // fields to false when omitted.
@@ -749,16 +820,23 @@ export class CnE2bProvider implements SandboxProvider {
     return this.create({ ...opts, snapshot: externalTemplateId.trim() });
   }
 
-  async getStatus(externalId: string): Promise<SandboxStatus> {
-    const cfg = this.cfg;
+  private async observeRemoteState(externalId: string): Promise<ObservedCnE2bState> {
     try {
-      const { status, sandbox } = await this.fetchSandboxRecord(cfg, externalId, 10_000);
-      if (status === 404) return 'removed';
-      if (status < 200 || status >= 300 || !sandbox) return 'unknown';
-      return normalizeE2bState(sandbox.state);
+      const { status, sandbox } = await this.fetchSandboxRecord(this.cfg, externalId, 10_000);
+      if (status === 404) return { kind: 'removed' };
+      if (status < 200 || status >= 300 || !sandbox) return { kind: 'unavailable' };
+      const raw = String(sandbox.state ?? '').trim().toLowerCase();
+      return { kind: 'state', raw, classification: classifyE2bState(raw) };
     } catch {
-      return 'unknown';
+      return { kind: 'unavailable' };
     }
+  }
+
+  async getStatus(externalId: string): Promise<SandboxStatus> {
+    const observed = await this.observeRemoteState(externalId);
+    if (observed.kind === 'removed') return 'removed';
+    if (observed.kind === 'unavailable') return 'unknown';
+    return normalizeE2bState(observed.raw);
   }
 
   async start(externalId: string, opts: SandboxStartOptions = {}): Promise<void> {
@@ -944,11 +1022,115 @@ export class CnE2bProvider implements SandboxProvider {
     );
   }
 
-  async ensureRunning(externalId: string): Promise<void> {
-    const status = await this.getStatus(externalId);
-    if (status === 'running') return;
-    if (status === 'stopped') {
+  /**
+   * `PUT /sandboxes/:id/network` replaces the box's outbound policy. The wire
+   * body is flat (`allowOut`, `denyOut`), unlike create's nested `network`.
+   * `{}` opens the internet again. Aliyun answers 409 while the box is paused;
+   * report `not-running` so the caller applies the policy after the next start.
+   */
+  async updateNetwork(
+    externalId: string,
+    policy: SandboxNetworkPolicy,
+  ): Promise<'applied' | 'stored' | 'not-running'> {
+    if (policy.residentialProxy) {
+      throw new Error(RESIDENTIAL_PROXY_NOT_OFFERED_MESSAGE);
+    }
+    const cfg = this.cfg;
+    this.assertApiConfigured(cfg);
+    if (policy.network && !cfg.outboundNetworkPolicy) {
+      throw new Error(
+        `[network-policy] cn-e2b preset "${cfg.preset}" does not enforce outbound network policies, so the network was not updated.`,
+      );
+    }
+    const body = {
+      ...(policy.network?.allowOut.length ? { allowOut: policy.network.allowOut } : {}),
+      ...(policy.network?.denyOut.length ? { denyOut: policy.network.denyOut } : {}),
+    };
+    const res = await this.requestJson<unknown>(
+      cfg,
+      `/sandboxes/${encodeURIComponent(externalId)}/network`,
+      { method: 'PUT', body, timeoutMs: 20_000 },
+    );
+    if (res.status >= 200 && res.status < 300) return 'applied';
+    if (res.status === 409) {
+      const text = res.text.toLowerCase();
+      if (
+        text.includes('running sandbox') ||
+        text.includes('not running') ||
+        text.includes('paused')
+      ) {
+        return 'not-running';
+      }
+    }
+    throw new CnE2bHttpError(
+      res.status,
+      `[cn-e2b] network update failed (${res.status}): ${this.redact(res.text, cfg).slice(0, 300)}`,
+      this.redact(res.text, cfg),
+    );
+  }
+
+  private async waitForWakeableState(externalId: string): Promise<'running' | 'stopped'> {
+    const deadline = Date.now() + this.startTimeoutMs;
+    let last: ObservedCnE2bState = { kind: 'unavailable' };
+    while (Date.now() < deadline) {
+      last = await this.observeRemoteState(externalId);
+      if (last.kind === 'removed') {
+        throw new CnE2bHttpError(404, `[cn-e2b] sandbox ${externalId} not found`);
+      }
+      if (last.kind === 'unavailable') {
+        throw new Error(`[cn-e2b] cannot read sandbox ${externalId} state while waiting to wake`);
+      }
+      if (last.classification === 'running') return 'running';
+      if (last.classification === 'stopped') return 'stopped';
+      if (last.classification === 'terminal') {
+        throw new Error(
+          `[cn-e2b] sandbox ${externalId} entered ${last.raw || 'terminal'} during wake`,
+        );
+      }
+      await new Promise((r) => setTimeout(r, this.pollIntervalMs));
+    }
+    const lastState = last.kind === 'state' ? (last.raw || 'unknown') : 'unavailable';
+    throw new Error(
+      `[cn-e2b] sandbox ${externalId} did not settle within ${this.startTimeoutMs}ms (last state: ${lastState})`,
+    );
+  }
+
+  async ensureRunning(externalId: string, wakeReason?: unknown): Promise<void> {
+    // A proxy classification that just read the provider state as paused is
+    // fresher than a status check made later. Start once; start() itself
+    // handles 409/already-running and 404.
+    if (isCnE2bNotRunningReason(wakeReason)) {
       await this.start(externalId);
+      return;
+    }
+    const observed = await this.observeRemoteState(externalId);
+    if (observed.kind === 'removed') {
+      throw new CnE2bHttpError(404, `[cn-e2b] sandbox ${externalId} not found`);
+    }
+    if (observed.kind === 'unavailable') {
+      throw new Error(`[cn-e2b] cannot verify sandbox ${externalId} state before wake`);
+    }
+    switch (observed.classification) {
+      case 'running':
+        return;
+      case 'stopped':
+        await this.start(externalId);
+        return;
+      case 'terminal':
+        throw new Error(
+          `[cn-e2b] sandbox ${externalId} is ${observed.raw || 'terminal'}; refusing to start`,
+        );
+      case 'starting':
+      case 'pausing': {
+        if ((await this.waitForWakeableState(externalId)) === 'stopped') {
+          await this.start(externalId);
+        }
+        return;
+      }
+      case 'unknown':
+        throw new Error(
+          `[cn-e2b] sandbox ${externalId} reports unknown state "${observed.raw}"; refusing to start`,
+        );
     }
   }
 
@@ -1110,7 +1292,10 @@ export class CnE2bProvider implements SandboxProvider {
     });
   }
 
-  async ensureAppRuntimeStarted(externalId: string): Promise<void> {
+  async ensureAppRuntimeStarted(
+    externalId: string,
+    opts: EnsureAppRuntimeStartedOptions = {},
+  ): Promise<void> {
     this.rememberWorkloadType(externalId, 'app');
     const check = await this.runEnvdProcess(
       externalId,
@@ -1122,12 +1307,15 @@ export class CnE2bProvider implements SandboxProvider {
       { timeoutMs: 10_000, background: false, noSudo: true },
     );
     if (check.exitCode === 0) return;
-    const envs = this.appEnvs.get(externalId);
-    if (!envs) {
-      logger.warn('[cn-e2b] App runtime environment is not cached; starting appd without it', {
+    const base = opts.envVars ?? this.appEnvs.get(externalId);
+    if (!base) {
+      logger.warn('[cn-e2b] App runtime environment is not available; starting appd without it', {
         externalId,
       });
     }
+    const envs = base
+      ? this.composeEnvVars({ workloadType: 'app', envVars: base, sandboxApiBase: this.sandboxApiBase() })
+      : undefined;
     await this.runEnvdProcess(externalId, ['/kortix/bin/kortix-appd', '--daemon'], {
       timeoutMs: 15_000,
       background: true,
@@ -1203,8 +1391,8 @@ export class CnE2bProvider implements SandboxProvider {
     return { url: ingress.url, headers };
   }
 
-  isNotRunningError(_err: unknown): boolean {
-    return false;
+  isNotRunningError(err: unknown): boolean {
+    return isCnE2bNotRunningReason(err);
   }
 
   async isNotRunningResponse(

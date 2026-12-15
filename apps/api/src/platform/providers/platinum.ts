@@ -585,6 +585,7 @@ export class PlatinumProvider implements SandboxProvider {
     wsKeepaliveMs: 25_000,
     stripAttachmentDisposition: false,
     autoResumeOnHttp: false,
+    outboundNetworkPolicy: true,
   };
 
   readonly provisioning: ProvisioningTraits = {

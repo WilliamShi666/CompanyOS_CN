@@ -22,6 +22,7 @@
 
 import { and, eq, gt, ne, sql, type SQL } from 'drizzle-orm';
 import { projectSessions, sessionSandboxes } from '@kortix/db';
+import { logger } from '../lib/logger';
 import { timeUpstream } from '../middleware/upstream-timing';
 import {
   getProvider,
@@ -32,6 +33,7 @@ import {
   type SandboxIngressRoute,
 } from '../platform/providers';
 import { recoverTurnsAfterRuntimeRestart } from '../projects/session-lifecycle/runtime-restart-recovery';
+import { STOP_CLAIM_KEY, sandboxStopClaimLeaseMs } from '../projects/surface';
 import { setBounded } from '../shared/bounded-cache';
 import { db } from '../shared/db';
 import { isUuid } from '../shared/validate';
@@ -387,6 +389,15 @@ export async function buildSandboxUpstreamHeaders(opts: {
 
 // ── Lifecycle side-effects ─────────────────────────────────────────────────
 
+function hasLiveStopClaim(metadata: unknown, nowMs: number): boolean {
+  if (!metadata || typeof metadata !== 'object') return false;
+  const claim = (metadata as Record<string, unknown>)[STOP_CLAIM_KEY] as
+    | { claimedAtMs?: unknown }
+    | undefined;
+  const claimedAtMs = Number(claim?.claimedAtMs);
+  return Number.isFinite(claimedAtMs) && claimedAtMs > nowMs - sandboxStopClaimLeaseMs();
+}
+
 export async function wakeSandbox(externalId: string, wakeReason?: unknown): Promise<void> {
   try {
     const record = await loadSandbox(externalId);
@@ -397,13 +408,33 @@ export async function wakeSandbox(externalId: string, wakeReason?: unknown): Pro
     // to return the row to 'active' — and the reaper only ever examines active
     // rows. That leaves a box RUNNING, unreapable and unbilled: strictly worse
     // than the zombie this design deletes.
+    const nowMs = Date.now();
     const [live] = await db
-      .select({ deadlineAt: sessionSandboxes.deadlineAt })
+      .select({
+        deadlineAt: sessionSandboxes.deadlineAt,
+        status: sessionSandboxes.status,
+        metadata: sessionSandboxes.metadata,
+      })
       .from(sessionSandboxes)
       .where(eq(sessionSandboxes.sandboxId, record.sandboxId))
       .limit(1);
-    if (!live || live.deadlineAt.getTime() <= Date.now()) {
+    if (!live || live.deadlineAt.getTime() <= nowMs) {
       console.log(`[PREVIEW] Wake refused for expired sandbox ${externalId}`);
+      return;
+    }
+    // A stopped row is owned by the durable wake fence (`/start` and
+    // `resumeStoppedSandbox`), never by a raw provider start from the proxy.
+    // Starting it here leaves the provider running while the row stays stopped
+    // and its cooldown/park intent is ignored.
+    if (live.status !== 'active') {
+      logger.info(`[PREVIEW] Wake deferred for sandbox ${externalId}: row is ${live.status}`);
+      return;
+    }
+    // A live stop claim means a park/stop is in flight. The provider may still
+    // answer `paused` while the claim holds the row `active`; starting it here
+    // would race that stop and leave the box and the row disagreeing.
+    if (hasLiveStopClaim(live.metadata, nowMs)) {
+      logger.info(`[PREVIEW] Wake deferred for sandbox ${externalId}: stop claim in progress`);
       return;
     }
     const provider = getProvider(record.provider as ProviderName);
@@ -415,15 +446,20 @@ export async function wakeSandbox(externalId: string, wakeReason?: unknown): Pro
       typeof provider.getStatus === 'function'
         ? await provider.getStatus(externalId).catch(() => 'unknown' as const)
         : ('unknown' as const);
+    const notRunningVerdict =
+      provider.isNotRunningError?.(wakeReason) ??
+      isProviderNotRunningError(record.provider, wakeReason);
     await provider.ensureRunning(externalId, wakeReason);
-    console.log(`[PREVIEW] Wake-up triggered for sandbox ${externalId}`);
+    if (before !== 'running' || notRunningVerdict) {
+      console.log(`[PREVIEW] Wake-up triggered for sandbox ${externalId}`);
+    }
     // The control plane can contradict its own GET: it answered `running` for
     // a box whose expose/exec it refused with the not-running verdict (one
     // prod box, over an hour). When the wake carries that verdict, the box
     // WAS stopped no matter what `before` read — and ensureRunning just
     // started it — so every turn open on it is over and recovery fires here
     // exactly as it does for a GET that honestly said `stopped`.
-    if (before === 'stopped' || (provider.isNotRunningError?.(wakeReason) ?? isProviderNotRunningError(record.provider, wakeReason))) {
+    if (before === 'stopped' || notRunningVerdict) {
       await recoverTurnsAfterRuntimeRestart({
         sandboxId: record.sandboxId,
         sessionId: record.sessionId,

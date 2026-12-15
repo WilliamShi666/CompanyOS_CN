@@ -53,7 +53,7 @@ import { config } from '../../config';
 import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import { platinumJson, platinumRateLimitWaitMs, platinumRegionControlPlane } from '../../shared/platinum';
-import type { CreateSandboxOpts } from '../providers/contract';
+import type { CreateSandboxOpts, ProviderName } from '../providers/contract';
 import { WORKSPACE_VOLUME_UNREACHABLE_MESSAGE } from './sandbox-provisioning-error';
 
 export const WORKSPACE_VOLUME_MOUNT = '/workspace';
@@ -160,6 +160,8 @@ const earlyOpens = new Map<string, Promise<void>>();
  */
 export function startWorkspaceVolume(input: {
   sessionId: string;
+  /** The provider this session's box runs on. Non-Platinum providers get no volume. */
+  provider?: ProviderName;
   /** Where the session's boxes run (the project's `us_region`); undefined = home. */
   location: string | undefined;
   /** The project's workspace cache namespace when its `platinum_cache` flag is on: the volume starts from it. */
@@ -168,6 +170,7 @@ export function startWorkspaceVolume(input: {
   forkFrom?: WorkspaceVolume | null;
 }): WorkspaceVolume | null {
   const { sessionId, forkFrom } = input;
+  if (input.provider && input.provider !== 'platinum') return null;
   if (!workspaceVolumesEnabled()) return null;
   // A fork stays where its source's volume is: a volume is visible only in its own region.
   const volume: WorkspaceVolume = { name: workspaceVolumeName(sessionId), location: forkFrom ? forkFrom.location : (input.location ?? null) };

@@ -380,9 +380,9 @@ async function readSessionRoster(
 ): Promise<SessionCreateStep<{ loadedAgents: LoadedProjectAgents }>> {
   try {
     const loadedAgents = await loadProjectAgents(project, {
-      // The same freshness the per-prompt grant read asks for (`MirrorRefresh`):
-      // no `ls-remote` when the branch tip was proven inside the interval.
-      forceRefresh: 'tip-proof',
+      // Create is on the response path. The route opts into warm-mirror reads
+      // with a bounded refresh, so a slow GitHub cannot hold the request for
+      // the full git timeout before the session row is written.
       rethrowReadErrors: true,
     });
     return { loadedAgents };
@@ -2285,13 +2285,11 @@ export async function createProjectSession(rawInput: {
     if (limited) return { error: limited };
   }
 
-  // The id first: a /workspace-volume session starts opening its volume now,
-  // so the open runs alongside the checks below instead of before the box create.
+  // The id first: later phases address the session before its row exists.
   const identity = resolveSessionIdentity({ input, projectId, accountId });
   if (identity.error) return { error: identity.error };
   // Where the session's boxes run: the project's Files' region, else its
-  // `us_region` flag. The /workspace volume opens there, so no box ever has to
-  // mount volumes of two regions.
+  // `us_region` flag.
   // EU data boundary: Files outside the EU refuse here, before the session row.
   let sandboxRegion: Awaited<ReturnType<typeof resolveSessionPlacement>>;
   try {
@@ -2300,14 +2298,6 @@ export async function createProjectSession(rawInput: {
     if (err instanceof DataBoundaryError) return { error: { status: err.status, body: { ...err.body } } };
     throw err;
   }
-  const workspaceVolume = startWorkspaceVolume({
-    sessionId: identity.sessionId,
-    location: sandboxRegion.location,
-    // Flag `platinum_cache`: the volume starts as the project's newest saved workspace.
-    cacheNamespace: resolveFeatureFlag(project.metadata, 'platinum_cache') ? workspaceCacheNamespace(projectId) : undefined,
-    // A fork's /workspace starts as a copy of its source's.
-    forkFrom: await forkSourceWorkspaceVolume(projectId, accountId, body.fork_from_session_id),
-  });
   const requestedSpace = await resolveRequestedSessionSpace(input);
   if (requestedSpace.error) return { error: requestedSpace.error };
   const requestedGroup = await resolveRequestedSessionGroup(input);
@@ -2672,6 +2662,20 @@ export async function createProjectSession(rawInput: {
           bootClaimUntil: new Date(Date.now() + BOOT_CLAIM_WINDOW_MS),
         })
       : identity.pendingPromptConversion;
+  // Only a Platinum session mounts /workspace. Starting a volume for cn-e2b
+  // leaves it unrecorded and deleted after the early-open TTL.
+  const workspaceVolume =
+    providerName === 'platinum'
+      ? startWorkspaceVolume({
+          sessionId: identity.sessionId,
+          provider: providerName,
+          location: sandboxRegion.location,
+          // Flag `platinum_cache`: the volume starts as the project's newest saved workspace.
+          cacheNamespace: resolveFeatureFlag(project.metadata, 'platinum_cache') ? workspaceCacheNamespace(projectId) : undefined,
+          // A fork's /workspace starts as a copy of its source's.
+          forkFrom: await forkSourceWorkspaceVolume(projectId, accountId, body.fork_from_session_id),
+        })
+      : null;
   const { initiator, metadata } = buildSessionCreateMetadata({
     input,
     projectId,
@@ -2694,7 +2698,7 @@ export async function createProjectSession(rawInput: {
     filed: requestedSpace.filed,
     configVersion,
     // Only a Platinum session box mounts it. An unrecorded open is deleted.
-    workspaceVolume: providerName === 'platinum' ? workspaceVolume : null,
+    workspaceVolume,
   });
 
   // The router (`chat_front`): server-side state alone makes this session a front, never the body.
