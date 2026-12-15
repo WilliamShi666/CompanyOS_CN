@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, chmodSync, existsSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, chmodSync, existsSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -996,6 +996,70 @@ describe('mirror helpers', () => {
     expect(await isTreeObject(mirror, 'f'.repeat(40))).toBe(false);
     expect(await isTreeObject(mirror, 'HEAD')).toBe(false);
     expect((await listConfigFiles(mirror, tree)).length).toBe(2);
+  });
+});
+
+describe('buildConfigRelease stale-mirror full-fetch bound', () => {
+  test('bounds a missing commit refresh to one attempt when the opt-in is set', async () => {
+    seedRootLayout();
+    await refreshMirror(project, true);
+    const missing = commit({ 'agents/extra.md': 'Extra.\n' }, 'after mirror warm');
+    // Git 2.43 ignores GIT_NO_LAZY_FETCH: a reachable local promisor remote
+    // would lazily fetch `missing` during cat-file and hide the full-fetch
+    // path. Take the remote offline so cat-file stays a cache miss.
+    const offlineRemote = `${remote}-offline`;
+    renameSync(remote, offlineRemote);
+    const previousPath = process.env.PATH;
+    const previousStale = process.env.KORTIX_GIT_ALLOW_STALE_MIRROR;
+    const previousInterval = process.env.KORTIX_GIT_REFRESH_INTERVAL_MS;
+    const binDir = join(root, `shim-${crypto.randomUUID()}`);
+    const countPath = join(binDir, 'fetch-count');
+    mkdirSync(binDir, { recursive: true });
+    writeFileSync(countPath, '0');
+    const realGit = (() => {
+      for (const dir of (previousPath ?? '').split(':')) {
+        const candidate = join(dir, 'git');
+        if (existsSync(candidate)) return candidate;
+      }
+      throw new Error('real git not found');
+    })();
+    const shimPath = join(binDir, 'git');
+    writeFileSync(
+      shimPath,
+      `#!/bin/sh
+case "$1" in
+  fetch)
+    n=$(cat "${countPath}")
+    printf '%s' "$((n + 1))" > "${countPath}"
+    printf '%s\\n' "fatal: unable to access 'https://github.com/example/repo.git/': The requested URL returned error: 503" >&2
+    exit 128
+    ;;
+  *)
+    exec "${realGit}" "$@"
+    ;;
+esac
+`,
+    );
+    chmodSync(shimPath, 0o755);
+    process.env.PATH = `${binDir}:${previousPath ?? ''}`;
+    process.env.KORTIX_GIT_ALLOW_STALE_MIRROR = '1';
+    process.env.KORTIX_GIT_REFRESH_INTERVAL_MS = '60000';
+    try {
+      const startedAt = Date.now();
+      const failure = await buildConfigRelease(project, missing, 'project', { store, noCache: true }).catch(
+        (error: unknown) => error,
+      );
+      expect(failure).toBeInstanceOf(Error);
+      expect(Date.now() - startedAt).toBeLessThan(1_000);
+      expect(Number(readFileSync(countPath, 'utf8'))).toBe(1);
+    } finally {
+      renameSync(offlineRemote, remote);
+      process.env.PATH = previousPath;
+      if (previousStale === undefined) delete process.env.KORTIX_GIT_ALLOW_STALE_MIRROR;
+      else process.env.KORTIX_GIT_ALLOW_STALE_MIRROR = previousStale;
+      if (previousInterval === undefined) delete process.env.KORTIX_GIT_REFRESH_INTERVAL_MS;
+      else process.env.KORTIX_GIT_REFRESH_INTERVAL_MS = previousInterval;
+    }
   });
 });
 

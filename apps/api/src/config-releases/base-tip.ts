@@ -22,14 +22,35 @@
 
 import { baseTipChecks } from '@kortix/db';
 import { and, eq, isNull, lt, ne, or } from 'drizzle-orm';
-import { refreshIntervalMs, refreshMirror, resolveCommitShaAt, type GitBackedProject } from '../projects/surface';
+import {
+  localProjectMirrorPath,
+  refFetchTimeoutMs,
+  refreshIntervalMs,
+  refreshMirror,
+  resolveCommitShaAt,
+  staleMirrorManifestFallbackEnabled,
+  type GitBackedProject,
+} from '../projects/surface';
 import { db } from '../shared/db';
 
 const EXPIRED = new Date(0);
 
 /** Ask the upstream for `ref`'s tip now, and bring the mirror to it. */
-async function askUpstream(project: GitBackedProject, ref: string): Promise<string> {
-  const repoPath = await refreshMirror(project, true, { freshRef: ref.replace(/^refs\/heads\//, '') });
+export async function askUpstream(project: GitBackedProject, ref: string): Promise<string> {
+  const branch = ref.replace(/^refs\/heads\//, '');
+  const useStaleFallback =
+    staleMirrorManifestFallbackEnabled() &&
+    localProjectMirrorPath(project) !== null &&
+    !/^[0-9a-f]{7,40}$/i.test(branch);
+  const repoPath = useStaleFallback
+    ? await refreshMirror(project, true, {
+        freshRef: branch,
+        branchOnly: true,
+        fetchTimeoutMs: refFetchTimeoutMs(),
+        throwOnPermanentRefFetchError: true,
+        skipEnsureTrees: true,
+      })
+    : await refreshMirror(project, true, { freshRef: branch });
   return resolveCommitShaAt(repoPath, ref);
 }
 

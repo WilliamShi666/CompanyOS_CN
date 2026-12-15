@@ -24,8 +24,10 @@ import {
   ensureStoreObjects,
   ensureStoreObjectsRemembered,
   faultInFromGitError,
+  refFetchTimeoutMs,
   refreshMirror,
   runGitCapture,
+  staleMirrorManifestFallbackEnabled,
 } from '../projects/git/mirror';
 import {
   agentConfigEtag,
@@ -419,11 +421,27 @@ async function build(
   store: ConfigArchiveStore,
   archiveLimit?: number,
 ): Promise<ConfigRelease> {
+  const staleMode = staleMirrorManifestFallbackEnabled();
   // A commit the mirror holds needs no fetch (`freshRef`).
-  let mirror = await refreshMirror(project, false, { freshRef: commit });
+  let mirror = await refreshMirror(
+    project,
+    false,
+    staleMode
+      ? {
+          freshRef: commit,
+          fullFetchTimeoutMs: refFetchTimeoutMs(),
+          fullFetchMaxAttempts: 1,
+          skipEnsureTrees: true,
+        }
+      : { freshRef: commit },
+  );
   // A commit the warm mirror has not fetched yet: fetch once, then give up.
   if ((await runGitCapture(['cat-file', '-e', `${commit}^{commit}`], mirror)).exitCode !== 0) {
-    mirror = await refreshMirror(project, true);
+    mirror = await refreshMirror(
+      project,
+      true,
+      staleMode ? { fullFetchTimeoutMs: refFetchTimeoutMs(), fullFetchMaxAttempts: 1 } : undefined,
+    );
     if ((await runGitCapture(['cat-file', '-e', `${commit}^{commit}`], mirror)).exitCode !== 0) {
       throw new ConfigReleaseCommitNotFoundError(commit);
     }
