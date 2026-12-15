@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { configureKortix } from '../../http/config';
 import { type SavedCopyStore, setSavedCopyStore } from '../../session-sync/saved-copy-store';
-import { clearSessionFresh, isSessionFresh } from '../../http/fresh-sessions';
+import {
+  clearSessionCreatePending,
+  clearSessionFresh,
+  isSessionCreatePending,
+  isSessionFresh,
+  markSessionCreatePending,
+} from '../../http/fresh-sessions';
 import { onSessionDeleted, onSessionStopped } from '../../http/session-stopped';
 import type {
   CreateProjectSessionInput,
@@ -79,6 +85,7 @@ let nextResponse: { status: number; body: unknown; headers?: Record<string, stri
 beforeEach(() => {
   calls = [];
   nextResponse = { status: 200, body: {} };
+  clearSessionCreatePending('SLOW');
   globalThis.fetch = mock(async (url: unknown, opts: { method?: string; body?: string } = {}) => {
     calls.push({
       url: String(url),
@@ -147,6 +154,13 @@ test('getProjectSession carries can_publish_response apart from can_manage_shari
   const publish: boolean | undefined = session.can_publish_response;
   expect(publish).toBe(true);
   expect(session.can_manage_sharing).toBe(false);
+});
+
+test('a successful row read settles the pending create marker', async () => {
+  markSessionCreatePending('R1');
+  nextResponse = { status: 200, body: { session_id: 'R1' } };
+  await getWorkspaceSession('P1', 'R1');
+  expect(isSessionCreatePending('R1')).toBe(false);
 });
 
 // ─── Paging ────────────────────────────────────────────────────────────────
@@ -403,6 +417,32 @@ test('createProjectSession POSTs the input and marks the new session fresh', asy
   expect(last().body).toEqual({ base_ref: 'main' });
   expect((result as any).session_id).toBe('NEW-1');
   expect(isSessionFresh('NEW-1')).toBe(true);
+});
+
+test('a client-minted session stays pending for the whole POST, then clears on commit', async () => {
+  let answer: (() => void) | undefined;
+  let fetchStarted: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => {
+    fetchStarted = resolve;
+  });
+  globalThis.fetch = mock(
+    async () =>
+      new Promise<Response>((resolve) => {
+        answer = () =>
+          resolve(
+            Response.json({ session_id: 'SLOW', project_id: 'P1', name: null }, { status: 201 }),
+          );
+        fetchStarted?.();
+      }),
+  ) as unknown as typeof fetch;
+
+  const request = createWorkspaceSession('P1', { session_id: 'SLOW' });
+  await started;
+  expect(isSessionCreatePending('SLOW')).toBe(true);
+
+  answer?.();
+  await request;
+  expect(isSessionCreatePending('SLOW')).toBe(false);
 });
 
 test('createProjectSession serializes non-secret runtime_context unchanged', async () => {

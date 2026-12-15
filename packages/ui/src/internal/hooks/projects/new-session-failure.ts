@@ -47,6 +47,14 @@ export {
   isAmbiguousCreateFailure,
 } from '@kortix/shared';
 
+/**
+ * A session create can legitimately spend ~2 minutes in server-side git prep.
+ * Once the client's 30s POST deadline expires, keep probing for the committed
+ * row long enough to cover that remaining work instead of calling it failed.
+ */
+export const SESSION_CREATE_CONFIRM_ATTEMPTS = 90;
+export const SESSION_CREATE_CONFIRM_DELAY_MS = 2_000;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }

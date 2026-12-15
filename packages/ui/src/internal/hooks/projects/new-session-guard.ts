@@ -22,8 +22,12 @@ import { create } from 'zustand';
  * session, and the control can render itself disabled while it works.
  */
 
-/** Hard release, so nothing can leave the control disabled forever. */
-export const NEW_SESSION_GUARD_MAX_MS = 20_000;
+/**
+ * Hard release, so nothing can leave the control disabled forever. This must
+ * outlive the create request plus its ambiguous-result confirmation; a slow CN
+ * git prep was observed at 112s.
+ */
+export const NEW_SESSION_GUARD_MAX_MS = 5 * 60_000;
 
 export interface NewSessionPending {
   /** Set once the create resolves; the route we are waiting to land on. */

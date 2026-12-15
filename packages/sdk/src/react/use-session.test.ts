@@ -50,7 +50,12 @@ import {
 import { useRuntimePendingStore } from '../browser/stores/runtime-pending-store';
 import { useSyncStore } from '../browser/stores/sync-store';
 import { BillingError } from '../core/http/api/errors';
-import { clearSessionFresh, markSessionFresh } from '../core/http/fresh-sessions';
+import {
+  clearSessionCreatePending,
+  clearSessionFresh,
+  markSessionCreatePending,
+  markSessionFresh,
+} from '../core/http/fresh-sessions';
 import { SessionStartError, type SessionStartResult } from '../core/rest/projects-client';
 import { setCurrentRuntime } from '../core/session/current-runtime';
 import type { ModelKey } from './use-model-store';
@@ -564,6 +569,17 @@ describe('shouldRetrySessionStart', () => {
 
   test('does NOT retry a 404 for a non-fresh session (genuinely missing / no access)', () => {
     expect(shouldRetrySessionStart(0, startError(404), 'stale')).toBe(false);
+  });
+
+  test('keeps retrying a 404 while the create request can still land', () => {
+    markSessionCreatePending('creating');
+    try {
+      expect(shouldRetrySessionStart(0, startError(404), 'creating')).toBe(true);
+      expect(shouldRetrySessionStart(500, startError(404), 'creating')).toBe(true);
+    } finally {
+      clearSessionCreatePending('creating');
+    }
+    expect(shouldRetrySessionStart(500, startError(404), 'creating')).toBe(false);
   });
 
   test('does not retry other terminal start errors even when fresh', () => {

@@ -34,6 +34,7 @@ import { guardSession } from '../lib/http-session-access';
 import { patchNeedsSourceCheck, triggerSourceProblem } from '../lib/trigger-source-access';
 import { withProjectGitAuth } from '../lib/git';
 import { servedConfigVolumeHead } from '../lib/config-volume-head';
+import { allowStaleMirrorReads } from '../git/mirror';
 import { resolveSessionAgentName } from '../lib/session-create';
 import { requestAuditContext } from '../lib/serializers';
 import { readJsonObject } from '../../shared/http-body';
@@ -187,6 +188,9 @@ export function registerTriggersRoutes(): void {
         projectId,
         PROJECT_ACTIONS.PROJECT_TRIGGER_READ,
       );
+      // Loading the trigger page reads the manifest; keep a slow upstream off
+      // the request path and serve the warm mirror when its bounded refresh fails.
+      allowStaleMirrorReads();
 
       return c.json(await loadTriggersForResponse(projectId, loaded.row, { userId: loaded.userId, bound: callerKortixSessionId(c) }));
     },

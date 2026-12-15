@@ -15,6 +15,7 @@ import {
   projectResourcesFromConfig,
   loadConfigWithFiles,
 } from '../lib/project-resources';
+import { allowStaleMirrorReads } from '../git/mirror';
 import { auth, errors, json, lenientBody } from '../../openapi';
 import { accountMemberRow } from '../../iam/membership-read';
 import { groupRow, groupRows } from '../../iam/group-read';
@@ -89,6 +90,9 @@ export function registerResourceGrantsRoutes(): void {
         PROJECT_ACTIONS.PROJECT_MEMBERS_MANAGE,
       );
       stages.capability = Math.round(performance.now() - started);
+      // The grant picker is a page read: a slow GitHub must not hold its local
+      // mirror after the 25 s request deadline.
+      allowStaleMirrorReads();
 
       // Enumerate grantable resources from the project config (best-effort: a repo
       // that won't load just yields empty lists — the existing grants still show).

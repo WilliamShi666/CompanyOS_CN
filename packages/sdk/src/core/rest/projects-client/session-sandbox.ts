@@ -1,7 +1,7 @@
 // Session sandbox — runtime sandbox row + the session-open (/start) flow.
 
 import { backendApi } from "../../http/api-client";
-import { isSessionFresh } from "../../http/fresh-sessions";
+import { isSessionCreatePending, isSessionFresh } from "../../http/fresh-sessions";
 import { querySuffix } from "../../http/url";
 import { setSessionRuntime } from "../../session/session-runtime-registry";
 import { getSandboxUrlForExternalId } from "../../session/server-store/url-helpers";
@@ -323,10 +323,11 @@ export async function startWorkspaceSession(
   if (!response.success || !response.data) {
     const terminal = classifySessionStartFailure(response.error);
     // A 404 for a session minted in THIS tab is the optimistic create-vs-start
-    // race: `useNewProjectSession` fires this /start before its background
-    // create POST has landed, so the row doesn't exist yet. Yield null so the
-    // poll keeps going; a 404 for any other session stays terminal.
-    if (terminal && !(terminal.status === 404 && isSessionFresh(sessionId))) throw terminal;
+    // race: the create can still be doing slow git prep, so the row may not
+    // exist yet. Yield null so the poll keeps going until the create lands or
+    // its bounded pending window expires.
+    const createCanStillLand = isSessionFresh(sessionId) || isSessionCreatePending(sessionId);
+    if (terminal && !(terminal.status === 404 && createCanStillLand)) throw terminal;
     return null;
   }
   return recordReadyRuntime(projectId, sessionId, response.data);

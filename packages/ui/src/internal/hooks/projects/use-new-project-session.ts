@@ -15,6 +15,8 @@ import {
   getRequiredConnectorConnections,
   isAmbiguousCreateFailure,
   resolveCreateFailure,
+  SESSION_CREATE_CONFIRM_ATTEMPTS,
+  SESSION_CREATE_CONFIRM_DELAY_MS,
 } from './new-session-failure';
 import {
   NEW_SESSION_GUARD_MAX_MS,
@@ -133,8 +135,13 @@ function makeCreateSession(
       // agent was already answering. The id is ours, so ask for it.
       const committed =
         isAmbiguousCreateFailure(errorCode(error)) &&
-        (await confirmCommitted(async () =>
-          Boolean(await getProjectSession(projectId, sessionId, { showErrors: false })),
+        (await confirmCommitted(
+          async () =>
+            Boolean(await getProjectSession(projectId, sessionId, { showErrors: false })),
+          {
+            attempts: SESSION_CREATE_CONFIRM_ATTEMPTS,
+            delayMs: SESSION_CREATE_CONFIRM_DELAY_MS,
+          },
         ));
       if (!committed) throw error;
     }

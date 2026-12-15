@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { configureKortix } from "../../http/config";
-import { clearSessionFresh, markSessionFresh } from "../../http/fresh-sessions";
+import {
+  clearSessionCreatePending,
+  clearSessionFresh,
+  markSessionCreatePending,
+  markSessionFresh,
+} from "../../http/fresh-sessions";
 import { clearSessionRuntime, getSessionRuntime,
 } from "../../session/session-runtime-registry";
 import { withSizelessURLSearchParams } from "../../test-fixtures";
@@ -36,6 +41,7 @@ beforeEach(() => {
 
 afterEach(() => {
   clearSessionRuntime(PROJECT, SESSION);
+  clearSessionCreatePending(SESSION);
   clearSessionFresh(SESSION);
 });
 
@@ -229,6 +235,15 @@ test("startProjectSession throws a terminal SessionStartError for non-retryable 
 
 test("startProjectSession returns null on 404 for a fresh session (create-vs-start race) so the poll continues", async () => {
   markSessionFresh(SESSION);
+  nextResponse = { status: 404, body: { error: "Not found" } };
+
+  const result = await startWorkspaceSession(PROJECT, SESSION);
+  expect(result).toBeNull();
+});
+
+test("startProjectSession keeps a pending create's 404 non-terminal after the fresh hint clears", async () => {
+  markSessionCreatePending(SESSION);
+  clearSessionFresh(SESSION);
   nextResponse = { status: 404, body: { error: "Not found" } };
 
   const result = await startWorkspaceSession(PROJECT, SESSION);

@@ -41,7 +41,7 @@ import { authenticatedFetch } from '../core/http/auth';
 import { getBackendUrl } from '../core/session/server-store/url-helpers';
 import { ascendingId, useSyncStore } from '../browser/stores/sync-store';
 import { BillingError, parseBillingError } from '../core/http/api/errors';
-import { isSessionFresh } from '../core/http/fresh-sessions';
+import { isSessionCreatePending, isSessionFresh } from '../core/http/fresh-sessions';
 import { onSessionDeleted, onSessionStopped } from '../core/http/session-stopped';
 import { formatRuntimeError } from '../core/http/runtime-errors';
 import {
@@ -117,9 +117,8 @@ export type SessionPhase = 'starting' | 'ready' | 'error';
 // LAYOUT effect specifically (ordering, not paint timing).
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-// Grace window for the optimistic create-vs-start race: how long /start keeps
-// retrying a 404 for a freshly-minted session before treating it as terminal.
-// ~12 × 800ms ≈ 9.6s, comfortably past the sub-second create POST.
+// Grace window for a fresh session once its create request is no longer
+// pending. While the create can still land, the pending marker owns the wait.
 const FRESH_START_404_RETRIES = 12;
 const FRESH_START_404_RETRY_DELAY_MS = 800;
 
@@ -135,8 +134,9 @@ export function shouldRetrySessionStart(
   error: unknown,
   sessionId: string,
 ): boolean {
-  if (isSessionStartError(error) && error.status === 404 && isSessionFresh(sessionId)) {
-    return failureCount < FRESH_START_404_RETRIES;
+  if (isSessionStartError(error) && error.status === 404) {
+    if (isSessionCreatePending(sessionId)) return true;
+    if (isSessionFresh(sessionId)) return failureCount < FRESH_START_404_RETRIES;
   }
   return !isSessionStartError(error) && failureCount < 3;
 }

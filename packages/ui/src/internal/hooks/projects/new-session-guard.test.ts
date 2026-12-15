@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
 import {
+  NEW_SESSION_GUARD_MAX_MS,
   canBeginNewSession,
   hasLandedOnNewSession,
   pendingNewSessionPath,
@@ -14,6 +15,10 @@ beforeEach(() => {
 });
 
 describe('canBeginNewSession', () => {
+  test('the hard release cannot fire while a slow create is still legitimate', () => {
+    expect(NEW_SESSION_GUARD_MAX_MS).toBeGreaterThan(112_477);
+  });
+
   test('allows a create when the project holds no claim', () => {
     expect(canBeginNewSession({}, P)).toBe(true);
   });

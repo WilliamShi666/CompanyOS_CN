@@ -4,6 +4,7 @@
  */
 
 import { assertRepositoryConnected } from '../lib/git';
+import { allowStaleMirrorReads } from '../git/mirror';
 import {
   SESSION_SHARING_OWNER_ONLY_ERROR,
   SHARING_SELF_LOCKOUT_ERROR,
@@ -248,6 +249,10 @@ export function registerProjectSessionsRoutes(): void {
     }
     const loaded = await loadProjectForUser(c, projectId, 'session');
     if (!loaded) return c.json({ error: 'Not found' }, 404);
+    // Creating a session must not wait on a forced GitHub tip check. The roster
+    // read below uses the warm mirror and a short bounded refresh, so a slow or
+    // unreachable upstream cannot leave POST /sessions pending before the row.
+    allowStaleMirrorReads();
     let effectiveHarness: HarnessId | null = null;
     if (body.harness !== undefined) {
       const harnessCheck = parseSessionHarnessCreate({

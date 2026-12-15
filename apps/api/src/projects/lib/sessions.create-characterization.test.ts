@@ -14,6 +14,7 @@ let mayUseManagedModels = true;
 let agentAllowsRepository = false;
 let launcherMayRead = false;
 let launcherAsked: unknown[] | undefined;
+let agentLoadCalls: Array<Record<string, unknown> | undefined> = [];
 
 // The account's EU data boundary (accounts/data-boundary-core.ts): none; the real read would hit the mocked db.
 const boundaryCore = await import('../../accounts/data-boundary-core');
@@ -24,7 +25,10 @@ mock.module('../../shared/audit', () => ({ recordAuditEvent: async () => {} }));
 /** The manifest's agents. */
 let agentSpecs: Array<Record<string, unknown>> = [];
 mock.module('../agents', () => ({
-  loadProjectAgents: async () => ({ specs: agentSpecs, errors: [], defaultAgent: 'default', builtinAgents: { my_kortix: false } }),
+  loadProjectAgents: async (_project: unknown, options?: Record<string, unknown>) => {
+    agentLoadCalls.push(options);
+    return { specs: agentSpecs, errors: [], defaultAgent: 'default', builtinAgents: { my_kortix: false } };
+  },
   agentGrantAllowsRepository: () => agentAllowsRepository,
   sandboxFromLoadedAgents: () => null,
   networkFromLoadedAgents: () => null,
@@ -108,6 +112,7 @@ beforeEach(() => {
   agentAllowsRepository = false;
   launcherMayRead = false;
   launcherAsked = undefined;
+  agentLoadCalls = [];
   servable = () => true;
   config.KORTIX_URL = 'https://api.example.test';
   // A non-default operator config, so the free-tier test can tell the RESOLVED
@@ -125,6 +130,16 @@ test('billing 402 is the only create gate and inserts nothing', async () => {
   expect(result.error?.status).toBe(402);
   expect(result.error?.body.code).not.toBe('concurrent_session_limit');
   expect(inserted).toBeUndefined();
+});
+
+test('session create reads the roster without forcing a synchronous git tip check', async () => {
+  const result = await createProjectSession({
+    project, userId: 'synthetic-user', requestingPrincipalType: 'human', body: {},
+  });
+  expect(result.error).toBeUndefined();
+  // The first read resolves the create-time roster, before the session row.
+  expect(agentLoadCalls[0]).toEqual({ rethrowReadErrors: true });
+  expect(agentLoadCalls[0]).not.toHaveProperty('forceRefresh');
 });
 
 test('insert stores the exact create-time metadata fields and override order', async () => {

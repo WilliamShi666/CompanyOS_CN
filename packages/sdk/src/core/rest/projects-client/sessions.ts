@@ -2,7 +2,11 @@
 
 import { type ApiClientOptions, ApiError, backendApi } from '../../http/api-client';
 import { retiredEndpointError } from '../../http/api/errors';
-import { markSessionFresh } from '../../http/fresh-sessions';
+import {
+  clearSessionCreatePending,
+  markSessionCreatePending,
+  markSessionFresh,
+} from '../../http/fresh-sessions';
 import { querySuffix } from '../../http/url';
 import { currentSavedCopyStore } from '../../session-sync/saved-copy-store';
 import { noteSessionDeleted, noteSessionStopped } from '../../http/session-stopped';
@@ -972,9 +976,31 @@ export async function unshareTurn(projectId: string, sessionId: string, turnId: 
  * provisions/resumes idempotently and reports readiness.
  */
 export async function createWorkspaceSession(projectId: string, input?: CreateProjectSessionInput) {
-  const session = unwrap(
-    await backendApi.post<ProjectSession>(`/workspaces/${projectId}/sessions`, input ?? {}),
-  );
+  const mintedId = input?.session_id;
+  // The caller minted the id before the POST. Keep a 404 non-authoritative
+  // while the server may still be preparing git and committing the row.
+  markSessionCreatePending(mintedId);
+  let session: ProjectSession;
+  try {
+    session = unwrap(
+      await backendApi.post<ProjectSession>(`/workspaces/${projectId}/sessions`, input ?? {}),
+    );
+  } catch (error) {
+    // An explicit client refusal is definitive; a transport timeout, 5xx or
+    // 429 may still commit after the caller stopped waiting, so leave its TTL.
+    const status = error instanceof ApiError ? error.status : undefined;
+    if (
+      mintedId &&
+      typeof status === 'number' &&
+      status >= 400 &&
+      status < 500 &&
+      status !== 408 &&
+      status !== 429
+    ) {
+      clearSessionCreatePending(mintedId);
+    }
+    throw error;
+  }
   // Mark freshly-created EMPTY sessions so the session page shows the instant
   // typeable shell instead of the resume loader. THE chokepoint for every empty
   // project-session create path (sidebar button, ⌘T shortcut, command palette).
@@ -984,6 +1010,8 @@ export async function createWorkspaceSession(projectId: string, input?: CreatePr
   if (!input?.initial_prompt && !input?.fork_from_session_id) {
     markSessionFresh((session as ProjectSession | undefined)?.session_id);
   }
+  clearSessionCreatePending(mintedId);
+  clearSessionCreatePending((session as ProjectSession | undefined)?.session_id);
   return session;
 }
 
@@ -1026,11 +1054,15 @@ export async function getWorkspaceSession(
   sessionId: string,
   options?: { showErrors?: boolean },
 ) {
-  return unwrap(
+  const session = unwrap(
     await backendApi.get<ProjectSession>(`/workspaces/${projectId}/sessions/${sessionId}`, {
       showErrors: options?.showErrors,
     }),
   );
+  // This is the confirmation probe after an ambiguous create: the row is now
+  // visible, so later readers must not keep treating its 404 as a race.
+  clearSessionCreatePending(sessionId);
+  return session;
 }
 
 /** @deprecated Use `getWorkspaceSession`. Kept permanently. */

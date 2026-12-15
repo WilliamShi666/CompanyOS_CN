@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  SESSION_CREATE_CONFIRM_ATTEMPTS,
+  SESSION_CREATE_CONFIRM_DELAY_MS,
   confirmCommitted,
   errorCode,
   getRequiredConnectorConnections,
@@ -147,6 +149,11 @@ describe('errorCode', () => {
 
 describe('confirmCommitted — ask the server before calling an ambiguous create a failure', () => {
   const noSleep = async () => {};
+
+  test('the session-create confirmation window covers the observed 112s slow create', () => {
+    const windowMs = (SESSION_CREATE_CONFIRM_ATTEMPTS - 1) * SESSION_CREATE_CONFIRM_DELAY_MS;
+    expect(windowMs).toBeGreaterThan(112_477);
+  });
 
   test('true on the first probe that sees the commit, without probing again', async () => {
     let probes = 0;
