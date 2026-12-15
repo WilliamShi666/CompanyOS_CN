@@ -29,6 +29,7 @@ import {
   healthServesRuntimeFloor,
   readRuntimeFloorRecord,
   RUNTIME_FLOOR_METADATA_KEY,
+  RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS,
   RUNTIME_FLOOR_RESTART_METADATA_KEY,
   RUNTIME_FLOOR_STAGE_BUDGET_MS,
   RUNTIME_FLOOR_STAMP_VERSION,
@@ -44,7 +45,7 @@ import { serializeSandboxRow, sessionRuntimeUrlPath } from './stopped-wake-resul
 const HEALTH_TIMEOUT_MS = 8_000;
 const RESTART_EXEC_TIMEOUT_MS = 20_000;
 const INITIAL_TURN_FLOOR_POLL_MS = 5_000;
-const INITIAL_TURN_FLOOR_WATCH_MAX_MS = RUNTIME_FLOOR_STAGE_BUDGET_MS;
+const INITIAL_TURN_FLOOR_WATCH_MAX_MS = RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS;
 
 /**
  * Answers `null` when the open continues: the box serves the floor, its health
@@ -361,6 +362,9 @@ export async function allowInitialTurnAtRuntimeFloor(input: {
     turnHeld: metadataHoldsAcceptedTurn(input.metadata),
     canExec,
     nowMs,
+    stageBudgetMs: input.restart
+      ? RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS
+      : RUNTIME_FLOOR_STAGE_BUDGET_MS,
   });
   await writeRecord(input.sandboxId, { below: storedSpell(spell) }).catch((err) =>
     logger.warn('[runtime-floor] could not store the first-turn hold', {
@@ -423,6 +427,8 @@ interface InitialTurnFloorWatchRow {
   metadata: unknown;
 }
 
+// replica-local: deduplicates watches on one API replica; the restart claim
+// is a cross-replica CAS, so duplicate watches on other replicas are safe.
 const initialTurnFloorWatches = new Map<string, Promise<void>>();
 
 /**
@@ -504,6 +510,7 @@ export async function watchInitialTurnRuntimeFloor(input: {
         turnHeld: false,
         canExec: providerCanExec(row.provider),
         nowMs,
+        stageBudgetMs: maxMs,
       });
       if (decision.action === 'refuse') {
         logger.warn('[runtime-floor] the first turn cannot reach the runtime floor', {

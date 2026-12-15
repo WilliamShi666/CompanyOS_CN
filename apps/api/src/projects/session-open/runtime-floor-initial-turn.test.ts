@@ -310,6 +310,66 @@ describe('allowInitialTurnAtRuntimeFloor', () => {
     expect(updateSets.some((set) => writtenMetadataFragment(set, 'runtimeFloorRestart') !== null)).toBe(true);
   });
 
+  test('keeps watching a slow cn-e2b download past the open-path staging budget', async () => {
+    sandboxRow = runningSandboxRow();
+    healthBodies = [...Array(30).fill(unstagedHealth), stagedHealth];
+    let clock = NOW;
+    const scheduled: Promise<void>[] = [];
+
+    const allowed = await allowInitialTurnAtRuntimeFloor({
+      sandboxId: 'sbx-1',
+      externalId: 'ext-1',
+      metadata: {},
+      nowMs: clock,
+      restart: { sessionId: 'sess-1', provider: 'cn-e2b' },
+      watch: {
+        pollIntervalMs: 5_000,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
+      scheduleWatch: (work) => scheduled.push(work),
+    });
+
+    expect(allowed).toBe(false);
+    expect(scheduled).toHaveLength(1);
+    await scheduled[0];
+
+    expect(clock - NOW).toBe(150_000);
+    expect(providerExecCalls).toBe(1);
+    expect(updateSets.some((set) => writtenMetadataFragment(set, 'runtimeFloorRestart') !== null)).toBe(true);
+  });
+
+  test('schedules the watch when a held first turn starts after the open-path staging budget', async () => {
+    healthBodies = [unstagedHealth];
+    const scheduled: Promise<void>[] = [];
+    const since = new Date(NOW - 150_000).toISOString();
+
+    const allowed = await allowInitialTurnAtRuntimeFloor({
+      sandboxId: 'sbx-1',
+      externalId: 'ext-1',
+      metadata: {
+        runtimeFloor: {
+          below: { externalId: 'ext-1', since, seenAt: since },
+        },
+      },
+      nowMs: NOW,
+      restart: { sessionId: 'sess-1', provider: 'cn-e2b' },
+      watch: {
+        pollIntervalMs: 1,
+        maxMs: 10,
+        now: () => 0,
+        sleep: async () => {},
+      },
+      scheduleWatch: (work) => scheduled.push(work),
+    });
+
+    expect(allowed).toBe(false);
+    expect(scheduled).toHaveLength(1);
+    await scheduled[0];
+  });
+
   test('stamps a watched daemon that reaches the floor without stopping it', async () => {
     sandboxRow = runningSandboxRow();
     healthBodies = [floorHealth];

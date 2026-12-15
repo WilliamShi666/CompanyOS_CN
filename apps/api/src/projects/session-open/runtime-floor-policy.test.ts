@@ -8,6 +8,7 @@ import {
   decideRuntimeFloorWhileBooting,
   readRuntimeFloorRecord,
   RUNTIME_FLOOR_CAPABILITIES,
+  RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS,
   RUNTIME_FLOOR_REFUSAL_LOG_WINDOW_MS,
   RUNTIME_FLOOR_RESTART_BUDGET_MS,
   RUNTIME_FLOOR_SPELL_GAP_MS,
@@ -83,6 +84,26 @@ describe('decideRuntimeFloor', () => {
   test('waits for the old daemon to stage the current one, then refuses', () => {
     expect(decide(oldDaemon(), spell({ since: iso(-RUNTIME_FLOOR_STAGE_BUDGET_MS + 1_000) }))).toEqual({ action: 'wait', why: 'staging' });
     expect(decide(oldDaemon(), spell({ since: iso(-RUNTIME_FLOOR_STAGE_BUDGET_MS) }))).toEqual({ action: 'refuse', why: 'not_staged' });
+  });
+
+  test('a first-turn watch can pass a longer staging budget for a slow download', () => {
+    const slow = spell({ since: iso(-RUNTIME_FLOOR_STAGE_BUDGET_MS - 75_000) });
+    expect(decideRuntimeFloor({
+      health: oldDaemon(),
+      spell: slow,
+      turnHeld: false,
+      canExec: true,
+      nowMs: NOW,
+      stageBudgetMs: RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS,
+    })).toEqual({ action: 'wait', why: 'staging' });
+    expect(decideRuntimeFloor({
+      health: oldDaemon(),
+      spell: spell({ since: iso(-RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS) }),
+      turnHeld: false,
+      canExec: true,
+      nowMs: NOW,
+      stageBudgetMs: RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS,
+    })).toEqual({ action: 'refuse', why: 'not_staged' });
   });
 
   test('a pinned daemon never updates: refused at once', () => {

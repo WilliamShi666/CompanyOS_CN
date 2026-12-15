@@ -59,6 +59,16 @@ export const RUNTIME_FLOOR_RESTART_METADATA_KEY = 'runtimeFloorRestart';
  */
 export const RUNTIME_FLOOR_STAGE_BUDGET_MS = 120_000;
 
+/**
+ * How long a first-turn background watch may wait for a box to stage the
+ * current daemon. A first-turn session has no client open to retry the floor
+ * check, and a cn-e2b box downloads ~286 MB (cli + agent) before it stages.
+ * Concurrent child sessions measured 195 s on cn-e2b, past the open-path
+ * budget. Waiting longer here recovers the turn without delaying a person's
+ * open.
+ */
+export const RUNTIME_FLOOR_FIRST_TURN_STAGE_BUDGET_MS = 10 * 60_000;
+
 /** How long the current daemon may take to answer after the old one is stopped. Measured: 2-3 s. */
 export const RUNTIME_FLOOR_RESTART_BUDGET_MS = 90_000;
 
@@ -216,7 +226,7 @@ function stagedCurrentDaemon(health: Record<string, unknown>): boolean {
  *   installs the staged daemon before it starts the next one. Never under a
  *   running turn: the old daemon installs it itself at the turn end.
  * - Nothing staged yet: wait for the old daemon's own update pass, at most
- *   `RUNTIME_FLOOR_STAGE_BUDGET_MS`, then refuse.
+ *   `stageBudgetMs` (default `RUNTIME_FLOOR_STAGE_BUDGET_MS`), then refuse.
  * - Stopped once and still below the floor after `RUNTIME_FLOOR_RESTART_BUDGET_MS`:
  *   refuse. A box's old daemon is stopped at most once per
  *   `RUNTIME_FLOOR_SPELL_GAP_MS`, across replicas, because two fast exits make
@@ -228,8 +238,11 @@ export function decideRuntimeFloor(input: {
   turnHeld: boolean;
   canExec: boolean;
   nowMs: number;
+  /** Override the staging wait; first-turn recovery allows a slow download. */
+  stageBudgetMs?: number;
 }): RuntimeFloorDecision {
   const { health, spell, turnHeld, canExec, nowMs } = input;
+  const stageBudgetMs = input.stageBudgetMs ?? RUNTIME_FLOOR_STAGE_BUDGET_MS;
   if (healthServesRuntimeFloor(health)) return { action: 'serve' };
   if (isRecord(health.runtime) && health.runtime.pinned === true) return { action: 'refuse', why: 'pinned' };
   if (spell.restartedAt) {
@@ -246,7 +259,7 @@ export function decideRuntimeFloor(input: {
     return { action: 'restart' };
   }
   const sinceMs = Date.parse(spell.since);
-  if (Number.isFinite(sinceMs) && nowMs - sinceMs < RUNTIME_FLOOR_STAGE_BUDGET_MS) return { action: 'wait', why: 'staging' };
+  if (Number.isFinite(sinceMs) && nowMs - sinceMs < stageBudgetMs) return { action: 'wait', why: 'staging' };
   if (turnRunning) return { action: 'wait', why: 'turn_running' };
   return { action: 'refuse', why: 'not_staged' };
 }
