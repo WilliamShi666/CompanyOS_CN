@@ -12,9 +12,9 @@ import { ABORT_END_ERROR_NAMES } from '../session-turn-ledger';
 import { SUBAGENT_NOTIFY_PARENT_KEY, type TurnStreamRelayBody } from '@kortix/api-contract/runtime-relay';
 import { TEAM_LEAD_KEY } from '@kortix/api-contract/multi-agent';
 import { isTurnErrorCode } from '@kortix/api-contract/transcript';
-import { projectSessions } from '@kortix/db';
+import { projectSessions, sessionSandboxes } from '@kortix/db';
 import { genuiToMarkdown } from '@kortix/sdk/genui';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { type TeamsFormSpec, buildFormCard } from '../../channels/teams/cards';
 import { notifySessionChannel, settleSessionChat } from '../../channels/core/session-notice';
 import { notifyTurnAnswer } from '../../channels/core/turn-answer';
@@ -33,6 +33,7 @@ import { refreshRuntimeProjection } from '../lib/session-runtime-projection-refr
 import { notifyTurnEnded } from '../lib/config-convergence-triggers';
 import { recordTriggerRunEnd } from '../lib/trigger-run-outcome';
 import { childIdleGraceMs } from '../sandbox-deadline';
+import { allowInitialTurnAtRuntimeFloor } from '../session-open/runtime-floor';
 import {
   abandonSandboxTurn,
   acceptSandboxTurn,
@@ -111,6 +112,95 @@ export function requireSandboxCredential(
   return c.json({ error: `${kind} requires a sandbox token` }, 403);
 }
 
+const INITIAL_TURN_BINDING_WAIT_MS = 5_000;
+const INITIAL_TURN_BINDING_POLL_MS = 100;
+
+interface InitialTurnBindingRow {
+  externalId: string | null;
+  metadata: unknown;
+}
+
+export interface ClaimInitialTurnOptions {
+  /** Test seam: how long the claim waits for `provider.create` to store `external_id`. */
+  bindingWaitMs?: number;
+  bindingPollMs?: number;
+  readBinding?: (input: {
+    sandboxId: string;
+    sessionId: string;
+    projectId: string;
+    accountId: string;
+  }) => Promise<InitialTurnBindingRow | null>;
+}
+
+async function readInitialTurnBinding(input: {
+  sandboxId: string;
+  sessionId: string;
+  projectId: string;
+  accountId: string;
+}): Promise<InitialTurnBindingRow | null> {
+  const [row] = await db
+    .select({
+      externalId: sessionSandboxes.externalId,
+      metadata: sessionSandboxes.metadata,
+    })
+    .from(sessionSandboxes)
+    .where(
+      and(
+        eq(sessionSandboxes.sandboxId, input.sandboxId),
+        eq(sessionSandboxes.sessionId, input.sessionId),
+        eq(sessionSandboxes.projectId, input.projectId),
+        eq(sessionSandboxes.accountId, input.accountId),
+        inArray(sessionSandboxes.status, ['provisioning', 'active']),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * A cached template daemon can claim its first turn while `provider.create` is
+ * still running. Its sandbox row and token already exist, but the API writes
+ * `external_id` only when create returns. Without that id the runtime-floor
+ * check cannot read the box's health, so wait for the binding and never treat
+ * a missing id as a pass. After the bounded wait the claim answers 503 and the
+ * daemon retries.
+ */
+async function resolveInitialTurnBinding(input: {
+  sandboxId: string;
+  sessionId: string;
+  projectId: string;
+  accountId: string;
+  externalId: string | null;
+  metadata: Record<string, unknown>;
+  options: ClaimInitialTurnOptions;
+}): Promise<{ externalId: string; metadata: Record<string, unknown> } | null> {
+  if (input.externalId) return { externalId: input.externalId, metadata: input.metadata };
+  const waitMs = Math.max(0, input.options.bindingWaitMs ?? INITIAL_TURN_BINDING_WAIT_MS);
+  const pollMs = Math.max(1, input.options.bindingPollMs ?? INITIAL_TURN_BINDING_POLL_MS);
+  const read = input.options.readBinding ?? readInitialTurnBinding;
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const row = await read({
+      sandboxId: input.sandboxId,
+      sessionId: input.sessionId,
+      projectId: input.projectId,
+      accountId: input.accountId,
+    });
+    const externalId =
+      typeof row?.externalId === 'string' && row.externalId.trim() ? row.externalId : null;
+    if (externalId) {
+      const metadata =
+        row && row.metadata !== null && typeof row.metadata === 'object' && !Array.isArray(row.metadata)
+          ? (row.metadata as Record<string, unknown>)
+          : input.metadata;
+      return { externalId, metadata };
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return null;
+    await Bun.sleep(Math.min(pollMs, remaining));
+  }
+}
+
 // The daemon claims its first prompt through the session-bound credential.
 // No prompt or turn-ledger identifier belongs in the VM environment.
 // The answer also carries the durable runtime root pin (`runtime_session_id`). A daemon without a
@@ -129,13 +219,15 @@ export async function claimInitialTurn(
   turnStreamMetadata: Record<string, unknown>,
   runtimeSessionId: string | null,
   boot: { sessionId: string; projectId: string; accountId: string; agentName: string | null; promptBody: boolean },
+  authenticatedSandboxExternalId: string | null = null,
+  options: ClaimInitialTurnOptions = {},
 ): Promise<Response> {
   const claimStartedMs = Date.now();
   const denial = requireSandboxCredential(c, authenticatedSandboxId, 'initial_turn_claim');
   if (denial) return denial;
   // The pinned root, under its W3 name and its pre-W3 name (an older daemon reads it).
   const pin = { runtime_session_id: runtimeSessionId };
-  const sandboxMetadata = (authenticatedSandboxMetadata ?? {}) as Record<string, unknown>;
+  let sandboxMetadata = (authenticatedSandboxMetadata ?? {}) as Record<string, unknown>;
   const activeTurns =
     sandboxMetadata.activeTurns &&
     typeof sandboxMetadata.activeTurns === 'object' &&
@@ -150,11 +242,38 @@ export async function claimInitialTurn(
     typeof turnStreamMetadata.initial_prompt === 'string'
       ? turnStreamMetadata.initial_prompt.trim()
       : '';
+  const enforceRuntimeFloor = async (): Promise<Response | null> => {
+    const binding = await resolveInitialTurnBinding({
+      sandboxId: authenticatedSandboxId!,
+      sessionId: boot.sessionId,
+      projectId: boot.projectId,
+      accountId: boot.accountId,
+      externalId: authenticatedSandboxExternalId,
+      metadata: sandboxMetadata,
+      options,
+    });
+    if (!binding) {
+      logger.warn('[runtime-floor] sandbox has no external id yet; retry the initial turn claim', {
+        sandbox_id: authenticatedSandboxId,
+        session_id: boot.sessionId,
+      });
+      return c.json({ error: 'sandbox runtime is not ready; retry the claim' }, 503);
+    }
+    sandboxMetadata = binding.metadata;
+    const allowed = await allowInitialTurnAtRuntimeFloor({
+      sandboxId: authenticatedSandboxId!,
+      externalId: binding.externalId,
+      metadata: sandboxMetadata,
+    });
+    return allowed ? null : c.json({ ok: true, initial_turn: null, ...pin });
+  };
   if (!prompt) {
     if (!boot.promptBody) {
       await releaseBootHold(boot.sessionId);
       return c.json({ ok: true, initial_turn: null, ...pin });
     }
+    const floorDenied = await enforceRuntimeFloor();
+    if (floorDenied) return floorDenied;
     const held = await claimBootPrompt({ ...boot, sandboxId: authenticatedSandboxId! });
     return c.json({
       ok: true,
@@ -170,6 +289,8 @@ export async function claimInitialTurn(
   if (typeof messageId !== 'string' || !messageId.trim()) {
     return c.json({ ok: true, initial_turn: null, ...pin });
   }
+  const floorDenied = await enforceRuntimeFloor();
+  if (floorDenied) return floorDenied;
   // The ledger knows the message before the daemon admits it, as for a
   // composer's boot prompt (boot-claim.ts): its `turn_begin` cannot adopt the
   // same message as a second turn. Observation, like every ledger write: a

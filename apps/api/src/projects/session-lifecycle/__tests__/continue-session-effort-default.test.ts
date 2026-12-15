@@ -11,6 +11,7 @@
 // dropped, never sent.
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { projectSessions, projects, sessionSandboxes } from '@kortix/db';
+import { RUNTIME_FLOOR_STAMP_VERSION } from '../../session-open/runtime-floor-policy';
 
 const SESSION_ID = 'sess-effort-1';
 const ACCOUNT_ID = 'acct-1';
@@ -162,7 +163,11 @@ function awakeSession(extra: Record<string, unknown> = {}) {
   boxRow = {
     status: 'active',
     externalId: EXTERNAL_ID,
-    metadata: { runtimeFloor: { current: { externalId: EXTERNAL_ID, at: new Date().toISOString() } } },
+    metadata: {
+      runtimeFloor: {
+        current: { externalId: EXTERNAL_ID, at: new Date().toISOString(), version: RUNTIME_FLOOR_STAMP_VERSION },
+      },
+    },
   };
 }
 

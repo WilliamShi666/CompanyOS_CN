@@ -8,17 +8,39 @@
  * cannot update is refused with a plain reason: its identity is immutable (it
  * may hold uncommitted work, migration 20260711210000000), so it is never
  * swapped for an empty box here. Its session log stays readable. No client,
- * and no API path, ever talks to a daemon below the floor. The floor is a
- * capability, never a version or a harness name.
+ * and no API path, ever talks to a daemon below the floor. The floor is a set
+ * of capabilities, never a daemon version or a harness name. Every requirement
+ * is a daemon build capability, so it excludes a cached template daemon
+ * whichever harness the session uses.
  *
  * This file is the policy, with no I/O. `runtime-floor.ts` wires it to the box,
  * the provider and the database.
  */
-import { RUNTIME_LOG_CAPABILITY } from '@kortix/api-contract/runtime-relay';
+import {
+  HARNESS_CONTROL_PROXY_CAPABILITY,
+  RUNTIME_LOG_CAPABILITY,
+} from '@kortix/api-contract/runtime-relay';
 import { isRecord } from '@kortix/shared/guards';
 
-/** A daemon that lists this serves the session log routes every client reads. */
-export const RUNTIME_FLOOR_CAPABILITY = RUNTIME_LOG_CAPABILITY;
+/**
+ * The capabilities a daemon at the runtime floor lists in `/kortix/health`.
+ *
+ * - `runtime.log.v1`: the session log and pending routes every client reads.
+ * - `harness.control-proxy.v1`: the loopback control proxy an external harness
+ *   uses for API and git auth. A cached template daemon from before the proxy
+ *   lists the log capability but cannot authenticate its first turn.
+ */
+export const RUNTIME_FLOOR_CAPABILITIES = [
+  RUNTIME_LOG_CAPABILITY,
+  HARNESS_CONTROL_PROXY_CAPABILITY,
+] as const;
+
+/**
+ * The `metadata.runtimeFloor.current` stamp version. Bump this when
+ * `RUNTIME_FLOOR_CAPABILITIES` grows: a stamp proves one exact floor contract,
+ * so a stamp written under an older contract must not bypass the new floor.
+ */
+export const RUNTIME_FLOOR_STAMP_VERSION = 2;
 
 /** The sandbox metadata key that records the floor checks of one box. */
 export const RUNTIME_FLOOR_METADATA_KEY = 'runtimeFloor';
@@ -66,7 +88,7 @@ export interface RuntimeFloorBelow {
 /** `metadata.runtimeFloor` on a sandbox row. */
 export interface RuntimeFloorRecord {
   /** The box served the floor: the delivery fast path may use it. */
-  current?: { externalId: string; at: string };
+  current?: { externalId: string; at: string; version: number };
   below?: RuntimeFloorBelow;
   /** From `RUNTIME_FLOOR_RESTART_METADATA_KEY`. */
   restart?: { externalId: string; at: string };
@@ -86,8 +108,13 @@ export function readRuntimeFloorRecord(metadata: Record<string, unknown> | null 
   if (!isRecord(raw)) return {};
   const record: RuntimeFloorRecord = {};
   const current = raw.current;
-  if (isRecord(current) && typeof current.externalId === 'string' && typeof current.at === 'string') {
-    record.current = { externalId: current.externalId, at: current.at };
+  if (
+    isRecord(current) &&
+    typeof current.externalId === 'string' &&
+    typeof current.at === 'string' &&
+    current.version === RUNTIME_FLOOR_STAMP_VERSION
+  ) {
+    record.current = { externalId: current.externalId, at: current.at, version: RUNTIME_FLOOR_STAMP_VERSION };
   }
   const below = raw.below;
   if (isRecord(below) && typeof below.externalId === 'string' && typeof below.since === 'string' && typeof below.seenAt === 'string') {
@@ -105,8 +132,15 @@ export function boxServesRuntimeFloor(metadata: Record<string, unknown> | null |
   return readRuntimeFloorRecord(metadata).current?.externalId === externalId;
 }
 
+/** Does this capability list carry every capability the runtime floor requires? */
+export function capabilitiesServeRuntimeFloor(capabilities: unknown): boolean {
+  if (!Array.isArray(capabilities)) return false;
+  const listed = new Set(capabilities.filter((capability): capability is string => typeof capability === 'string'));
+  return RUNTIME_FLOOR_CAPABILITIES.every((capability) => listed.has(capability));
+}
+
 export function healthServesRuntimeFloor(health: unknown): boolean {
-  return isRecord(health) && Array.isArray(health.capabilities) && health.capabilities.includes(RUNTIME_FLOOR_CAPABILITY);
+  return isRecord(health) && capabilitiesServeRuntimeFloor(health.capabilities);
 }
 
 /**

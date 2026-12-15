@@ -17,18 +17,19 @@ import { logger } from '../../lib/logger';
 import { getProvider, type ProviderName } from '../../platform/providers';
 import { db } from '../../shared/db';
 import { sandboxRuntimeEndpoint } from '../runtime-session-mapping';
-import { sessionHoldsTurnAuthority } from '../session-lifecycle/inbox-admission';
 import { sessionRuntimeFetch } from '../session-lifecycle/runtime-fetch';
+import { RUNNING_SANDBOX_STATUSES, storedSandboxTurns } from '../session-turn-ledger';
 import {
   claimRuntimeFloorRefusalLog,
+  capabilitiesServeRuntimeFloor,
   currentBelowSpell,
   decideRuntimeFloor,
   decideRuntimeFloorWhileBooting,
   healthServesRuntimeFloor,
   readRuntimeFloorRecord,
-  RUNTIME_FLOOR_CAPABILITY,
   RUNTIME_FLOOR_METADATA_KEY,
   RUNTIME_FLOOR_RESTART_METADATA_KEY,
+  RUNTIME_FLOOR_STAMP_VERSION,
   runtimeFloorRestartCommand,
   runtimeFloorRestartCutoff,
   type RuntimeFloorBelow,
@@ -56,16 +57,53 @@ export async function holdBelowRuntimeFloor(
 ): Promise<SessionStartResult | null> {
   const record = readRuntimeFloorRecord(row.metadata as Record<string, unknown> | null);
   if (booting) {
-    const whileBooting = decideRuntimeFloorWhileBooting(record, externalId, Date.now());
+    const nowMs = Date.now();
+    const whileBooting = decideRuntimeFloorWhileBooting(record, externalId, nowMs);
     if (whileBooting.action === 'none') return null;
     if (whileBooting.action === 'refuse')
-      return refuse(args, row, externalId, whileBooting.why, currentBelowSpell(record, externalId, Date.now()),
-        claimRuntimeFloorRefusalLog(externalId, whileBooting.why, Date.now()));
+      return refuse(args, row, externalId, whileBooting.why, currentBelowSpell(record, externalId, nowMs),
+        claimRuntimeFloorRefusalLog(externalId, whileBooting.why, nowMs));
+    // The harness has no root yet when the floor held its first turn, so the
+    // open says "booting" even though the daemon answers health. Judge an
+    // answering daemon: one that already staged the current build is stopped
+    // now instead of waiting for its own uptime-gated self-swap.
+    const health = await readHealth(externalId, args.loaded.userId);
+    if (health && healthServesRuntimeFloor(health)) {
+      await stampServing(row.sandboxId, record, externalId);
+      return null;
+    }
+    if (health) {
+      const decision = decideRuntimeFloor({
+        health,
+        spell: whileBooting.spell,
+        turnHeld: sessionHoldsAcceptedTurn(row),
+        canExec: providerCanExec(row.provider),
+        nowMs,
+      });
+      if (decision.action === 'restart') {
+        logger.info('[runtime-floor] box below the runtime floor', {
+          session_id: row.sessionId,
+          sandbox_id: row.sandboxId,
+          external_id: externalId,
+          decision: decision.action,
+          why: null,
+          below_since: whileBooting.spell.since,
+        });
+        await writeRecord(row.sandboxId, { below: storedSpell(whileBooting.spell) });
+        if (await claimRestart(row.sandboxId, externalId, nowMs)) {
+          await stopOldDaemon(row, externalId);
+        }
+        return holdingAnswer(args, row, externalId);
+      }
+      if (decision.action === 'refuse')
+        return refuse(args, row, externalId, decision.why, whileBooting.spell,
+          claimRuntimeFloorRefusalLog(externalId, decision.why, nowMs));
+    }
     await writeRecord(row.sandboxId, { below: storedSpell(whileBooting.spell) });
     return holdingAnswer(args, row, externalId);
   }
-  if (capabilities?.includes(RUNTIME_FLOOR_CAPABILITY)) {
-    await stampServing(row, record, externalId);
+  if (capabilitiesServeRuntimeFloor(capabilities)) {
+    await stampServing(row.sandboxId, record, externalId);
     return null;
   }
 
@@ -78,7 +116,7 @@ export async function holdBelowRuntimeFloor(
     return null;
   }
   if (healthServesRuntimeFloor(health)) {
-    await stampServing(row, record, externalId);
+    await stampServing(row.sandboxId, record, externalId);
     return null;
   }
 
@@ -87,7 +125,7 @@ export async function holdBelowRuntimeFloor(
   const decision = decideRuntimeFloor({
     health,
     spell,
-    turnHeld: sessionHoldsTurnAuthority({ status: row.status, metadata: row.metadata }),
+    turnHeld: sessionHoldsAcceptedTurn(row),
     canExec: providerCanExec(row.provider),
     nowMs,
   });
@@ -106,7 +144,7 @@ export async function holdBelowRuntimeFloor(
 
   switch (decision.action) {
     case 'serve':
-      await stampServing(row, record, externalId);
+      await stampServing(row.sandboxId, record, externalId);
       return null;
     case 'wait':
       await writeRecord(row.sandboxId, { below: storedSpell(spell) });
@@ -213,11 +251,25 @@ function providerCanExec(provider: string): boolean {
   }
 }
 
-async function stampServing(row: OpenSessionRow, record: RuntimeFloorRecord, externalId: string): Promise<void> {
+/**
+ * Does this box hold a turn its daemon accepted? A `delivering` turn alone is
+ * not proof of a running turn: a new session's first prompt is `delivering`
+ * from create, and the floor withholds it from an old daemon. The daemon's own
+ * `/kortix/health?turn=1` `turn_in_flight` still vetoes a restart under a
+ * running turn.
+ */
+function sessionHoldsAcceptedTurn(row: OpenSessionRow): boolean {
+  if (!RUNNING_SANDBOX_STATUSES.has(row.status)) return false;
+  return storedSandboxTurns(row.metadata as Record<string, unknown> | null).some(
+    (turn) => turn.state === 'active',
+  );
+}
+
+async function stampServing(sandboxId: string, record: RuntimeFloorRecord, externalId: string): Promise<void> {
   if (record.current?.externalId === externalId && !record.below) return;
-  await writeRecord(row.sandboxId, { current: { externalId, at: new Date().toISOString() } }).catch((err) =>
+  await writeRecord(sandboxId, { current: currentStamp(externalId) }).catch((err) =>
     logger.warn('[runtime-floor] could not stamp the box as current', {
-      sandbox_id: row.sandboxId,
+      sandbox_id: sandboxId,
       err: err instanceof Error ? err.message : String(err),
     }),
   );
@@ -229,7 +281,7 @@ async function stampServing(row: OpenSessionRow, record: RuntimeFloorRecord, ext
  * session that no client polls (a subagent's child, a CLI, a trigger or a
  * channel session) gets no second open until its first turn ends. Without
  * this, every message into that first turn waited for the whole turn. Same
- * rule as an open of a running box: its own health lists the floor
+ * rule as an open of a running box: its own health lists every floor
  * capability. A box below the floor stays unstamped and takes the open path.
  */
 export async function stampIfBoxServesRuntimeFloor(
@@ -241,7 +293,7 @@ export async function stampIfBoxServesRuntimeFloor(
   const health = await readHealth(externalId, undefined);
   if (!health || !healthServesRuntimeFloor(health)) return false;
   try {
-    await writeRecord(sandboxId, { current: { externalId, at: new Date().toISOString() } });
+    await writeRecord(sandboxId, { current: currentStamp(externalId) });
     return true;
   } catch (err) {
     logger.warn('[runtime-floor] could not stamp the box as current', {
@@ -250,6 +302,60 @@ export async function stampIfBoxServesRuntimeFloor(
     });
     return false;
   }
+}
+
+/**
+ * The gate every first turn passes before the daemon receives a prompt.
+ *
+ * A new session's daemon claims its first turn at boot, before any open has
+ * judged the box. So the claim reads `/kortix/health` fresh instead of trusting
+ * an earlier capability list: a cached template daemon lists `runtime.log.v1`
+ * but cannot authenticate an external harness's first turn.
+ *
+ * Returns false only when the readable health is below the floor. The caller
+ * then answers `initial_turn: null` without releasing a boot hold or consuming
+ * an inbox row. An unreadable health stays fail-open, matching an open's
+ * second probe: the daemon is answering the API that just received its claim.
+ */
+export async function allowInitialTurnAtRuntimeFloor(input: {
+  sandboxId: string;
+  externalId: string;
+  metadata: Record<string, unknown> | null;
+  nowMs?: number;
+}): Promise<boolean> {
+  const health = await readHealth(input.externalId, undefined);
+  if (!health) {
+    logger.warn('[runtime-floor] no health to judge the first turn; allowing it unstamped', {
+      sandbox_id: input.sandboxId,
+      external_id: input.externalId,
+    });
+    return true;
+  }
+  const record = readRuntimeFloorRecord(input.metadata);
+  if (healthServesRuntimeFloor(health)) {
+    await stampServing(input.sandboxId, record, input.externalId);
+    return true;
+  }
+  const nowMs = input.nowMs ?? Date.now();
+  const spell = currentBelowSpell(record, input.externalId, nowMs);
+  await writeRecord(input.sandboxId, { below: storedSpell(spell) }).catch((err) =>
+    logger.warn('[runtime-floor] could not store the first-turn hold', {
+      sandbox_id: input.sandboxId,
+      external_id: input.externalId,
+      err: err instanceof Error ? err.message : String(err),
+    }),
+  );
+  logger.info('[runtime-floor] holding the first turn: box below the runtime floor', {
+    sandbox_id: input.sandboxId,
+    external_id: input.externalId,
+    below_since: spell.since,
+  });
+  return false;
+}
+
+/** The `current` stamp for a box that just proved every floor capability. */
+function currentStamp(externalId: string): NonNullable<RuntimeFloorRecord['current']> {
+  return { externalId, at: new Date().toISOString(), version: RUNTIME_FLOOR_STAMP_VERSION };
 }
 
 /** Replaces the whole record: a box below the floor loses its `current` stamp. */

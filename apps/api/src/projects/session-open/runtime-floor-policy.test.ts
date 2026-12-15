@@ -1,15 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import {
   boxServesRuntimeFloor,
+  capabilitiesServeRuntimeFloor,
   claimRuntimeFloorRefusalLog,
   currentBelowSpell,
   decideRuntimeFloor,
   decideRuntimeFloorWhileBooting,
   readRuntimeFloorRecord,
+  RUNTIME_FLOOR_CAPABILITIES,
   RUNTIME_FLOOR_REFUSAL_LOG_WINDOW_MS,
   RUNTIME_FLOOR_RESTART_BUDGET_MS,
   RUNTIME_FLOOR_SPELL_GAP_MS,
   RUNTIME_FLOOR_STAGE_BUDGET_MS,
+  RUNTIME_FLOOR_STAMP_VERSION,
   type RuntimeFloorBelow,
 } from './runtime-floor-policy';
 
@@ -30,14 +33,31 @@ const oldDaemon = (runtime: Record<string, unknown> = {}, extra: Record<string, 
   ...extra,
 });
 const staged = (extra: Record<string, unknown> = {}) => oldDaemon({ agentSwapPending: true, components: { agent: 'staged' } }, extra);
-const current = { daemon: 'ok', capabilities: ['runtime.turns.v1', 'runtime.log.v1'], runtime: { pinned: false } };
+const current = {
+  daemon: 'ok',
+  capabilities: ['runtime.turns.v1', 'runtime.log.v1', 'harness.control-proxy.v1'],
+  runtime: { pinned: false },
+};
+const oldDaemonWithLogOnly = {
+  daemon: 'ok',
+  capabilities: ['runtime.turns.v1', 'runtime.log.v1'],
+  runtime: { pinned: false },
+};
 
 const decide = (health: Record<string, unknown>, s: RuntimeFloorBelow, over: { turnHeld?: boolean; canExec?: boolean; nowMs?: number } = {}) =>
   decideRuntimeFloor({ health, spell: s, turnHeld: over.turnHeld ?? false, canExec: over.canExec ?? true, nowMs: over.nowMs ?? NOW });
 
 describe('decideRuntimeFloor', () => {
-  test('a daemon that lists runtime.log.v1 is served', () => {
+  test('a daemon that lists every floor capability is served', () => {
     expect(decide(current, spell())).toEqual({ action: 'serve' });
+  });
+
+  test('a daemon with the runtime log but no control proxy is below the floor', () => {
+    expect(decide(oldDaemonWithLogOnly, spell())).toEqual({ action: 'wait', why: 'staging' });
+    expect(decide(oldDaemonWithLogOnly, spell({ since: iso(-RUNTIME_FLOOR_STAGE_BUDGET_MS) }))).toEqual({
+      action: 'refuse',
+      why: 'not_staged',
+    });
   });
 
   test('an old daemon with the current one staged is stopped, once', () => {
@@ -142,12 +162,32 @@ describe('readRuntimeFloorRecord', () => {
 });
 
 describe('boxServesRuntimeFloor', () => {
-  test('only the stamped box', () => {
-    const metadata = { runtimeFloor: { current: { externalId: 'sbx_a', at: iso(0) } } };
+  test('only the stamped box at the current floor contract', () => {
+    const metadata = { runtimeFloor: { current: { externalId: 'sbx_a', at: iso(0), version: RUNTIME_FLOOR_STAMP_VERSION } } };
     expect(boxServesRuntimeFloor(metadata, 'sbx_a')).toBe(true);
     expect(boxServesRuntimeFloor(metadata, 'sbx_b')).toBe(false);
+    // A stamp from before the control-proxy capability cannot bypass the floor.
+    expect(boxServesRuntimeFloor({ runtimeFloor: { current: { externalId: 'sbx_a', at: iso(0) } } }, 'sbx_a')).toBe(false);
+    expect(
+      boxServesRuntimeFloor(
+        { runtimeFloor: { current: { externalId: 'sbx_a', at: iso(0), version: RUNTIME_FLOOR_STAMP_VERSION - 1 } } },
+        'sbx_a',
+      ),
+    ).toBe(false);
     expect(boxServesRuntimeFloor({ runtimeFloor: { below: spell() } }, 'sbx_a')).toBe(false);
     expect(boxServesRuntimeFloor(null, 'sbx_a')).toBe(false);
+  });
+});
+
+describe('capabilitiesServeRuntimeFloor', () => {
+  test('requires every floor capability', () => {
+    expect(capabilitiesServeRuntimeFloor([...RUNTIME_FLOOR_CAPABILITIES])).toBe(true);
+    expect(capabilitiesServeRuntimeFloor(['runtime.turns.v1', 'runtime.log.v1'])).toBe(false);
+    expect(capabilitiesServeRuntimeFloor(['runtime.log.v1', 'harness.control-proxy.v1'])).toBe(true);
+    expect(capabilitiesServeRuntimeFloor(['harness.control-proxy.v1'])).toBe(false);
+    expect(capabilitiesServeRuntimeFloor([])).toBe(false);
+    expect(capabilitiesServeRuntimeFloor(null)).toBe(false);
+    expect(capabilitiesServeRuntimeFloor(undefined)).toBe(false);
   });
 });
 

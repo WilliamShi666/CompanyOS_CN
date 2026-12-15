@@ -28,6 +28,7 @@ const SANDBOX_ID = '66666666-6666-4666-8666-666666666666';
 
 let sandboxRow: Record<string, unknown> | null = null;
 let ownedRow: Record<string, unknown> | null = null;
+let ownedRowReads: Array<Record<string, unknown> | null> | null = null;
 let sessionRow: Record<string, unknown> | null = null;
 let updateRows: Array<{ sessionId: string }> = [];
 const updateSets: Array<Record<string, unknown>> = [];
@@ -69,6 +70,12 @@ let confirmOutcome: 'confirmed' | 'pending_delivery' | 'no_prompt' = 'confirmed'
 const dropped: string[] = [];
 let dropOutcome: 'requeued' | 'pending_delivery' | 'no_prompt' | 'already_settled' | 'exhausted' = 'requeued';
 let failDaemonBootWrite = false;
+let initialTurnFloorAllowed = true;
+const initialTurnFloorChecks: Array<Record<string, unknown>> = [];
+const turnLedgerWrites: string[] = [];
+let claimedBootPrompt: { prompt: string; turnToken: string; messageId: string; body: Record<string, unknown> } | null = null;
+const bootClaimInputs: Array<Record<string, unknown>> = [];
+const bootHoldReleases: string[] = [];
 
 /** True when a drizzle `SQL` fragment's literal text names `key`. */
 function sqlMentions(fragment: unknown, key: string): boolean {
@@ -97,7 +104,13 @@ const databaseMock = {
           // The session lookup projects accountId/createdBy; the owned-sandbox
           // lookup projects sessionId/metadata only.
           if ('accountId' in projection) return sessionRow ? [sessionRow] : [];
-          if ('metadata' in projection) return ownedRow ? [ownedRow] : [];
+          if ('metadata' in projection) {
+            if (ownedRowReads) {
+              const next = ownedRowReads.length > 1 ? ownedRowReads.shift()! : ownedRowReads[0];
+              return next ? [next] : [];
+            }
+            return ownedRow ? [ownedRow] : [];
+          }
           return [];
         },
       }),
@@ -187,6 +200,9 @@ mock.module('../session-lifecycle/redelivery', () => ({
 
 mock.module('../session-turn-ledger', () => ({
   ...realTurnLedger,
+  recordTurnLedger: async (_query: unknown, context: string) => {
+    turnLedgerWrites.push(context);
+  },
   recordUnidentifiedTurnCause: async () => causeResult,
   turnCompletionAllowsQueuePromotion: (result: { outcome: string }) =>
     result.outcome === 'closed' ||
@@ -212,6 +228,27 @@ mock.module('../session-lifecycle', () => ({
 
 mock.module('../session-lifecycle/store', () => ({
   promoteNextInboxRow: async () => promotedId,
+}));
+
+const realBootClaim = await import('../session-lifecycle/boot-claim');
+mock.module('../session-lifecycle/boot-claim', () => ({
+  ...realBootClaim,
+  claimBootPrompt: async (input: Record<string, unknown>) => {
+    bootClaimInputs.push(input);
+    return claimedBootPrompt;
+  },
+  releaseBootHold: async (sessionId: string) => {
+    bootHoldReleases.push(sessionId);
+  },
+}));
+
+const realRuntimeFloor = await import('../session-open/runtime-floor');
+mock.module('../session-open/runtime-floor', () => ({
+  ...realRuntimeFloor,
+  allowInitialTurnAtRuntimeFloor: async (input: Record<string, unknown>) => {
+    initialTurnFloorChecks.push(input);
+    return initialTurnFloorAllowed;
+  },
 }));
 
 mock.module('../session-lifecycle/forwarded-strand-reconcile', () => ({
@@ -295,6 +332,7 @@ mock.module('../lib/notification-recipients', () => ({
 
 const { projectsApp } = await import('../lib/app');
 (await import('./turn-stream')).registerTurnStreamRoutes();
+const { claimInitialTurn } = await import('./turn-stream-handlers');
 
 function buildApp(ctx: Record<string, unknown> = {}) {
   const app = new Hono<{ Variables: Record<string, unknown> }>();
@@ -342,7 +380,8 @@ beforeEach(() => {
   // A sandbox credential that is scoped to both the project and the session.
   // The two scope-refusal tests null the matching row.
   sandboxRow = { sandboxId: SANDBOX_ID, sessionId: SESSION_ID };
-  ownedRow = { sessionId: SESSION_ID, metadata: {} };
+  ownedRow = { sessionId: SESSION_ID, metadata: {}, externalId: 'ext-1' };
+  ownedRowReads = null;
   sessionRow = session();
   updateRows = [{ sessionId: SESSION_ID }];
   updateSets.length = 0;
@@ -380,6 +419,12 @@ beforeEach(() => {
   steerTargets = {};
   confirmOutcome = 'confirmed';
   failDaemonBootWrite = false;
+  initialTurnFloorAllowed = true;
+  initialTurnFloorChecks.length = 0;
+  turnLedgerWrites.length = 0;
+  claimedBootPrompt = null;
+  bootClaimInputs.length = 0;
+  bootHoldReleases.length = 0;
 });
 
 describe('POST /v1/projects/:projectId/turn-stream — sleeve gates', () => {
@@ -523,6 +568,7 @@ describe('POST /v1/projects/:projectId/turn-stream — initial_turn_claim', () =
     sessionRow = session({ initial_prompt: 'build it' });
     ownedRow = {
       sessionId: SESSION_ID,
+      externalId: 'ext-1',
       metadata: { activeTurns: { 'turn-token-1': { state: 'delivering', messageId: 'msg_1' } } },
     };
     const response = await post({ session_id: SESSION_ID, kind: 'initial_turn_claim' }, sandboxCtx);
@@ -561,6 +607,7 @@ describe('POST /v1/projects/:projectId/turn-stream — initial_turn_claim', () =
     sandboxRow = { sandboxId: SANDBOX_ID, sessionId: SESSION_ID };
     ownedRow = {
       sessionId: SESSION_ID,
+      externalId: 'ext-1',
       metadata: {
         activeTurns: {
           'turn-token-1': { state: 'delivering', messageId: 'msg_1' },
@@ -574,6 +621,185 @@ describe('POST /v1/projects/:projectId/turn-stream — initial_turn_claim', () =
       initial_turn: { prompt: 'build it', turn_token: 'turn-token-1', message_id: 'msg_1' },
       runtime_session_id: null,
     });
+    expect(initialTurnFloorChecks).toEqual([
+      {
+        sandboxId: SANDBOX_ID,
+        externalId: 'ext-1',
+        metadata: ownedRow!.metadata,
+      },
+    ]);
+    expect(turnLedgerWrites).toHaveLength(1);
+  });
+
+  test('waits for the provider external id before judging the runtime floor', async () => {
+    const metadata = {
+      activeTurns: {
+        'turn-token-1': { state: 'delivering', messageId: 'msg_1' },
+      },
+    };
+    sessionRow = session({ initial_prompt: 'build it' });
+    sandboxRow = { sandboxId: SANDBOX_ID, sessionId: SESSION_ID };
+    ownedRowReads = [
+      { sessionId: SESSION_ID, metadata, externalId: null },
+      { sessionId: SESSION_ID, metadata, externalId: null },
+      { sessionId: SESSION_ID, metadata, externalId: 'ext-1' },
+    ];
+
+    const response = await post({ session_id: SESSION_ID, kind: 'initial_turn_claim' }, sandboxCtx);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      initial_turn: { prompt: 'build it', turn_token: 'turn-token-1', message_id: 'msg_1' },
+      runtime_session_id: null,
+    });
+    expect(initialTurnFloorChecks).toEqual([
+      { sandboxId: SANDBOX_ID, externalId: 'ext-1', metadata },
+    ]);
+    expect(turnLedgerWrites).toHaveLength(1);
+  });
+
+  test('does not deliver the first prompt when the newly bound box is below the floor', async () => {
+    initialTurnFloorAllowed = false;
+    const metadata = {
+      activeTurns: {
+        'turn-token-1': { state: 'delivering', messageId: 'msg_1' },
+      },
+    };
+    sessionRow = session({ initial_prompt: 'build it' });
+    sandboxRow = { sandboxId: SANDBOX_ID, sessionId: SESSION_ID };
+    ownedRowReads = [
+      { sessionId: SESSION_ID, metadata, externalId: null },
+      { sessionId: SESSION_ID, metadata, externalId: 'ext-1' },
+    ];
+
+    const response = await post({ session_id: SESSION_ID, kind: 'initial_turn_claim' }, sandboxCtx);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      initial_turn: null,
+      runtime_session_id: null,
+    });
+    expect(initialTurnFloorChecks).toEqual([
+      { sandboxId: SANDBOX_ID, externalId: 'ext-1', metadata },
+    ]);
+    expect(turnLedgerWrites).toEqual([]);
+  });
+
+  test('waits for the provider external id before claiming a held composer prompt', async () => {
+    sessionRow = session({});
+    sandboxRow = { sandboxId: SANDBOX_ID, sessionId: SESSION_ID };
+    ownedRowReads = [
+      { sessionId: SESSION_ID, metadata: {}, externalId: null },
+      { sessionId: SESSION_ID, metadata: {}, externalId: 'ext-1' },
+    ];
+    claimedBootPrompt = {
+      prompt: 'compose it',
+      turnToken: 'turn-token-2',
+      messageId: 'msg_2',
+      body: { text: 'compose it' },
+    };
+
+    const response = await post(
+      { session_id: SESSION_ID, kind: 'initial_turn_claim', prompt_body: true },
+      sandboxCtx,
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      initial_turn: {
+        prompt: 'compose it',
+        turn_token: 'turn-token-2',
+        message_id: 'msg_2',
+        body: { text: 'compose it' },
+      },
+      runtime_session_id: null,
+    });
+    expect(initialTurnFloorChecks).toEqual([
+      { sandboxId: SANDBOX_ID, externalId: 'ext-1', metadata: {} },
+    ]);
+    expect(bootClaimInputs).toHaveLength(1);
+  });
+
+  test('refuses the first turn with 503 when the sandbox external id never appears', async () => {
+    sessionRow = session({ initial_prompt: 'build it' });
+    ownedRow = {
+      sessionId: SESSION_ID,
+      externalId: null,
+      metadata: {
+        activeTurns: {
+          'turn-token-1': { state: 'delivering', messageId: 'msg_1' },
+        },
+      },
+    };
+    const responder = { json: (body: unknown, status = 200) => Response.json(body, { status }) };
+
+    const response = await claimInitialTurn(
+      responder,
+      SANDBOX_ID,
+      ownedRow.metadata,
+      { initial_prompt: 'build it' },
+      null,
+      {
+        sessionId: SESSION_ID,
+        projectId: PROJECT_ID,
+        accountId: ACCOUNT_ID,
+        agentName: 'default',
+        promptBody: true,
+      },
+      null,
+      { bindingWaitMs: 15, bindingPollMs: 3 },
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'sandbox runtime is not ready; retry the claim' });
+    expect(initialTurnFloorChecks).toEqual([]);
+    expect(turnLedgerWrites).toEqual([]);
+    expect(bootHoldReleases).toEqual([]);
+  });
+
+  test('returns null without writing the turn ledger when the box is below the runtime floor', async () => {
+    initialTurnFloorAllowed = false;
+    sessionRow = session({ initial_prompt: 'build it' });
+    sandboxRow = { sandboxId: SANDBOX_ID, sessionId: SESSION_ID };
+    ownedRow = {
+      sessionId: SESSION_ID,
+      externalId: 'ext-1',
+      metadata: {
+        activeTurns: {
+          'turn-token-1': { state: 'delivering', messageId: 'msg_1' },
+        },
+      },
+    };
+    const response = await post({ session_id: SESSION_ID, kind: 'initial_turn_claim' }, sandboxCtx);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      initial_turn: null,
+      runtime_session_id: null,
+    });
+    expect(initialTurnFloorChecks).toHaveLength(1);
+    expect(turnLedgerWrites).toEqual([]);
+  });
+
+  test('does not consume a held composer prompt when the box is below the runtime floor', async () => {
+    initialTurnFloorAllowed = false;
+    sessionRow = session({});
+    const response = await post(
+      { session_id: SESSION_ID, kind: 'initial_turn_claim', prompt_body: true },
+      sandboxCtx,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      initial_turn: null,
+      runtime_session_id: null,
+    });
+    expect(initialTurnFloorChecks).toHaveLength(1);
+    expect(bootClaimInputs).toEqual([]);
+    expect(bootHoldReleases).toEqual([]);
   });
 
   test('answers initial_turn: null when the delivering record has no message id', async () => {
@@ -581,6 +807,7 @@ describe('POST /v1/projects/:projectId/turn-stream — initial_turn_claim', () =
     sandboxRow = { sandboxId: SANDBOX_ID, sessionId: SESSION_ID };
     ownedRow = {
       sessionId: SESSION_ID,
+      externalId: 'ext-1',
       metadata: { activeTurns: { 'turn-token-1': { state: 'delivering' } } },
     };
     const response = await post({ session_id: SESSION_ID, kind: 'initial_turn_claim' }, sandboxCtx);
@@ -600,6 +827,7 @@ describe('POST /v1/projects/:projectId/turn-stream — initial_turn_claim', () =
     sandboxRow = { sandboxId: SANDBOX_ID, sessionId: SESSION_ID };
     ownedRow = {
       sessionId: SESSION_ID,
+      externalId: 'ext-1',
       metadata: {
         activeTurns: {
           'turn-token-1': { state: 'delivering', messageId: 'msg_1' },
