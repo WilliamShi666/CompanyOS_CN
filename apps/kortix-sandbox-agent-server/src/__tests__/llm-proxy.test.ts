@@ -202,6 +202,49 @@ describe('credential proxy — live token swap (the no-restart mechanism)', () =
       up.stop()
     }
   })
+
+  test('propagates caller cancellation to the upstream model request', async () => {
+    let startedUpstream!: () => void
+    const upstreamStarted = new Promise<void>((resolve) => {
+      startedUpstream = resolve
+    })
+    let upstreamAborted = false
+    const upstream = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        startedUpstream()
+        await new Promise<void>((resolve) => {
+          req.signal.addEventListener(
+            'abort',
+            () => {
+              upstreamAborted = true
+              resolve()
+            },
+            { once: true },
+          )
+        })
+        return new Response('{"ok":true}', { headers: { 'content-type': 'application/json' } })
+      },
+    })
+    try {
+      startLlmProxy(14326, `http://127.0.0.1:${upstream.port}`, 'live-token')
+      const caller = new AbortController()
+      const pending = fetch(`${llmProxyBaseUrl()}/anthropic/v1/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{"model":"deepseek/deepseek-v4.1-flash","messages":[]}',
+        signal: caller.signal,
+      }).catch(() => null)
+
+      await upstreamStarted
+      caller.abort()
+      await pending
+      for (let i = 0; i < 50 && !upstreamAborted; i++) await Bun.sleep(10)
+      expect(upstreamAborted).toBe(true)
+    } finally {
+      upstream.stop(true)
+    }
+  })
 })
 
 describe('in-sandbox inline image window (SampleCo 2026-08-25: >128 MiB vision bodies 413d at the edge)', () => {

@@ -829,4 +829,182 @@ describe('claude-code adapter', () => {
       await service.lifecycle.stop()
     }
   })
+
+  test('fails a turn when the SDK stream stops making progress', async () => {
+    const workspace = makeTempDir('cc-idle-ws-')
+    const stateRoot = makeTempDir('cc-idle-state-')
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      KORTIX_WORKSPACE: workspace,
+      KORTIX_PROJECT_TARGET: workspace,
+      KORTIX_RUNTIME_STATE_DIR: stateRoot,
+      KORTIX_HARNESS: 'claude-code',
+      KORTIX_CLAUDE_TURN_IDLE_TIMEOUT_MS: '40',
+    }
+    const cfg = loadHostConfig(env)
+    const turnEndCalls: Array<{
+      status: string
+      messageId: string | null
+      error?: { name?: string; message?: string; isRetryable?: boolean }
+    }> = []
+    let resolveTurnEnded!: () => void
+    const turnEnded = new Promise<void>((resolve) => {
+      resolveTurnEnded = resolve
+    })
+    let streamClosed = false
+
+    const service = createClaudeCodeHarnessService(cfg, undefined, {
+      sessionId: 'sess-cc-idle',
+      env,
+      hooks: {
+        onTurnBegin: async () => {},
+        onTurnEnd: async (info) => {
+          turnEndCalls.push(info)
+          resolveTurnEnded()
+          return true
+        },
+        queryFn: () => {
+          let release!: () => void
+          const blocker = new Promise<void>((resolve) => {
+            release = resolve
+          })
+          async function* stream(): AsyncGenerator<SDKMessage> {
+            yield {
+              type: 'system',
+              subtype: 'init',
+              apiKeySource: 'none',
+              claude_code_version: '2.1.316',
+              cwd: workspace,
+              tools: ['Bash'],
+              mcp_servers: [],
+              model: 'deepseek/deepseek-v4.1-flash',
+              permissionMode: 'acceptEdits',
+              slash_commands: [],
+              output_style: 'default',
+              skills: [],
+              plugins: [],
+              uuid: '00000000-0000-0000-0000-000000000201',
+              session_id: 'claude-idle-1',
+            }
+            await blocker
+          }
+          return Object.assign(stream(), {
+            interrupt: async () => {},
+            close: () => {
+              streamClosed = true
+              release()
+            },
+          })
+        },
+      },
+    })
+
+    await service.lifecycle.start()
+    try {
+      await service.turns.prompt('sess-cc-idle', {
+        messageId: 'msg-cc-idle-1',
+        parts: [{ type: 'text', text: 'Run a long command' }],
+      })
+      await turnEnded
+      await Bun.sleep(0)
+
+      expect(streamClosed).toBe(true)
+      expect(turnEndCalls[0]).toMatchObject({
+        status: 'error',
+        messageId: 'msg-cc-idle-1',
+        error: { name: 'ClaudeTurnIdleTimeoutError', isRetryable: false },
+      })
+      expect(turnEndCalls[0]?.error?.message).toContain('retry the turn')
+      expect(service.runtime()?.busy()).toBe(false)
+
+      const logRes = await service.turns.readLog({ threadId: null, afterSeq: null, beforeSeq: null, limit: 20 })
+      const messages = (logRes.body as {
+        messages: Array<{ role: string; status: string; error?: { code?: string; message?: string } }>
+      }).messages
+      expect(messages[1]).toMatchObject({
+        role: 'assistant',
+        status: 'error',
+        error: { code: 'turn_idle_timeout' },
+      })
+    } finally {
+      await service.lifecycle.stop()
+    }
+  })
+
+  test('fails a turn when the SDK stream ends without a final result', async () => {
+    const workspace = makeTempDir('cc-no-result-ws-')
+    const stateRoot = makeTempDir('cc-no-result-state-')
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      KORTIX_WORKSPACE: workspace,
+      KORTIX_PROJECT_TARGET: workspace,
+      KORTIX_RUNTIME_STATE_DIR: stateRoot,
+      KORTIX_HARNESS: 'claude-code',
+      KORTIX_CLAUDE_TURN_IDLE_TIMEOUT_MS: '1000',
+    }
+    const cfg = loadHostConfig(env)
+    const turnEndCalls: Array<{
+      status: string
+      messageId: string | null
+      error?: { name?: string; message?: string; isRetryable?: boolean }
+    }> = []
+    let resolveTurnEnded!: () => void
+    const turnEnded = new Promise<void>((resolve) => {
+      resolveTurnEnded = resolve
+    })
+
+    const service = createClaudeCodeHarnessService(cfg, undefined, {
+      sessionId: 'sess-cc-no-result',
+      env,
+      hooks: {
+        onTurnBegin: async () => {},
+        onTurnEnd: async (info) => {
+          turnEndCalls.push(info)
+          resolveTurnEnded()
+          return true
+        },
+        queryFn: () => {
+          async function* stream(): AsyncGenerator<SDKMessage> {
+            yield {
+              type: 'system',
+              subtype: 'init',
+              apiKeySource: 'none',
+              claude_code_version: '2.1.316',
+              cwd: workspace,
+              tools: ['Bash'],
+              mcp_servers: [],
+              model: 'deepseek/deepseek-v4.1-flash',
+              permissionMode: 'acceptEdits',
+              slash_commands: [],
+              output_style: 'default',
+              skills: [],
+              plugins: [],
+              uuid: '00000000-0000-0000-0000-000000000202',
+              session_id: 'claude-no-result-1',
+            }
+          }
+          return stream()
+        },
+      },
+    })
+
+    await service.lifecycle.start()
+    try {
+      await service.turns.prompt('sess-cc-no-result', {
+        messageId: 'msg-cc-no-result-1',
+        parts: [{ type: 'text', text: 'Finish the review' }],
+      })
+      await turnEnded
+      await Bun.sleep(0)
+
+      expect(turnEndCalls[0]).toMatchObject({
+        status: 'error',
+        messageId: 'msg-cc-no-result-1',
+        error: { name: 'ClaudeStreamEndedWithoutResultError', isRetryable: false },
+      })
+      expect(service.runtime()?.busy()).toBe(false)
+    } finally {
+      await service.lifecycle.stop()
+    }
+  })
 })

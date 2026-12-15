@@ -237,6 +237,9 @@ function createCredentialProxy(name: string, placeholderKey: string): Credential
               // a `signal` does not disable it, `timeout: false` does). The
               // gateway owns every model-hop timeout; this proxy adds none.
               timeout: false,
+              // Propagate a disconnected Claude/CLI caller to the gateway so the
+              // upstream provider request is cancelled instead of running on.
+              signal: req.signal,
             }
             if (windowed === null && req.body) init.duplex = 'half'
             const upstreamRes = await fetch(target, init)
