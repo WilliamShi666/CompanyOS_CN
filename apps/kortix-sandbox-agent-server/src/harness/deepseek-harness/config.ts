@@ -7,6 +7,13 @@ import { normalizeExternalModelId, resolveIsolatedHarnessStateDir } from '../sha
 
 export const DEEPSEEK_HARNESS_ADAPTER_VERSION = '1.0.0'
 export const DEFAULT_DSH_BINARY_PATH = '/opt/kortix/dsh/bin/dsh'
+/**
+ * Kortix already runs kortixd inside an isolated session sandbox. DSH's
+ * same-world sandbox cannot provide a backend in cn-e2b images (no bubblewrap
+ * or Landlock), and its approval policy blocks autonomous turns. The outer
+ * Kortix sandbox remains the isolation boundary.
+ */
+export const DSH_SANDBOX_MODE = 'danger-full-access' as const
 
 export const DSH_MODES = ['standard', 'code', 'minimal', 'creator'] as const
 export type DeepSeekMode = (typeof DSH_MODES)[number]

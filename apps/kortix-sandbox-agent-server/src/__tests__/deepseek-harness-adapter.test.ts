@@ -92,7 +92,10 @@ describe('deepseek-harness adapter', () => {
     expect(byId.get('acp')?.config).toEqual({ provider: 'kortix', model: 'deepseek/deepseek-flash' })
     expect(byId.get('compaction-basic')?.config).toEqual({ auto: false })
     expect(byId.get('command-compact')?.disabled).toBe(true)
-    expect(byId.get('sandbox-policy')?.config).toEqual({ mode: 'workspace-write', workspaceRoot: '/workspace' })
+    // The outer Kortix sandbox is the isolation boundary. DSH's inner
+    // same-world sandbox has no backend in cn-e2b images, so commands must
+    // run with danger-full-access and no interactive approval gate.
+    expect(byId.get('sandbox-policy')?.config).toEqual({ mode: 'danger-full-access', workspaceRoot: '/workspace' })
     expect(byId.get('skill-filesystem')?.config).toEqual({
       includeDefaultRoots: false,
       customSkillDirs: ['/tmp/dsh-state/skills'],
@@ -366,7 +369,7 @@ describe('deepseek-harness adapter', () => {
       expect(spawnedEnv.KORTIX_MCP_TOKEN).toBe(mcpInfo.token)
       expect(spawnedEnv.DSH_HOME).toBe(join(stateRoot, 'deepseek-harness'))
       expect(spawnedEnv.DSH_TELEMETRY_DISABLED).toBe('1')
-      expect(spawnedEnv.DSH_PERMISSION_MODE).toBe('workspace-write')
+      expect(spawnedEnv.DSH_PERMISSION_MODE).toBe('danger-full-access')
 
       const writtenPatch = readFileSync(expectedPatchPath, 'utf8')
       expect(writtenPatch).toContain('auto: false')

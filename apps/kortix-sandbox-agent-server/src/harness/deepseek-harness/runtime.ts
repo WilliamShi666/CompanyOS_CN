@@ -45,7 +45,12 @@ import { getDaemonSupervisor, KORTIX_SUPERVISOR_TOKEN_ENV, type HarnessSuperviso
 import { relayTurnBegin, relayTurnEnd, turnEndAfterBegin } from '../shared/turn-relay'
 import type { HarnessState } from '../contract/lifecycle-contract'
 import type { RuntimePromptInput } from '../contract/turns'
-import { DEEPSEEK_HARNESS_ADAPTER_VERSION, loadDeepSeekHarnessEnvironment, type DeepSeekHarnessConfig } from './config'
+import {
+  DEEPSEEK_HARNESS_ADAPTER_VERSION,
+  DSH_SANDBOX_MODE,
+  loadDeepSeekHarnessEnvironment,
+  type DeepSeekHarnessConfig,
+} from './config'
 import {
   buildDshCliArgs,
   DSH_LLM_PROVIDER_ID,
@@ -449,7 +454,7 @@ export class DeepSeekHarnessRuntime implements ExternalRuntimeHandle {
         DSH_CONFIG_PATH: this.dshCfg.dshConfigPath,
         DSH_SKILLS_DIR: this.projectedSkillsDir(),
         DSH_TELEMETRY_DISABLED: '1',
-        DSH_PERMISSION_MODE: 'workspace-write',
+        DSH_PERMISSION_MODE: DSH_SANDBOX_MODE,
       },
     })
   }

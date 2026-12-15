@@ -4,7 +4,7 @@ import type { SubagentIsolation } from '@kortix/api-contract/harness-registry'
 import { LLM_PROXY_PLACEHOLDER_KEY } from '@/services/llm-proxy/llm-proxy'
 import { subagentIsolationInstruction } from '../shared/cloud-team-bridge'
 import { DEFAULT_MCP_TOKEN_ENV, normalizeExternalModelId } from '../shared/external-env'
-import { DSH_MODES, type DeepSeekMode, type DeepSeekPluginName } from './config'
+import { DSH_MODES, DSH_SANDBOX_MODE, type DeepSeekMode, type DeepSeekPluginName } from './config'
 
 export const DSH_CHECKPOINT_OFFLOAD_THRESHOLD_BYTES = 256 * 1024
 export const DSH_CHECKPOINT_PREVIEW_MAX_BYTES = 16 * 1024
@@ -296,7 +296,7 @@ export function buildDshCordisPatchEntries(opts: BuildDshProfileConfigOptions): 
     entries.push({
       id: 'sandbox-policy',
       config: {
-        mode: 'workspace-write',
+        mode: DSH_SANDBOX_MODE,
         workspaceRoot: opts.workspaceRoot.trim(),
       },
     })
