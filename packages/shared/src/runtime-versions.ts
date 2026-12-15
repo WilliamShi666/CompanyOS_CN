@@ -39,6 +39,9 @@ export type RuntimeVersions = {
       billionContext: string;
     };
     hermes: string;
+    hermesTirith: string;
+    hermesTirithSha256Amd64: string;
+    hermesTirithSha256Arm64: string;
   };
 };
 
@@ -95,6 +98,10 @@ export const DSH_PATH = '/opt/kortix/dsh/bin/dsh';
 export const DSH_PLUGINS_DIR = '/opt/kortix/dsh/plugins';
 export const HERMES_VERSION = RUNTIME_VERSIONS.externalHarnesses.hermes;
 export const HERMES_PATH = '/opt/kortix/hermes/venv/bin/hermes';
+export const HERMES_TIRITH_VERSION = RUNTIME_VERSIONS.externalHarnesses.hermesTirith;
+export const HERMES_TIRITH_SHA256_AMD64 = RUNTIME_VERSIONS.externalHarnesses.hermesTirithSha256Amd64;
+export const HERMES_TIRITH_SHA256_ARM64 = RUNTIME_VERSIONS.externalHarnesses.hermesTirithSha256Arm64;
+export const HERMES_TIRITH_PATH = '/opt/kortix/hermes/bin/tirith';
 export const VOXL_VERSION = RUNTIME_VERSIONS.voxl;
 export const VOXL_SHA256_AMD64 = RUNTIME_VERSIONS.voxlSha256Amd64;
 export const VOXL_SHA256_ARM64 = RUNTIME_VERSIONS.voxlSha256Arm64;

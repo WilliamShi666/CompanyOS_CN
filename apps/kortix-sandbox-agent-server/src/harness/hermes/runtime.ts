@@ -46,6 +46,7 @@ import {
   loadHermesEnvironment,
   pickHermesPermissionOptionId,
   resolveEffectiveHermesToolsets,
+  resolveHermesTirith,
   type HermesConfig,
 } from './config'
 import {
@@ -457,6 +458,14 @@ export class HermesRuntime implements ExternalRuntimeHandle {
         '    skip_preflight: true',
       )
     }
+    const tirith = resolveHermesTirith(this.env, this.hermesCfg.hermesHome)
+    lines.push(
+      'security:',
+      `  tirith_enabled: ${tirith.enabled ? 'true' : 'false'}`,
+      `  tirith_path: ${JSON.stringify(tirith.path)}`,
+      '  tirith_timeout: 5',
+      '  tirith_fail_open: true',
+    )
     writeFileSync(configYamlPath, `${lines.join('\n')}\n`, { mode: 0o600 })
     this.writeSoulFile(compiled, systemPrompt)
     return configYamlPath

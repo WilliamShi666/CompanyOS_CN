@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   AGENT_BROWSER_VERSION,
+  HERMES_TIRITH_SHA256_AMD64,
+  HERMES_TIRITH_SHA256_ARM64,
+  HERMES_TIRITH_VERSION,
   OPENCODE_USER_AGENT,
   OPENCODE_VERSION,
   PLAYWRIGHT_VERSION,
@@ -46,5 +49,11 @@ describe("runtime versions", () => {
     for (const key of digestKeys) {
       expect(RUNTIME_VERSIONS[key]).toMatch(/^[a-f0-9]{64}$/);
     }
+  });
+
+  test("pins the Hermes tirith scanner with an exact version and digests", () => {
+    expect(HERMES_TIRITH_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(HERMES_TIRITH_SHA256_AMD64).toMatch(/^[a-f0-9]{64}$/);
+    expect(HERMES_TIRITH_SHA256_ARM64).toMatch(/^[a-f0-9]{64}$/);
   });
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMPILED_AGENT_CONFIG_ENV } from '@kortix/api-contract/compiled-agent-config-env'
@@ -11,6 +11,7 @@ import {
   isHarnessInternalVariable,
   resolveHarness,
 } from '@/harness/harness'
+import { DEFAULT_HERMES_TIRITH_PATH, resolveHermesTirith } from '@/harness/hermes/config'
 import type { HermesJsonRpcNotification, HermesJsonRpcServerRequest } from '@/harness/hermes/mapper'
 import type { HermesAcpTransport } from '@/harness/hermes/runtime'
 import { createHermesHarnessService } from '@/harness/hermes/service'
@@ -39,6 +40,91 @@ describe('hermes adapter', () => {
     expect(harnessProtectedPathSegments()).toContain('/hermes/')
     expect(isHarnessInternalVariable('HERMES_HOME')).toBe(true)
     expect(isHarnessInternalVariable('KORTIX_HERMES_PATH')).toBe(true)
+    expect(isHarnessInternalVariable('KORTIX_HERMES_TIRITH_PATH')).toBe(true)
+  })
+
+  test('resolves tirith from a local binary and disables scanning instead of downloading when absent', () => {
+    const stateRoot = makeTempDir('hm-tirith-resolve-')
+    const hermesHome = join(stateRoot, 'hermes')
+    const emptyPathEnv: NodeJS.ProcessEnv = { PATH: '' }
+
+    expect(resolveHermesTirith(emptyPathEnv, hermesHome, null)).toEqual({
+      enabled: false,
+      path: DEFAULT_HERMES_TIRITH_PATH,
+    })
+
+    const homeBin = join(hermesHome, 'bin', 'tirith')
+    mkdirSync(join(hermesHome, 'bin'), { recursive: true })
+    writeFileSync(homeBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    expect(resolveHermesTirith(emptyPathEnv, hermesHome, null)).toEqual({
+      enabled: true,
+      path: homeBin,
+    })
+
+    const pathDir = makeTempDir('hm-tirith-path-')
+    const pathBin = join(pathDir, 'tirith')
+    writeFileSync(pathBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    expect(resolveHermesTirith({ PATH: pathDir }, makeTempDir('hm-tirith-empty-'), null)).toEqual({
+      enabled: true,
+      path: pathBin,
+    })
+  })
+
+  test('writes tirith security config so Hermes never downloads tirith at terminal-call time', async () => {
+    const workspace = makeTempDir('hm-tirith-ws-')
+    const stateRoot = makeTempDir('hm-tirith-state-')
+    const binDir = makeTempDir('hm-tirith-bin-')
+    const tirithPath = join(binDir, 'tirith')
+    writeFileSync(tirithPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+
+    const readConfig = async (tirithOverride: string): Promise<string> => {
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        KORTIX_WORKSPACE: workspace,
+        KORTIX_PROJECT_TARGET: workspace,
+        KORTIX_RUNTIME_STATE_DIR: stateRoot,
+        KORTIX_HARNESS: 'hermes',
+        KORTIX_HERMES_PATH: '/usr/bin/env',
+        KORTIX_HERMES_TIRITH_PATH: tirithOverride,
+      }
+      const service = createHermesHarnessService(loadHostConfig(env), undefined, {
+        sessionId: 'sess-hm-tirith',
+        llmProxyPort: 4433,
+        env,
+        hooks: {
+          createTransport: async () => ({
+            pid: 7001,
+            async sendRequest() {
+              return {}
+            },
+            async sendNotification() {},
+            async sendResponse() {},
+            onNotification() {},
+            onServerRequest() {},
+            onExit() {},
+            async close() {},
+          }),
+        },
+      })
+      await service.lifecycle.start()
+      try {
+        return readFileSync(join(stateRoot, 'hermes', 'config.yaml'), 'utf8')
+      } finally {
+        await service.lifecycle.stop()
+      }
+    }
+
+    const enabledYaml = await readConfig(tirithPath)
+    expect(enabledYaml).toContain('security:')
+    expect(enabledYaml).toContain('  tirith_enabled: true')
+    expect(enabledYaml).toContain(`  tirith_path: ${JSON.stringify(tirithPath)}`)
+    expect(enabledYaml).toContain('  tirith_timeout: 5')
+    expect(enabledYaml).toContain('  tirith_fail_open: true')
+
+    const missingPath = join(binDir, 'missing-tirith')
+    const disabledYaml = await readConfig(missingPath)
+    expect(disabledYaml).toContain('  tirith_enabled: false')
+    expect(disabledYaml).toContain(`  tirith_path: ${JSON.stringify(missingPath)}`)
   })
 
   test('executes hermes acp JSON-RPC turn, forwards profile/toolsets/mcpServers, normalizes delegate_task, and strips secrets', async () => {
@@ -197,6 +283,9 @@ describe('hermes adapter', () => {
       expect(configYaml).toContain('base_url: http://127.0.0.1:4422/v1')
       expect(configYaml).toContain(`api_key: ${LLM_PROXY_PLACEHOLDER_KEY}`)
       expect(configYaml).toContain('api_mode: chat_completions')
+      expect(configYaml).toContain('security:')
+      expect(configYaml).toMatch(/tirith_enabled: (true|false)/)
+      expect(configYaml).toContain('tirith_path:')
 
       const sessionNew = sentRequests.find((r) => r.method === 'session/new')
       expect(sessionNew?.params?.profile).toBe('coding-fast')

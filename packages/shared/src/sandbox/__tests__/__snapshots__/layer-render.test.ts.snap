@@ -157,7 +157,7 @@ RUN case "$(uname -m)" in x86_64) claude_arch=x64 ;; aarch64|arm64) claude_arch=
 RUN sudo install -d -o "$(id -u)" -g "$(id -g)" \\
         /opt/kortix/codex /opt/kortix/codex/bin \\
         /opt/kortix/dsh /opt/kortix/dsh/bin /opt/kortix/dsh/plugins /opt/kortix/dsh/plugins/dsh-agent-teams /opt/kortix/dsh/plugins/billion-context \\
-        /opt/kortix/hermes \\
+        /opt/kortix/hermes /opt/kortix/hermes/bin \\
     && npm install --prefix /opt/kortix/codex --no-save --ignore-scripts --no-audit --no-fund \\
         "@openai/codex@0.172.0" \\
     && ln -sf /opt/kortix/codex/node_modules/.bin/codex /opt/kortix/codex/bin/codex \\
@@ -176,6 +176,14 @@ RUN sudo install -d -o "$(id -u)" -g "$(id -g)" \\
        fi \\
     && uv venv --python /home/kortix/.local/bin/python3 /opt/kortix/hermes/venv \\
     && uv pip install --python /opt/kortix/hermes/venv/bin/python "hermes-agent[acp,mcp]==0.19.0" \\
+    && mkdir -p /opt/kortix/hermes/bin \\
+    && case "$(uname -m)" in x86_64) tirith_arch=x86_64-unknown-linux-gnu; tirith_sha=e2a87b1fbb967e8d37bc9c3c19bcd97f7979c9253e2f600d9293fce4d86d07ce ;; aarch64|arm64) tirith_arch=aarch64-unknown-linux-gnu; tirith_sha=e9f3d685f0a5ba210c67e763749905915a1b34099a1419f9ce87a1ee60b9fc37 ;; *) echo "unsupported tirith architecture: $(uname -m)" >&2; exit 1 ;; esac \\
+    && curl -fsSL --retry 3 --retry-delay 2 -o /tmp/tirith.tar.gz "https://github.com/sheeki03/tirith/releases/download/v0.5.0/tirith-\${tirith_arch}.tar.gz" \\
+    && echo "\${tirith_sha}  /tmp/tirith.tar.gz" | sha256sum -c - \\
+    && tar -xzf /tmp/tirith.tar.gz -C /opt/kortix/hermes/bin tirith \\
+    && rm -f /tmp/tirith.tar.gz \\
+    && chmod 0755 /opt/kortix/hermes/bin/tirith \\
+    && /opt/kortix/hermes/bin/tirith --version | grep -q "^tirith 0.5.0$" \\
     && test -x /opt/kortix/codex/bin/codex \\
     && test -x /opt/kortix/dsh/bin/dsh \\
     && test -f /opt/kortix/dsh/plugins/dsh-agent-teams/package.json \\
@@ -393,7 +401,7 @@ RUN case "$(uname -m)" in x86_64) claude_arch=x64 ;; aarch64|arm64) claude_arch=
 RUN sudo install -d -o "$(id -u)" -g "$(id -g)" \\
         /opt/kortix/codex /opt/kortix/codex/bin \\
         /opt/kortix/dsh /opt/kortix/dsh/bin /opt/kortix/dsh/plugins /opt/kortix/dsh/plugins/dsh-agent-teams /opt/kortix/dsh/plugins/billion-context \\
-        /opt/kortix/hermes \\
+        /opt/kortix/hermes /opt/kortix/hermes/bin \\
     && npm install --prefix /opt/kortix/codex --no-save --ignore-scripts --no-audit --no-fund \\
         "@openai/codex@0.172.0" \\
     && ln -sf /opt/kortix/codex/node_modules/.bin/codex /opt/kortix/codex/bin/codex \\
@@ -412,6 +420,14 @@ RUN sudo install -d -o "$(id -u)" -g "$(id -g)" \\
        fi \\
     && uv venv --python /home/kortix/.local/bin/python3 /opt/kortix/hermes/venv \\
     && uv pip install --python /opt/kortix/hermes/venv/bin/python "hermes-agent[acp,mcp]==0.19.0" \\
+    && mkdir -p /opt/kortix/hermes/bin \\
+    && case "$(uname -m)" in x86_64) tirith_arch=x86_64-unknown-linux-gnu; tirith_sha=e2a87b1fbb967e8d37bc9c3c19bcd97f7979c9253e2f600d9293fce4d86d07ce ;; aarch64|arm64) tirith_arch=aarch64-unknown-linux-gnu; tirith_sha=e9f3d685f0a5ba210c67e763749905915a1b34099a1419f9ce87a1ee60b9fc37 ;; *) echo "unsupported tirith architecture: $(uname -m)" >&2; exit 1 ;; esac \\
+    && curl -fsSL --retry 3 --retry-delay 2 -o /tmp/tirith.tar.gz "https://github.com/sheeki03/tirith/releases/download/v0.5.0/tirith-\${tirith_arch}.tar.gz" \\
+    && echo "\${tirith_sha}  /tmp/tirith.tar.gz" | sha256sum -c - \\
+    && tar -xzf /tmp/tirith.tar.gz -C /opt/kortix/hermes/bin tirith \\
+    && rm -f /tmp/tirith.tar.gz \\
+    && chmod 0755 /opt/kortix/hermes/bin/tirith \\
+    && /opt/kortix/hermes/bin/tirith --version | grep -q "^tirith 0.5.0$" \\
     && test -x /opt/kortix/codex/bin/codex \\
     && test -x /opt/kortix/dsh/bin/dsh \\
     && test -f /opt/kortix/dsh/plugins/dsh-agent-teams/package.json \\

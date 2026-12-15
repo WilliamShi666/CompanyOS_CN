@@ -221,7 +221,8 @@ const FINGERPRINT_EXCLUDES = ['node_modules', '.bin', 'dist', '.turbo', '.cache'
 // v53: no baked model catalog (/opt/kortix/llm-catalog.json, 5.4 MB, 8,279
 // models). pi sizes models from the project's live list only.
 // v54: install hermes-agent[acp,mcp] so Hermes mounts Kortix MCP control-plane tools.
-const RUNTIME_LAYER_VERSION = 'verified-runtime-artifacts-v54';
+// v55: bake the Hermes tirith scanner so terminal calls never download it at runtime.
+const RUNTIME_LAYER_VERSION = 'verified-runtime-artifacts-v55';
 
 // The runtime layer bakes source artifacts into every template's rootfs. The
 // first set is the kortix-agent binary (its source, package.json and the shared

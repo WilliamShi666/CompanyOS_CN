@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { accessSync, constants, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   HARNESS_REGISTRY,
@@ -11,6 +11,12 @@ import { normalizeExternalModelId, resolveIsolatedHarnessStateDir } from '../sha
 
 export const HERMES_ADAPTER_VERSION = '1.0.0'
 export const DEFAULT_HERMES_BINARY_PATH = '/opt/kortix/hermes/venv/bin/hermes'
+export const DEFAULT_HERMES_TIRITH_PATH = '/opt/kortix/hermes/bin/tirith'
+
+export interface HermesTirithResolution {
+  enabled: boolean
+  path: string
+}
 
 export interface HermesHarnessOptions {
   profile?: string
@@ -54,6 +60,42 @@ export function resolveHermesExecutable(env: NodeJS.ProcessEnv = process.env): s
   if (override) return override
   if (existsSync(DEFAULT_HERMES_BINARY_PATH)) return DEFAULT_HERMES_BINARY_PATH
   return findOnPath('hermes', env.PATH)
+}
+
+function isExecutableFile(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Resolve the tirith scanner for Hermes. Hermes 0.19.0 synchronously downloads
+ * tirith from GitHub on the first `terminal` call when the default `tirith`
+ * path is missing, with no download timeout. Prefer a local binary and disable
+ * scanning instead of triggering that download when the binary is absent.
+ */
+export function resolveHermesTirith(
+  env: NodeJS.ProcessEnv = process.env,
+  hermesHome?: string,
+  bundledPath: string | null = DEFAULT_HERMES_TIRITH_PATH,
+): HermesTirithResolution {
+  const override = env.KORTIX_HERMES_TIRITH_PATH?.trim()
+  if (override) {
+    return { enabled: isExecutableFile(override), path: override }
+  }
+  const home = hermesHome?.trim() || env.HERMES_HOME?.trim()
+  const candidates = [bundledPath, home ? join(home, 'bin', 'tirith') : null].filter(
+    (candidate): candidate is string => Boolean(candidate),
+  )
+  for (const candidate of candidates) {
+    if (isExecutableFile(candidate)) return { enabled: true, path: candidate }
+  }
+  const onPath = findOnPath('tirith', env.PATH)
+  if (onPath && isExecutableFile(onPath)) return { enabled: true, path: onPath }
+  return { enabled: false, path: bundledPath ?? DEFAULT_HERMES_TIRITH_PATH }
 }
 
 /**

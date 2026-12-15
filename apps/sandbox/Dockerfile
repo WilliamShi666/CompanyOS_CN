@@ -306,6 +306,7 @@ ARG DSH_VERSION=0.2.2-rc.5
 ARG DSH_AGENT_TEAMS_VERSION=0.1.31
 ARG DSH_BILLION_CONTEXT_VERSION=0.1.218
 ARG HERMES_VERSION=0.19.0
+ARG HERMES_TIRITH_VERSION=0.5.0
 
 RUN if [ "${INSTALL_EXTERNAL_HARNESSES}" = "1" ]; then \
         test -n "${CLAUDE_CODE_VERSION}" \
@@ -315,6 +316,7 @@ RUN if [ "${INSTALL_EXTERNAL_HARNESSES}" = "1" ]; then \
         && test -n "${DSH_AGENT_TEAMS_VERSION}" \
         && test -n "${DSH_BILLION_CONTEXT_VERSION}" \
         && test -n "${HERMES_VERSION}" \
+        && test -n "${HERMES_TIRITH_VERSION}" \
         && case "$(uname -m)" in x86_64) claude_arch=x64 ;; aarch64|arm64) claude_arch=arm64 ;; *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; esac \
         && mkdir -p /opt/kortix/claude /opt/kortix/claude/bin /opt/kortix/claude-code \
             /opt/kortix/codex /opt/kortix/codex/bin \
@@ -354,6 +356,19 @@ RUN if [ "${INSTALL_EXTERNAL_HARNESSES}" = "1" ]; then \
         && test -f /opt/kortix/dsh/plugins/billion-context/package.json \
         && test -x /opt/kortix/hermes/venv/bin/hermes \
         && /opt/kortix/hermes/venv/bin/hermes acp --check \
+        && mkdir -p /opt/kortix/hermes/bin \
+        && case "$(uname -m)" in \
+                x86_64) tirith_arch=x86_64-unknown-linux-gnu; tirith_sha=e2a87b1fbb967e8d37bc9c3c19bcd97f7979c9253e2f600d9293fce4d86d07ce ;; \
+                aarch64|arm64) tirith_arch=aarch64-unknown-linux-gnu; tirith_sha=e9f3d685f0a5ba210c67e763749905915a1b34099a1419f9ce87a1ee60b9fc37 ;; \
+                *) echo "unsupported tirith architecture: $(uname -m)" >&2; exit 1 ;; \
+           esac \
+        && curl -fsSL --retry 3 --retry-delay 2 -o /tmp/tirith.tar.gz \
+            "https://github.com/sheeki03/tirith/releases/download/v${HERMES_TIRITH_VERSION}/tirith-${tirith_arch}.tar.gz" \
+        && echo "${tirith_sha}  /tmp/tirith.tar.gz" | sha256sum -c - \
+        && tar -xzf /tmp/tirith.tar.gz -C /opt/kortix/hermes/bin tirith \
+        && rm -f /tmp/tirith.tar.gz \
+        && chmod 0755 /opt/kortix/hermes/bin/tirith \
+        && /opt/kortix/hermes/bin/tirith --version | grep -q "^tirith ${HERMES_TIRITH_VERSION}$" \
         && chmod -R a+rX /opt/kortix/claude /opt/kortix/claude-code /opt/kortix/codex /opt/kortix/dsh /opt/kortix/hermes \
         && { npm cache clean --force >/dev/null 2>&1 || true; } \
         && { uv cache clean >/dev/null 2>&1 || true; } \

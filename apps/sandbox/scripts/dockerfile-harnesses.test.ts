@@ -75,6 +75,7 @@ describe('apps/sandbox/Dockerfile external harness layer', () => {
       'DSH_AGENT_TEAMS_VERSION',
       'DSH_BILLION_CONTEXT_VERSION',
       'HERMES_VERSION',
+      'HERMES_TIRITH_VERSION',
     ];
 
     for (const argName of requiredArgs) {
@@ -100,6 +101,7 @@ describe('apps/sandbox/Dockerfile external harness layer', () => {
     const codexBin = extractConstString(codexCfg, 'DEFAULT_CODEX_BINARY_PATH');
     const dshBin = extractConstString(dshCfg, 'DEFAULT_DSH_BINARY_PATH');
     const hermesBin = extractConstString(hermesCfg, 'DEFAULT_HERMES_BINARY_PATH');
+    const hermesTirithBin = extractConstString(hermesCfg, 'DEFAULT_HERMES_TIRITH_PATH');
 
     const agentTeamsMatch = dshProfileCfg.match(/'dsh-agent-teams':\s*'([^']+)'/);
     const billionCtxMatch = dshProfileCfg.match(/'billion-context':\s*'([^']+)'/);
@@ -110,6 +112,7 @@ describe('apps/sandbox/Dockerfile external harness layer', () => {
     expect(instructions).toContain(codexBin);
     expect(instructions).toContain(dshBin);
     expect(instructions).toContain(hermesBin);
+    expect(instructions).toContain(hermesTirithBin);
     expect(instructions).toContain(agentTeamsMatch![1]!);
     expect(instructions).toContain(billionCtxMatch![1]!);
 
@@ -121,6 +124,22 @@ describe('apps/sandbox/Dockerfile external harness layer', () => {
     expect(instructions).toContain('uv venv --python /home/kortix/.local/bin/python3 /opt/kortix/hermes/venv');
     expect(instructions).toContain('"hermes-agent[acp,mcp]==${HERMES_VERSION}"');
     expect(instructions).toContain('/opt/kortix/hermes/venv/bin/hermes acp --check');
+    expect(instructions).toContain('tirith-${tirith_arch}.tar.gz');
+    expect(instructions).toContain('| sha256sum -c -');
+    expect(instructions).toContain('--version | grep -q "^tirith ${HERMES_TIRITH_VERSION}$"');
+  });
+
+  test('pins tirith to the shared runtime manifest version and digests', () => {
+    const manifest = JSON.parse(readRepoFile('packages/shared/src/runtime-versions.json')) as {
+      externalHarnesses: {
+        hermesTirith: string;
+        hermesTirithSha256Amd64: string;
+        hermesTirithSha256Arm64: string;
+      };
+    };
+    expect(instructions).toContain(`ARG HERMES_TIRITH_VERSION=${manifest.externalHarnesses.hermesTirith}`);
+    expect(instructions).toContain(manifest.externalHarnesses.hermesTirithSha256Amd64);
+    expect(instructions).toContain(manifest.externalHarnesses.hermesTirithSha256Arm64);
   });
 
   test('sets non-root readable permissions, cleans caches safely in brace groups, and avoids heredocs', () => {

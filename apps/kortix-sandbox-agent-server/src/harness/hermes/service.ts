@@ -102,7 +102,8 @@ export const hermesDefinition: HarnessDefinition = {
       name === 'HERMES_HOME' ||
       name === 'HERMES_PROFILE' ||
       name.startsWith('HERMES_') ||
-      name === 'KORTIX_HERMES_PATH',
+      name === 'KORTIX_HERMES_PATH' ||
+      name === 'KORTIX_HERMES_TIRITH_PATH',
     protectedPathSegments: ['/hermes/'],
   },
   resolveSkillDirectories: async (cfg) =>

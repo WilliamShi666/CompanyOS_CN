@@ -32,6 +32,10 @@ import {
   DSH_PLUGINS_DIR,
   DSH_VERSION,
   HERMES_PATH,
+  HERMES_TIRITH_PATH,
+  HERMES_TIRITH_SHA256_AMD64,
+  HERMES_TIRITH_SHA256_ARM64,
+  HERMES_TIRITH_VERSION,
   HERMES_VERSION,
   PLAYWRIGHT_VERSION,
   PNPM_SHA256_AMD64,
@@ -108,10 +112,12 @@ describe('runtime artifact integrity', () => {
       BUN_SHA256_ARM64,
       VOXL_SHA256_AMD64,
       VOXL_SHA256_ARM64,
+      HERMES_TIRITH_SHA256_AMD64,
+      HERMES_TIRITH_SHA256_ARM64,
     ]) {
       expect(rendered).toContain(digest);
     }
-    expect(rendered.match(/sha256sum -c -/g)).toHaveLength(4);
+    expect(rendered.match(/sha256sum -c -/g)).toHaveLength(5);
   });
 
   test('does not execute remote installer scripts', () => {
@@ -269,6 +275,9 @@ describe('external harness toolchains', () => {
     expect(rendered).toContain(`"@nanmicoder/dsh-agent-teams@${DSH_AGENT_TEAMS_VERSION}"`);
     expect(rendered).toContain(`"billion-context@${DSH_BILLION_CONTEXT_VERSION}"`);
     expect(rendered).toContain(HERMES_PATH);
+    expect(rendered).toContain(HERMES_TIRITH_PATH);
+    expect(rendered).toContain(HERMES_TIRITH_VERSION);
+    expect(rendered).toContain('tirith-${tirith_arch}.tar.gz');
     expect(rendered).toContain('{ npm cache clean --force >/dev/null 2>&1 || true; }');
     expect(rendered).toContain('{ uv cache clean >/dev/null 2>&1 || true; }');
     expect(rendered).not.toMatch(/^\s*RUN\b[^\n]*<<-?/m);
