@@ -138,6 +138,22 @@ const RUNTIME_BOOT_EPOCH_KEYS = [
 ] as const;
 
 /**
+ * The runtime floor's own stop of an old daemon (`runtimeFloorRestart.at`).
+ * The restart starts a new daemon attempt on the same row, so readiness clocks
+ * stamped while the old daemon was held below the floor cannot stale the new
+ * one. Without this, a box that spent its stage budget below the floor was
+ * parked as soon as the restarted daemon answered, because the pre-restart
+ * clock had already outlived the unreachable/not-ready budget.
+ */
+const RUNTIME_FLOOR_RESTART_KEY = 'runtimeFloorRestart';
+
+function runtimeFloorRestartEpochMs(metadata: RuntimeReadinessMetadata): number | null {
+  const restart = metadata[RUNTIME_FLOOR_RESTART_KEY];
+  if (!restart || typeof restart !== 'object' || Array.isArray(restart)) return null;
+  return parseTimestampMs((restart as Record<string, unknown>).at);
+}
+
+/**
  * Keys an explicit in-place restart clears on top of the readiness clocks: the
  * automatic retry accounting and the stop reason that would otherwise be
  * replayed as a verdict about the new attempt.
@@ -207,6 +223,8 @@ export function runtimeBootEpochMs(metadata: RuntimeReadinessMetadata): number |
     const parsed = parseTimestampMs(metadata[key]);
     if (parsed !== null && (newest === null || parsed > newest)) newest = parsed;
   }
+  const restartedAt = runtimeFloorRestartEpochMs(metadata);
+  if (restartedAt !== null && (newest === null || restartedAt > newest)) newest = restartedAt;
   return newest;
 }
 
@@ -370,12 +388,16 @@ export function runtimeReadyWaitPatch(
   const previousPhase =
     !inheritedFirstSeen && typeof storedPhase === 'string' ? storedPhase : undefined;
   const phaseChanged = bootPhase !== undefined && bootPhase !== previousPhase;
+  // A clock from BEFORE the current boot attempt (a wake, a provision, or a
+  // runtime-floor restart) is not a running clock for this attempt.
+  const reasonClockRunning =
+    clockForThisBoot(parseTimestampMs(readinessValue(metadata, reasonClockKey)), bootEpochMs) !== null;
   const legacyClockRunning =
     readinessValue(metadata, 'runtimeReadyWaitReason') === reason &&
-    typeof readinessValue(metadata, 'runtimeReadyWaitStartedAt') === 'string';
+    clockForThisBoot(parseTimestampMs(readinessValue(metadata, 'runtimeReadyWaitStartedAt')), bootEpochMs) !== null;
   const clockRunning =
     !inheritedFirstSeen &&
-    (typeof readinessValue(metadata, reasonClockKey) === 'string' || legacyClockRunning);
+    (reasonClockRunning || legacyClockRunning);
   if (clockRunning && !phaseChanged) return null;
   const startedAt = now.toISOString();
   return {

@@ -7,6 +7,7 @@ import {
   RUNTIME_PROVEN_AT_KEY,
   runtimeBootEpochMs,
   runtimeBootIsWake,
+  runtimeProvenThisBoot,
   runtimeReadyWaitPatch,
   servesThroughProbeMiss,
   shouldWarnRuntimeUnreachable,
@@ -240,6 +241,71 @@ describe('who resets the retry accounting', () => {
     for (const key of RUNTIME_READINESS_CLOCK_KEYS) {
       expect(RUNTIME_WAKE_CLAIM_CLEARED_KEYS).toContain(key);
     }
+  });
+});
+
+describe('a runtime-floor daemon restart starts a new boot attempt', () => {
+  const init = new Date('2026-12-15T05:11:59.000Z');
+  // The box spent ~84 s below the floor on a cached daemon, so the first
+  // readiness clock predates the restart by more than a full boot budget.
+  const staleClock = new Date(init.getTime() + 1_000);
+  const restart = new Date(init.getTime() + 89_000);
+  const observed = new Date(restart.getTime() + 1_000);
+
+  test('runtimeBootEpochMs uses the floor restart when it is the newest mark', () => {
+    expect(
+      runtimeBootEpochMs({
+        initSucceededAt: init.toISOString(),
+        runtimeFloorRestart: { externalId: 'sbx_a', at: restart.toISOString() },
+      }),
+    ).toBe(restart.getTime());
+  });
+
+  test('THE INCIDENT: a clock from before the restart cannot stale the new daemon', () => {
+    const metadata = {
+      initSucceededAt: init.toISOString(),
+      runtimeFloorRestart: { externalId: 'sbx_a', at: restart.toISOString() },
+      runtimeBootWaitFirstSeenAt: staleClock.toISOString(),
+      runtimeNotReadyWaitStartedAt: staleClock.toISOString(),
+      runtimeUnreachableWaitStartedAt: staleClock.toISOString(),
+    };
+    // 90.4 s after the first clock, 2.4 s after the floor restarted the daemon:
+    // the old clock must not park a daemon that is still booting.
+    expect(staleRuntimeReadyReason(metadata, 'not_ready', observed.getTime() + 1_400, 90_000)).toBeNull();
+    expect(staleRuntimeReadyReason(metadata, 'unreachable', observed.getTime() + 1_400, 30_000)).toBeNull();
+    // The hard cap is measured from this attempt too.
+    expect(
+      staleRuntimeReadyReason(metadata, 'not_ready', restart.getTime() + STALE_RUNTIME_BOOT_HARD_MS + 1_000),
+    ).toBeNull();
+  });
+
+  test('the next observation re-baselines clocks inherited across the restart', () => {
+    const metadata = {
+      initSucceededAt: init.toISOString(),
+      runtimeFloorRestart: { externalId: 'sbx_a', at: restart.toISOString() },
+      runtimeBootWaitFirstSeenAt: staleClock.toISOString(),
+      runtimeNotReadyWaitStartedAt: staleClock.toISOString(),
+      runtimeUnreachableWaitStartedAt: staleClock.toISOString(),
+    };
+    const patch = runtimeReadyWaitPatch(metadata, 'not_ready', undefined, observed);
+    if (!patch) throw new Error('expected a re-baselining patch across the floor restart');
+    expect(patch.runtimeBootWaitFirstSeenAt).toBe(observed.toISOString());
+    expect(patch.runtimeNotReadyWaitStartedAt).toBe(observed.toISOString());
+
+    // A later flip to the OTHER reason must ignore its pre-restart clock too,
+    // even though the hard-cap clock has already been re-baselined.
+    const flipped = runtimeReadyWaitPatch(patch, 'unreachable', undefined, new Date(observed.getTime() + 5_000));
+    expect(flipped?.runtimeUnreachableWaitStartedAt).toBe(new Date(observed.getTime() + 5_000).toISOString());
+  });
+
+  test('a proof from the old daemon does not prove the restarted one', () => {
+    const metadata = {
+      initSucceededAt: init.toISOString(),
+      runtimeFloorRestart: { externalId: 'sbx_a', at: restart.toISOString() },
+      [RUNTIME_PROVEN_AT_KEY]: staleClock.toISOString(),
+    };
+    expect(runtimeProvenThisBoot(metadata)).toBe(false);
+    expect(runtimeProvenThisBoot({ ...metadata, [RUNTIME_PROVEN_AT_KEY]: observed.toISOString() })).toBe(true);
   });
 });
 
