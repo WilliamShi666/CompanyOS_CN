@@ -97,6 +97,29 @@ export async function reorderMigration(
 }
 
 /**
+ * Moves an ordered block of applied migrations immediately before `beforeRunOn`.
+ * Each row gets a distinct microsecond so `ORDER BY run_on, id` preserves the
+ * block order. Used only for a known cross-branch filename/apply-order skew.
+ */
+export async function reorderMigrationsBefore(
+  client: pg.Client,
+  names: readonly string[],
+  beforeRunOn: string,
+): Promise<number | null> {
+  const orderResult = await client.query(
+    `update ${LEDGER_TABLE} as target
+            set run_on = $2::timestamptz
+              - (
+                  cardinality($1::text[]) - ordered.seq + 1
+                ) * interval '1 microsecond'
+           from unnest($1::text[]) with ordinality as ordered(name, seq)
+          where target.name = ordered.name`,
+    [names, beforeRunOn],
+  );
+  return orderResult.rowCount;
+}
+
+/**
  * Runs `fn` in one transaction that holds an exclusive lock on the migration
  * ledger. Returns `whenMissing` without opening a transaction when the ledger
  * table does not exist yet.

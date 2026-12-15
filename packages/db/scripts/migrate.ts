@@ -255,7 +255,7 @@ async function main() {
       },
     });
     if (repaired) {
-      console.log('[migrate] reconciled renamed migration records.');
+      console.log('[migrate] reconciled migration ledger records.');
     }
   };
 

@@ -19,6 +19,7 @@ import {
   ledgerExists,
   ledgerNames,
   reorderMigration,
+  reorderMigrationsBefore,
   renameMigration,
 } from './migration-ledger';
 
@@ -178,5 +179,35 @@ describe('reorderMigration', () => {
   test('returns 0 when the name is missing', async () => {
     const { client } = recordingClient([{ rowCount: 0 }]);
     await expect(reorderMigration(client, 'nope', '2026-07-29T16:46:37.325Z')).resolves.toBe(0);
+  });
+});
+
+describe('reorderMigrationsBefore', () => {
+  test('moves a block immediately before the anchor in block order', async () => {
+    const { client, queries } = recordingClient([{ rowCount: 2 }]);
+    const runOn = new Date('2026-12-06T12:10:20.287Z').toISOString();
+    await expect(
+      reorderMigrationsBefore(client, ['first', 'second'], runOn),
+    ).resolves.toBe(2);
+    expect(queries).toEqual([
+      {
+        sql:
+          'update kortix_migrations.pgmigrations as target\n' +
+          '            set run_on = $2::timestamptz\n' +
+          '              - (\n' +
+          '                  cardinality($1::text[]) - ordered.seq + 1\n' +
+          "                ) * interval '1 microsecond'\n" +
+          '           from unnest($1::text[]) with ordinality as ordered(name, seq)\n' +
+          '          where target.name = ordered.name',
+        params: [['first', 'second'], runOn],
+      },
+    ]);
+  });
+
+  test('returns 0 when no ledger row matches', async () => {
+    const { client } = recordingClient([{ rowCount: 0 }]);
+    await expect(
+      reorderMigrationsBefore(client, ['missing'], '2026-12-06T12:10:20.287Z'),
+    ).resolves.toBe(0);
   });
 });
