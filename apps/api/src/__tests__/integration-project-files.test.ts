@@ -11,7 +11,7 @@
  *   folding is idempotent and never overwrites a file already there.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { accountGroupMembers, accountGroups, accountMembers, accounts, driveGrants, drives, projectSessions, projects, serviceAccounts } from '@kortix/db';
+import { accountGroupMembers, accountGroups, accountMembers, accounts, driveGrants, drives, projectGoals, projectSessions, projects, serviceAccounts } from '@kortix/db';
 import { eq } from 'drizzle-orm';
 import { driveVolumeName } from '../drives/access';
 import { type FoldStorage, foldDrive } from '../drives/fold';
@@ -22,6 +22,7 @@ import {
   listFolderGrants,
   planSessionDrives,
   setFolderGrant,
+  syncedBoxMayHold,
 } from '../drives/service';
 import { clearAuthorizeCaches } from '../iam/authorize';
 import { db } from '../shared/db';
@@ -150,6 +151,102 @@ describe('folder access in a project’s Files', () => {
     const two = await planSessionDrives({ accountId: ACCOUNT, projectId: PROJECT, sessionId: ANA_SESSION, bootingUserId: ANA, agentName: 'researcher', slots: 2 });
     expect(two.mounts.map((m) => m.path)).toEqual([anaFolder, '/Research']);
     expect(two.skipped).toEqual(['/Sales']);
+  });
+});
+
+describe('a goal session on a synced (session-scoped) box', () => {
+  const OWNER = crypto.randomUUID();
+  const VERIFIER = crypto.randomUUID();
+  const NEW_OWNER = crypto.randomUUID();
+  const SHARED_GOAL_SESSION = crypto.randomUUID();
+  const GOAL = crypto.randomUUID();
+
+  test('mounts its goal folder at the exact box path, follows owner/verifier roles, and never widens to a shared session', async () => {
+    await setSharedDrives(false);
+    const drive = await ensureProjectDrive(ACCOUNT, PROJECT);
+    const anaFolder = await ensurePersonalFolder(drive, ANA);
+    await db.insert(projectSessions).values([
+      { sessionId: OWNER, accountId: ACCOUNT, projectId: PROJECT, branchName: OWNER, createdBy: ANA, agentName: 'researcher' },
+      { sessionId: VERIFIER, accountId: ACCOUNT, projectId: PROJECT, branchName: VERIFIER, createdBy: ANA, agentName: 'researcher' },
+      { sessionId: NEW_OWNER, accountId: ACCOUNT, projectId: PROJECT, branchName: NEW_OWNER, createdBy: ANA, agentName: 'researcher' },
+      {
+        sessionId: SHARED_GOAL_SESSION,
+        accountId: ACCOUNT,
+        projectId: PROJECT,
+        branchName: SHARED_GOAL_SESSION,
+        createdBy: ANA,
+        agentName: 'researcher',
+        visibility: 'project',
+      },
+    ]);
+    const folder = `${anaFolder}/Goals/synthetic-goal`;
+    const boxFolder = '/drives/me/Goals/synthetic-goal';
+    await db.insert(projectGoals).values({
+      goalId: GOAL,
+      projectId: PROJECT,
+      accountId: ACCOUNT,
+      title: 'synthetic goal',
+      createdByUserId: ANA,
+      agent: 'researcher',
+      driveId: drive.driveId,
+      folder,
+      boxFolder,
+      slug: 'synthetic-goal',
+      ownerSessionId: OWNER,
+      sessions: [{ id: OWNER, role: 'owner', since: new Date().toISOString() }],
+    });
+    const plan = (sessionId: string, bootingUserId: string | null) =>
+      planSessionDrives({ accountId: ACCOUNT, projectId: PROJECT, sessionId, bootingUserId, agentName: 'researcher', slots: 6 });
+    const goalMounts = async (sessionId: string, bootingUserId: string | null) =>
+      (await plan(sessionId, bootingUserId)).mounts
+        .filter((m) => m.path === folder)
+        .map((m) => ({ mountPath: m.mountPath, readOnly: m.readOnly, desktop: m.desktop, viaPerson: m.viaPerson, goal: !!m.goal }));
+
+    // cn-e2b plans as the session (no booting user): the goal folder mounts at
+    // the exact path the Goal's box_folder names.
+    expect(await goalMounts(OWNER, null)).toEqual([
+      { mountPath: boxFolder, readOnly: false, desktop: false, viaPerson: false, goal: true },
+    ]);
+    // The recorded goal mount is a normal Drive mount, so a synced box may hold it.
+    expect(
+      syncedBoxMayHold({
+        driveId: drive.driveId,
+        kind: 'project',
+        mountPath: boxFolder,
+        readOnly: false,
+        subdir: folder,
+        role: 'drive',
+        goal: true,
+      }),
+    ).toBe(true);
+
+    // Platinum's desktop still covers the goal folder: no duplicate nested mount.
+    expect(await goalMounts(OWNER, ANA)).toEqual([]);
+    expect((await plan(OWNER, ANA)).mounts.map((m) => [m.mountPath, m.path])).toEqual([['/drives/me', anaFolder]]);
+
+    // A session that is not on the goal gets no goal folder.
+    expect(await goalMounts(TRIGGER_SESSION, null)).toEqual([]);
+
+    // The verifier gets the folder while verification runs; the verdict clears
+    // verifierSessionId and the mount with it.
+    await db.update(projectGoals).set({ state: 'verifying', verifierSessionId: VERIFIER }).where(eq(projectGoals.goalId, GOAL));
+    expect(await goalMounts(VERIFIER, null)).toHaveLength(1);
+    await db.update(projectGoals).set({ state: 'active', verifierSessionId: null }).where(eq(projectGoals.goalId, GOAL));
+    expect(await goalMounts(VERIFIER, null)).toEqual([]);
+
+    // Handover moves the mount to the new owner; the former owner loses it.
+    await db.update(projectGoals).set({ ownerSessionId: NEW_OWNER }).where(eq(projectGoals.goalId, GOAL));
+    expect(await goalMounts(OWNER, null)).toEqual([]);
+    expect(await goalMounts(NEW_OWNER, null)).toHaveLength(1);
+
+    // A shared (or once-reached) session never gets the person's goal folder.
+    await db.update(projectGoals).set({ ownerSessionId: SHARED_GOAL_SESSION }).where(eq(projectGoals.goalId, GOAL));
+    expect(await goalMounts(SHARED_GOAL_SESSION, null)).toEqual([]);
+    await db
+      .update(projectSessions)
+      .set({ visibility: 'private', reachedByOthersAt: new Date() })
+      .where(eq(projectSessions.sessionId, SHARED_GOAL_SESSION));
+    expect(await goalMounts(SHARED_GOAL_SESSION, null)).toEqual([]);
   });
 });
 

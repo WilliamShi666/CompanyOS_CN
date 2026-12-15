@@ -404,6 +404,49 @@ describe('a Bot folder (kortix_bot)', () => {
   });
 });
 
+describe('a goal folder on a session-scoped (synced) box', () => {
+  const personal: FolderGrant = { path: '/Users/ana', level: 'manage', principalType: 'user', principalId: 'ana', source: 'system' };
+  const goal = { path: '/Users/ana/Goals/synthetic-launch', mountPath: '/drives/me/Goals/synthetic-launch' };
+  const plan = (
+    who: { owner: string | null; own: string | null; slots?: number },
+    grants: FolderGrant[] = [personal],
+  ) =>
+    planFolderMounts(
+      sessionMountCandidates(grants, {
+        agentId: 'sa',
+        owner: who.owner,
+        groupIds: new Set(),
+        own: who.own,
+        channelFolder: null,
+        privateChannelFolders: NO_PRIVATE_CHANNEL_FOLDERS,
+        projectFolderMade: false,
+        goalFolders: [goal],
+      }),
+      who.slots ?? 16,
+    ).mounts.map((m) => [m.path, m.mountPath, m.readOnly, !!m.goal]);
+
+  test('mounts the goal folder at its exact box path when the person has no desktop mount', () => {
+    expect(plan({ owner: null, own: null })).toEqual([[goal.path, goal.mountPath, false, true]]);
+  });
+
+  test('an agent-granted parent folder does not hide the exact goal path', () => {
+    const parent: FolderGrant = { path: '/Users/ana/Goals', level: 'read', principalType: 'agent', principalId: 'sa' };
+    expect(plan({ owner: null, own: null }, [personal, parent])).toEqual([
+      [goal.path, goal.mountPath, false, true],
+      ['/Users/ana/Goals', '/drives/goals', true, false],
+    ]);
+  });
+
+  test('the person desktop covers the goal folder on Platinum without a duplicate mount', () => {
+    expect(plan({ owner: 'ana', own: '/Users/ana' })).toEqual([['/Users/ana', '/drives/me', false, false]]);
+  });
+
+  test('the goal folder mounts ahead of shared Drives when slots are tight', () => {
+    const shared: FolderGrant = { path: '/Sales', level: 'read', principalType: 'agent', principalId: 'sa' };
+    expect(plan({ owner: null, own: null, slots: 1 }, [personal, shared])).toEqual([[goal.path, goal.mountPath, false, true]]);
+  });
+});
+
 // The project folder the import made (Config Volume Plan P6.1): only the grant
 // Kortix makes (`source: 'system'`, computed from repository access) reaches
 // it. A grant anyone made on a path in it counts for nothing, whoever it

@@ -27,7 +27,7 @@ import {
 } from '@kortix/api-contract';
 import type { ProjectGoalCriterion, ProjectGoalVerification } from '@kortix/db';
 import type { z } from 'zod';
-import { ensurePersonalFolder, ensureProjectDrive, getDrive, type DriveRow } from '../../drives/service';
+import { ensurePersonalFolder, ensureProjectDrive, getDrive, reconcileSessionDrives, type DriveRow } from '../../drives/service';
 import { accountMemberRow } from '../../iam/membership-read';
 import { logger } from '../../lib/logger';
 import { volumeOps } from '../../memory/volume-ops';
@@ -183,6 +183,16 @@ async function driveOf(goal: GoalRow): Promise<DriveRow> {
   const drive = await getDrive(goal.driveId);
   if (!drive) invalid("The goal's Files drive is gone.");
   return drive;
+}
+
+/**
+ * Bring the drive mounts of goal sessions in line after a goal binds, hands
+ * over, verifies or releases them. Best effort: `reconcileSessionDrives`
+ * logs its own failure, and a session without a running box needs nothing.
+ */
+async function reconcileGoalSessions(...sessionIds: Array<string | null | undefined>): Promise<void> {
+  const ids = [...new Set(sessionIds.filter((id): id is string => !!id))];
+  await Promise.all(ids.map((id) => reconcileSessionDrives(id)));
 }
 
 // ── Create ───────────────────────────────────────────────────────────────────
@@ -368,6 +378,7 @@ export async function finishGoalSetup(project: ProjectRow, goal: GoalRow): Promi
       }
       await mark('session');
     }
+    await reconcileGoalSessions(ownerId);
     if (!setup.heartbeat) {
       if (!goal.heartbeatReminderId) {
         const hb = await createHeartbeat({
@@ -687,6 +698,7 @@ export async function requestVerification(ctx: GoalContext, goalId: string, req:
     });
     invalid(`The verifier session could not start: ${made.error}`);
   }
+  await reconcileGoalSessions(verifierId);
   await queueVerifierPrompt(ctx.project, reserved.row);
   return reread(reserved.row);
 }
@@ -782,6 +794,7 @@ export async function giveVerdict(ctx: GoalContext, goalId: string, req: z.infer
     };
   }, { now: ctx.now });
   const goal = result.row;
+  await reconcileGoalSessions(before.verifierSessionId, ...before.sessions.filter((s) => s.role === 'verifier').map((s) => s.id));
   const now = ctx.now ?? new Date();
   if (goal.state === 'done') {
     await dropHeartbeat(goal);
@@ -814,6 +827,7 @@ export async function handoverGoal(ctx: GoalContext, goalId: string, req: z.infe
   if (isBoundGoal(goal)) conflict(goal, 'This goal belongs to its chat: it has no handover. Keep working it here.');
   if (goal.sessions.length >= goal.maxSessions) await blockSessionCap(goal, ctx);
   const newOwner = randomUUID();
+  const previousOwner = goal.ownerSessionId;
   await ensureOwnerSession(ctx.project, goal, newOwner, ctx.actor.kind === 'session' ? ctx.actor.sessionId : null);
   const result = await writeGoal(ctx.project.projectId, goalId, (row, now) => {
     requireOwner(row, ctx.actor);
@@ -824,6 +838,7 @@ export async function handoverGoal(ctx: GoalContext, goalId: string, req: z.infe
       event: ev(ctx.actor, 'handover', req.note.slice(0, 500), { from: row.ownerSessionId, to: newOwner }),
     };
   }, { now: ctx.now });
+  await reconcileGoalSessions(result.row.ownerSessionId, previousOwner);
   await moveHeartbeat(result.row, newOwner, heartbeatWanted(result.row));
   await sendGoalPrompt(goal.goalId, {
     project: ctx.project,
@@ -946,6 +961,7 @@ export async function stopGoal(ctx: GoalContext, goalId: string, req: GoalContro
   }, { now: ctx.now });
   const goal = result.row;
   await dropHeartbeat(goal);
+  await reconcileGoalSessions(result.before.verifierSessionId, ...result.before.sessions.filter((s) => s.role === 'verifier').map((s) => s.id));
   if (result.changed) {
     const by = actorIdOf(ctx.actor);
     // The chat that stops its own goal is mid-turn, telling its person so: that turn runs on.
@@ -970,6 +986,7 @@ export async function restartGoal(ctx: GoalContext, goalId: string, req: GoalCon
     if (await openGoalOwnedBy(current.ownerSessionId!, goalId)) conflict(current, 'Its chat already works another goal. Stop that one first.');
   }
   let owner = current.ownerSessionId;
+  const previousOwner = current.ownerSessionId;
   if (!owner || (await sessionHealth(owner)) !== 'ok') {
     if (current.sessions.length >= current.maxSessions) await blockSessionCap(current, ctx);
     owner = randomUUID();
@@ -999,6 +1016,7 @@ export async function restartGoal(ctx: GoalContext, goalId: string, req: GoalCon
     };
   }, { now: ctx.now });
   const goal = result.row;
+  await reconcileGoalSessions(goal.ownerSessionId, previousOwner);
   await moveHeartbeat(goal, goal.ownerSessionId!, heartbeatWanted(goal));
   await sendGoalPrompt(goal.goalId, {
     project: ctx.project,

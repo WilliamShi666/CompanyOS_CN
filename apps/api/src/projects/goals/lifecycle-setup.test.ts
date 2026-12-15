@@ -28,6 +28,7 @@ const sessionCreates: Array<{
 }> = [];
 const notices: Array<{ goalId: string; kind: string; detail: string }> = [];
 const heartbeats = new Map<string, { enabled: boolean; nextFireAt: Date | null; sessionId: string }>();
+const reconciledSessions: string[] = [];
 
 let nextCreateSessionError: { error: string; status?: number } | null = null;
 let failNextPrompt = false;
@@ -240,6 +241,9 @@ const realDrives = await import('../../drives/service');
 mock.module('../../drives/service', () => ({
   ...realDrives,
   getDrive: async (driveId: string) => ({ driveId, projectId: PROJECT_ID, accountId: ACCOUNT_ID }),
+  reconcileSessionDrives: async (sessionId: string) => {
+    reconciledSessions.push(sessionId);
+  },
 }));
 
 const realVolumeOps = await import('../../memory/volume-ops');
@@ -267,6 +271,7 @@ beforeEach(() => {
   sessionCreates.length = 0;
   notices.length = 0;
   heartbeats.clear();
+  reconciledSessions.length = 0;
   nextCreateSessionError = null;
   failNextPrompt = false;
   createSessionGate = null;
@@ -281,6 +286,7 @@ describe('Goal setup, Draft -> Active transition, and owner failure surfacing', 
 
     const ready = await finishGoalSetup(project, initial);
     expect(ready.state).toBe('draft');
+    expect(reconciledSessions).toContain(initial.ownerSessionId!);
     expect(ready.blockedReason).toBeNull();
     expect(ready.heartbeatReminderId).toBeTruthy();
     expect(driveFiles.has(`${ready.folder}/GOAL.md`)).toBe(true);
@@ -376,6 +382,7 @@ describe('Goal setup, Draft -> Active transition, and owner failure surfacing', 
         harnessOptions: { approval_policy: 'accept-edits' },
       }),
     );
+    expect(reconciledSessions).toContain(verifier!.sessionId);
   });
 
   test('concurrent verification requests reserve the goal once and create one verifier', async () => {

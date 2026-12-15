@@ -19,7 +19,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from '../lib/logger';
-import { accountMembers, driveConflicts, driveMountRevocations, drives, iamRoles, projectSessionGroups, projectSessions, projectSpaceLinks, projectSpaceMembers, projectSpaces, roleAssignments, serviceAccounts, sessionSandboxes } from '@kortix/db';
+import { accountMembers, driveConflicts, driveMountRevocations, drives, iamRoles, projectGoals, projectSessionGroups, projectSessions, projectSpaceLinks, projectSpaceMembers, projectSpaces, roleAssignments, serviceAccounts, sessionSandboxes } from '@kortix/db';
 import { PROJECT_FOLDER_APPS_DIR, PROJECT_FOLDER_MEMORY_DIR, SESSION_GROUPS_DIR, sessionGroupDriveFolder, spaceDriveFolders } from '@kortix/shared';
 import { groupFolderAccess, ownerSeesGroup, spaceFolderMountable } from '../shared/session-group-access';
 import { privateChannelAccess } from '../shared/space-access';
@@ -42,6 +42,7 @@ import {
   type FolderLevel,
   type FolderPrincipalType,
   type FolderSubject,
+  type GoalFolderMount,
   type PlannedFolderMount,
   MEMORY_DIR_NAME,
   type PrivateChannelFolders,
@@ -885,6 +886,8 @@ export interface RecordedDriveMount {
   role?: 'me' | 'drive';
   /** Reached through the session's person (their folder or a share with them), not its agent or project. */
   viaPerson?: boolean;
+  /** The session's goal folder, mounted at its exact `box_folder` path. */
+  goal?: true;
   /** The drive's volume is shared: every write is live in every mount, with no merge and no conflict copy. */
   live?: true;
 }
@@ -1036,13 +1039,25 @@ const CHAT_SOURCES = new Set(['slack', 'teams', 'bot', ...OUTSIDE_SENDER_SOURCES
  */
 export function isPersonalSession(session: SessionFacts | null, bootingUserId: string | null): boolean {
   if (!session || !session.createdBy) return false;
+  return isOwnPrivateSession(session) && session.createdBy === bootingUserId;
+}
+
+/**
+ * The session is its creator's own private session: started by a user, still
+ * private, never reached by another person, and not a chat channel or Bot
+ * chat. The caller checks whose session it is (`createdBy`) when it matters.
+ * A synced non-Platinum box plans as the session (`bootingUserId: null`), so
+ * the goal folder uses this without a booting user.
+ */
+export function isOwnPrivateSession(session: SessionFacts | null): boolean {
+  if (!session || !session.createdBy) return false;
   if (session.origin !== 'user' || session.visibility !== 'private') return false;
   // Another person could reach it once: their turn may have left code and files in its box.
   if (session.reachedByOthersAt) return false;
   if (session.reachedByOthers) return false;
   const source = (session.metadata as Record<string, unknown> | null)?.source;
   if (typeof source === 'string' && CHAT_SOURCES.has(source)) return false;
-  return session.createdBy === bootingUserId;
+  return true;
 }
 
 /**
@@ -1102,6 +1117,52 @@ export interface SessionFolderPlan {
   projectFolderMade: boolean;
 }
 
+const GOAL_BOX_FOLDER = /^\/drives\/me\/Goals\/[^/]+$/;
+
+/**
+ * The goal folders a session works now: the goal it owns, or the one it
+ * verifies while verification runs. Only the creator's own private session
+ * qualifies, and only for the goal's own drive. The folder mounts at its
+ * exact `box_folder` path so the goal contract holds on a synced box, where
+ * the person's desktop is never mounted.
+ */
+async function sessionGoalFolders(input: {
+  accountId: string;
+  projectId: string;
+  driveId: string;
+  sessionId: string;
+  session: SessionFacts | null;
+}): Promise<GoalFolderMount[]> {
+  const { accountId, projectId, driveId, sessionId, session } = input;
+  if (!session || session.projectId !== projectId || !session.createdBy) return [];
+  if (!isOwnPrivateSession(session)) return [];
+  if (!(await inAccount(session.createdBy, accountId))) return [];
+  const rows = await db
+    .select({ folder: projectGoals.folder, boxFolder: projectGoals.boxFolder })
+    .from(projectGoals)
+    .where(
+      and(
+        eq(projectGoals.projectId, projectId),
+        eq(projectGoals.driveId, driveId),
+        eq(projectGoals.createdByUserId, session.createdBy),
+        or(
+          eq(projectGoals.ownerSessionId, sessionId),
+          and(eq(projectGoals.verifierSessionId, sessionId), eq(projectGoals.state, 'verifying')),
+        ),
+      ),
+    );
+  const out: GoalFolderMount[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (seen.has(row.folder)) continue;
+    if (!row.folder.startsWith('/Users/') || row.folder.split('/').includes('..')) continue;
+    if (!GOAL_BOX_FOLDER.test(row.boxFolder)) continue;
+    seen.add(row.folder);
+    out.push({ path: row.folder, mountPath: row.boxFolder });
+  }
+  return out;
+}
+
 /**
  * The folders a new sandbox of this session mounts: in a personal session
  * (see {@link isPersonalSession}) its person's own folder read-write at
@@ -1133,6 +1194,7 @@ export async function planSessionDrives(input: {
     await ensurePersonalFolder(drive, owner, grants);
     grants = await listFolderGrants(drive);
   }
+  const goalFolders = await sessionGoalFolders({ accountId, projectId, driveId: drive.driveId, sessionId, session });
   // `shared_drives` off: no folder mounts through the agent, only the person's own (and a private channel's).
   // The one read of the project row answers both flags: with `config_volume` off it is the statement the plan always ran.
   const [{ state, agentId }, groupIds, channelFolder, privateChannelFolders, channelSpaceFolder, groupFolder] = await Promise.all([
@@ -1158,7 +1220,7 @@ export async function planSessionDrives(input: {
   // in its chat and the children it starts. Once the import made `/Project`,
   // no grant anyone made in it is a candidate: it mounts only as `projectFolder`.
   const { projectFolderMade } = state;
-  const candidates = sessionMountCandidates(grants, { agentId, owner, groupIds, own, channelFolder, privateChannelFolders, projectFolderMade, spaceFolder, projectFolder, botFolder });
+  const candidates = sessionMountCandidates(grants, { agentId, owner, groupIds, own, channelFolder, privateChannelFolders, projectFolderMade, spaceFolder, projectFolder, botFolder, goalFolders });
   const plan = planFolderMounts(candidates, input.slots ?? (await sandboxMountLimit()), privateChannelFolders);
   return { drive, mounts: plan.mounts, skipped: plan.skipped, projectFolderMade };
 }
@@ -1174,6 +1236,7 @@ function toRecorded(drive: DriveRow, p: PlannedFolderMount, mountPath = p.mountP
     subdir: p.path,
     role: p.desktop ? 'me' : 'drive',
     ...(p.viaPerson ? { viaPerson: true } : {}),
+    ...(p.goal ? { goal: true as const } : {}),
     ...(knownVolumeType(drive.platinumVolumeName) === 'sharedfs' ? { live: true as const } : {}),
   };
 }
@@ -1443,7 +1506,9 @@ const sameMount = (a: RecordedDriveMount, b: RecordedDriveMount) =>
   subdirOf(a.subdir) === subdirOf(b.subdir) &&
   a.readOnly === b.readOnly &&
   (a.role ?? 'drive') === (b.role ?? 'drive') &&
-  !!a.viaPerson === !!b.viaPerson;
+  !!a.viaPerson === !!b.viaPerson &&
+  !!a.goal === !!b.goal &&
+  (!a.goal || a.mountPath === b.mountPath);
 
 /** What a box holds of the drive against the plan: the held mounts it keeps or drops, and the planned folders it gains. */
 function compareMounts(drive: DriveRow, have: RecordedDriveMount[], plan: PlannedFolderMount[]) {
@@ -1462,7 +1527,7 @@ function placeNew(drive: DriveRow, want: PlannedFolderMount[], kept: RecordedDri
   const out: RecordedDriveMount[] = [];
   for (const w of want) {
     let mountPath = w.mountPath;
-    if (!w.desktop) for (let n = 2; used.has(mountPath); n++) mountPath = `${w.mountPath.replace(/-\d+$/, '')}-${n}`;
+    if (!w.desktop && !w.goal) for (let n = 2; used.has(mountPath); n++) mountPath = `${w.mountPath.replace(/-\d+$/, '')}-${n}`;
     used.add(mountPath);
     out.push(toRecorded(drive, w, mountPath));
   }
@@ -1500,6 +1565,44 @@ export class SyncedBoxKeepsPersonalFolder extends Error {
 }
 
 /**
+ * The folders a synced box follows: the session-scoped plan (as the box boots,
+ * so the person's desktop cannot hide a goal folder beneath `/drives/me`),
+ * plus any person's folder the box already records while the session may still
+ * use it. A legacy person's mount stays or lowers instead of fencing the box.
+ * A nested mount an already-recorded parent exposes is not duplicated.
+ */
+async function planSyncedDrives(
+  input: Parameters<typeof planSessionDrives>[0],
+  have: RecordedDriveMount[],
+  sessionPlan?: SessionFolderPlan,
+): Promise<SessionFolderPlan> {
+  const base = sessionPlan ?? (await planSessionDrives({ ...input, bootingUserId: null }));
+  if (!input.bootingUserId || !have.some((m) => !syncedBoxMayHold(m))) return base;
+  // A person's folder the box already records may stay while the session may
+  // still use it (or lower to read-only). The session-scoped plan cannot name
+  // it, so keep those recorded paths from the person's plan.
+  const person = await planSessionDrives(input);
+  const havePaths = new Set(have.map((h) => subdirOf(h.subdir)));
+  const byPath = new Map<string, PlannedFolderMount>();
+  for (const m of base.mounts) byPath.set(m.path, m);
+  for (const m of person.mounts) {
+    if (havePaths.has(subdirOf(m.path))) byPath.set(m.path, m);
+  }
+  const merged = [...byPath.values()];
+  const mounts = merged.filter(
+    (m) =>
+      !merged.some(
+        (a) =>
+          a !== m &&
+          a.path !== m.path &&
+          (m.mountPath === a.mountPath || m.mountPath.startsWith(`${a.mountPath.replace(/\/+$/, '')}/`)) &&
+          (!a.readOnly || m.readOnly),
+      ),
+  );
+  return { ...base, mounts };
+}
+
+/**
  * A synced box has nothing to attach: its record is what the box's daemon
  * syncs and what the sync routes authorize, so rewriting it is the change.
  * It gains no person's folder (`syncedBoxMayHold`), and a person's folder it
@@ -1511,9 +1614,10 @@ async function applyDriveToSyncedSandbox(
 ): Promise<{ live: boolean; flushed?: boolean }> {
   const current = recordedDriveMounts(box.metadata);
   const slots = await driveSlotsFor({ externalId: null, metadata: box.metadata }, false);
-  const plan = await planSessionDrives({ ...input, slots, lock: true });
-  const others = current.filter((m) => m.driveId !== plan.drive.driveId);
-  const have = current.filter((m) => m.driveId === plan.drive.driveId);
+  const sessionPlan = await planSessionDrives({ ...input, bootingUserId: null, slots, lock: true });
+  const others = current.filter((m) => m.driveId !== sessionPlan.drive.driveId);
+  const have = current.filter((m) => m.driveId === sessionPlan.drive.driveId);
+  const plan = await planSyncedDrives({ ...input, slots, lock: true }, have, sessionPlan);
   const { kept, gone, fresh } = compareMounts(plan.drive, have, plan.mounts);
   const holds = (subdir: string | undefined) => have.some((h) => subdirOf(h.subdir) === subdirOf(subdir));
   // A person's folder the box holds and the plan no longer names: it stays in
@@ -2543,9 +2647,11 @@ export function renderDriveNotes(
         `| ${m.mountPath} | ${m.subdir}${
           m.role === 'me'
             ? ' (the user’s own folder, their desktop)'
-            : m.subdir === PROJECT_FOLDER_DIR
-              ? ' (the workspace’s project folder: everyone who may read the workspace’s files sees it)'
-              : ' (a shared Drive: everyone who may use this agent sees it)'
+            : m.goal
+              ? ' (this session’s goal folder: GOAL.md, log.md and evidence/)'
+              : m.subdir === PROJECT_FOLDER_DIR
+                ? ' (the workspace’s project folder: everyone who may read the workspace’s files sees it)'
+                : ' (a shared Drive: everyone who may use this agent sees it)'
         } | ${m.readOnly ? 'read-only' : 'read-write'} |`,
     ),
     '',
@@ -2566,7 +2672,7 @@ export function renderDriveNotes(
       '',
     );
   } else if (me) {
-    const shared = mounts.find((m) => m.role !== 'me' && m.subdir !== PROJECT_FOLDER_DIR);
+    const shared = mounts.find((m) => m.role !== 'me' && !m.goal && m.subdir !== PROJECT_FOLDER_DIR);
     lines.push(
       `${me.mountPath} is the user’s own folder (also at ~/Desktop): only the user sees it. Save files you make for the user there.`,
       `Keep what you learn about the user in ${me.mountPath}/${MEMORY_DIR_NAME}/ (load the kortix-user-memory skill).`,
@@ -2575,6 +2681,13 @@ export function renderDriveNotes(
             'A shared Drive is seen by everyone who may use this agent. Put work there only when it is meant for them; never copy the user’s own files there unless the user asks.',
           ]
         : []),
+      '',
+    );
+  }
+  const goal = mounts.find((m) => m.goal);
+  if (goal && !me) {
+    lines.push(
+      `${goal.mountPath} is this session’s goal folder in Files: GOAL.md holds the brief, log.md the work log, and evidence/ the proof.`,
       '',
     );
   }
@@ -2879,7 +2992,10 @@ export async function enforceDriveMounts(
     }
     const mounts = recordedDriveMounts(row.metadata);
     if (!mounts.length) return 0;
-    const plan = await planSessionDrives({ ...base, slots: await driveSlotsFor(row, false) });
+    const slots = await driveSlotsFor(row, false);
+    const plan = isDriveSyncBox(row)
+      ? await planSyncedDrives({ ...base, slots }, mounts)
+      : await planSessionDrives({ ...base, slots });
     let failures = 0;
     let kept = mounts;
     for (const m of mounts) {
@@ -3017,14 +3133,17 @@ export async function authorizedSyncMounts(row: {
     .where(eq(projectSessions.sessionId, row.sessionId))
     .limit(1);
   if (!session) return [];
-  const plan = await planSessionDrives({
-    accountId: row.accountId,
-    projectId: row.projectId,
-    sessionId: row.sessionId,
-    bootingUserId: session.createdBy,
-    agentName: session.agentName,
-    slots: Number.MAX_SAFE_INTEGER,
-  });
+  const plan = await planSyncedDrives(
+    {
+      accountId: row.accountId,
+      projectId: row.projectId,
+      sessionId: row.sessionId,
+      bootingUserId: session.createdBy,
+      agentName: session.agentName,
+      slots: Number.MAX_SAFE_INTEGER,
+    },
+    mounts,
+  );
   const out: RecordedDriveMount[] = [];
   for (const m of mounts) {
     const still = plan.mounts.filter((w) => w.path === (m.subdir ?? '/'));

@@ -282,6 +282,14 @@ export interface FolderMountCandidate {
   desktop?: boolean;
   /** The mount reaches the session through its person (their folder or a share with them), not its agent. */
   viaPerson?: boolean;
+  /**
+   * A fixed guest mount path for a folder the caller places itself (a goal
+   * folder at `/drives/me/Goals/<slug>`). Standard folders let the planner
+   * name their mount path; a fixed path is kept exact.
+   */
+  mountPath?: string;
+  /** A goal session's goal folder, shown as such in `/drives/README.md`. */
+  goal?: true;
 }
 
 export interface PlannedFolderMount {
@@ -290,6 +298,8 @@ export interface PlannedFolderMount {
   mountPath: string;
   desktop: boolean;
   viaPerson: boolean;
+  /** The session's goal folder (see `FolderMountCandidate.goal`). */
+  goal?: true;
 }
 
 export interface FolderMountPlan {
@@ -303,6 +313,18 @@ export const BOTS_DIR = '/Bots';
 
 // `bot`: only a Bot's own folder mounts as /drives/bot (keys.ts `BOT_MOUNT_PATH`).
 const RESERVED_MOUNT_NAMES = new Set(['me', 'readme-md', 'bot']);
+
+/** A goal folder mounts ahead of shared Drives so a tight slot count never drops it. */
+export const GOAL_FOLDER_MOUNT_PRIORITY = -1;
+
+/** A goal session's own goal folder, at the exact path its `box_folder` names. */
+export interface GoalFolderMount {
+  path: string;
+  mountPath: string;
+}
+
+const defaultMountPath = (c: FolderMountCandidate): string =>
+  c.desktop ? DESKTOP_MOUNT_PATH : `${DRIVES_ROOT}/${folderMountName(c.path)}`;
 
 export function folderMountName(path: string): string {
   // A space's folder is named by its id; a session mounts it as /drives/space.
@@ -350,18 +372,27 @@ export function planFolderMounts(
       priority: Math.min(seen.priority, c.priority),
       desktop: seen.desktop || c.desktop,
       viaPerson: !!seen.viaPerson && !!c.viaPerson,
+      ...(seen.mountPath || c.mountPath ? { mountPath: seen.mountPath ?? c.mountPath } : {}),
+      ...(seen.goal || c.goal ? { goal: true as const } : {}),
     });
   }
   const all = [...byPath.values()];
   const covered = (c: FolderMountCandidate) =>
     all.some(
-      (a) =>
-        a !== c &&
-        a.path !== c.path &&
-        grantCovers(a.path, c.path, channels) &&
-        RANK[a.level] >= RANK[c.level] &&
+      (a) => {
+        if (a === c || a.path === c.path) return false;
+        if (!grantCovers(a.path, c.path, channels)) return false;
+        if (RANK[a.level] < RANK[c.level]) return false;
         // Writes never reach a folder through a read-only mount above it.
-        !(RANK[a.level] < RANK.write && RANK[c.level] >= RANK.write),
+        if (RANK[a.level] < RANK.write && RANK[c.level] >= RANK.write) return false;
+        // A folder placed at an exact mount path is covered only by a mount
+        // that holds that same path (the person's desktop on Platinum).
+        if (c.mountPath) {
+          const aMount = a.mountPath ?? defaultMountPath(a);
+          return c.mountPath === aMount || c.mountPath.startsWith(`${aMount.replace(/\/+$/, '')}/`);
+        }
+        return true;
+      },
     );
   const ordered = all
     .filter((c) => !covered(c))
@@ -380,10 +411,14 @@ export function planFolderMounts(
       skipped.push(c.path);
       continue;
     }
-    let mountPath = c.desktop ? DESKTOP_MOUNT_PATH : `${DRIVES_ROOT}/${folderMountName(c.path)}`;
-    if (!c.desktop) {
+    let mountPath = c.mountPath ?? defaultMountPath(c);
+    if (!c.desktop && !c.mountPath) {
       const base = mountPath;
       for (let n = 2; used.has(mountPath); n++) mountPath = `${base}-${n}`;
+    }
+    if (used.has(mountPath)) {
+      skipped.push(c.path);
+      continue;
     }
     used.add(mountPath);
     mounts.push({
@@ -392,6 +427,7 @@ export function planFolderMounts(
       mountPath,
       desktop: !!c.desktop,
       viaPerson: !!c.viaPerson,
+      ...(c.goal ? { goal: true as const } : {}),
     });
   }
   return { mounts, skipped };
@@ -451,6 +487,12 @@ export function sessionMountCandidates(
      * read-write at /drives/bot: the Bot reads and writes its own memory there.
      */
     botFolder?: string | null;
+    /**
+     * The goal folders this session currently owns or verifies. Each mounts
+     * at its exact `box_folder` path so the goal contract (`/drives/me/Goals/<slug>`)
+     * holds on a synced box, where the person's desktop is not mounted.
+     */
+    goalFolders?: readonly GoalFolderMount[];
   },
 ): FolderMountCandidate[] {
   const candidates: FolderMountCandidate[] = [];
@@ -476,6 +518,9 @@ export function sessionMountCandidates(
   // Read-only in a private channel's thread, like every folder but the channel's.
   if (who.projectFolder) candidates.push({ path: who.projectFolder.path, level: level(who.projectFolder.level), priority: who.projectFolder.priority });
   if (who.botFolder) candidates.push({ path: who.botFolder, level: level('write'), priority: 0 });
+  for (const g of who.goalFolders ?? []) {
+    candidates.push({ path: g.path, level: level('write'), priority: GOAL_FOLDER_MOUNT_PRIORITY, goal: true, mountPath: g.mountPath });
+  }
   return candidates;
 }
 

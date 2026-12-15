@@ -93,6 +93,7 @@ mock.module('../../drives/service', () => ({
   ...realDrives,
   ensureProjectDrive: async () => ({ driveId: DRIVE_ID }),
   ensurePersonalFolder: async () => '/Users/synthetic',
+  reconcileSessionDrives: async () => {},
 }));
 
 const realVolumeOps = await import('../../memory/volume-ops');

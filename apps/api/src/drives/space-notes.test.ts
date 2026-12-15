@@ -137,6 +137,20 @@ describe('renderDriveNotes', () => {
     expect(text).not.toContain('`remember`');
   });
 
+  test('a goal folder mount is described as the session’s goal folder, not as a shared Drive', () => {
+    const goal = {
+      mountPath: '/drives/me/Goals/synthetic-goal',
+      subdir: '/Users/ana/Goals/synthetic-goal',
+      role: 'drive',
+      readOnly: false,
+      goal: true,
+    } as SessionDriveView;
+    const text = renderDriveNotes([goal], []);
+    expect(text).toContain('this session’s goal folder');
+    expect(text).toContain('GOAL.md');
+    expect(text).not.toContain('a shared Drive');
+  });
+
   test('a drive on a shared volume is described as live, with no conflict copies; a block drive keeps the conflict copy text', () => {
     const block = renderDriveNotes([own], []);
     expect(block).toContain('synced both ways within seconds');

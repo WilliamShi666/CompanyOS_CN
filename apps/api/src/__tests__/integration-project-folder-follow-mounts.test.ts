@@ -28,7 +28,7 @@
  */
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 
-const { driveMountRevocations, projectSessions, sessionSandboxes } = await import('@kortix/db');
+const { driveMountRevocations, projectGoals, projectSessions, sessionSandboxes } = await import('@kortix/db');
 const { eq } = await import('drizzle-orm');
 const surface = await import('../projects/surface');
 const {
@@ -240,6 +240,58 @@ describe('a synced box (off Platinum)', () => {
     const box = await runningBox(w, launcher);
     expect(await recorded(box.sessionId)).toEqual(BOTH_WRITABLE);
   });
+
+  test('a goal session gets its goal folder on the next pass, the sync routes honor it while a revocation is pending, and a handover removes it', async () => {
+    const w = await world('mounts-synced-goal');
+    const { launcher } = await merger(w);
+    const sandboxId = await syncedBox(w, launcher);
+    const drive = await ensureProjectDrive(w.accountId, w.projectId);
+    const personal = await ensurePersonalFolder(drive, launcher.userId);
+    const folder = `${personal}/Goals/synthetic-synced-goal`;
+    const boxFolder = '/drives/me/Goals/synthetic-synced-goal';
+    const goalId = crypto.randomUUID();
+    await db.insert(projectGoals).values({
+      goalId,
+      projectId: w.projectId,
+      accountId: w.accountId,
+      title: 'synthetic synced goal',
+      createdByUserId: launcher.userId,
+      agent: 'kortix',
+      driveId: drive.driveId,
+      folder,
+      boxFolder,
+      slug: 'synthetic-synced-goal',
+      ownerSessionId: sandboxId,
+      sessions: [{ id: sandboxId, role: 'owner', since: new Date().toISOString() }],
+    });
+
+    expect(await enforceDriveMounts({ sandboxIds: [sandboxId] })).toMatchObject({ failed: 0 });
+    expect((await recorded(sandboxId)).find((m) => m.mountPath === boxFolder)).toMatchObject({
+      subdir: folder,
+      readOnly: false,
+      role: 'drive',
+      goal: true,
+    });
+
+    await db.insert(driveMountRevocations).values({ sandboxId, lastError: 'test', notBefore: new Date(Date.now() + 60_000) });
+    const [row] = await db
+      .select({ metadata: sessionSandboxes.metadata })
+      .from(sessionSandboxes)
+      .where(eq(sessionSandboxes.sandboxId, sandboxId));
+    const honored = await authorizedSyncMounts({
+      sandboxId,
+      sessionId: sandboxId,
+      accountId: w.accountId,
+      projectId: w.projectId,
+      metadata: row!.metadata,
+    });
+    expect(honored.map((m) => m.mountPath)).toContain(boxFolder);
+
+    await db.update(projectGoals).set({ ownerSessionId: crypto.randomUUID() }).where(eq(projectGoals.goalId, goalId));
+    await db.delete(driveMountRevocations).where(eq(driveMountRevocations.sandboxId, sandboxId));
+    expect(await enforceDriveMounts({ sandboxIds: [sandboxId] })).toMatchObject({ failed: 0 });
+    expect((await recorded(sandboxId)).map((m) => m.mountPath)).not.toContain(boxFolder);
+  });
 });
 
 /** Writes into a synced box's record a folder it recorded before a synced box held no person's folder. */
@@ -269,6 +321,31 @@ describe("a synced box that recorded its person's folder before", () => {
     expect(await enforceDriveMounts({ sandboxIds: [sandboxId] })).toMatchObject({ failed: 0 });
     expect(await mountPaths(sandboxId)).toEqual(['/drives/me', '/drives/project']);
     expect(await fenced(sandboxId)).toBe(false);
+  });
+
+  test('a legacy person mount already exposes the goal folder: no nested mount is added', async () => {
+    const w = await world('mounts-synced-legacy-goal');
+    const { launcher } = await merger(w);
+    const sandboxId = await syncedBox(w, launcher);
+    const drive = await ensureProjectDrive(w.accountId, w.projectId);
+    const personal = await ensurePersonalFolder(drive, launcher.userId);
+    await legacyOwnFolder(w, launcher, sandboxId);
+    await db.insert(projectGoals).values({
+      goalId: crypto.randomUUID(),
+      projectId: w.projectId,
+      accountId: w.accountId,
+      title: 'synthetic legacy goal',
+      createdByUserId: launcher.userId,
+      agent: 'kortix',
+      driveId: drive.driveId,
+      folder: `${personal}/Goals/synthetic-legacy-goal`,
+      boxFolder: '/drives/me/Goals/synthetic-legacy-goal',
+      slug: 'synthetic-legacy-goal',
+      ownerSessionId: sandboxId,
+      sessions: [{ id: sandboxId, role: 'owner', since: new Date().toISOString() }],
+    });
+    expect(await enforceDriveMounts({ sandboxIds: [sandboxId] })).toMatchObject({ failed: 0 });
+    expect(await mountPaths(sandboxId)).toEqual(['/drives/me', '/drives/project']);
   });
 
   test("once another person reaches the session: the folder stays recorded, the pass fails and the box stays fenced, the sync routes leave the folder out, and the turn-time drop refuses", async () => {

@@ -9,7 +9,7 @@
  * heartbeat; a successor session becomes the owner.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { accountMembers, accounts, projectGoalEvents, projectGoals, projectSessions, projectTriggerRuntime, projects } from '@kortix/db';
+import { accountMembers, accounts, projectGoalEvents, projectGoals, projectSessions, projectTriggerRuntime, projects, sessionSandboxes } from '@kortix/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { insertIntoView } from './helpers/compat-views';
 
@@ -18,7 +18,7 @@ const { config } = await import('../config');
 const { db } = await import('../shared/db');
 const { setVolumeOpsForTests } = await import('../memory/volume-ops');
 const { FakeVolume } = await import('./helpers/memory-fake-volume');
-const { ensureProjectDrive } = await import('../drives/service');
+const { ensureProjectDrive, recordedDriveMounts } = await import('../drives/service');
 const { setGoalEffectsForTests } = await import('../projects/goals/effects');
 const goals = await import('../projects/goals/service');
 const { admitGoalWake, adoptGoalSuccessor, goalHeartbeatEditRefusal, goalPromptRefusal, goalSuccessorAllowed } = await import('../projects/goals/admission');
@@ -207,6 +207,33 @@ describe('goal mode: a goal bound to its chat', () => {
     expect(prompts).toEqual([]);
     const sessionsOfProject = await db.select({ id: projectSessions.sessionId }).from(projectSessions).where(eq(projectSessions.projectId, PROJECT));
     expect(sessionsOfProject.filter((row) => row.id === goal.goalId)).toEqual([]);
+  });
+
+  test("a bound goal mounts its folder in the chat's synced box", async () => {
+    const sessionId = await chat();
+    await db.insert(sessionSandboxes).values({
+      sandboxId: sessionId,
+      sessionId,
+      accountId: ACCOUNT,
+      projectId: PROJECT,
+      provider: 'cn-e2b',
+      externalId: `box-${sessionId.slice(0, 8)}`,
+      status: 'active',
+      metadata: { driveSync: true },
+    });
+    const goal = await goals.createGoal(ctx(asSession(sessionId)), boundInput());
+    const [row] = await db
+      .select({ metadata: sessionSandboxes.metadata })
+      .from(sessionSandboxes)
+      .where(eq(sessionSandboxes.sandboxId, sessionId));
+    expect(recordedDriveMounts(row!.metadata)).toContainEqual(
+      expect.objectContaining({
+        mountPath: goal.boxFolder,
+        subdir: goal.folder,
+        readOnly: false,
+        goal: true,
+      }),
+    );
   });
 
   test('a Drive outage at create does not hold a bound goal: active, heartbeat on, no GOAL.md', async () => {
