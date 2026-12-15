@@ -298,6 +298,74 @@ describe('standalone model listing', () => {
       api.mockRestore();
     }
   });
+
+  test('scope=picker falls back to Magpie when the API misses the catalog deadline', async () => {
+    const previousAlias = process.env.LLM_GATEWAY_AICODEWITH_BASE_URL;
+    process.env.LLM_GATEWAY_AICODEWITH_BASE_URL = 'http://127.0.0.1:3425/v1';
+    const server = buildServer({
+      apiUrl: 'https://api.test.invalid',
+      apiToken: 'test-internal-token',
+      catalogFallbackTimeoutMs: 20,
+    });
+    let finishPrimary!: () => void;
+    const primaryFinished = new Promise<void>((resolve) => {
+      finishPrimary = resolve;
+    });
+    let primaryCalls = 0;
+    const api = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/internal/gateway/authenticate')) {
+        return Response.json({ principal: { userId: 'u', accountId: 'a', projectId: 'p' } });
+      }
+      if (url.endsWith('/internal/gateway/models')) {
+        primaryCalls += 1;
+        if (primaryCalls === 3) finishPrimary();
+        return new Response('unavailable', { status: 503 });
+      }
+      if (url === 'http://127.0.0.1:3425/v1/models') {
+        return Response.json({
+          data: [
+            {
+              id: 'aicodewith/deepseek-flash',
+              display_name: 'DeepSeek Flash',
+              reasoning: true,
+              native_endpoints: ['/v1/chat/completions'],
+            },
+          ],
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }, { preconnect: globalThis.fetch.preconnect }));
+
+    try {
+      const started = performance.now();
+      const res = await server.app.request('/v1/models?scope=picker', {
+        headers: { authorization: 'Bearer kortix_gw_test' },
+      });
+      const elapsed = performance.now() - started;
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        models: {
+          'aicodewith/deepseek-flash': {
+            name: 'DeepSeek Flash',
+            provider: 'aicodewith',
+            reasoning: true,
+            tool_call: true,
+            enabled: true,
+            available: true,
+          },
+        },
+      });
+      expect(elapsed).toBeLessThan(1_000);
+      // Let the background API retries settle before restoring the fetch spy.
+      await primaryFinished;
+    } finally {
+      api.mockRestore();
+      server.shutdown();
+      if (previousAlias === undefined) delete process.env.LLM_GATEWAY_AICODEWITH_BASE_URL;
+      else process.env.LLM_GATEWAY_AICODEWITH_BASE_URL = previousAlias;
+    }
+  });
 });
 
 describe('cloudflareSafe', () => {

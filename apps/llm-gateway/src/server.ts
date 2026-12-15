@@ -4,6 +4,8 @@ import {
   DEFAULT_BODY_AMPLIFICATION,
   DEFAULT_MAX_REQUEST_BYTES,
   InflightBudget,
+  type ListModelsOptions,
+  type ModelCatalog,
   applyExternalBreakerHint,
   createGateway,
   refundHold,
@@ -13,6 +15,12 @@ import {
 } from '@kortix/llm-gateway';
 import type { RateLimiterStore } from '@kortix/shared';
 import { wellKnownResponse } from '@kortix/shared/well-known';
+import {
+  aicodewithAliasBaseUrl,
+  loadAicodewithCatalogFromMagpie,
+  resolveModelCatalogWithFallback,
+  routeAicodewithThroughAlias,
+} from './aicodewith-upstream';
 import { automaticInflightBudgetBytes } from './memory-budget';
 
 // One admission budget protects one standalone process. Work beyond capacity
@@ -45,7 +53,7 @@ const defaultInflight = new InflightBudget({
   amplification: bodyAmplification,
 });
 import { Hono } from 'hono';
-import { createApiClient } from './clients/api-client';
+import { ApiUnavailableError, createApiClient } from './clients/api-client';
 import { config } from './config';
 import { registerHealth } from './health';
 import { trackInflight } from './inflight';
@@ -145,6 +153,8 @@ export function buildServer(
     apiToken?: string;
     internalEdgeKey?: string;
     breakerSyncIntervalMs?: number;
+    /** How long a picker catalog request waits for the API before using Magpie. */
+    catalogFallbackTimeoutMs?: number;
   } = {},
 ): GatewayServer {
   const inflight = options.inflight ?? defaultInflight;
@@ -157,8 +167,61 @@ export function buildServer(
     token: apiToken,
     edgeKey: internalEdgeKey,
   });
+  const aicodewithAlias = aicodewithAliasBaseUrl();
+  const catalogFallbackTimeoutMs =
+    options.catalogFallbackTimeoutMs ??
+    (Number(process.env.LLM_GATEWAY_CATALOG_FALLBACK_MS) || 1_500);
+  let pickerCatalogCache: ModelCatalog | undefined;
+  let pickerCatalogApiDownUntil = 0;
+  let pickerFallbackLoggedUntil = 0;
+  const resolveUpstream = aicodewithAlias
+    ? async (principal: AuthedPrincipal, model: string) =>
+        routeAicodewithThroughAlias(await api.resolveUpstream(principal, model), aicodewithAlias)
+    : api.resolveUpstream;
 
   const logger = createGatewayLogger();
+
+  const listModels = aicodewithAlias
+    ? async (principal: AuthedPrincipal, opts?: ListModelsOptions): Promise<ModelCatalog> => {
+        if (opts?.scope !== 'picker') return api.listModels(principal, opts);
+
+        const local = async () => {
+          const models = await loadAicodewithCatalogFromMagpie(
+            aicodewithAlias,
+            fetch,
+            catalogFallbackTimeoutMs,
+          );
+          return { ...(pickerCatalogCache ?? {}), ...models };
+        };
+
+        if (Date.now() < pickerCatalogApiDownUntil) {
+          const models = await local();
+          pickerCatalogCache = models;
+          return models;
+        }
+
+        const result = await resolveModelCatalogWithFallback(
+          () => api.listModels(principal, opts),
+          local,
+          catalogFallbackTimeoutMs,
+          (error) => !(error instanceof ApiUnavailableError && error.status === 400),
+        );
+        if (result.source === 'api') {
+          pickerCatalogCache = result.models;
+          pickerCatalogApiDownUntil = 0;
+        } else {
+          pickerCatalogCache = result.models;
+          pickerCatalogApiDownUntil = Date.now() + 60_000;
+          if (Date.now() >= pickerFallbackLoggedUntil) {
+            pickerFallbackLoggedUntil = Date.now() + 60_000;
+            logger.warn(
+              `[gateway] picker catalog using local AICodeWith models; API exceeded ${catalogFallbackTimeoutMs}ms`,
+            );
+          }
+        }
+        return result.models;
+      }
+    : api.listModels;
 
   const traces =
     config.langfuse.publicKey && config.langfuse.secretKey
@@ -219,10 +282,14 @@ export function buildServer(
       admit: async (token, input) => {
         const result = await api.admit(token, input);
         validatedIfReal(token, result?.admission?.principal);
-        return result;
+        if (!aicodewithAlias || !result || !Array.isArray(result.upstream)) return result;
+        return {
+          ...result,
+          upstream: routeAicodewithThroughAlias(result.upstream, aicodewithAlias),
+        };
       },
       resolveRoute: api.resolveRoute,
-      resolveUpstream: api.resolveUpstream,
+      resolveUpstream,
       notePoolRateLimit: api.notePoolRateLimit,
       notePoolUsage: api.notePoolUsage,
       refreshCredential: api.refreshCredential,
@@ -232,7 +299,7 @@ export function buildServer(
       assertBillingActive: api.assertBillingActive,
       assertBudget: api.assertBudget,
       recordUsage: api.recordUsage,
-      listModels: api.listModels,
+      listModels,
       recordTrace: async (trace) => {
         recordUpstream(trace);
         const timing = trace.metadata?.timing as Record<string, unknown> | undefined;
