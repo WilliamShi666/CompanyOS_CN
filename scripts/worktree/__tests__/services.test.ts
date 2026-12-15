@@ -16,10 +16,16 @@ function alive(pid: number): boolean {
 }
 
 describe('spawnForFirstMatch', () => {
-  test('returns the first match and leaves the child running', async () => {
-    const hit = await spawnForFirstMatch(['sh', '-c', 'echo "ready whsec_abc123"; exec sleep 30'], /whsec_[A-Za-z0-9]+/, 50);
+  test('returns the first match, leaves the child running, and exposes later log output', async () => {
+    const hit = await spawnForFirstMatch(['sh', '-c', 'echo "ready whsec_abc123"; sleep 0.05; echo "ERR Unauthorized: Tunnel not found"; exec sleep 30'], /whsec_[A-Za-z0-9]+/, 50);
     expect(hit?.match).toBe('whsec_abc123');
     expect(hit?.proc.exitCode).toBeNull();
+    let output = '';
+    for (let i = 0; i < 100 && !output.includes('Unauthorized: Tunnel not found'); i++) {
+      await realSleep(20);
+      output += hit?.takeOutput() ?? '';
+    }
+    expect(output).toContain('Unauthorized: Tunnel not found');
     hit?.proc.kill();
     await hit?.proc.exited;
   });

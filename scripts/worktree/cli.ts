@@ -29,7 +29,7 @@ import {
   STRIDE, BASE, computePorts, loadRegistry, saveRegistry, withLock, sanitizeName,
   pickSlot, sh, run, which, portInUse, repoRoot, defaultWorktreePath, branchExists, freshBase, worktreeAddArgs, removeWorktree,
   renderSupabaseProject, runMigrate, supa, supaStatusEnv, slotCredsFromStatus, apiLaunchEnv, webLaunchEnv, gatewayLaunchEnv,
-  writeMarker, ensureDeps, checkDeps, supaWorkdir, slotDir, startTunnel, tunnelAnswers, tunnelInGrace, tunnelDeadReason, startStripeListen, WT_HOME, REGISTRY_PATH,
+  writeMarker, ensureDeps, checkDeps, supaWorkdir, slotDir, startTunnel, tunnelAnswers, tunnelInGrace, tunnelDeadReason, tunnelProbeFailure, startStripeListen, WT_HOME, REGISTRY_PATH,
   startSupabaseDb, startSupabaseFullStack, hasKortixSchema, ensureRuntimeArtifacts, startDocsBuild, seedTurbopackCache, dbModeOf,
   ensurePrimarySupabase, prewarmPrimarySupabase, PREWARM_LOG, primaryCredsFromStatus, primarySupabaseStatusEnv, SHARED_SUPABASE_PORTS, supabaseBin,
   branchDbName, primaryDb, branchDbExists, createBranchDb, syncBranchUsers, dropBranchDb, withDatabase,
@@ -43,7 +43,7 @@ import {
   BUNDLE_NAME, scheduledCommand, currentCronLine, generationOf, loopScript, isLoopFor, pickScheduler,
   bundleRebuildReason, parseStamp,
   type ScheduleTarget, type Scheduler, type BundleStamp, type RunningCode,
-  type Registry, type SlotEntry, type Ports, type Tunnel, type StripeListen,
+  type Registry, type SlotEntry, type Ports, type Tunnel, type TunnelFailure, type StripeListen,
   type DbMode, type KillResult, type PrimaryDb, type SlotCreds,
 } from './lib';
 import { existsSync, rmSync, statSync, writeFileSync, readFileSync, mkdirSync, renameSync } from 'node:fs';
@@ -744,7 +744,8 @@ async function cmdStart(a: Args) {
   // has no message) or "Cannot connect to API …trycloudflare.com" on the first
   // prompt, and nothing local said why. Mirror scripts/dev-local.sh's watchdog:
   // every 60s, if the LOCAL API is healthy but the tunnel is dead (process gone,
-  // or two failed probes 60 s apart, none before the tunnel is 150 s old), mint a new quick tunnel and respawn the
+  // deregistered in cloudflared's log, or two failed probes 60 s apart, none before the tunnel is 150 s old),
+  // mint a new quick tunnel and respawn the
   // API with the new KORTIX_URL. Existing boxes pick the new gateway URL up on
   // their next prompt (env sync); their daemon callbacks stay on the old host.
   const startTunnelWatchdog = () => {
@@ -755,14 +756,32 @@ async function cmdStart(a: Args) {
       while (!stopping) {
         await Bun.sleep(60_000);
         if (stopping || !tunnel) return;
-        if (!(await localHealthy())) continue; // not the tunnel's fault
+        if (!(await localHealthy())) {
+          tunnel.takeOutput();
+          continue; // not the tunnel's fault
+        }
         const procExited = tunnel.proc.exitCode !== null;
-        if (!procExited && tunnelInGrace(Date.now(), tunnel.mintedAtMs)) continue; // a new hostname can take ~80 s to resolve
+        if (!procExited && tunnelInGrace(Date.now(), tunnel.mintedAtMs)) {
+          tunnel.takeOutput();
+          continue; // a new hostname can take ~80 s to resolve
+        }
+        let failure: TunnelFailure | null = null;
         if (!procExited) {
-          if (await tunnelAnswers(tunnel.url)) { failuresMs = []; continue; }
+          const urlAnswers = await tunnelAnswers(tunnel.url);
+          failure = tunnelProbeFailure({
+            urlAnswers,
+            output: tunnel.takeOutput(),
+          });
+          if (!failure) { failuresMs = []; continue; }
           failuresMs.push(Date.now());
         }
-        const reason = tunnelDeadReason({ nowMs: Date.now(), mintedAtMs: tunnel.mintedAtMs, procExited, failuresMs });
+        const reason = tunnelDeadReason({
+          nowMs: Date.now(),
+          mintedAtMs: tunnel.mintedAtMs,
+          procExited,
+          failuresMs,
+          failure: failure ?? undefined,
+        });
         if (!reason) continue;
         const livedS = Math.round((Date.now() - tunnel.mintedAtMs) / 1000);
         warn(`tunnel ${tunnel.url} is DEAD after ${livedS}s (${reason}) — rotating + restarting the API…`);

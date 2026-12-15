@@ -204,14 +204,29 @@ ensure_dev_tunnel() {
 # (2026-12-03: 1.1.1.1 ~40 s, router ~61 s, macOS resolver ~81 s). So the
 # watchdog never probes a tunnel younger than TUNNEL_GRACE_S, and a tunnel with
 # a live cloudflared is dead only after two failed probes TUNNEL_FAILURE_GAP_S
-# apart. Same constants as scripts/worktree/lib/services.ts.
+# apart. A new "Unauthorized: Tunnel not found" registration error is also a
+# failed probe even if the URL briefly answers. Same constants as
+# scripts/worktree/lib/services.ts.
 TUNNEL_GRACE_S=150
 TUNNEL_FAILURE_GAP_S=60
 start_tunnel_watchdog() {
   (
     first_failure_at=""
+    log_offset=0
     while :; do
       sleep 60
+      # Only new log bytes count: a startup error that did not recur must not
+      # keep the tunnel marked dead after it has become healthy.
+      tunnel_not_found=0
+      if [[ -n "${TUNNEL_LOG:-}" && -f "$TUNNEL_LOG" ]]; then
+        log_size="$(wc -c < "$TUNNEL_LOG" 2>/dev/null || printf '0')"
+        if (( log_size < log_offset )); then log_offset=0; fi
+        if tail -c "+$((log_offset + 1))" "$TUNNEL_LOG" 2>/dev/null | grep -Eiq \
+          '(Unauthorized:[[:space:]]*)?Tunnel not found|tunnel[[:space:]]+(was[[:space:]]+|has[[:space:]]+been[[:space:]]+)?(deleted|unregistered)'; then
+          tunnel_not_found=1
+        fi
+        log_offset=$log_size
+      fi
       # If the local API is down it's not the tunnel's fault — skip.
       curl -fsS -m 2 "http://localhost:${PORT:-8008}/health" >/dev/null 2>&1 || continue
       url="$(cat "$TUNNEL_URL_FILE" 2>/dev/null || true)"
@@ -222,9 +237,10 @@ start_tunnel_watchdog() {
       if [[ -z "$url" ]]; then reason="no url"
       elif ! cf_alive; then reason="cloudflared exited"
       elif (( SECONDS - ${TUNNEL_MINTED_AT:-0} < TUNNEL_GRACE_S )); then continue
-      elif curl -fsS -m 8 "$url/health" >/dev/null 2>&1; then first_failure_at=""; continue
+      elif curl -fsS -m 8 "$url/health" >/dev/null 2>&1 && (( tunnel_not_found == 0 )); then first_failure_at=""; continue
       elif [[ -z "$first_failure_at" ]]; then first_failure_at=$SECONDS; continue
-      elif (( SECONDS - first_failure_at >= TUNNEL_FAILURE_GAP_S )); then reason="no health"
+      elif (( SECONDS - first_failure_at >= TUNNEL_FAILURE_GAP_S )); then
+        if (( tunnel_not_found )); then reason="tunnel not found"; else reason="no health"; fi
       else continue
       fi
       lived=$(( SECONDS - ${TUNNEL_MINTED_AT:-0} ))
@@ -235,6 +251,7 @@ start_tunnel_watchdog() {
       # (2026-10-24, same class as the API pkill below).
       [[ -n "${TUNNEL_PID:-}" ]] && kill "$TUNNEL_PID" 2>/dev/null || true
       TUNNEL_LOG="$(mktemp -t kortix-tunnel.XXXXXX)"
+      log_offset=0
       cloudflared tunnel --no-autoupdate --url "http://localhost:${PORT:-8008}" >"$TUNNEL_LOG" 2>&1 &
       TUNNEL_PID=$!
       newurl=""

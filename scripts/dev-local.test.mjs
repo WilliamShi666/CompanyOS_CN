@@ -55,9 +55,16 @@ function runDevLocal(caseEnv, options = {}) {
 
   const src = readFileSync(SCRIPT, 'utf8');
   assert.ok(src.includes(SANDBOX_GUARD), 'dev-local.sh sandbox guard moved; update this harness');
-  const harness = src
+  let harness = src
     .replace(SANDBOX_GUARD, 'if false; then # test harness: force the laptop flow')
     .replace(/^load_local_env$/m, ': # test harness: env loading stubbed for determinism');
+  if (options.fastTunnelDecision) {
+    harness = harness
+      .replace('TUNNEL_GRACE_S=150', 'TUNNEL_GRACE_S=0')
+      .replace('TUNNEL_FAILURE_GAP_S=60', 'TUNNEL_FAILURE_GAP_S=0');
+    assert.ok(harness.includes('TUNNEL_GRACE_S=0'), 'fast tunnel grace rewrite failed');
+    assert.ok(harness.includes('TUNNEL_FAILURE_GAP_S=0'), 'fast tunnel gap rewrite failed');
+  }
   assert.ok(harness.includes('if false; then'), 'harness rewrite failed');
   assert.ok(!/^load_local_env$/m.test(harness), 'harness rewrite failed');
   writeFileSync(scriptCopy, harness);
@@ -81,6 +88,7 @@ exit 0
   stub(bin, 'curl', `#!/bin/sh
 case "$*" in
   *trycloudflare.com/health*)
+    [ "\${STUB_TUNNEL_HEALTHY:-0}" = "1" ] && exit 0
     n=$(cat "$STUB_STATE/tunnel-probes" 2>/dev/null || echo 0)
     n=$((n+1)); echo "$n" > "$STUB_STATE/tunnel-probes"
     [ "$n" -ge 3 ] && exit 0
@@ -90,7 +98,10 @@ esac
 `);
   // Model one exited tunnel, then a live replacement. A live first tunnel now
   // correctly stays inside the production DNS grace period.
-  stub(bin, 'pgrep', '#!/bin/sh\n[ "$(cat "$STUB_STATE/cloudflared-n" 2>/dev/null || echo 0)" -gt 1 ]\n');
+  stub(bin, 'pgrep', `#!/bin/sh
+[ "\${STUB_CLOUDFLARED_ALIVE:-0}" = "1" ] && exit 0
+[ "$(cat "$STUB_STATE/cloudflared-n" 2>/dev/null || echo 0)" -gt 1 ]
+`);
   stub(bin, 'pkill', '#!/bin/sh\nexit 0\n');
   stub(bin, 'cloudflared', `#!/bin/sh
 n=$(cat "$STUB_STATE/cloudflared-n" 2>/dev/null || echo 0)
@@ -100,6 +111,12 @@ n=$((n+1)); echo "$n" > "$STUB_STATE/cloudflared-n"
 # instead of finding the URL on the first grep.
 [ -n "\${CLOUDFLARED_URL_DELAY:-}" ] && /bin/sleep "$CLOUDFLARED_URL_DELAY"
 echo "[stub] tunnel up: https://stub-tunnel-\$n.trycloudflare.com"
+if [ -n "\${CLOUDFLARED_NOT_FOUND:-}" ] && [ "$n" = "1" ]; then
+  while :; do
+    echo 'ERR Register tunnel error from server side error="Unauthorized: Tunnel not found"'
+    /bin/sleep 0.01
+  done
+fi
 # Real cloudflared is a daemon: it prints the URL and keeps running (the
 # watchdog rotates it later). A one-shot stub that exits right after the echo
 # turns the script's early-exit check (kill -0) into a scheduling race under
@@ -214,6 +231,22 @@ test('started quick tunnel: the watchdog still rotates a dead tunnel and bounces
   assert.match(output, /tunnel rotated/);
   assert.equal(r.status, 0, output);
   // First spawn bakes tunnel 1, the rotation bounces the API onto tunnel 2.
+  const urls = apiStarts(r).map((line) => line.split('KORTIX_URL=')[1]);
+  assert.deepEqual(urls, [
+    'https://stub-tunnel-1.trycloudflare.com',
+    'https://stub-tunnel-2.trycloudflare.com',
+  ]);
+});
+
+test('Tunnel not found in cloudflared log rotates after the normal two-probe decision', () => {
+  const r = runDevLocal(
+    { CLOUDFLARED_NOT_FOUND: '1', STUB_TUNNEL_HEALTHY: '1', STUB_CLOUDFLARED_ALIVE: '1' },
+    { fastTunnelDecision: true },
+  );
+  const output = r.stdout + r.stderr;
+  assert.match(output, /DEAD after .*\(tunnel not found;/);
+  assert.match(output, /tunnel rotated/);
+  assert.equal(r.status, 0, output);
   const urls = apiStarts(r).map((line) => line.split('KORTIX_URL=')[1]);
   assert.deepEqual(urls, [
     'https://stub-tunnel-1.trycloudflare.com',

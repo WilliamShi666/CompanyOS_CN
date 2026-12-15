@@ -80,21 +80,25 @@ export async function spawnForFirstMatch(
   cmd: [string, ...string[]],
   re: RegExp,
   attempts: number,
-): Promise<{ match: string; proc: ReturnType<typeof Bun.spawn> } | null> {
+): Promise<{ match: string; proc: ReturnType<typeof Bun.spawn>; takeOutput: () => string } | null> {
   if (!which(cmd[0])) return null;
   const proc = spawn(cmd, {
     stdout: 'pipe', stderr: 'pipe', stdin: 'ignore',
   });
   let buf = '';
+  let unread = '';
   const pump = async (stream: ReadableStream<Uint8Array> | null | undefined) => {
     if (!stream) return;
     const dec = new TextDecoder();
     try {
       for await (const chunk of stream as unknown as AsyncIterable<Uint8Array>) {
-        buf += dec.decode(chunk, { stream: true });
+        const text = dec.decode(chunk, { stream: true });
+        buf += text;
+        unread += text;
         // The pumps outlive the match so the child's pipes stay drained for
         // its whole life (a full pipe stalls cloudflared). Keep the tail only.
         if (buf.length > 65_536) buf = buf.slice(-32_768);
+        if (unread.length > 65_536) unread = unread.slice(-32_768);
       }
     } catch { /* stream closed when the process is killed */ }
   };
@@ -102,7 +106,17 @@ export async function spawnForFirstMatch(
   void pump(proc.stderr as ReadableStream<Uint8Array>);
   for (let i = 0; i < attempts; i++) {
     const m = buf.match(re);
-    if (m) return { match: m[0], proc };
+    if (m) {
+      return {
+        match: m[0],
+        proc,
+        takeOutput: () => {
+          const output = unread;
+          unread = '';
+          return output;
+        },
+      };
+    }
     if (proc.exitCode !== null) break;
     await Bun.sleep(1000);
   }
@@ -110,7 +124,12 @@ export async function spawnForFirstMatch(
   return null;
 }
 
-export interface Tunnel { url: string; proc: ReturnType<typeof Bun.spawn>; mintedAtMs: number; }
+export interface Tunnel {
+  url: string;
+  proc: ReturnType<typeof Bun.spawn>;
+  mintedAtMs: number;
+  takeOutput: () => string;
+}
 
 /** True when the quick tunnel's public URL answers the API health route. */
 export async function tunnelAnswers(url: string, apiPath = '/v1/health', timeoutMs = 8000): Promise<boolean> {
@@ -135,15 +154,39 @@ export function tunnelInGrace(nowMs: number, mintedAtMs: number): boolean {
   return nowMs - mintedAtMs < TUNNEL_GRACE_MS;
 }
 
+export type TunnelFailure = 'no health' | 'tunnel not found';
+export type TunnelDeadReason = 'cloudflared exited' | TunnelFailure;
+
+/**
+ * A quick tunnel disappears from Cloudflare's tunnel store when it is deregistered, but cloudflared stays alive and
+ * retries registration. The URL then fails (often NXDOMAIN), while the process-exit check cannot see the outage.
+ */
+export function tunnelOutputShowsUnregistered(output: string): boolean {
+  return /(?:unauthorized:\s*)?tunnel not found/i.test(output)
+    || /tunnel\s+(?:was\s+|has\s+been\s+)?(?:deleted|unregistered)/i.test(output);
+}
+
+/** Classify one public-URL probe. A deregistration log is definitive even if an edge response briefly succeeds. */
+export function tunnelProbeFailure(o: { urlAnswers: boolean; output: string }): TunnelFailure | null {
+  if (tunnelOutputShowsUnregistered(o.output)) return 'tunnel not found';
+  return o.urlAnswers ? null : 'no health';
+}
+
 /**
  * The watchdog's verdict. `failuresMs` holds the times of the consecutive failed probes (cleared on a success).
  * Returns why the tunnel is dead, or null when it is alive or too young to judge.
  */
-export function tunnelDeadReason(o: { nowMs: number; mintedAtMs: number; procExited: boolean; failuresMs: number[] }): 'cloudflared exited' | 'no health' | null {
+export function tunnelDeadReason(o: {
+  nowMs: number;
+  mintedAtMs: number;
+  procExited: boolean;
+  failuresMs: number[];
+  failure?: TunnelFailure;
+}): TunnelDeadReason | null {
   if (o.procExited) return 'cloudflared exited';
   if (tunnelInGrace(o.nowMs, o.mintedAtMs)) return null;
   const late = o.failuresMs.filter((t) => t - o.mintedAtMs >= TUNNEL_GRACE_MS);
-  if (late.length >= 2 && late[late.length - 1] - late[0] >= TUNNEL_FAILURE_GAP_MS) return 'no health';
+  if (late.length >= 2 && late[late.length - 1] - late[0] >= TUNNEL_FAILURE_GAP_MS) return o.failure ?? 'no health';
   return null;
 }
 
@@ -155,7 +198,7 @@ export async function startTunnel(apiPort: number): Promise<Tunnel | null> {
   // quic_client_congestion_state 3 on every one). HTTP/2 rides TCP/443 and
   // reconnects like any HTTPS client. The watchdog still covers a real death.
   const hit = await spawnForFirstMatch(['cloudflared', 'tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', `http://localhost:${apiPort}`], /https:\/\/[a-z0-9.-]+\.trycloudflare\.com/, 30);
-  return hit && { url: hit.match, proc: hit.proc, mintedAtMs: Date.now() };
+  return hit && { url: hit.match, proc: hit.proc, mintedAtMs: Date.now(), takeOutput: hit.takeOutput };
 }
 
 export interface StripeListen { secret: string; proc: ReturnType<typeof Bun.spawn>; }
