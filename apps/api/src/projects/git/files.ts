@@ -1075,13 +1075,17 @@ export async function readManifestFromRepo(
   // that one branch is at the remote's tip. When it is, the fetch is skipped;
   // when it moved, or the ref is a sha, the full fetch runs as before.
   // With the stale-mirror opt-in, a forced branch read is bounded and falls
-  // back to the warm mirror on a transient upstream failure. A sha cannot be
-  // fetched as `refs/heads/*`, so it keeps the full-refresh path.
-  const staleForcedRead =
-    opts?.forceRefresh === true &&
+  // back to the warm mirror on a transient upstream failure. An unforced
+  // branch read is bounded too: the default 30 s fetch outlives the API
+  // request deadline before `readManifest` can serve the local mirror. A sha
+  // cannot be fetched as `refs/heads/*`, so it keeps the full-refresh path.
+  const staleMirrorFallback =
     staleMirrorManifestFallbackEnabled() &&
     localProjectMirrorPath(project) !== null &&
     !/^[0-9a-f]{7,40}$/i.test(treeRef);
+  const staleForcedRead =
+    opts?.forceRefresh === true && staleMirrorFallback;
+  const staleUnforcedRead = !opts?.forceRefresh && staleMirrorFallback;
   const repoPath = opts?.localMirrorOnly
     ? localProjectMirrorPath(project)
     : await refreshMirror(
@@ -1094,7 +1098,13 @@ export async function readManifestFromRepo(
               fetchTimeoutMs: refFetchTimeoutMs(),
               throwOnPermanentRefFetchError: true,
             }
-          : { freshRef: treeRef },
+          : staleUnforcedRead
+            ? {
+                freshRef: treeRef,
+                fullFetchTimeoutMs: refFetchTimeoutMs(),
+                fullFetchMaxAttempts: 1,
+              }
+            : { freshRef: treeRef },
       );
   if (!repoPath) return null;
   // A pathspec-scoped ls-tree prints only the candidates present at this ref

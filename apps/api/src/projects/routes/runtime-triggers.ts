@@ -38,6 +38,7 @@ import { validateEventTrigger } from '../trigger-events/catalog';
 import { reconcileEventSubscriptionsFromCatalog } from '../trigger-events/subscriptions';
 import { initialTriggerScheduleSlot } from '../trigger-schedule';
 import type { GitTriggerSpec } from '../triggers';
+import { allowStaleMirrorReads } from '../git/mirror';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { triggerSourceProblem } from '../lib/trigger-source-access';
 import { resolveAndAuthorizeAgent } from '../lib/agent-access';
@@ -168,6 +169,9 @@ export function registerRuntimeTriggersRoutes(): void {
       const projectId = workspaceIdParam(c);
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
+      // Loading the trigger page reads the manifest; keep a slow upstream off
+      // the request path and serve the warm mirror when its bounded refresh fails.
+      allowStaleMirrorReads();
       const declared = (await holds(c, loaded, PROJECT_ACTIONS.PROJECT_TRIGGER_READ))
         ? await loadTriggersForResponse(projectId, loaded.row, { userId: loaded.userId, bound: callerKortixSessionId(c) })
         : null;

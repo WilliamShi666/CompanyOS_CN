@@ -5,9 +5,11 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { runWithContext } from '../../lib/request-context';
 import { grantFromLoadedAgents, loadProjectAgents } from '../agents';
+import { readManifest } from '../manifest-io';
 import { readManifestFromRepo } from './files';
-import { invalidateProjectMirror, refreshMirror } from './mirror';
+import { allowStaleMirrorReads, invalidateProjectMirror, refreshMirror } from './mirror';
 import type { GitBackedProject } from './types';
 
 const exec = promisify(execFile);
@@ -36,6 +38,7 @@ const ENV_KEYS = [
   'KORTIX_GIT_CACHE_DIR',
   'KORTIX_GIT_REFRESH_INTERVAL_MS',
   'KORTIX_GIT_REF_FETCH_TIMEOUT_MS',
+  'KORTIX_GIT_VIEW_FETCH_TIMEOUT_MS',
   'KORTIX_GIT_ALLOW_STALE_MIRROR',
   'PATH',
 ] as const;
@@ -118,6 +121,32 @@ esac
   await chmod(shimPath, 0o755);
   process.env.PATH = `${binDir}:${savedEnv.PATH ?? ''}`;
   return async () => Number((await readFile(countPath, 'utf8')).trim());
+}
+
+/** A `git fetch` that hangs past the mirror fetch budget, then fails transiently. */
+async function installSlowFetchFailure(stderr: string, delaySeconds: number): Promise<void> {
+  const binDir = join(root, 'bin');
+  const errorPath = join(root, 'fetch-error.txt');
+  await mkdir(binDir, { recursive: true });
+  await writeFile(errorPath, stderr);
+  const shimPath = join(binDir, 'git');
+  await writeFile(
+    shimPath,
+    `#!/bin/sh
+case "$1" in
+  fetch)
+    sleep ${delaySeconds}
+    cat "${errorPath}" >&2
+    exit 128
+    ;;
+  *)
+    exec "${realGit}" "$@"
+    ;;
+esac
+`,
+  );
+  await chmod(shimPath, 0o755);
+  process.env.PATH = `${binDir}:${savedEnv.PATH ?? ''}`;
 }
 
 beforeEach(async () => {
@@ -289,5 +318,51 @@ describe('manifest reads after a transient mirror failure', () => {
       loadProjectAgents(project, { forceRefresh: true, rethrowReadErrors: true }),
     ).rejects.toThrow();
     expect(await fetchAttempts()).toBe(1);
+  });
+
+  test('an unforced manifest read is bounded and serves the local mirror when opted in', async () => {
+    await seed(NARROW_MANIFEST);
+    await warmManifest();
+    const staleCommit = await git(['rev-parse', 'HEAD'], seedPath);
+    await pushManifest(WIDE_MANIFEST);
+    process.env.KORTIX_GIT_ALLOW_STALE_MIRROR = '1';
+    process.env.KORTIX_GIT_REF_FETCH_TIMEOUT_MS = '300';
+    await installSlowFetchFailure(TRANSIENT_STDERR, 5);
+
+    const started = Date.now();
+    const manifest = await readManifest(project, { rethrowReadErrors: true });
+
+    expect(manifest?.commit).toBe(staleCommit);
+    expect(manifest?.source).toContain('secrets: [KEY]');
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  test('an unforced manifest read keeps a permanent auth failure loud when opted in', async () => {
+    await seed(NARROW_MANIFEST);
+    await warmManifest();
+    process.env.KORTIX_GIT_ALLOW_STALE_MIRROR = '1';
+    const fetchAttempts = await installFetchFailure(AUTH_STDERR);
+
+    await expect(readManifest(project, { rethrowReadErrors: true })).rejects.toThrow();
+    expect(await fetchAttempts()).toBe(1);
+  });
+
+  test('a page-view manifest read serves the local mirror without waiting on a slow fetch', async () => {
+    await seed(NARROW_MANIFEST);
+    await warmManifest();
+    const staleCommit = await git(['rev-parse', 'HEAD'], seedPath);
+    await pushManifest(WIDE_MANIFEST);
+    process.env.KORTIX_GIT_VIEW_FETCH_TIMEOUT_MS = '300';
+    await installSlowFetchFailure(TRANSIENT_STDERR, 5);
+
+    const started = Date.now();
+    const manifest = await runWithContext('GET', '/v1/workspaces/x/triggers/all', () => {
+      allowStaleMirrorReads();
+      return readManifest(project, { rethrowReadErrors: true });
+    });
+
+    expect(manifest?.commit).toBe(staleCommit);
+    expect(manifest?.source).toContain('secrets: [KEY]');
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
