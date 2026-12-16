@@ -89,6 +89,7 @@ import { pathWithinFolder } from '../drives/folders';
 import { DriveStorageError, statVolumeFile } from '../drives/volumes';
 import { PROJECT_ACTIONS } from '../iam/actions';
 import {
+  CONFIG_TREE,
   isConfigTreePath,
   joinRequirements,
   generalAccessOn,
@@ -383,7 +384,7 @@ export async function heldChangeHolds(projectId: string, key: HeldKey | string |
 
 /**
  * `raw` as a Files config tree path the change request list filters by
- * (`?path=`): `/Agents`, `/Skills`, `/Config` or a path below one, with no
+ * (`?path=`): `/Config/agents`, `/Config/skills`, `/Config` or a path below one, with no
  * empty, `.` or `..` segment and no trailing slash. Null for anything else.
  */
 export function suggestionTreePath(raw: string): string | null {
@@ -1541,7 +1542,7 @@ async function acceptedSuggestion(
   if ('tree' in short) {
     // AD39: a skill or a file the suggestion gives an agent, which the merging person does not read.
     const read = short.need === 'read';
-    const skill = pathWithinFolder(short.tree, '/Skills');
+    const skill = pathWithinFolder(short.tree, CONFIG_TREE.skills);
     // In view mode the sentence names no path the record leaves out for the merging person (M1, `recordHides`).
     const error = input.recordHides?.(short.tree)
       ? `Accepting this suggestion needs ${short.need} on a file you cannot read here.${read ? (skill ? ' It adds a skill to an agent.' : ' It gives an agent that file.') : ''}`

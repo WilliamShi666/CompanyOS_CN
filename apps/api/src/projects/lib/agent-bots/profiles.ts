@@ -1,5 +1,5 @@
 /**
- * `agent_profiles` (v1, flag `kortix_bot`): what the platform keeps about one
+ * `agent_profiles` (v1, flag `kortix_v2_ux`): what the platform keeps about one
  * agent and the agent may never write itself (kortix.yaml is
  * agent-writable): the Personal Bot's owner, its own Drive folder switch and
  * its capability list. A missing row means the defaults: no owner, Drive
@@ -86,8 +86,9 @@ export async function upsertAgentProfileSwitches(
  * Reserve the profile of a Bot being created, before its agent block is
  * written: its creator as owner (Personal and Team alike: the creator is the
  * explicit mark of a pending create), Drive folder on, an empty capability
- * list. The agent never exists without an owner or with every workspace
- * capability. A row in that same create-time shape is taken over only when it
+ * list. The empty list marks the pending create; `finishBotProfile` writes
+ * the real list: the capabilities the workspace had on at create time. The
+ * agent never exists without an owner, and a flag turned on later adds nothing. A row in that same create-time shape is taken over only when it
  * names this creator (an earlier try of the same create); any other row is
  * kept. True when this request holds the reservation; false when another
  * create or another agent holds the row.
@@ -124,15 +125,23 @@ function workspaceGrantLive(projectId: string, agentName: string) {
 
 /**
  * Finish the profile of a created Bot: its owner (Personal; null for Team),
- * Drive folder on, an empty capability list (D11: a new Bot starts with none).
- * Only the reservation of `creatorUserId` is finished. A Team finish needs the
- * workspace grant still live. True when it was finished; false when the row is
- * no longer that reservation or the Bot is no longer Team.
+ * Drive folder on, and `capabilities` as its list. D11: a new Bot starts with
+ * the capabilities the workspace has on at create time, as an explicit list.
+ * A flag turned on later adds nothing to it. Only the reservation of
+ * `creatorUserId` is finished. A Team finish needs the workspace grant still
+ * live. True when it was finished; false when the row is no longer that
+ * reservation or the Bot is no longer Team.
  */
-export async function finishBotProfile(projectId: string, agentName: string, ownerUserId: string | null, creatorUserId: string): Promise<boolean> {
+export async function finishBotProfile(
+  projectId: string,
+  agentName: string,
+  ownerUserId: string | null,
+  creatorUserId: string,
+  capabilities: readonly BotCapability[],
+): Promise<boolean> {
   const rows = await db
     .update(agentProfiles)
-    .set({ ownerUserId, driveEnabled: true, capabilities: sql`'[]'::jsonb`, updatedAt: new Date() })
+    .set({ ownerUserId, driveEnabled: true, capabilities: [...capabilities], updatedAt: new Date() })
     .where(
       and(
         eq(agentProfiles.projectId, projectId),

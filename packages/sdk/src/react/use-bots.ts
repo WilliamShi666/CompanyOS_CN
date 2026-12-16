@@ -39,7 +39,7 @@ import { prefetchSessionOpen } from './prefetch-session-open';
 import { contract } from './query-contracts';
 import { qk } from './query-keys';
 
-// Every hook takes `null` ids while the project's `kortix_bot` flag is off: nothing loads.
+// Every hook takes `null` ids while the project's `kortix_v2_ux` flag is off: nothing loads.
 type Id = string | null | undefined;
 type ReadOptions = { enabled?: boolean };
 
@@ -121,8 +121,11 @@ export function useBot(projectId: Id, botId: Id, options?: ReadOptions) {
 }
 
 /**
- * The caller's one-to-one chat with a Bot: `POST …/bots/:botId/chat`
- * on mount, which gets or creates it. Pass `data.session_id` to `useSession`. Each new
+ * The caller's one-to-one chat with a Bot: `POST …/bots/:botId/chat?threads=1`
+ * on mount, which gets or creates it and creates no session (`openBotChat`,
+ * `threads: true`). `data.workers` lists the sessions that work on its
+ * threads. An API from before threads ignores the query and returns no
+ * `workers`: pass `data.session_id` to `useSession`. Each new
  * mount asks again, so a session the API replaced (`generation` + 1) is
  * picked up; a window refocus does not, so an open thread never switches
  * sessions under the reader.
@@ -130,7 +133,7 @@ export function useBot(projectId: Id, botId: Id, options?: ReadOptions) {
 export function useBotChat(projectId: Id, botId: Id, options?: ReadOptions) {
   return useQuery({
     queryKey: qk.project.botChat(projectId ?? '', botId ?? ''),
-    queryFn: () => openBotChat(projectId as string, botId as string),
+    queryFn: () => openBotChat(projectId as string, botId as string, { threads: true }),
     enabled: on(options, projectId, botId),
     ...inventory,
     staleTime: 0,
@@ -550,7 +553,7 @@ const IMESSAGE_POLL_MS = 2_000;
  * server offers iMessage (`available`: false when it has no iMessage
  * provider). `poll: true` re-reads every 2 s, so a phone that texts its
  * pairing code appears without a reload. The error is an `ApiError`: 403
- * `feature_disabled` when `kortix_bot` is off; refusals are not retried.
+ * `feature_disabled` when `kortix_v2_ux` is off; refusals are not retried.
  * @deprecated Bots v1 retired this route (410 bot_route_retired). Kept permanently.
  */
 export function useBotImessageHandles(projectId: Id, botId: Id, options?: ReadOptions & { poll?: boolean }) {

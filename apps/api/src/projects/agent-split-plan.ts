@@ -14,7 +14,7 @@
  *   agents that name one file get one copy each. The file is removed in the
  *   same version unless the manifest still names it after the split, it is
  *   a root instruction file, or it is under `skills/`
- *   (`promptFileStillNeeded`). A prompt file that does not exist stays
+ *   (`promptFileStillNeeded`). A prompt file that does not exist, or holds no prompt, stays
  *   `prompt_file` (the agent compiles off before and after);
  * - the root's `imports` with the entry `agents/` (added once). An imported
  *   file left with no key is removed, with the root's entry that named only
@@ -182,8 +182,9 @@ function inlinePrompts(agents: Record<string, unknown>, prompts: ReadonlyMap<str
   for (const [name, block] of Object.entries(agents)) {
     const file = isTable(block) ? block.prompt_file : undefined;
     const text = typeof file === 'string' && safeAgentFile(file) ? prompts.get(file) : undefined;
-    // An inline `prompt` wins over `prompt_file` in the compile: such a block stays as it is.
-    if (!isTable(block) || block.prompt !== undefined || text === undefined) {
+    // An inline `prompt` wins over `prompt_file` in the compile: such a block stays as it is. An empty prompt file
+    // stays named too, as a missing one does: inline, an empty prompt compiles otherwise.
+    if (!isTable(block) || block.prompt !== undefined || text === undefined || frontmatterBody(text).trim() === '') {
       out[name] = block;
       continue;
     }

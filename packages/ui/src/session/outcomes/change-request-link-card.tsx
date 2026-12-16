@@ -4,16 +4,17 @@
  * The change request an agent's reply links to, as a card under the reply:
  * a state chip and its number, the title, when it opened and where it lands;
  * then a footer with what it changes and the decision itself. Open and clean: Merge,
- * with Close in the menu beside it. Open with conflicts: Resolve conflict
+ * with Dismiss in the menu beside it. Open with conflicts: Resolve conflict
  * (starts a session that fixes them, the Review page's same action), with
- * Close in the menu. Merged or closed: the state, no actions.
+ * Dismiss in the menu. Merged or closed: the state, no actions. Each control
+ * shows only to a person the API would let use it (`changeRequestControlsFrom`).
  *
  * The reply's link is enough to find it (`linkedChangeRequestIds`); the card
  * reads the request itself, so it shows the live state, not the reply's.
  */
 
-import { isSuggestionReviewStale } from '@kortix/sdk';
 import { CaretDownIcon, GitMergeIcon, GitPullRequestIcon } from '@phosphor-icons/react';
+import { REVIEW_CONTROL_ACTIONS, changeRequestControlsFrom, isSuggestionReviewStale } from '@kortix/sdk';
 
 import { useLocale, useTranslations } from '../../i18n';
 import { relativeTime } from '../../internal/lib/relative-time';
@@ -24,9 +25,11 @@ import {
   useChangeRequestMergePreview,
   useCloseChangeRequest,
   useMergeChangeRequest,
+  useReopenChangeRequest,
 } from '../../files/project/hooks/use-change-requests';
 import { changeRequestOutcome, heldMessageKey, shortCommitSha } from '../../files/project/change-request-outcome';
 import { reviewHref } from '../../internal/lib/capability-tab-routes';
+import { useProjectCans } from '../../internal/lib/use-project-can';
 import { outcomeTint } from '../../internal/outcomes/outcome-vocabulary';
 import { cn } from '../../lib/utils';
 import { Button } from '../../primitives/button';
@@ -36,8 +39,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../../primitives/dropdown-menu';
-import { errorToast, successToast } from '../../primitives/toast';
+import { errorToast, infoToast, successToast, undoToast } from '../../primitives/toast';
 import { UiLink } from '../../providers/ui-provider';
+import { FAILURE_TOAST_MS, useMergeFeedback, useUndoMerge } from '../../files/project/merge-feedback';
+import { RiskBadge } from '../../files/project/components/risk-badge';
+import { changeRequestRisk, riskReasonLines } from '../../files/project/risk-copy';
+import { autoDismissedAfterDays } from '../../files/project/undo-copy';
 
 /** The two halves of the split button: square inner corners (`--radius` − 6px, the button group's), a 1px seam. */
 const JOIN_LEFT = 'rounded-r-sm';
@@ -45,6 +52,7 @@ const JOIN_RIGHT = 'ml-px rounded-l-sm';
 
 export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; crId: string }) {
   const t = useTranslations('sessionUi.changeRequest');
+  const tCommon = useTranslations('hardcodedUi.i18nComplete');
   const locale = useLocale();
   const detail = useChangeRequest(crId);
   const cr = detail.data?.change_request ?? null;
@@ -54,7 +62,15 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
   const diff = useChangeRequestDiff(crId);
   const merge = useMergeChangeRequest();
   const close = useCloseChangeRequest();
+  const reopen = useReopenChangeRequest();
+  // The same leaves the dialog and the Review Center read: without them a
+  // click would only earn a 403 that reads as a failed merge.
+  const controls = changeRequestControlsFrom(useProjectCans(projectId, REVIEW_CONTROL_ACTIONS));
   const { startRecovery, startingCrId } = useChangeRequestRecovery();
+  const tRisk = useTranslations('hardcodedUi.reviewRisk');
+  const tOutcome = useTranslations('hardcodedUi.reviewOutcome');
+  const mergeFeedback = useMergeFeedback();
+  const undo = useUndoMerge();
 
   // Not found, or not readable by this person: the reply's link still works.
   if (!cr) return null;
@@ -79,17 +95,34 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
   const review = reviewHref(projectId);
   const href = review ? `${review.split('?')[0]}?id=cr:${encodeURIComponent(cr.cr_id)}` : null;
 
+  // A failure names its change and stays long enough to read.
+  const entity = { label: `#${cr.number} ${cr.title}` };
+  const target = { crId: cr.cr_id, number: cr.number, title: cr.title };
   const onMerge = () =>
     merge.mutate(cr.cr_id, {
-      onSuccess: () => successToast(t('mergedToast', { number: cr.number })),
+      onSuccess: () => successToast(t('mergedToast', { number: cr.number }), { actions: [undo.undoAction(target)] }),
       // Not the suggestion this card showed: nothing merged, and the hook reads it again.
       onError: (error) =>
-        errorToast(isSuggestionReviewStale(error) ? t('suggestionChanged') : error.message || t('mergeFailed')),
+        isSuggestionReviewStale(error)
+          ? errorToast(t('suggestionChanged'), { entity })
+          : mergeFeedback.report(error, {
+              target,
+              handlers: { solve_with_agent: onResolve, try_again: onMerge, dismiss: onClose },
+            }),
     });
+  // Dismiss closes the request and keeps the work: Undo reopens it.
   const onClose = () =>
     close.mutate(cr.cr_id, {
-      onSuccess: () => successToast(t('closedToast', { number: cr.number })),
-      onError: (error) => errorToast(error.message || t('closeFailed')),
+      onSuccess: () =>
+        undoToast(t('closedToast', { number: cr.number }), {
+          undoLabel: tCommon.raw('texta8283ade3185'),
+          onUndo: () =>
+            reopen.mutate(cr.cr_id, {
+              onSuccess: () => infoToast(tCommon.raw('text5d561a1e3f17')),
+              onError: () => errorToast(t('reopenFailed'), { entity }),
+            }),
+        }),
+      onError: () => errorToast(t('closeFailed'), { entity, duration: FAILURE_TOAST_MS }),
     });
   const onResolve = () =>
     void startRecovery(
@@ -98,6 +131,10 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
     );
 
   const settled = cr.status === 'merged' || cr.status === 'closed';
+  // The stored risk rating, when the server has one for this head. A high-risk
+  // change does not merge from the card: its button opens Review.
+  const risk = open ? changeRequestRisk(cr) : null;
+  const highRisk = risk?.level === 'high';
   const chip = outcomeTint(
     outcome.kind === 'closed' || outcome.kind === 'reverted'
       ? 'neutral'
@@ -120,7 +157,9 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
       : outcome.kind === 'held'
         ? [t(heldMessageKey(outcome)), outcome.reason].filter(Boolean).join(' ')
       : cr.status === 'closed'
-        ? t('closedNote')
+        ? (autoDismissedAfterDays(cr) != null
+          ? t('autoDismissed', { days: autoDismissedAfterDays(cr) as number })
+          : t('closedNote'))
         : hasConflicts
           ? t('conflicts', { count: conflicts.length })
           : preview.data?.can_merge
@@ -153,6 +192,13 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
             <span className="text-foreground text-sm leading-snug font-medium text-pretty">{cr.title}</span>
           )}
           <p className="text-muted-foreground truncate text-xs">{facts.join(' · ')}</p>
+          {risk ? (
+            <RiskBadge
+              className="mt-1"
+              risk={risk.level}
+              reason={riskReasonLines(risk, (key, values) => tRisk(key as never, values as never))[0]}
+            />
+          ) : null}
         </div>
       </div>
       {/* The decision: what it changes on the left, the action on the right. */}
@@ -167,23 +213,31 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
           {diff.data && footerNote ? <span aria-hidden>·</span> : null}
           {footerNote ? <span className="truncate">{footerNote}</span> : null}
         </p>
-        {settled ? null : (
+        {settled || !(controls.canMerge || controls.canClose) ? null : (
           // Not `ButtonGroup`: an open menu adds a hidden element beside its trigger, and the group's `gap-px`
           // and first/last-child corners then shifted the arrow. A fixed 1px seam and set corners hold it still.
           <div role="group" className="flex shrink-0 items-stretch">
-            {hasConflicts ? (
+            {!controls.canMerge ? null : hasConflicts ? (
               <Button disabled={busy} onClick={onResolve} className={JOIN_LEFT}>
                 {t('resolveConflict')}
               </Button>
+            ) : highRisk && href ? (
+              <Button asChild className={JOIN_LEFT}>
+                <UiLink href={href}>{tOutcome('review')}</UiLink>
+              </Button>
             ) : (
               <Button disabled={busy || !preview.data?.can_merge} onClick={onMerge} className={JOIN_LEFT}>
-                {merge.isPending ? t('merging') : t('mergeInto', { branch: cr.base_ref })}
+                {merge.isPending ? t('merging') : t('merge')}
               </Button>
             )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                {/* `size="sm"`, the action's own height: one control in two parts. */}
-                <Button disabled={busy} aria-label={t('moreActions')} className={cn(JOIN_RIGHT, 'px-2')}>
+                {/* The action's own height: one control in two parts. */}
+                <Button
+                  disabled={busy}
+                  aria-label={t('moreActions')}
+                  className={cn(controls.canMerge && JOIN_RIGHT, 'px-2')}
+                >
                   <CaretDownIcon weight="bold" className="size-3.5" />
                 </Button>
               </DropdownMenuTrigger>
@@ -193,14 +247,15 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
                     <UiLink href={href}>{t('openInReview')}</UiLink>
                   </DropdownMenuItem>
                 ) : null}
-                <DropdownMenuItem variant="destructive" onSelect={onClose}>
-                  {t('close')}
-                </DropdownMenuItem>
+                {controls.canClose ? (
+                  <DropdownMenuItem onSelect={onClose}>{t('close')}</DropdownMenuItem>
+                ) : null}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         )}
       </div>
+      {undo.confirm}
     </div>
   );
 }

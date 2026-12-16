@@ -48,7 +48,7 @@ export interface ChainNode {
   depth: number;
   /** The agent of the v1 Bot chat this session belongs to (a chat session or a chat run); null for none. */
   chatAgent: string | null;
-  /** The session is the current DM session of the caller's own chat with `chatAgent`. */
+  /** The session is the current DM session, or a thread worker, of the caller's own chat with `chatAgent`. */
   ownCurrentChat?: boolean;
 }
 
@@ -58,7 +58,7 @@ export interface Attribution {
   /** Set when the session is in the Bot's chat tree (its DM or a run of it). */
   chatBot?: string;
   /**
-   * The caller's current DM session with `chatBot`, when the chain reaches it.
+   * The caller's current DM session or thread worker with `chatBot`, when the chain reaches it.
    * An ask that session answers links to the Bot; an ask of an earlier
    * generation, a task or another person's chat keeps its own link.
    */
@@ -130,7 +130,7 @@ export function attributeChains(nodes: readonly ChainNode[], roster: AgentRoster
  * The chain of every session in `sessionIds`: the session, then its
  * server-written spawn ancestors (`metadata.spawned_by_session`) up to
  * `ATTRIBUTION_MAX_DEPTH` steps, each with the Bot chat it belongs to, and
- * whether it is the current DM session of `userId`'s own chat.
+ * whether it is the current DM session or a thread worker of `userId`'s own chat.
  * One recursive query for the whole batch; a cycle stops at the depth bound.
  */
 export async function loadSessionChains(projectId: string, sessionIds: readonly string[], userId: string | null = null): Promise<ChainNode[]> {
@@ -150,8 +150,11 @@ export async function loadSessionChains(projectId: string, sessionIds: readonly 
          and chain.metadata ->> 'spawned_by_session' = chain.parent_session_id
     )
     select chain.start_id, chain.session_id, chain.agent_name, chain.depth::int as depth,
-           coalesce(run_chat.agent_name, current_chat.agent_name) as chat_agent,
-           (current_chat.user_id is not null and current_chat.user_id::text = ${userId ?? ''}) as own_current
+           coalesce(run_chat.agent_name, r.agent_name, current_chat.agent_name) as chat_agent,
+           ((current_chat.user_id is not null and current_chat.user_id::text = ${userId ?? ''})
+             or (r.trigger = 'thread' and run_chat.user_id is not null and run_chat.user_id::text = ${userId ?? ''})
+             -- A channel thread's worker runs for the person who asked (board-channels.ts).
+             or (r.trigger = 'thread' and run_chat.kind = 'channel' and r.requested_by_user_id::text = ${userId ?? ''})) as own_current
       from chain
       left join ${agentChatRuns} r on r.session_id = chain.session_id
       left join ${agentChats} run_chat on run_chat.chat_id = r.chat_id and run_chat.project_id = ${projectId}

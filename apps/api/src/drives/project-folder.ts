@@ -102,7 +102,7 @@ export interface ProjectDriveState {
   configVolume: boolean;
   /** The import made `/Project` (it may be empty). */
   projectFolderMade: boolean;
-  /** `kortix_bot` resolves on: primary agents have their own folder (`/Agents/<agent>`, drives/agent-folder.ts). */
+  /** `kortix_v2_ux` resolves on: primary agents have their own folder (`/Agents/<agent>`, drives/agent-folder.ts). */
   kortixBot: boolean;
   /**
    * `path_access` resolves on (it needs `config_volume`): a share with a
@@ -137,7 +137,7 @@ export function driveStateOf(metadata: unknown): ProjectDriveState {
     sharedDrives: resolveFeatureFlag(metadata, 'shared_drives'),
     configVolume: resolveFeatureFlag(metadata, 'config_volume'),
     projectFolderMade: projectFolderMade(metadata),
-    kortixBot: resolveFeatureFlag(metadata, 'kortix_bot'),
+    kortixBot: resolveFeatureFlag(metadata, 'kortix_v2_ux'),
     pathAccess: resolveFeatureFlag(metadata, 'path_access'),
   };
 }

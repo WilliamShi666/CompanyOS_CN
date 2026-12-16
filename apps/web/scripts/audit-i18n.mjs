@@ -1121,6 +1121,9 @@ function scanFile(file) {
           catalogRoot === 'FORMAT_OF') ||
         (file === path.join(uiSrcDir, 'internal/lib/attachment-mime.ts') &&
           catalogRoot === 'MIME_BY_EXTENSION') ||
+        // File extension → icon family (`markdown: 'text'`): an internal kind, never shown.
+        (file === path.join(uiSrcDir, 'icons/file-type-icon.tsx') &&
+          catalogRoot === 'KIND_BY_EXTENSION') ||
         (file === path.join(uiSrcDir, 'internal/lib/web-notifications.ts') &&
           ['TYPE_TO_KIND', 'TYPE_TO_SOUND', 'NOTIFICATION_TOAST_VARIANT'].includes(catalogRoot)) ||
         (file === path.join(srcDir, 'features/workspace/settings/tabs/preferences-tab.tsx') &&

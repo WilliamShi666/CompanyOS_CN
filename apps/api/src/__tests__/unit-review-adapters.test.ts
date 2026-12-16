@@ -244,4 +244,61 @@ describe('changeRequestToReviewItem', () => {
       requested_changes: [{ text: 'Fix the first one' }, { text: 'Capitalize each word' }],
     });
   });
+
+  test('the agent outcome maps into the detail', () => {
+    const item = changeRequestToReviewItem({
+      ...baseCr,
+      metadata: {
+        outcome: {
+          summary: 'The pricing page shows the yearly price',
+          changed: ['Pricing table', ''],
+          checked: ['Opened the page at 375 px'],
+          preview_url: 'https://preview.example.test/pricing',
+        },
+      },
+    });
+    expect(item.detail).toMatchObject({
+      outcome_summary: 'The pricing page shows the yearly price',
+      what_changed: ['Pricing table'],
+      checked: ['Opened the page at 375 px'],
+      preview_url: 'https://preview.example.test/pricing',
+    });
+  });
+
+  test('a CR with no outcome or undo adds none of those keys', () => {
+    const detail = changeRequestToReviewItem(baseCr).detail as Record<string, unknown>;
+    for (const key of ['outcome_summary', 'what_changed', 'checked', 'preview_url', 'reverted_at']) {
+      expect(key in detail).toBe(false);
+    }
+  });
+
+  test('a malformed outcome is ignored, not thrown', () => {
+    const detail = changeRequestToReviewItem({
+      ...baseCr,
+      metadata: { outcome: { summary: 42, changed: 'not a list', preview_url: '' } },
+    }).detail as Record<string, unknown>;
+    expect('outcome_summary' in detail).toBe(false);
+    expect('what_changed' in detail).toBe(false);
+    expect('preview_url' in detail).toBe(false);
+  });
+
+  test('a stored preview_url that is not http or https is dropped', () => {
+    for (const preview_url of ['javascript:alert(1)', 'ftp://files.example.test/a', 'not a url']) {
+      const detail = changeRequestToReviewItem({ ...baseCr, metadata: { outcome: { preview_url } } }).detail as Record<string, unknown>;
+      expect('preview_url' in detail).toBe(false);
+    }
+  });
+
+  test('a reverted merge shows reverted_at from the revert columns', () => {
+    const merged = { ...baseCr, status: 'merged' as const, mergedAt: new Date('2026-06-30T12:00:00.000Z') };
+    const reverted = changeRequestToReviewItem({
+      ...merged,
+      revertedAt: new Date('2026-06-30T13:00:00.000Z'),
+      revertedBy: 'user-2',
+      revertCommitSha: 'a'.repeat(40),
+    });
+    expect(reverted.detail).toMatchObject({ reverted_at: '2026-06-30T13:00:00.000Z' });
+    expect('reverted_at' in (changeRequestToReviewItem(merged).detail as Record<string, unknown>)).toBe(false);
+  });
+
 });

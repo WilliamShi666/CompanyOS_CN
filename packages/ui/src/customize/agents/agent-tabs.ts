@@ -211,16 +211,19 @@ export function changedItems(draft: object, baseline: object): AgentRailKey[] {
   return [...changed];
 }
 
-// ─── The one agent editor (flag `kortix_bot`) ───────────────────────────────
+// ─── The one agent editor (flag `kortix_v2_ux`) ───────────────────────────────
 //
-// With `kortix_bot` on, the workspace settings agent page and the chat's
-// settings dialog render ONE editor (`agent-editor.tsx`) with one nav: four
-// groups and Advanced, twelve rows. A row holds every sub-section that used
-// to be its own rail row, under section headings. The address is
-// `?tab=<row>[&view=<focus>]`: `view` names the sub-section a link points at.
-// Every old `?tab=` / `?view=` / `?section=` word still resolves to the row
-// that holds it now (`resolveAgentEditorRow`). With the flag off the page
-// keeps the rail above (`AGENT_TABS`), unchanged.
+// With `kortix_v2_ux` on, the workspace settings agent page and the chat's
+// settings dialog render ONE editor (`agent-editor.tsx`). Its nav is three
+// plain groups (`AGENT_EDITOR_GROUPS_SIMPLE`): Agent, Access and Work, fifteen
+// rows. Rules lives in In Kortix, Commands in Skills, Workspace in General
+// (`MERGED_EDITOR_ROW`). `AGENT_EDITOR_GROUPS` is the earlier five-group nav
+// (eighteen rows); the editor draws it only while the flag reads off. A row
+// holds every sub-section that used to be its own rail row, under section
+// headings. The address is `?tab=<row>[&view=<focus>]`: `view` names the
+// sub-section a link points at. Every old `?tab=` / `?view=` / `?section=`
+// word still resolves to the row that holds it now (`resolveAgentEditorRow`).
+// With the flag off the page keeps the rail above (`AGENT_TABS`), unchanged.
 
 export const AGENT_EDITOR_ROWS = [
   'general',
@@ -244,7 +247,7 @@ export const AGENT_EDITOR_ROWS = [
 ] as const;
 export type AgentEditorRow = (typeof AGENT_EDITOR_ROWS)[number];
 
-/** The nav's groups, in order. Advanced has no heading. */
+/** The five-group nav, in order: each group has a heading. Drawn while `kortix_v2_ux` reads off. */
 export const AGENT_EDITOR_GROUPS = [
   { key: 'agent', rows: ['general', 'instructions', 'model'] },
   { key: 'reach', rows: ['people', 'channels', 'triggers'] },
@@ -252,7 +255,42 @@ export const AGENT_EDITOR_GROUPS = [
   { key: 'boundary', rows: ['kortix', 'rules'] },
   { key: 'build', rows: ['skills', 'tools', 'extensions', 'commands', 'workspace'] },
 ] as const satisfies ReadonlyArray<{ key: string; rows: readonly AgentEditorRow[] }>;
-export type AgentEditorGroup = (typeof AGENT_EDITOR_GROUPS)[number]['key'];
+
+/**
+ * The simple nav (`kortix_v2_ux` on): three plain groups. What the agent is,
+ * what it may reach, and what it does. Rules, Commands and Workspace are no
+ * rows here: they are sections of In Kortix, Skills and General.
+ */
+export const AGENT_EDITOR_GROUPS_SIMPLE = [
+  { key: 'agent', rows: ['general', 'instructions', 'model', 'identity'] },
+  { key: 'access', rows: ['people', 'connections', 'apps', 'files', 'secrets', 'kortix'] },
+  { key: 'work', rows: ['triggers', 'channels', 'skills', 'extensions', 'tools'] },
+] as const satisfies ReadonlyArray<{ key: string; rows: readonly AgentEditorRow[] }>;
+
+/** The simple nav's rows, in nav order. */
+export const AGENT_EDITOR_ROWS_SIMPLE: readonly AgentEditorRow[] = AGENT_EDITOR_GROUPS_SIMPLE.flatMap((group) => group.rows);
+
+export type AgentEditorGroup = (typeof AGENT_EDITOR_GROUPS)[number]['key'] | (typeof AGENT_EDITOR_GROUPS_SIMPLE)[number]['key'];
+
+/**
+ * The rows the simple nav folds into another row, and the section of that
+ * row a link to them opens. A word that names one of these rows still
+ * resolves when the viewer's nav lacks it (`resolveAgentEditorRow`).
+ */
+export const MERGED_EDITOR_ROW: Readonly<Partial<Record<AgentEditorRow, AgentEditorLocation>>> = {
+  // The rules sit below the switch and the role: the link scrolls to them.
+  rules: { row: 'kortix', focus: 'actions' },
+  commands: { row: 'skills', focus: 'commands' },
+  workspace: { row: 'general', focus: 'workspace' },
+};
+
+/**
+ * Words the simple nav sends somewhere more precise than the flag-off table:
+ * the retired Advanced row held Commands, which is now a section of Skills.
+ */
+const SIMPLE_EDITOR_LOCATION_OF: Readonly<Record<string, AgentEditorLocation>> = {
+  advanced: { row: 'skills', focus: 'commands' },
+};
 
 /** A sub-section a link may point at inside its row: the old rail row's word. */
 export type AgentEditorFocus =
@@ -331,10 +369,21 @@ export function agentEditorLocationOf(word: string | null | undefined): AgentEdi
 export function resolveAgentEditorRow(
   params: { tab: string | null; view: string | null; section: string | null },
   rows: readonly AgentEditorRow[],
+  { simple = false }: { simple?: boolean } = {},
 ): AgentEditorLocation {
-  const fromView = agentEditorLocationOf(params.view);
-  const found = fromView ?? agentEditorLocationOf(params.tab) ?? agentEditorLocationOf(params.section);
+  const locate = (word: string | null) =>
+    simple && word && Object.hasOwn(SIMPLE_EDITOR_LOCATION_OF, word)
+      ? SIMPLE_EDITOR_LOCATION_OF[word]!
+      : agentEditorLocationOf(word);
+  const found = locate(params.view) ?? locate(params.tab) ?? locate(params.section);
   if (found && rows.includes(found.row)) return found;
+  // A row the simple nav folded into another: open the row that holds it, at
+  // its section. Flag off, every row is its own, so nothing is folded.
+  const merged = simple && found ? MERGED_EDITOR_ROW[found.row] : undefined;
+  if (found && merged && rows.includes(merged.row)) {
+    const focus = found.focus ?? merged.focus;
+    return focus ? { row: merged.row, focus } : { row: merged.row };
+  }
   return { row: rows[0] ?? 'general' };
 }
 
@@ -387,17 +436,30 @@ export const YAML_KEY_EDITOR_ROW = {
   environment: 'workspace',
 } as const satisfies Record<(typeof AGENT_BLOCK_KEYS_V3)[number], AgentEditorRow>;
 
-/** The editor rows that hold an unsaved edit. An unknown field lands on Workspace. */
-export function changedEditorRows(draft: object, baseline: object): AgentEditorRow[] {
+/**
+ * The same map for the simple nav: a key whose row it folded away is edited
+ * in the row that holds it (Temperature, Top-p and provider options are the
+ * Model row's Tuning line).
+ */
+export const YAML_KEY_EDITOR_ROW_SIMPLE = Object.fromEntries(
+  Object.entries(YAML_KEY_EDITOR_ROW).map(([key, row]) => [key, MERGED_EDITOR_ROW[row]?.row ?? row]),
+) as Record<keyof typeof YAML_KEY_EDITOR_ROW, AgentEditorRow>;
+
+/**
+ * The editor rows that hold an unsaved edit, in nav order. An unknown field
+ * lands on Workspace, which the simple nav (`simple`) shows in General.
+ */
+export function changedEditorRows(draft: object, baseline: object, { simple = false }: { simple?: boolean } = {}): AgentEditorRow[] {
   const a = fields(draft as Record<string, unknown>);
   const b = fields(baseline as Record<string, unknown>);
   const changed = new Set<AgentEditorRow>();
   for (const key of new Set([...a.keys(), ...b.keys()])) {
     if (a.get(key) === b.get(key)) continue;
     const yamlKey = WIRE_KEY[key] ?? key.replace(/^behavior\./, '');
-    changed.add((YAML_KEY_EDITOR_ROW as Record<string, AgentEditorRow>)[yamlKey] ?? 'workspace');
+    const row = (YAML_KEY_EDITOR_ROW as Record<string, AgentEditorRow>)[yamlKey] ?? 'workspace';
+    changed.add(simple ? (MERGED_EDITOR_ROW[row]?.row ?? row) : row);
   }
-  return AGENT_EDITOR_ROWS.filter((row) => changed.has(row));
+  return (simple ? AGENT_EDITOR_ROWS_SIMPLE : AGENT_EDITOR_ROWS).filter((row) => changed.has(row));
 }
 
 /** Edit distance, for the not-found page's "did you mean". */

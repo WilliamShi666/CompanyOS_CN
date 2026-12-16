@@ -62,12 +62,12 @@ describe('buildReviewCardBlocks', () => {
     expect(actions.elements[0].text.text).toBe('Approve');
   });
 
-  test('a change uses "Ship it"/"Reject"; a high-risk item adds a warning note', () => {
+  test('a change uses "Merge"/"Reject"; a high-risk item adds a warning note', () => {
     const blocks = buildReviewCardBlocks({ ...item, kind: 'change', risk: 'high' });
     const actions = blocks.find((b) => b.type === 'actions') as {
       elements: Array<{ text: { text: string } }>;
     };
-    expect(actions.elements[0].text.text).toBe('Ship it');
+    expect(actions.elements[0].text.text).toBe('Merge');
     expect(actions.elements[1].text.text).toBe('Reject');
     const ctx = blocks.filter((b) => b.type === 'context') as Array<{
       elements: Array<{ text: string }>;

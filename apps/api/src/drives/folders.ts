@@ -313,7 +313,7 @@ export interface FolderMountCandidate {
   desktop?: boolean;
   /** The mount reaches the session through its person (their folder or a share with them), not its agent. */
   viaPerson?: boolean;
-  /** The agent's own folder (`/Agents/<agent>`, Bots `kortix_bot`): always mounted at {@link AGENT_MOUNT_PATH}. */
+  /** The agent's own folder (`/Agents/<agent>`, Bots `kortix_v2_ux`): always mounted at {@link AGENT_MOUNT_PATH}. */
   agentOwn?: boolean;
   /**
    * A folder the session's person picked from their own folder (its file
@@ -344,7 +344,7 @@ export const BOTS_DIR = '/Bots';
 const RESERVED_MOUNT_NAMES = new Set(['me', 'readme-md', 'bot']);
 
 /**
- * Agents' own folders (Bots v1, flag `kortix_bot`): `/Agents/<agent>`, where
+ * Agents' own folders (Bots v1, flag `kortix_v2_ux`): `/Agents/<agent>`, where
  * `<agent>` is the agent's key in kortix.yaml. The same place the fold of the
  * old per-agent Drives used (drives/fold.ts), so a folder made then becomes
  * the agent's own.
@@ -374,7 +374,7 @@ export function agentFolderEligible(agentName: string, primary: ReadonlySet<stri
 }
 
 /**
- * Whose own folder a session mounts at /drives/agent (pure; flag `kortix_bot`
+ * Whose own folder a session mounts at /drives/agent (pure; flag `kortix_v2_ux`
  * on, checked by the caller), or null:
  *
  * - the nearest session on the server-written spawn chain, the session
@@ -404,7 +404,7 @@ export function agentFolderOwner(input: {
 }
 
 /**
- * A person's computed reach on agents' own folders (pure; flag `kortix_bot`
+ * A person's computed reach on agents' own folders (pure; flag `kortix_v2_ux`
  * on, checked by the caller). Never stored, so sharing an agent or changing
  * its owner takes effect on the next request:
  *
@@ -592,13 +592,13 @@ export function sessionMountCandidates(
      */
     projectFolder?: { path: string; level: FolderLevel; priority: number } | null;
     /**
-     * With `kortix_bot` on, the folder of the Bot the session belongs to
+     * With `kortix_v2_ux` on, the folder of the Bot the session belongs to
      * (`/Bots/<bot_id>`: a Bot chat, or a child it started), mounted
      * read-write at /drives/bot: the Bot reads and writes its own memory there.
      */
     botFolder?: string | null;
     /**
-     * With `kortix_bot` on, the session's agent's own folder (`/Agents/<agent>`,
+     * With `kortix_v2_ux` on, the session's agent's own folder (`/Agents/<agent>`,
      * {@link agentFolderOwner}), mounted read-write at /drives/agent: every
      * session of the agent, and the work its chats start, share it.
      */

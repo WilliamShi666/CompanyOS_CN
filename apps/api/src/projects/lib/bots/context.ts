@@ -1,6 +1,6 @@
 /**
  * The Bot facts a Bot chat session carries in its `runtime_context`
- * (flag `kortix_bot`). Session create calls `botSessionRuntimeContext` for a
+ * (flag `kortix_v2_ux`). Session create calls `botSessionRuntimeContext` for a
  * session whose source is `BOT_SESSION_SOURCE`. The Bot's system prompt
  * (prompt.ts) rides in `kortix.agent.instructions`, the key every running
  * kortixd already runs on in place of its agent's prompt. Reads only the

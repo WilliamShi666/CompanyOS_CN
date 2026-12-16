@@ -319,10 +319,11 @@ const ProjectSheelLayout = ({
   // The desktop window's tab strip owns the title-bar band; every project view
   // renders below it. Every window width, down to the 720 × 480 minimum (where
   // the sidebar is a sheet and the shell's toggle still opens it).
-  // Behind the project's `desktop_tabs` flag. A strip that throws turns
-  // itself off for this window (`stripFailed`), and the title bar is back.
+  // Behind the person's Tabs preference (Settings > Preferences, on by
+  // default). A strip that throws turns itself off for this window
+  // (`stripFailed`), and the title bar is back.
   const [stripFailed, setStripFailed] = useState(false);
-  const tabsEnabled = useDesktopTabsEnabled(projectId);
+  const tabsEnabled = useDesktopTabsEnabled();
   const tabs = !!desktopShell && tabsEnabled && !stripFailed;
   const tabsVisible = useDesktopTabsVisible(projectId);
   return (

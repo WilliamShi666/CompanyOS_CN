@@ -227,7 +227,7 @@ flow(
     const APP_ROUTE = (route: string) => `/v1/workspaces/:projectId/apps/:appId/${route}`;
     let appId = '';
     let token = '';
-    const asApp = (bearer: string | null = token) => ({ headers: bearer ? { authorization: `Bearer ${bearer}` } : {} });
+    const asApp = (bearer: string | null = token): { headers: Record<string, string> } => ({ headers: bearer ? { authorization: `Bearer ${bearer}` } : {} });
 
     await ctx.step("the catalog lists Kortix's own event types first, each with a title; ANON gets 401", async () => {
       const sources = (await owner.get(CATALOG, { params })).status(200).json<{ sources: Array<{ kind: string; connector: string | null; events: Array<{ type: string; title: string }> }> }>().sources;

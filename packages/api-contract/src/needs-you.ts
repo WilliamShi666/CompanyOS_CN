@@ -1,5 +1,5 @@
 /**
- * Needs you: `GET /v1/workspaces/:workspaceId/needs-you` (flag `kortix_bot`).
+ * Needs you: `GET /v1/workspaces/:workspaceId/needs-you` (flag `kortix_v2_ux`).
  *
  * One list of everything that waits on the caller, from the stores that hold
  * it: parked session asks (questions, permission asks, connector approvals,

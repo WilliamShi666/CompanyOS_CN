@@ -176,7 +176,7 @@ describe("a caller with the permission who may not read the request gets GET's 4
 
   test('close: the request stays open', async () => {
     await request(3, 'foreign');
-    const res = await send('POST', '3/close', writer);
+    const res = await send('POST', '3/close', writer, {});
     await expectAnswerOfGet(res, 3);
     const row = await world.row(3);
     expect(row.status).toBe('open');
@@ -229,7 +229,7 @@ describe('a caller who may read the request', () => {
     expect(world.fileOnMain('notes/cr-11.md')).toBeNull();
 
     await request(12, 'own');
-    const closed = await send('POST', '12/close', writer);
+    const closed = await send('POST', '12/close', writer, {});
     expect(closed.status, await closed.clone().text()).toBe(200);
     expect((await world.row(12)).status).toBe('closed');
 
@@ -280,7 +280,7 @@ describe('a caller who may read the request', () => {
     expect(mergedRow.mergedBy).toBe(world.MANAGER);
     expect(world.fileOnMain('notes/colleague-0.md')).toBe('colleague 0\n');
 
-    const closed = await send('POST', `${toClose}/close`, mine.secret);
+    const closed = await send('POST', `${toClose}/close`, mine.secret, {});
     expect(closed.status, await closed.clone().text()).toBe(200);
     expect((await world.row(toClose)).status).toBe('closed');
   });
@@ -571,7 +571,7 @@ describe('a request a person opened with no origin session is read only by its c
       ['GET', '51/merge-preview', undefined],
       ['POST', '51/merge', {}],
       ['POST', '51/revert', {}],
-      ['POST', '51/close', undefined],
+      ['POST', '51/close', {}],
       ['POST', '51/reopen', undefined],
       ['PATCH', '51', { title: 'Renamed by another member' }],
       ['POST', '51/request-changes', { feedback: 'Please rename the file.' }],

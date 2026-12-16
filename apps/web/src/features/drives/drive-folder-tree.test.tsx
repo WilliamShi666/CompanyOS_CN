@@ -160,6 +160,16 @@ test('Repo is an optional source in the same navigation and opens independently'
   expect(onOpen).toHaveBeenCalledTimes(1);
 });
 
+test('config tree on (AD81): /Config is a plain folder, /Agents gives way to each agent’s own drive, /Skills is a drive of its own', async () => {
+  const client = new QueryClient();
+  client.setQueryData(qk.project.summary(drive.projectId), { experimental: { path_access: true, config_volume: true } });
+  client.setQueryData(qk.drives.files(drive.driveId, '/Agents'), { entries: [{ ...entry('scout', 'dir'), path: '/Agents/scout' }], access: 'none' });
+  await render([entry('Config', 'dir'), entry('Agents', 'dir'), entry('Skills', 'dir')], status, client);
+  // Drives first, then folders: the agent's drive and /Skills are drives; /Config is the one config folder.
+  const names = [...document.querySelectorAll('nav button[title]')].map((b) => b.getAttribute('title'));
+  expect(names).toEqual(['scout', 'Skills', 'Config']);
+});
+
 test('a private channel folder shows its name once, beside the channel glyph', async () => {
   await render([{ ...entry('#synthetic-channel', 'dir'), path: '/Channels/synthetic-id' }]);
   const names = [...document.querySelectorAll('nav button[title]')].map((b) => b.getAttribute('title'));

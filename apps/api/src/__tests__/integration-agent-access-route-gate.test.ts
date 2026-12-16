@@ -6,7 +6,7 @@
  * file (Drive-style Access Plan AD13).
  *
  * The gate is `project.connector.write`, then manage on the agent's file
- * `/Agents/<name>.yaml` (AD13, M4; A2.11): `project.agent.write` gives it
+ * `/Config/agents/<name>.yaml` (AD13, M4; A2.11): `project.agent.write` gives it
  * (the role rule). With the flag off, a config grant opens nothing. With
  * `path_access` on, the person's level on the file decides (A7.4): any
  * level they read the file at passes the gate, and the save of the agent's
@@ -85,15 +85,15 @@ describe('the agent access route gate: project.connector.write, then manage on t
     expect((await setAccess(w, neither.bearer)).status).toBe(403);
   });
 
-  test('path_access on: the level on /Agents/alpha.yaml opens it (manage, write, or the read every member has); the flag off: only project.agent.write', async () => {
+  test('path_access on: the level on /Config/agents/alpha.yaml opens it (manage, write, or the read every member has); the flag off: only project.agent.write', async () => {
     const answers: Record<'off' | 'on', Record<string, [number, unknown]>> = { off: {}, on: {} };
     for (const flag of ['off', 'on'] as const) {
       const w = await workspace(flag === 'on');
       const grantees = {
-        manage: ['/Agents/alpha.yaml', 'manage'],
-        folder: ['/Agents', 'manage'],
-        write: ['/Agents/alpha.yaml', 'write'],
-        other: ['/Agents/beta.yaml', 'manage'],
+        manage: ['/Config/agents/alpha.yaml', 'manage'],
+        folder: ['/Config/agents', 'manage'],
+        write: ['/Config/agents/alpha.yaml', 'write'],
+        other: ['/Config/agents/beta.yaml', 'manage'],
       } as const;
       for (const [label, [path, level]] of Object.entries(grantees)) {
         const granted = await personWithId(w, { actions: [...READS, CONNECTORS] }, label);
@@ -103,7 +103,7 @@ describe('the agent access route gate: project.connector.write, then manage on t
       }
       // A manage grant never stands for `project.connector.write`: the first half of the gate.
       const noConnectors = await personWithId(w, { actions: READS }, 'no-connectors');
-      await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: noConnectors.userId }, 'manage');
+      await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: noConnectors.userId }, 'manage');
       answers[flag]['no connector write'] = [(await setAccess(w, noConnectors.bearer)).status, null];
     }
     const refused: [number, unknown] = [403, 'project_role_insufficient'];

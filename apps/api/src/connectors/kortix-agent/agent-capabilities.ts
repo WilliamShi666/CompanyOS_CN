@@ -1,10 +1,10 @@
 /**
- * Per-agent capabilities (Bots v1, flag `kortix_bot`). Pure: no database.
+ * Per-agent capabilities (Bots v1, flag `kortix_v2_ux`). Pure: no database.
  *
  * A workspace flag decides whether a capability exists in the workspace at
  * all (`agent_vault`, `agent_payments`, `platinum_browser`). Email and phone
  * are channel features, not capabilities. `agent_profiles.capabilities`
- * decides which of those one agent may use, with `kortix_bot` on or off: a
+ * decides which of those one agent may use, with `kortix_v2_ux` on or off: a
  * stored list is a restriction, and turning the Bots UI off does not lift it.
  * A null list (no row, or a row that sets none) means no per-agent limit:
  * every capability whose workspace flag is on, which is the behavior without
@@ -68,7 +68,7 @@ export function storedCapabilityList(value: unknown): BotCapability[] | null {
  * The capabilities an agent may use now, in `BOT_CAPABILITIES` order: those
  * whose workspace flag is on and, with a per-agent list (`profileCapabilities`
  * not null), that the list names. No list: every capability whose workspace
- * flag is on. `kortix_bot` does not change the result.
+ * flag is on. `kortix_v2_ux` does not change the result.
  */
 export function resolveAgentCapabilities(metadata: unknown, profileCapabilities: readonly string[] | null | undefined): BotCapability[] {
   const available = BOT_CAPABILITIES.filter((capability) => resolveFeatureFlag(metadata, AGENT_CAPABILITY_FLAGS[capability]));

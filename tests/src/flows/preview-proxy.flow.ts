@@ -138,7 +138,7 @@ flow(
     const pty = (port: number) => `/v1/p/${sandboxId}/${port}/kortix/pty/kpty_flow/connect`;
     // A WebSocket handshake as the browser sends it; the API refuses or accepts it before any upgrade.
     const protocols = (ticket: string) => ({ "sec-websocket-protocol": `kortix.v1, kortix.ws-ticket.${ticket}` });
-    const upgrade = (port: number, query: Record<string, string>, headers: Record<string, string> = {}) =>
+    const upgrade = (port: number, query: Record<string, string | undefined>, headers: Record<string, string> = {}) =>
       ctx.client.as(ctx.P.ANON).get(pty(port), {
         query,
         headers: {

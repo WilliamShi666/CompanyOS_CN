@@ -1,5 +1,5 @@
 // Sharing in Files with `path_access` on (Drive-style Access Plan A6.1): a
-// config path (`/Agents`, `/Skills`, `/Config`) is shared with people, teams
+// config path (`/Config` and everything in it) is shared with people, teams
 // and agents, its access view names the role rule (`generalAccess`), every
 // refusal a host branches on reads as one typed value, and a Files write the
 // API holds as a suggestion (202) is never taken for a saved file.
@@ -58,7 +58,7 @@ const HELD: ConfigChangeHeld = {
   status: 'held',
   held: true,
   change_request: { cr_id: 'cr-7', number: 7, url: 'https://kortix.example.test/review?id=cr:cr-7' },
-  reason: { code: 'config_level_insufficient', text: 'Saving this change needs write on /Agents/writer.yaml. Its author has read there.' },
+  reason: { code: 'config_level_insufficient', text: 'Saving this change needs write on /Config/agents/writer.yaml. Its author has read there.' },
   message: 'Nothing was saved yet: a person must merge change request #7 to apply this change.',
 };
 
@@ -68,19 +68,19 @@ const caught = (promise: Promise<unknown>) => promise.then(() => null, (error: u
 
 test('a config path lists its config grants and the role rule as general access', async () => {
   const wire = {
-    path: '/Agents/writer.yaml',
+    path: '/Config/agents/writer.yaml',
     access: 'manage',
     grantable: true,
     grants: [
-      { grantId: 'g1', path: '/Agents', inherited: true, system: true, principalType: 'agent', principalId: 'sa-1', label: 'writer', level: 'manage' },
-      { grantId: 'g2', path: '/Agents/writer.yaml', inherited: false, system: false, principalType: 'user', principalId: PERSON, label: 'ana@example.test', level: 'read' },
-      { grantId: 'g3', path: '/Agents/writer.yaml', inherited: false, system: false, principalType: 'group', principalId: TEAM, label: 'Synthetic team', level: 'write' },
+      { grantId: 'g1', path: '/Config/agents', inherited: true, system: true, principalType: 'agent', principalId: 'sa-1', label: 'writer', level: 'manage' },
+      { grantId: 'g2', path: '/Config/agents/writer.yaml', inherited: false, system: false, principalType: 'user', principalId: PERSON, label: 'ana@example.test', level: 'read' },
+      { grantId: 'g3', path: '/Config/agents/writer.yaml', inherited: false, system: false, principalType: 'group', principalId: TEAM, label: 'Synthetic team', level: 'write' },
     ],
     generalAccess: { action: 'project.agent.write', level: 'manage', others: 'read' },
   };
   respond(200, wire);
-  const view: FolderAccessView = await getFolderAccess(D, '/Agents/writer.yaml');
-  expect(calls.at(-1)!.url).toBe(`http://test.local/drives/${D}/access?path=%2FAgents%2Fwriter.yaml`);
+  const view: FolderAccessView = await getFolderAccess(D, '/Config/agents/writer.yaml');
+  expect(calls.at(-1)!.url).toBe(`http://test.local/drives/${D}/access?path=%2FConfig%2Fagents%2Fwriter.yaml`);
   const general: FolderGeneralAccess | undefined = view.generalAccess;
   expect(general).toEqual({ action: 'project.agent.write', level: 'manage', others: 'read' });
   expect(view.grants.map((g) => g.principalType)).toEqual(['agent', 'user', 'group']);
@@ -90,10 +90,10 @@ test('a config path lists its config grants and the role rule as general access'
   expect((await getFolderAccess(D, '/Sales')).generalAccess).toBeUndefined();
 });
 
-test('general access says what everyone else gets: none in /Skills and /Config for a plain member, read in /Agents', async () => {
+test('general access says what everyone else gets: none in /Config/skills and the rest of /Config for a plain member, read in /Config/agents', async () => {
   const skills: FolderGeneralAccess = { action: 'project.skill.write', level: 'write', others: 'none' };
-  respond(200, { path: '/Skills/triage', access: 'none', grantable: true, grants: [], generalAccess: skills });
-  const view = await getFolderAccess(D, '/Skills/triage');
+  respond(200, { path: '/Config/skills/triage', access: 'none', grantable: true, grants: [], generalAccess: skills });
+  const view = await getFolderAccess(D, '/Config/skills/triage');
   expect(view.generalAccess?.others).toBe('none');
   const others: FolderGeneralAccess['others'][] = ['read', 'none'];
   expect(others).toContain(view.generalAccess!.others);
@@ -123,30 +123,30 @@ test('a grant Kortix derives (the caller’s /Project level, which follows repos
 test('a config path is shared with a person, a team or an agent: the body names the principal as the API takes it', async () => {
   respond(200, { grantId: 'g-new' });
   for (const [principalType, principalId] of [['user', PERSON], ['group', TEAM], ['agent', 'drafter']] as const) {
-    expect(await shareFolder(D, { path: '/Agents/writer.yaml', principalType, principalId, level: 'write' })).toEqual({ grantId: 'g-new' });
+    expect(await shareFolder(D, { path: '/Config/agents/writer.yaml', principalType, principalId, level: 'write' })).toEqual({ grantId: 'g-new' });
     expect(calls.at(-1)).toEqual({
       url: `http://test.local/drives/${D}/access`,
       method: 'PUT',
-      body: { path: '/Agents/writer.yaml', principalType, principalId, level: 'write' },
+      body: { path: '/Config/agents/writer.yaml', principalType, principalId, level: 'write' },
     });
   }
 });
 
-test('a config path with stored general access lists its general rows: everyone in the workspace, and a role on a top folder (A2.12)', async () => {
+test('a config path with stored general access lists its general rows: everyone in the workspace, and a role on an area folder (A2.12)', async () => {
   const ROLE = '55555555-2222-4333-8444-555555555555';
   const wire = {
-    path: '/Agents/writer.yaml',
+    path: '/Config/agents/writer.yaml',
     access: 'read',
     grantable: true,
     grants: [],
     generalAccess: { action: 'project.agent.write', level: 'manage', others: 'read' },
     general: [
-      { grantId: 'r1', path: '/Agents', inherited: true, principalType: 'workspace', principalId: null, label: 'Everyone in the workspace', level: 'read', source: 'seed' },
-      { grantId: 'r2', path: '/Agents', inherited: true, principalType: 'role', principalId: ROLE, label: 'Manager', level: 'manage', source: 'manual' },
+      { grantId: 'r1', path: '/Config/agents', inherited: true, principalType: 'workspace', principalId: null, label: 'Everyone in the workspace', level: 'read', source: 'seed' },
+      { grantId: 'r2', path: '/Config/agents', inherited: true, principalType: 'role', principalId: ROLE, label: 'Manager', level: 'manage', source: 'manual' },
     ],
   };
   respond(200, wire);
-  const view: FolderAccessView = await getFolderAccess(D, '/Agents/writer.yaml');
+  const view: FolderAccessView = await getFolderAccess(D, '/Config/agents/writer.yaml');
   const rows: FolderGeneralAccessRow[] | undefined = view.general;
   expect(rows).toEqual(wire.general as FolderGeneralAccessRow[]);
   // The workspace row names no principal; a role row names the role.
@@ -162,19 +162,19 @@ test('a config path with stored general access lists its general rows: everyone 
   expect(calls.at(-1)).toMatchObject({ url: `http://test.local/drives/${D}/access/r2`, method: 'DELETE' });
 
   // An API before stored general access, or a workspace that stores none yet: no `general`.
-  respond(200, { path: '/Agents', access: 'manage', grantable: true, grants: [], generalAccess: { action: 'project.agent.write', level: 'manage', others: 'read' } });
-  expect((await getFolderAccess(D, '/Agents')).general).toBeUndefined();
+  respond(200, { path: '/Config/agents', access: 'manage', grantable: true, grants: [], generalAccess: { action: 'project.agent.write', level: 'manage', others: 'read' } });
+  expect((await getFolderAccess(D, '/Config/agents')).general).toBeUndefined();
 });
 
 test('general access is set for the workspace (no principal id) or for a role (its id): the body names the audience as the API takes it', async () => {
   const ROLE = '55555555-2222-4333-8444-555555555555';
   respond(200, { grantId: 'g-general' });
-  const workspace: FolderShareInput = { path: '/Agents', principalType: 'workspace', level: 'write' };
+  const workspace: FolderShareInput = { path: '/Config/agents', principalType: 'workspace', level: 'write' };
   expect(await shareFolder(D, workspace)).toEqual({ grantId: 'g-general' });
-  expect(calls.at(-1)).toEqual({ url: `http://test.local/drives/${D}/access`, method: 'PUT', body: { path: '/Agents', principalType: 'workspace', level: 'write' } });
-  const role: FolderShareInput = { path: '/Skills', principalType: 'role', principalId: ROLE, level: 'read' };
+  expect(calls.at(-1)).toEqual({ url: `http://test.local/drives/${D}/access`, method: 'PUT', body: { path: '/Config/agents', principalType: 'workspace', level: 'write' } });
+  const role: FolderShareInput = { path: '/Config/skills', principalType: 'role', principalId: ROLE, level: 'read' };
   expect(await shareFolder(D, role)).toEqual({ grantId: 'g-general' });
-  expect(calls.at(-1)!.body).toEqual({ path: '/Skills', principalType: 'role', principalId: ROLE, level: 'read' });
+  expect(calls.at(-1)!.body).toEqual({ path: '/Config/skills', principalType: 'role', principalId: ROLE, level: 'read' });
 });
 
 // ─── Typed refusals ─────────────────────────────────────────────────────────
@@ -183,21 +183,21 @@ test('every sharing and config tree refusal reads as one typed value', async () 
   const cases: Array<{ call: () => Promise<unknown>; status: number; body: Record<string, unknown>; expected: DriveAccessRefusal }> = [
     {
       // General access before the workspace stores it (A2.12): the API's code.
-      call: () => shareFolder(D, { path: '/Agents', principalType: 'workspace', level: 'write' }),
+      call: () => shareFolder(D, { path: '/Config/agents', principalType: 'workspace', level: 'write' }),
       status: 409,
       body: { error: true, message: 'General access is not stored for this workspace yet.', status: 409, code: 'general_access_not_stored' },
       expected: { code: 'general_access_not_stored', status: 409, message: 'General access is not stored for this workspace yet.' },
     },
     {
       // A role's general access below a top folder (A2.12): the API's code.
-      call: () => shareFolder(D, { path: '/Agents/writer.yaml', principalType: 'role', principalId: TEAM, level: 'write' }),
+      call: () => shareFolder(D, { path: '/Config/agents/writer.yaml', principalType: 'role', principalId: TEAM, level: 'write' }),
       status: 400,
-      body: { error: true, message: "A role's general access is set on /Agents, /Skills, /Config only.", status: 400, code: 'general_role_top_folder_only' },
-      expected: { code: 'general_role_top_folder_only', status: 400, message: "A role's general access is set on /Agents, /Skills, /Config only." },
+      body: { error: true, message: "A role's general access is set on /Config/agents, /Config/skills, /Config or an entry directly in /Config only.", status: 400, code: 'general_role_top_folder_only' },
+      expected: { code: 'general_role_top_folder_only', status: 400, message: "A role's general access is set on /Config/agents, /Config/skills, /Config or an entry directly in /Config only." },
     },
     {
       // Sharing, stopping a share, or moving or deleting a shared folder below manage: the API's code.
-      call: () => shareFolder(D, { path: '/Agents/writer.yaml', principalType: 'user', principalId: PERSON, level: 'read' }),
+      call: () => shareFolder(D, { path: '/Config/agents/writer.yaml', principalType: 'user', principalId: PERSON, level: 'read' }),
       status: 403,
       body: { error: true, message: 'You cannot change who has access to this path', status: 403, code: 'share_needs_manage' },
       expected: { code: 'share_needs_manage', status: 403, message: 'You cannot change who has access to this path' },
@@ -229,7 +229,7 @@ test('every sharing and config tree refusal reads as one typed value', async () 
       expected: { code: 'principal_not_accepted', status: 400, message: 'Validation failed' },
     },
     {
-      call: () => shareFolder(D, { path: '/Agents/writer.yaml', principalType: 'user', principalId: PERSON, level: 'read' }),
+      call: () => shareFolder(D, { path: '/Config/agents/writer.yaml', principalType: 'user', principalId: PERSON, level: 'read' }),
       status: 403,
       body: { error: true, message: 'A session cannot change who has access to a folder.', status: 403, code: 'session_cannot_share' },
       expected: { code: 'session_cannot_share', status: 403, message: 'A session cannot change who has access to a folder.' },
@@ -241,7 +241,7 @@ test('every sharing and config tree refusal reads as one typed value', async () 
       expected: { code: 'key_scope_insufficient', status: 403, message: "This key's scope does not hold project.file.write" },
     },
     {
-      call: () => shareFolder(D, { path: '/Agents/writer.yaml', principalType: 'user', principalId: PERSON, level: 'read' }),
+      call: () => shareFolder(D, { path: '/Config/agents/writer.yaml', principalType: 'user', principalId: PERSON, level: 'read' }),
       status: 400,
       body: { error: true, message: 'This person has no access to this workspace.', status: 400, code: 'grantee_not_in_workspace' },
       expected: { code: 'grantee_not_in_workspace', status: 400, message: 'This person has no access to this workspace.' },
@@ -249,8 +249,8 @@ test('every sharing and config tree refusal reads as one typed value', async () 
     {
       call: () => shareFolder(D, { path: '/Config/agents/writer.md', principalType: 'user', principalId: PERSON, level: 'read' }),
       status: 400,
-      body: { error: true, message: 'Access to /Config/agents/writer.md follows /Agents/writer.yaml: share that instead.', status: 400, code: 'config_path_follows_agent' },
-      expected: { code: 'config_path_follows_agent', status: 400, message: 'Access to /Config/agents/writer.md follows /Agents/writer.yaml: share that instead.' },
+      body: { error: true, message: 'Access to /Config/agents/writer.md follows /Config/agents/writer.yaml: share that instead.', status: 400, code: 'config_path_follows_agent' },
+      expected: { code: 'config_path_follows_agent', status: 400, message: 'Access to /Config/agents/writer.md follows /Config/agents/writer.yaml: share that instead.' },
     },
     {
       call: () => shareFolder(D, { path: '/Project/docs', principalType: 'agent', principalId: 'writer', level: 'write' }),
@@ -272,10 +272,10 @@ test('every sharing and config tree refusal reads as one typed value', async () 
       expected: { code: 'agent_view_follows_release', status: 409, message: "Change the agent's access to read instead." },
     },
     {
-      call: () => makeDriveFolder(D, '/agents'),
+      call: () => makeDriveFolder(D, '/config'),
       status: 409,
-      body: { error: true, message: '/agents is the config tree.', status: 409, code: 'files_reserved_name_taken', folders: ['/agents'] },
-      expected: { code: 'files_reserved_name_taken', status: 409, folders: ['/agents'], message: '/agents is the config tree.' },
+      body: { error: true, message: '/config is the config tree.', status: 409, code: 'files_reserved_name_taken', folders: ['/config'] },
+      expected: { code: 'files_reserved_name_taken', status: 409, folders: ['/config'], message: '/config is the config tree.' },
     },
     {
       call: () => moveDriveFile(D, '/Config/notes.md', '/Sales/notes.md'),
@@ -340,7 +340,7 @@ test('the refusal codes are exactly the listed ones; any other error is not an a
 
 test('a config file save the API holds (202) throws: the held answer reads back, and it was sent once', async () => {
   respond(202, HELD);
-  const error = await caught(uploadDriveFile(D, '/Agents/writer.yaml', new Blob(['agents: {}\n'])));
+  const error = await caught(uploadDriveFile(D, '/Config/agents/writer.yaml', new Blob(['agents: {}\n'])));
   expect(error).toBeInstanceOf(ApiError);
   expect(error).toMatchObject({ status: 202, code: 'drive_write_held', message: HELD.message });
   expect(driveWriteHeld(error)).toEqual(HELD);
@@ -356,7 +356,7 @@ test('a held move and a held delete throw the same held answer; a delete still i
   respond(202, HELD);
   expect(driveWriteHeld(await caught(moveDriveFile(D, '/Config/a.md', '/Config/b.md')))).toEqual(HELD);
   respond(202, HELD);
-  expect(driveWriteHeld(await caught(deleteDriveFile(D, '/Skills/triage', { recursive: true })))).toEqual(HELD);
+  expect(driveWriteHeld(await caught(deleteDriveFile(D, '/Config/skills/triage', { recursive: true })))).toEqual(HELD);
 
   respond(202, { pendingSessions: 2 });
   expect(await deleteDriveFile(D, '/Sales/old')).toBeUndefined();
@@ -408,11 +408,11 @@ test('an AD37 hold (a removal of what another principal holds a grant on) reads 
     ...HELD,
     reason: {
       code: 'removal_needs_manage',
-      text: 'Saving this change needs manage on /Skills/extra. Its author has write there. The change removes what another person, team or agent holds a grant on: that needs manage there (AD37).',
+      text: 'Saving this change needs manage on /Config/skills/extra. Its author has write there. The change removes what another person, team or agent holds a grant on: that needs manage there (AD37).',
     },
   };
   respond(202, ad37);
-  const held = driveWriteHeld(await caught(deleteDriveFile(D, '/Skills/extra', { recursive: true })));
+  const held = driveWriteHeld(await caught(deleteDriveFile(D, '/Config/skills/extra', { recursive: true })));
   const code: ConfigHoldReasonCode | undefined = held?.reason?.code;
   expect(code).toBe('removal_needs_manage');
   expect(CONFIG_HOLD_REASON_CODES).toContain('removal_needs_manage');
@@ -423,11 +423,11 @@ test('an AD39 hold (a skill added to an agent that the writer does not read) rea
     ...HELD,
     reason: {
       code: 'skill_not_readable',
-      text: 'Saving this change needs read on /Skills/vault. Its author has no access there. The change adds skill "vault" to agent "writer".',
+      text: 'Saving this change needs read on /Config/skills/vault. Its author has no access there. The change adds skill "vault" to agent "writer".',
     },
   };
   respond(202, ad39);
-  const held = driveWriteHeld(await caught(uploadDriveFile(D, '/Agents/writer.yaml', new Blob(['agents: {}\n']))));
+  const held = driveWriteHeld(await caught(uploadDriveFile(D, '/Config/agents/writer.yaml', new Blob(['agents: {}\n']))));
   const code: ConfigHoldReasonCode | undefined = held?.reason?.code;
   expect(code).toBe('skill_not_readable');
   expect(CONFIG_HOLD_REASON_CODES).toContain('skill_not_readable');

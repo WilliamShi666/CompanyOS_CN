@@ -21,3 +21,18 @@ export function manifestPathInput(body: Record<string, unknown>): { path: string
   const reason = manifestPathRefusal(value);
   return reason ? { error: reason, code: MANIFEST_PATH_INVALID } : { path: configRelativePath(value) ?? value };
 }
+
+/**
+ * Decision AD81: with `path_access` on, Files shows the config at `/Config`
+ * path for path, and the agents and skills folders are `/Config/agents` and
+ * `/Config/skills`. A root manifest in a folder keeps its agents and skills
+ * beside it, under another tree path, so the settings route refuses it there,
+ * as the switch of `path_access` does (`path_access_root_in_folder`).
+ */
+export function manifestPathOutsideTopRefusal(path: string, pathAccessOn: boolean): { error: string; code: typeof MANIFEST_PATH_INVALID } | null {
+  if (!pathAccessOn || !path.includes('/')) return null;
+  return {
+    error: `With path_access on, the root manifest stays at the top of the repository (Files shows it at /Config/${path.split('/').pop()}); ${path} is in a folder.`,
+    code: MANIFEST_PATH_INVALID,
+  };
+}

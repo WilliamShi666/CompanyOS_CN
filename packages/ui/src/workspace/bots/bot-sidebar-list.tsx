@@ -89,7 +89,7 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
  */
 export function BotSidebarList({ projectId }: { projectId: string }) {
   const t = useTranslations('botPage');
-  const flag = useFeatureFlag(projectId, 'kortix_bot');
+  const flag = useFeatureFlag(projectId, 'kortix_v2_ux');
   // The same cache entry as the rail and the Bots page (`archived: true`); v1 has no archived Bots, so none are drawn.
   const bots = useBots(flag.enabled ? projectId : null, { archived: true });
   const pathname = useUiPathname();

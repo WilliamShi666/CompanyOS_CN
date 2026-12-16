@@ -74,6 +74,7 @@ import {
   agentChatMessages,
   agentChatRuns,
   agentChatTasks,
+  agentChats,
   botInboxItems,
   botRuns,
   chatTurnStreams,
@@ -241,7 +242,8 @@ async function unshelledSessions(limit: number): Promise<DueSession[]> {
  *
  * Content is the conversation (the session log), and everything else that copies it: model
  * requests and responses, prompt commands, voice turns, questions and answers, the Bot chat DM
- * messages it sent or received, its Bot task's title, brief, plan and report, runtime
+ * messages it sent or received (a deleted thread worker's messages stay in the chat, without
+ * the session; a closed account's chats lose every message), its Bot task's title, brief, plan and report, runtime
  * projections and contexts, Slack stream state, notifications, share links, held connector
  * call inputs and outcomes, and connector result summaries. A row that usage, billing or
  * audit counts (`gateway_request_logs`, `session_lifecycle_commands`, `connector_calls`,
@@ -264,8 +266,27 @@ async function purgeRows(row: DueSession, now: Date): Promise<void> {
     await tx.delete(sessionLogThreads).where(eq(sessionLogThreads.sessionId, id));
     await tx.delete(sessionLogBlobs).where(eq(sessionLogBlobs.sessionId, id));
     await tx.delete(sessionLogs).where(eq(sessionLogs.sessionId, id));
-    // A Bot chat's DM messages this session sent or received: words, gone with the log (Bots v1).
-    await tx.delete(agentChatMessages).where(eq(agentChatMessages.sessionId, id));
+    // A deleted thread worker's messages belong to the stored chat, not to the worker: they stay, unlinked
+    // from the session. A legacy chat session's DM messages are its words, gone with the log. A closed
+    // account keeps nothing: every message of its chats goes, the worker's and the ones that name no
+    // session (the person's messages and the notices).
+    const [threadRun] = await tx
+      .select({ runId: agentChatRuns.runId })
+      .from(agentChatRuns)
+      .where(and(eq(agentChatRuns.sessionId, id), eq(agentChatRuns.trigger, 'thread')))
+      .limit(1);
+    if (row.reason === 'subscription_ended') {
+      await tx.delete(agentChatMessages).where(eq(agentChatMessages.sessionId, id));
+      await tx
+        .delete(agentChatMessages)
+        .where(
+          and(
+            isNull(agentChatMessages.sessionId),
+            inArray(agentChatMessages.chatId, tx.select({ chatId: agentChats.chatId }).from(agentChats).where(eq(agentChats.projectId, row.project_id))),
+          ),
+        );
+    } else if (threadRun) await tx.update(agentChatMessages).set({ sessionId: null }).where(eq(agentChatMessages.sessionId, id));
+    else await tx.delete(agentChatMessages).where(eq(agentChatMessages.sessionId, id));
     await tx.delete(voiceCallTurns).where(eq(voiceCallTurns.sessionId, id));
     await tx.delete(sessionPendingQuestions).where(eq(sessionPendingQuestions.sessionId, id));
     // A reaction can carry the option a person chose on a question: gone with the questions.

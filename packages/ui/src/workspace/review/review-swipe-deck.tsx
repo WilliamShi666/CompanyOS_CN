@@ -50,6 +50,9 @@ import { OutputBody } from './review-detail';
 import { crChangeRequestId, formatItemAge } from './review-actions';
 import { ROW_TILE, reviewKindLabel } from './review-meta';
 import { reviewSwipeVerdicts } from './review-swipe';
+import { isUnrated, mergeNeedsConfirm } from './review-v2';
+import { RiskBadge } from '../../files/project/components/risk-badge';
+import { riskReasonLines } from '../../files/project/risk-copy';
 import type { ReviewedAccept, ReviewItem } from './types';
 
 /** How long a verdict waits for Undo before it is sent. */
@@ -213,9 +216,15 @@ export function ReviewSwipeDeck({ items, allows, onDecide, onOpen, paused }: Rev
         setAsking(top.id);
         return;
       }
+      // A high-risk merge asks first, and a connector call is decided on its
+      // full parameters: the card opens, and its pane decides.
+      if ((verdict === 'approve' && mergeNeedsConfirm(top)) || top.kind === 'approval') {
+        onOpen(top);
+        return;
+      }
       fly(top, dir, verdict);
     },
-    [top, leaving, yes, no, fly],
+    [top, leaving, yes, no, fly, onOpen],
   );
 
   // A note belongs to its card: a new top card starts with an empty box.
@@ -537,6 +546,7 @@ function SwipeCard({
 function CardBody({ item }: { item: ReviewItem }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const t = useTranslations('hardcodedUi.reviewDeck');
+  const tRisk = useTranslations('hardcodedUi.reviewRisk');
   const [age, setAge] = useState('');
   // Relative time is client-only: it differs between server and hydration.
   useEffect(() => setAge(formatItemAge(item.createdAt)), [item.createdAt]);
@@ -570,6 +580,13 @@ function CardBody({ item }: { item: ReviewItem }) {
         <h3 className="text-foreground text-2xl leading-tight font-medium tracking-tight text-pretty">{item.title}</h3>
         {item.summary ? (
           <p className="text-muted-foreground text-base text-pretty">{item.summary}</p>
+        ) : null}
+        {/* Why a change is not low risk, before a swipe merges it. */}
+        {item.kind === 'change' && (item.risk === 'medium' || item.risk === 'high') && !isUnrated(item) ? (
+          <RiskBadge
+            risk={item.risk}
+            reason={riskReasonLines(item.detail, (key, values) => tRisk(key as never, values as never))[0]}
+          />
         ) : null}
       </div>
 

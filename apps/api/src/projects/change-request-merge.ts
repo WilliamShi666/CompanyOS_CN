@@ -41,6 +41,7 @@ import { grantNewlyHolds } from './agents/automerge-grant';
 import {
   markChangeRequestsLanded,
   clearMergePending,
+  getCrById,
   laterHeadNotMergedRecord,
   mergePendingOf,
   recordChangeRequestMerge,
@@ -66,7 +67,8 @@ import {
   mergeBranches,
   readManifestFromRepo,
 } from './git';
-import { pushKnownNotLanded } from './git/merge';
+import { NothingToMergeError, pushKnownNotLanded } from './git/merge';
+import { rateClassifiedChange } from './change-request-risk-compute';
 import type { MergeResult } from './git/types';
 import {
   existingProjectMirrorPath,
@@ -75,6 +77,7 @@ import {
   GIT_MIRROR_UNAVAILABLE_CODE,
   isGitOperationError,
   isTransientGitMirrorError,
+  mirrorHoldsBranch,
   refreshMirror,
   runGit,
 } from './git/mirror';
@@ -125,6 +128,11 @@ export interface MergeChangeRequestInput {
   message?: string | null;
   /** A person merges past the secret check. Ignored for anything but a person. */
   allowSecrets?: boolean;
+  /**
+   * `low`: merge only when the change rates low risk on the exact commits it
+   * lands (Review's Merge all); else 409 `CR_RISK_NOT_LOW` and nothing lands.
+   */
+  maxRisk?: 'low';
   /**
    * `auto`: no person clicked merge. The secret check has no override, and the
    * merge records `metadata.auto_merge` (`autoMergeRecord`).
@@ -410,6 +418,13 @@ async function checkAttempt(
       tipContainsHead = await tipContains(projectForGit, input.expectedHeadSha, change.headSha);
     }
   } catch (err) {
+    // A head branch the host no longer has: nothing to read, and a retry will not help.
+    if (!(await mirrorHoldsBranch(projectForGit, cr.headRef).catch(() => true))) {
+      return refuse(409, 'CR_HEAD_GONE', {
+        error: `The branch of change request #${cr.number} (${cr.headRef}) no longer exists. Nothing was merged.`,
+        code: 'CR_HEAD_GONE',
+      });
+    }
     // The error's name and code only: a manifest parse error quotes the line
     // it failed on, and that line can hold a key.
     logger.warn('[cr-merge] could not read the change to classify the merge; refusing it', {
@@ -591,6 +606,8 @@ async function landMerge(
     const checked = await checkAttempt(input, projectForGit);
     if (!('change' in checked)) return checked;
     const { change } = checked;
+    const risky = await maxRiskRefusal(input, projectForGit, change);
+    if (risky) return risky;
     let secrets: Record<string, unknown> | undefined;
     /** The attempt id of the move this attempt stored before its push. */
     let stored: string | null = null;
@@ -671,6 +688,16 @@ async function landMerge(
       if (error instanceof MergeConflictError) {
         return { ...conflictRefusal(error.code, error.message, error.conflicts, await hiddenFor(input, change.baseSha, change.headSha)), headSha: change.headSha };
       }
+      if (error instanceof NothingToMergeError) {
+        // The head is on the base already: a merge of this request that landed
+        // meanwhile is recorded as its merge, anything else lands nothing.
+        const late = await landedPendingMerge(input, projectForGit);
+        if (late) return late;
+        if ((await getCrById(cr.crId, input.project.projectId))?.status === 'merged') {
+          return refuse(409, 'CR_ALREADY_MERGED', { error: 'Change request is merged', code: 'CR_ALREADY_MERGED' });
+        }
+        return { ...refuse(409, error.code, { error: error.message, code: error.code }), headSha: change.headSha };
+      }
       rethrowDatabaseError(error);
       // A person's merge that failed in git for a transient reason and did not
       // land (before the push, or a push known not to have landed): the global
@@ -687,6 +714,46 @@ async function landMerge(
       return refuse(409, 'CR_MERGE_FAILED', { error: !input.hideAt && error instanceof Error ? error.message : 'Merge failed' });
     }
   }
+}
+
+/**
+ * `max_risk: 'low'`: the change rated on the exact commits this attempt lands,
+ * not on a stored rating that may be stale. Null when it may land.
+ */
+async function maxRiskRefusal(
+  input: MergeChangeRequestInput,
+  projectForGit: Awaited<ReturnType<typeof withProjectGitAuth>>,
+  change: MergeClassification,
+): Promise<MergeRefusal | null> {
+  if (input.maxRisk !== 'low') return null;
+  let rated: Awaited<ReturnType<typeof rateClassifiedChange>>;
+  try {
+    rated = await rateClassifiedChange(projectForGit, change);
+  } catch (error) {
+    logger.warn('[cr-merge] could not rate the change for max_risk; refusing it', {
+      cr: input.cr.number,
+      error: error instanceof Error ? error.name : typeof error,
+    });
+    return {
+      ...refuse(503, 'CR_GOVERNANCE_UNVERIFIED', {
+        error: `Could not rate change request #${input.cr.number}. Nothing was merged. Retry it.`,
+        code: 'CR_GOVERNANCE_UNVERIFIED',
+        action: PROJECT_ACTIONS.PROJECT_GITOPS_MERGE,
+      }),
+      headers: { 'Retry-After': '5' },
+      headSha: change.headSha,
+    };
+  }
+  if (rated.level === 'low') return null;
+  return {
+    ...refuse(409, 'CR_RISK_NOT_LOW', {
+      error: `Change request #${input.cr.number} is no longer low risk. Nothing was merged.`,
+      code: 'CR_RISK_NOT_LOW',
+      level: rated.level,
+      reasons: rated.reasons,
+    }),
+    headSha: change.headSha,
+  };
 }
 
 /**
@@ -998,7 +1065,7 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
     metadataPatch,
   );
   if (!merged.applied) {
-    return refuse(409, 'CR_ALREADY_MERGED', { error: 'Change request is merged' });
+    return refuse(409, 'CR_ALREADY_MERGED', { error: 'Change request is merged', code: 'CR_ALREADY_MERGED' });
   }
 
   // The merge can carry other open requests' commits (the requests below it in

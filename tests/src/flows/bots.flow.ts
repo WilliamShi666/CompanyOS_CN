@@ -1,12 +1,16 @@
 /**
  * Bots v1 — a Bot is a primary agent of kortix.yaml (`primary: true`), behind
- * `kortix_bot`. Spec: tests/spec/end-to-end.md § 7a4. Source of truth:
+ * `kortix_v2_ux`. Spec: tests/spec/end-to-end.md § 7a4. Source of truth:
  * apps/api/src/projects/routes/bots.ts + projects/lib/agent-bots/; wire
  * contract @kortix/api-contract bots.ts.
  *
  * The local profile has no sandbox and no model, so a Bot chat's session
- * cannot be created here: `POST /bots/:id/chat` passes the create's own error
- * through, and the chat row exists with no session. The runs and the task plan
+ * cannot be created here: `POST /bots/:id/chat` (a client from before threads)
+ * passes the create's own error through, and the chat row exists with no
+ * session. `POST /bots/:id/chat?threads=1` creates no session and answers the
+ * chat with no workers. `POST /bots/:id/messages` stores the person's message
+ * (its routing and thread workers are proven against real Postgres in
+ * `apps/api/src/__tests__/integration-agent-chat-threads.test.ts`). The runs and the task plan
  * are proven on a chat seeded with minted sessions (`agent_chats`,
  * `agent_chat_runs`), and so is the chat's DM (`agent_chat_messages`): a
  * session posts and reads it with its own token, the person reads it at
@@ -22,6 +26,7 @@
  */
 import { createHmac } from 'node:crypto';
 import {
+  BotChatSchema,
   BotListResponseSchema,
   BotMessagesResponseSchema,
   BotRunListResponseSchema,
@@ -65,6 +70,7 @@ const ROUTES = [
   'GET /v1/projects/:projectId/sessions/:sessionId/chat-reminders',
   'DELETE /v1/projects/:projectId/sessions/:sessionId/chat-reminders/:reminderId',
   'GET /v1/projects/:projectId/bots/:botId/messages',
+  'POST /v1/projects/:projectId/bots/:botId/messages',
   'POST /v1/projects/:projectId/sessions/:sessionId/chat-messages',
   'GET /v1/projects/:projectId/sessions/:sessionId/chat-messages',
   'POST /v1/projects/:projectId/resource-grants',
@@ -127,10 +133,10 @@ flow('BOT-1', flowMeta('spaces', ROUTES, { timeoutMs: 180_000 }), async (ctx) =>
   const ledger = { ...params, botId: 'ledger' };
   const chatIds: string[] = [];
   try {
-    await ctx.step('with kortix_bot off (the default), GET /bots and POST /bots → 403 feature_disabled', async () => {
-      (await world.owner.get(BOTS, { params })).status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_bot');
+    await ctx.step('with kortix_v2_ux off (the default), GET /bots and POST /bots → 403 feature_disabled', async () => {
+      (await world.owner.get(BOTS, { params })).status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_v2_ux');
       (await world.owner.post(BOTS, { name: 'Off' }, { params })).status(403).body().has('$.code', 'feature_disabled');
-      (await world.owner.get(TASKS, { params })).status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_bot');
+      (await world.owner.get(TASKS, { params })).status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_v2_ux');
       (await world.owner.get(TASK, { params: { ...params, taskId: crypto.randomUUID() } })).status(403).body().has('$.code', 'feature_disabled');
       (await world.owner.post(BOT_TASKS, { task_id: crypto.randomUUID(), title: 'Off' }, { params: ledger })).status(403).body().has('$.code', 'feature_disabled');
       (await world.owner.patch(TASK, { state: 'done' }, { params: { ...params, taskId: crypto.randomUUID() } })).status(403).body().has('$.code', 'feature_disabled');
@@ -146,7 +152,7 @@ flow('BOT-1', flowMeta('spaces', ROUTES, { timeoutMs: 180_000 }), async (ctx) =>
       (await ctx.client.as(ctx.P.ANON).get(BOTS, { params })).status(401);
     });
 
-    await world.setFeature('kortix_bot', true);
+    await world.setFeature('kortix_v2_ux', true);
     const member = await team.addMember('member');
     await team.grantProjectRole(project.id, member.userId!, 'member');
     const asMember = ctx.client.as(member);
@@ -212,6 +218,14 @@ flow('BOT-1', flowMeta('spaces', ROUTES, { timeoutMs: 180_000 }), async (ctx) =>
       );
       if (rows.length !== 1 || rows[0]!.current_session_id !== null || rows[0]!.generation !== 0) throw new Error(`chat row ${JSON.stringify(rows)}`);
       chatIds.push(rows[0]!.chat_id);
+    });
+
+    await ctx.step('POST /chat?threads=1 → 200 the same chat with no workers and no session; nothing is created', async () => {
+      (await asMember.post(`${BOT}/chat`, {}, { params: ledger, query: { threads: '1' } }))
+        .status(200).body().schema(BotChatSchema)
+        .has('$.bot_id', 'ledger').has('$.chat_id', chatIds[0]).has('$.session_id', '').has('$.workers', []).has('$.previous_session_ids', []);
+      const { rows } = await world.db.query<{ current_session_id: string | null }>('SELECT current_session_id FROM kortix.agent_chats WHERE chat_id = $1', [chatIds[0]]);
+      if (rows[0]?.current_session_id !== null) throw new Error(`the threaded open set a session: ${JSON.stringify(rows)}`);
     });
 
     await ctx.step('POST /read → 204 and the chat is read', async () => {
@@ -488,6 +502,22 @@ flow('BOT-1', flowMeta('spaces', ROUTES, { timeoutMs: 180_000 }), async (ctx) =>
       (await chatSession.client.del(CHAT_REMINDER, { params: { ...chatPath, reminderId } })).status(200).body().has('$.ok', true);
       (await chatSession.client.get(CHAT_REMINDERS, { params: chatPath })).status(200).body().has('$.reminders', []);
     });
+
+    await ctx.step("POST /bots/ledger/messages: a new message → 201 stored with no session; the same message_id and text → 200 the same row; the same id with other text → 409 message_id_conflict", async () => {
+      const messageId = crypto.randomUUID();
+      const body = { message_id: messageId, text: ' Total the April invoices. ' };
+      const first = (await asMember.post(BOT_MESSAGES, body, { params: ledger })).status(201);
+      first.body().schema(PostChatMessageResponseSchema)
+        .has('$.message.message_id', messageId).has('$.message.chat_id', chatIds[0]).has('$.message.author', 'person').has('$.message.source', 'person')
+        .has('$.message.user_id', member.userId).has('$.message.session_id', null).has('$.message.thread_root_id', null).has('$.message.text', 'Total the April invoices.');
+      const seq = first.json<{ message: { seq: number } }>().message.seq;
+      (await asMember.post(BOT_MESSAGES, body, { params: ledger }))
+        .status(200).body().schema(PostChatMessageResponseSchema).has('$.message.message_id', messageId).has('$.message.seq', seq);
+      (await asMember.post(BOT_MESSAGES, { message_id: messageId, text: 'Total the May invoices.' }, { params: ledger }))
+        .status(409).body().has('$.code', 'message_id_conflict');
+      const { rows } = await world.db.query<{ n: string }>('SELECT count(*) AS n FROM kortix.agent_chat_messages WHERE message_id = $1', [messageId]);
+      if (Number(rows[0]?.n) !== 1) throw new Error(`message rows ${rows[0]?.n}`);
+    });
   } finally {
     // Cascades to agent_chat_runs.
     if (chatIds.length > 0) await world.db.query('DELETE FROM kortix.agent_chats WHERE chat_id = ANY($1::uuid[])', [chatIds]).catch(() => {});
@@ -522,11 +552,11 @@ flow('BOT-2', flowMeta('spaces', RETIRED_ROUTES, { timeoutMs: 60_000 }), async (
     return world.owner.post(path, {}, { params: p });
   };
   try {
-    await ctx.step('with kortix_bot off, every retired route → 403 feature_disabled', async () => {
+    await ctx.step('with kortix_v2_ux off, every retired route → 403 feature_disabled', async () => {
       for (const [method, path] of retired) (await call(method, path)).status(403).body().has('$.code', 'feature_disabled');
     });
-    await world.setFeature('kortix_bot', true);
-    await ctx.step('with kortix_bot on, every retired route → 410 bot_route_retired', async () => {
+    await world.setFeature('kortix_v2_ux', true);
+    await ctx.step('with kortix_v2_ux on, every retired route → 410 bot_route_retired', async () => {
       for (const [method, path] of retired) (await call(method, path)).status(410).body().has('$.code', 'bot_route_retired');
     });
   } finally {
@@ -540,14 +570,14 @@ flow('BOT-3', flowMeta('spaces', ['GET /v1/workspaces/:workspaceId/needs-you', '
   const { project, world } = await openWorld(ctx);
   const params = { projectId: project.id };
   try {
-    await ctx.step('with kortix_bot off, GET /needs-you → 403 feature_disabled; an anonymous caller → 401', async () => {
-      (await world.owner.get(NEEDS_YOU, { params })).status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_bot');
+    await ctx.step('with kortix_v2_ux off, GET /needs-you → 403 feature_disabled; an anonymous caller → 401', async () => {
+      (await world.owner.get(NEEDS_YOU, { params })).status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_v2_ux');
       (await ctx.client.as(ctx.P.ANON).get(NEEDS_YOU, { params })).status(401);
     });
 
-    await world.setFeature('kortix_bot', true);
+    await world.setFeature('kortix_v2_ux', true);
 
-    await ctx.step('with kortix_bot on, the owner reads what waits on them → 200, the contract shape, on both mounts', async () => {
+    await ctx.step('with kortix_v2_ux on, the owner reads what waits on them → 200, the contract shape, on both mounts', async () => {
       for (const path of [NEEDS_YOU, '/v1/projects/:projectId/needs-you'] as const) {
         const res = await world.owner.get(path, { params, query: { tz: 'Europe/Berlin' } });
         res.status(200).body().schema(NeedsYouResponseSchema);

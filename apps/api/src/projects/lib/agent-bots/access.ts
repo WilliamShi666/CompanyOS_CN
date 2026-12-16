@@ -1,5 +1,5 @@
 /**
- * The caller's rights on one Bot (v1, flag `kortix_bot`). Pure: the service
+ * The caller's rights on one Bot (v1, flag `kortix_v2_ux`). Pure: the service
  * reads the facts (agent grants, the agent profile, the caller's rights) and
  * this file decides.
  *

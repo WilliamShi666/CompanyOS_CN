@@ -1,6 +1,6 @@
 /**
  * `kortix board suggest` — an agent suggests a task to the person of its chat
- * (workspace flag `kortix_bot`).
+ * (workspace flag `kortix_v2_ux`).
  *
  * The suggestion shows in the person's tasks. Nothing runs until the person
  * starts it; they can also dismiss it. The caller is the chat session, or a
@@ -26,7 +26,7 @@ import { status } from '../style.ts';
 import { terminalText } from '../terminal-text.ts';
 import { ownSessionId } from './chat.ts';
 
-const FLAG = 'kortix_bot';
+const FLAG = 'kortix_v2_ux';
 /** `BOT_TASK_LIMITS` in packages/api-contract/src/bots.ts. */
 const TITLE_MAX = 200;
 const DETAIL_MAX = 8000;

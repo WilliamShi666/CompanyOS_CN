@@ -223,8 +223,6 @@ function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, expa
   const isMobile = useIsMobile();
   const canExpand = embedded && expandable && !isMobile;
   const t = useTranslations('artifacts');
-  const tApps = useTranslations('appsList');
-  const libraryOn = useFeatureFlag(projectId, 'library').enabled === true;
   const locale = useLocale();
   const router = useRouter();
   const [version, setVersion] = useState<string | undefined>(undefined);
@@ -809,7 +807,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, expa
               <>
                 <BreadcrumbItem className="shrink-0">
                   <BreadcrumbLink asChild>
-                    <Link href={libraryHref(projectId)}>{libraryOn ? tApps('library') : t('title')}</Link>
+                    <Link href={libraryHref(projectId)}>{t('title')}</Link>
                   </BreadcrumbLink>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator>

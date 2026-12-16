@@ -237,11 +237,13 @@ async function configWorld(ctx: FlowContext, opts: { agents?: string[]; kortixRu
         (await ctx.client.as(ctx.P.OWNER).put(KORTIX_RULES, { policies: rules }, { params: { projectId: project.id, slug: "kortix" }, timeoutMs: 60_000 })).status(200);
       });
     }
-    await ctx.step("the platform operator imports the config into a config volume → 200 imported, then turns config_volume on", async () => {
+    await ctx.step("the platform operator imports the config into a config volume → 200 imported, holds path_access off, then turns config_volume on", async () => {
       const r = await asPlatformAdmin(ctx).post(IMPORT, undefined, { params: { id: project.id } });
       r.status(200).body().has("$.status", "imported");
       imported = r.json<{ version_id: string }>().version_id;
       check(/^vc_[0-9A-Z]{26}$/.test(imported), "the import names its version", imported);
+      // Drive-style access held back (an operator's rollback): config_volume on alone would switch it too (the fold, A8.5).
+      await setFeatureAsOperator(ctx, project.id, "path_access", false);
       await setFeatureAsOperator(ctx, project.id, "config_volume", true);
     });
   } catch (err) {
@@ -733,6 +735,8 @@ flow(
       });
       await ctx.step("a change merged in git after that import, then config_volume on → 200: the switch imports git first, so the head version is `Import from git <the new commit>` with prompts/a.md", async () => {
         const sha = await world.commitToMain({ "prompts/a.md": "A, merged in git before the switch\n" }, "ke2e: a change before the switch");
+        // Drive-style access held back (an operator's rollback): config_volume on alone would switch it too (the fold, A8.5).
+        await setFeatureAsOperator(ctx, project.id, "path_access", false);
         await setFeatureAsOperator(ctx, project.id, "config_volume", true);
         const r = await owner.get(VERSIONS, { params, query: { limit: 1 } });
         r.status(200);
@@ -975,10 +979,13 @@ flow(
       });
 
       let imported = "";
-      await ctx.step("the operator imports the config into a config volume → 200 imported, then turns config_volume on → 200", async () => {
+      await ctx.step("the operator imports the config into a config volume → 200 imported, holds path_access off, then turns config_volume on → 200", async () => {
         const r = await operator.post(IMPORT, undefined, { params: { id: project.id } });
         r.status(200).body().has("$.status", "imported");
         imported = r.json<{ version_id: string }>().version_id;
+        // Held back first (an operator's rollback), so the explicit switch below runs the split: config_volume on alone
+        // would run it (the fold, A8.5, CFGV-11).
+        await setFeatureAsOperator(ctx, project.id, "path_access", false);
         await setFeatureAsOperator(ctx, project.id, "config_volume", true);
         check((await w.head()).id === imported, "the head is the import", await w.head());
       });
@@ -1109,13 +1116,19 @@ flow(
     const agentParams = { projectId: project.id, agentName: "alpha" };
     try {
       let split = "";
-      await ctx.step("the config (kortix.yaml with agent alpha) is committed, imported into a config volume, config_volume on, then path_access on → alpha moves into agents/alpha.yaml", async () => {
+      await ctx.step("the config (kortix.yaml with agent alpha) is committed and imported; config_volume on alone switches Drive-style access (the fold): one version on the import, `Move each agent into its own file`, alpha in agents/alpha.yaml", async () => {
         await world.commitToMain(SUGGEST_START, "ke2e: one agent");
-        (await operator.post(IMPORT, undefined, { params: { id: project.id } })).status(200).body().has("$.status", "imported");
+        const r = await operator.post(IMPORT, undefined, { params: { id: project.id } });
+        r.status(200).body().has("$.status", "imported");
+        const imported = r.json<{ version_id: string }>().version_id;
         await setFeatureAsOperator(ctx, project.id, "config_volume", true);
-        await setFeatureAsOperator(ctx, project.id, "path_access", true);
-        split = (await w.head()).id;
+        const head = await w.head();
+        check(head.parent_id === imported && head.author.kind === "system" && head.message === "Move each agent into its own file", "the split's version is on the import", head);
+        split = head.id;
         check(((await w.content("agents/alpha.yaml")) ?? "").startsWith("agents:\n  alpha:\n"), "agents/alpha.yaml declares alpha", await w.content("agents/alpha.yaml"));
+        // The operator's path_access on changes nothing now: the switch ran.
+        await setFeatureAsOperator(ctx, project.id, "path_access", true);
+        await w.unchanged(split);
       });
 
       let suggester: Client = w.owner;
@@ -1129,11 +1142,11 @@ flow(
       });
 
       let held: Pick<Held, "change_request" | "reason"> | undefined;
-      await ctx.step("the member edits alpha's description → 202 held: true, reason config_level_insufficient naming /Agents/alpha.yaml; nothing saved", async () => {
+      await ctx.step("the member edits alpha's description → 202 held: true, reason config_level_insufficient naming /Config/agents/alpha.yaml; nothing saved", async () => {
         const r = await suggester.put(AGENT_CONFIG, { behavior: { description: "Suggested by a member." } }, { params: agentParams, timeoutMs: 60_000 });
         r.status(202).body().has("$.held", true);
         held = ConfigChangeHeldResultSchema.pick({ change_request: true, reason: true }).parse(r.json());
-        check(held.reason?.code === "config_level_insufficient" && held.reason.text.includes("/Agents/alpha.yaml"), "the reason names the level and the path", held.reason);
+        check(held.reason?.code === "config_level_insufficient" && held.reason.text.includes("/Config/agents/alpha.yaml"), "the reason names the level and the path", held.reason);
         await w.unchanged(split);
       });
 
@@ -1228,9 +1241,11 @@ flow(
     const pulled = () =>
       ["kortix.yaml", "agents/alpha.yaml", "agents/beta.yaml", "skills/triage/SKILL.md"].filter((path) => existsSync(file(path)));
     try {
-      await ctx.step("the config (alpha, beta, skill triage) is committed, imported, config_volume on; path_access stays off", async () => {
+      await ctx.step("the config (alpha, beta, skill triage) is committed, imported, path_access held off, config_volume on", async () => {
         await world.commitToMain(PULL_START, "ke2e: two agents and a skill");
         (await operator.post(IMPORT, undefined, { params: { id: project.id } })).status(200).body().has("$.status", "imported");
+        // Drive-style access held back (an operator's rollback): config_volume on alone would switch it too (the fold, A8.5).
+        await setFeatureAsOperator(ctx, project.id, "path_access", false);
         await setFeatureAsOperator(ctx, project.id, "config_volume", true);
       });
 

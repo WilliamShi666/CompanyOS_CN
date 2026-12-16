@@ -73,8 +73,10 @@ export interface FilePreviewModalProps extends FilePreviewState {
   onPrev: () => void;
   /** Data access for the file body + the toolbar download button. */
   source: FileSource;
-  /** Feature-specific history popover (worded "commits" vs "checkpoints"). */
-  HistoryContent: ComponentType<{ filePath: string; onClose: () => void }>;
+  /** Feature-specific history popover (worded "commits" vs "checkpoints").
+   *  Omit for a fixed set of files with no history to browse (a change's
+   *  outputs): the History control does not render. */
+  HistoryContent?: ComponentType<{ filePath: string; onClose: () => void }>;
   /** Renders the file-type icon (kept as a prop so this module stays decoupled). */
   renderFileIcon: (fileName: string) => ReactNode;
   /** Optional chip shown next to the filename (e.g. git status). */
@@ -85,6 +87,8 @@ export interface FilePreviewModalProps extends FilePreviewState {
   shareContext?: { projectId: string; sessionId: string };
   /** History button tooltip. */
   historyLabel?: string;
+  /** Where this file sits in the list ("2 of 5"), shown beside previous / next. */
+  positionLabel?: string;
   /** 1-based line to scroll to, e.g. a content-search match. Opens Markdown as source. */
   targetLine?: number | null;
   /**
@@ -94,6 +98,17 @@ export interface FilePreviewModalProps extends FilePreviewState {
    * by the session side panel so files open in the panel, not over the page.
    */
   embedded?: boolean;
+  /**
+   * A column at the right of the file, beside the content (Review's comment
+   * rail). Absent: the file takes the full width.
+   */
+  rail?: ReactNode;
+  /** Drawn over the content, inside its frame (`absolute inset-0`), e.g. comment pins. */
+  contentOverlay?: ReactNode;
+  /** The content frame's element, for a host that listens to clicks on the file. */
+  onContentElement?: (el: HTMLDivElement | null) => void;
+  /** Extra classes on the content frame (a crosshair cursor while commenting). */
+  contentClassName?: string;
 }
 
 const subscribeNoop = () => () => {};
@@ -141,8 +156,13 @@ export function FilePreviewModal({
   extraActions,
   shareContext,
   historyLabel = "History",
+  positionLabel,
   embedded = false,
   targetLine = null,
+  rail,
+  contentOverlay,
+  onContentElement,
+  contentClassName,
 }: FilePreviewModalProps) {
   const tI18nHardcoded = useTranslations("hardcodedUi");
   const isOpen = panelMode === "viewer" && !!selectedFilePath;
@@ -316,6 +336,15 @@ export function FilePreviewModal({
   // preventDefault it. Native listener (not React onWheel) so it fires during
   // real DOM bubbling, ahead of any document-level listener.
   const contentRef = useRef<HTMLDivElement | null>(null);
+  // Stable, so the host hears about the element once per mount, not per render.
+  const onContentElementRef = useRef(onContentElement);
+  useLayoutEffect(() => {
+    onContentElementRef.current = onContentElement;
+  });
+  const setContentEl = useCallback((el: HTMLDivElement | null) => {
+    contentRef.current = el;
+    onContentElementRef.current?.(el);
+  }, []);
   // A host theme with larger controls, or a narrow panel: the toolbar drops the
   // Download label, the previous/next pair (the arrow keys still step), the
   // git status chip (the Changes tab carries it), Save as PDF and Copy link
@@ -420,6 +449,15 @@ export function FilePreviewModal({
         )}
         {filePathList.length > 1 && !compactToolbar && (
           // Previous / next live with the other actions; the arrow keys still work.
+          <>
+          {positionLabel ? (
+            <span
+              data-file-position=""
+              className="text-muted-foreground px-1.5 text-xs whitespace-nowrap tabular-nums"
+            >
+              {positionLabel}
+            </span>
+          ) : null}
           <ButtonGroup>
             <Hint
               label={tI18nHardcoded.raw(
@@ -460,8 +498,10 @@ export function FilePreviewModal({
               </Button>
             </Hint>
           </ButtonGroup>
+          </>
         )}
         <ButtonGroup>
+          {HistoryContent ? (
           <Hint label={historyLabel} side="bottom">
             <Button
               variant="secondary"
@@ -476,6 +516,7 @@ export function FilePreviewModal({
               <History className="h-4 w-4" />
             </Button>
           </Hint>
+          ) : null}
           {exportsPdf && !compactToolbar && (
             <SaveAsPdfButton
               fileName={fileName}
@@ -571,7 +612,7 @@ export function FilePreviewModal({
         </FileSourceProvider>
       </div>
 
-      {historyPath && (
+      {historyPath && HistoryContent && (
         <div className="bg-popover border-border animate-in slide-in-from-bottom-4 fade-in-0 absolute right-4 bottom-4 z-30 overflow-hidden rounded-lg border shadow-md duration-normal">
           <HistoryContent
             filePath={historyPath}
@@ -591,8 +632,16 @@ export function FilePreviewModal({
       >
         {toolbar}
       </div>
-      <div ref={contentRef} className="relative min-h-0 flex-1 overflow-hidden">
-        {body}
+      <div className="flex min-h-0 flex-1">
+        <div
+          ref={setContentEl}
+          data-file-preview-content=""
+          className={cn("relative min-h-0 min-w-0 flex-1 overflow-hidden", contentClassName)}
+        >
+          {body}
+          {contentOverlay}
+        </div>
+        {rail}
       </div>
     </>
   );

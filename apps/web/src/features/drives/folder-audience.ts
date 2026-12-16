@@ -173,39 +173,69 @@ export function levelBelow(a: FolderLevel | 'none', b: FolderLevel | 'none'): bo
   return LEVEL_RANK[a] < LEVEL_RANK[b];
 }
 
-/** The top folders of the workspace config in Files: a role's general access is set on these only. */
-export const CONFIG_TREE_TOPS: readonly string[] = ['/Agents', '/Skills', '/Config'];
+/**
+ * The workspace config in Files with `path_access` on (decision AD81): one
+ * folder, `/Config`, that mirrors the repository path for path
+ * (`/Config/kortix.yaml`, `/Config/agents/<name>.yaml`,
+ * `/Config/skills/<slug>/SKILL.md`). Its area folders `/Config/agents` and
+ * `/Config/skills` keep their own rule terms. The API's `CONFIG_TREE`
+ * (iam/path-access.ts) has the same values.
+ */
+export const CONFIG_TREE = { agents: '/Config/agents', skills: '/Config/skills', config: '/Config' } as const;
+
+/** The root of the config tree: `/Config`, the whole repository. The Files root lists it as the one config folder. */
+export const CONFIG_TREE_ROOT: string = CONFIG_TREE.config;
+
+/** The area folders of the config tree. The API never moves, renames or deletes them. */
+export const CONFIG_TREE_FOLDERS: readonly string[] = [CONFIG_TREE.agents, CONFIG_TREE.skills, CONFIG_TREE.config];
+
+/** `path` is `folder` or lies in it (exact case). */
+const within = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
 
 /**
- * `path` is in the config tree with `path_access` on (AD15, AD36): `/Agents`
- * and an agent's definition `/Agents/<name>.yaml`, `/Skills` and `/Config`
- * and everything in them. A Bot's folder `/Agents/<name>/` is Files.
+ * `path` is in the config tree with `path_access` on (AD81): `/Config` and
+ * everything in it. `/Agents/<agent>/` is each agent's own Files folder, as
+ * `/Users/<name>/` is a person's: no config.
  */
 export function isConfigTreePath(path: string): boolean {
-  if (path === '/Agents' || /^\/Agents\/[^/]+\.ya?ml$/i.test(path)) return true;
-  return ['/Skills', '/Config'].some((top) => path === top || path.startsWith(`${top}/`));
-}
-
-/** `/Agents` or an agent's definition `/Agents/<name>.yaml`: where the agent-edit warning applies (AD20). */
-export function isAgentDefinitionPath(path: string): boolean {
-  return path === '/Agents' || /^\/Agents\/[^/]+\.ya?ml$/i.test(path);
-}
-
-/** `foo` for `/Agents/foo.yaml`: the agent a definition file defines; null for any other path. */
-export function agentOfDefinitionPath(path: string): string | null {
-  return /^\/Agents\/([^/]+)\.ya?ml$/i.exec(path)?.[1] ?? null;
+  return within(path, CONFIG_TREE_ROOT);
 }
 
 /**
- * Whom general access at a config path reaches (decision AD45): on `/Agents`
- * each person reaches only the agents they may use (`agents`); on
- * `/Agents/<n>.yaml` only the people who may use `<n>` (`agentUsers`);
- * elsewhere everyone in the workspace.
+ * Whether a role's general access row can stand on config path `path`
+ * (AD40, AD81): an area folder (`/Config`, `/Config/agents`,
+ * `/Config/skills`) or an entry directly in `/Config` (`/Config/workflows`,
+ * `/Config/kortix.yaml`). Any other path answers 400
+ * `general_role_top_folder_only`. The API's `isGeneralRoleTree` gives the
+ * same answer.
+ */
+export function isGeneralRoleTree(path: string): boolean {
+  if (CONFIG_TREE_FOLDERS.includes(path)) return true;
+  const rest = path.startsWith(`${CONFIG_TREE_ROOT}/`) ? path.slice(CONFIG_TREE_ROOT.length + 1) : '';
+  return rest !== '' && !rest.includes('/');
+}
+
+/** `foo` for `/Config/agents/foo.yaml` (or `.yml`): the agent a definition file defines; null for any other path. */
+export function agentOfDefinitionPath(path: string): string | null {
+  if (!path.startsWith(`${CONFIG_TREE.agents}/`)) return null;
+  return /^([^/]+)\.ya?ml$/i.exec(path.slice(CONFIG_TREE.agents.length + 1))?.[1] ?? null;
+}
+
+/** `/Config/agents` or an agent's definition `/Config/agents/<name>.yaml`. */
+export function isAgentDefinitionPath(path: string): boolean {
+  return path === CONFIG_TREE.agents || agentOfDefinitionPath(path) !== null;
+}
+
+/**
+ * Whom general access at a config path reaches (decision AD45): on
+ * `/Config/agents` each person reaches only the agents they may use
+ * (`agents`); on `/Config/agents/<n>.yaml` only the people who may use `<n>`
+ * (`agentUsers`); elsewhere everyone in the workspace.
  */
 export type GeneralAudience = { kind: 'workspace' } | { kind: 'agents' } | { kind: 'agentUsers'; agent: string };
 
 export function generalAudienceAt(path: string): GeneralAudience {
-  if (path === '/Agents') return { kind: 'agents' };
+  if (path === CONFIG_TREE.agents) return { kind: 'agents' };
   const agent = agentOfDefinitionPath(path);
   return agent ? { kind: 'agentUsers', agent } : { kind: 'workspace' };
 }
@@ -249,7 +279,7 @@ export interface ConfigAccessDraft {
   named: NamedAccess[];
   /** Everyone in the workspace: the level of this path's own row, `none` without one. */
   workspace: FolderLevel | 'none';
-  /** The roles that get more here: this path's own rows (a top folder only). */
+  /** The roles that get more here: this path's own rows (only where {@link isGeneralRoleTree} holds). */
   roles: GeneralAccessDraft[];
 }
 
@@ -346,11 +376,14 @@ export function planConfigAccess(current: ConfigAudience, draft: ConfigAccessDra
  * Decision AD20 (decided 2026-12-11): write on an agent's definition counts
  * only for an agent that holds every grant of that agent; people and teams
  * get a warning, no block. True when Save gives a person, a team, everyone
- * in the workspace or a role write or manage on `/Agents` or an agent's
- * definition: they can then change what the agent does with its own access.
+ * in the workspace or a role write or manage on an agent's definition or on
+ * a folder that holds one (`/Config/agents`, and `/Config` above it: access
+ * flows down, AD81): they can then change what the agent does with its own
+ * access.
  */
 export function warnsAgentEdit(path: string, plan: Pick<FolderAccessPlan, 'put'>): boolean {
-  return isAgentDefinitionPath(path) && plan.put.some((p) => p.principalType !== 'agent' && p.level !== 'read');
+  const holdsDefinitions = path === CONFIG_TREE_ROOT || isAgentDefinitionPath(path);
+  return holdsDefinitions && plan.put.some((p) => p.principalType !== 'agent' && p.level !== 'read');
 }
 
 /**

@@ -53,7 +53,7 @@ const parameters = Type.Object({
 })
 
 const DESCRIPTION =
-  'You work on a task for a Kortix Bot. The people who asked watch your plan live, step by step. ' +
+  'You work on a task for a Kortix agent. The people who asked watch your plan live, step by step. ' +
   'Before your first action, call update_plan with the 2-7 steps you will take, in order, each a short verb-first phrase a non-engineer understands ' +
   '("Install the repo", "Install the command", "Run the setup"), the first one in_progress. ' +
   'Call it again the moment a step is done: mark it completed and the next one in_progress. Keep exactly one step in_progress while you work. ' +

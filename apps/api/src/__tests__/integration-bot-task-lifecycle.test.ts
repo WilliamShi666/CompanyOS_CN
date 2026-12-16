@@ -1,6 +1,6 @@
 /**
  * Integration test (real local DB): the life of a Bot task after it starts
- * (flag `kortix_bot`, projects/lib/agent-bots/runs.ts, chat.ts).
+ * (flag `kortix_v2_ux`, projects/lib/agent-bots/runs.ts, chat.ts).
  *
  * - Settle: the run keeps the turn's report (at most 2,000 characters), the
  *   files it names and the settle time; a task that reaches Ready for review
@@ -24,7 +24,7 @@ import { agentChatReportTarget, finishAgentChatRun, recordAgentChatChildRun, reo
 import { disableActiveSessionReminders, insertSessionReminder, newReminderId, reminderSpec } from '../projects/lib/session-reminders';
 import { db } from '../shared/db';
 
-const FLAGS = { experimental: { kortix_bot: true } };
+const FLAGS = { experimental: { kortix_v2_ux: true } };
 const ACCOUNT = crypto.randomUUID();
 const PROJECT = crypto.randomUUID();
 const PERSON = crypto.randomUUID();
@@ -165,7 +165,7 @@ describe('re-open', () => {
     await db.update(agentChatTasks).set({ state: 'started', archivedAt: null }).where(eq(agentChatTasks.taskId, taskId));
   });
 
-  test("nothing with kortix_bot off, for the chat's own session, or for any other session", async () => {
+  test("nothing with kortix_v2_ux off, for the chat's own session, or for any other session", async () => {
     await finishAgentChatRun(taskSession, 'done', { report: 'Sent.', outputs: [] });
     expect(await reopenAgentChatRun({}, taskSession)).toBe(false);
     expect((await runOf(taskSession)).status).toBe('done');

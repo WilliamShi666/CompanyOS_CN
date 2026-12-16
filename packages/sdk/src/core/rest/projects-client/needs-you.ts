@@ -1,5 +1,5 @@
 /**
- * Needs you (project flag `kortix_bot`): one list of everything that waits on
+ * Needs you (project flag `kortix_v2_ux`): one list of everything that waits on
  * the caller in a workspace. The API reads it from the stores that hold each
  * item: parked session asks (questions, permission asks, connector approvals,
  * colleague access), review items, change requests, connector calls held for

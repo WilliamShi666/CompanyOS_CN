@@ -224,10 +224,10 @@ function sessionListFilterSql(filter: SessionListFilter, viewerId: string, korti
   // top-level list. Opened by id ("View work") they still load.
   if (filter.parent === 'root' && !filter.spaceId) {
     conditions.push(sql`not exists (select 1 from kortix.bot_runs as bot_chat_run where bot_chat_run.session_id = ${t.sessionId} and bot_chat_run.trigger = 'chat')`);
-    // The same for a v1 Bot chat (agent-bots/): its current session and every earlier one (`agent_chat_runs.trigger = 'chat'`).
-    // Only while `kortix_bot` is on: with the flag off the Bots page is gone, so the chats list again.
+    // The same for a v1 agent chat (agent-bots/): every thread's worker and the sessions from before threads (`trigger` `thread` or `chat`).
+    // Only while `kortix_v2_ux` is on: with the flag off the Bots page is gone, so the chats list again.
     if (kortixBot) {
-      conditions.push(sql`not exists (select 1 from kortix.agent_chat_runs as agent_chat_run where agent_chat_run.session_id = ${t.sessionId} and agent_chat_run.trigger = 'chat')`);
+      conditions.push(sql`not exists (select 1 from kortix.agent_chat_runs as agent_chat_run where agent_chat_run.session_id = ${t.sessionId} and agent_chat_run.trigger in ('chat', 'thread'))`);
       conditions.push(sql`not exists (select 1 from kortix.agent_chats as agent_chat where agent_chat.current_session_id = ${t.sessionId})`);
     }
   }
@@ -721,10 +721,10 @@ export async function loadProjectSessionInventory(input: {
   filter?: SessionListFilter;
 }): Promise<ProjectSessionInventory> {
   const filter = input.filter ?? {};
-  // The v1 Bot chat predicates apply only while `kortix_bot` is on: one read, only for the root list.
+  // The v1 Bot chat predicates apply only while `kortix_v2_ux` is on: one read, only for the root list.
   const [readerPrincipal, kortixBot] = await Promise.all([
     triggerReaderPrincipal(input.actor, input.projectId, input.boundCredentialSessionId),
-    filter.parent === 'root' && !filter.spaceId ? projectFeatureFlagEnabled(input.projectId, 'kortix_bot') : Promise.resolve(false),
+    filter.parent === 'root' && !filter.spaceId ? projectFeatureFlagEnabled(input.projectId, 'kortix_v2_ux') : Promise.resolve(false),
   ]);
   const filterSql = sessionListFilterSql(filter, input.userId, kortixBot);
   // A cursor is sealed to (project, viewer): it carries the scan position, which

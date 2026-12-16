@@ -127,6 +127,8 @@ export interface ComposerEditorHandle {
 
 export interface ComposerEditorProps {
   placeholder: string;
+  /** The textbox's accessible name. Default "Message input". */
+  inputLabel?: string;
   disabled?: boolean;
   autoFocus?: boolean;
   onSubmit: (placement: 'transcript' | 'composer') => void;
@@ -458,6 +460,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
   function ComposerEditor(
     {
       placeholder,
+      inputLabel,
       disabled,
       autoFocus = false,
       onSubmit,
@@ -655,7 +658,7 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         attributes: {
           role: 'textbox',
           'aria-multiline': 'true',
-          'aria-label': t('messageInput'),
+          'aria-label': inputLabel || t('messageInput'),
           // A locale-free hook for code outside the composer that must know
           // the editor exists (`use-home-typing-buffer.ts` in apps/web).
           'data-composer-editor': '',

@@ -19,17 +19,26 @@ import { join } from 'node:path';
 const { eq } = await import('drizzle-orm');
 const { projects } = await import('@kortix/db');
 const { db } = await import('../shared/db');
+const { config } = await import('../config');
 const { runConfigGitExportTick } = await import('../projects/config-git-export/export');
 const { writeProjectFeatureFlag } = await import('../feature-flags/write');
 const { toggleEffectsSettled } = await import('../feature-flags/toggle-effects');
 const { resolveFeatureFlag } = await import('../feature-flags/registry');
 const { BASE, THREE, fake, fileAt, filesAt, install, log, out, remove, root, setHead, statusOf, tipOf, trailerOf, v, workspace } = await import('./helpers/config-git-export');
 
+// The kill switch of Drive-style access: config_volume on would switch it too (the fold, A8.5) and move every
+// agent into its own file, saved as the account owner, whom this suite's account lacks.
+// integration-path-access-fold.test.ts runs that switch.
+const savedPathAccess = config.KORTIX_PATH_ACCESS;
 beforeAll(() => {
   if (!process.env.TEST_DATABASE_URL) throw new Error('Run through pnpm test -- --db-only integration-config-git-export-switch');
+  config.KORTIX_PATH_ACCESS = 'off';
   install();
 });
-afterAll(remove);
+afterAll(() => {
+  config.KORTIX_PATH_ACCESS = savedPathAccess;
+  remove();
+});
 
 const IMPORT = { kind: 'system', id: 'import', label: 'Import' };
 

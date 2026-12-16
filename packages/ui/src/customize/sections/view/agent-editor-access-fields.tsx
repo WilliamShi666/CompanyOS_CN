@@ -214,13 +214,18 @@ export function RegistryGrantSection({
   draft,
   set,
   options,
-}: GrantSectionProps & { grant: 'commands' | 'extensions' }) {
+  lead = true,
+}: GrantSectionProps & {
+  grant: 'commands' | 'extensions';
+  /** False: a later section of a pane (Commands under Skills), with the quieter heading. */
+  lead?: boolean;
+}) {
   const t = useI18nTranslations('agents.grants');
   return (
     <EditorSection
       title={t(`${grant}.title`)}
       description={t(`${grant}.description`)}
-      lead
+      lead={lead}
       bare
     >
       <GrantSetField
@@ -274,19 +279,34 @@ function networkSummary(
 /** The Kortix image: what `environment: default`, and an agent with no environment and no `default_environment`, runs in. */
 const KORTIX_IMAGE = 'default';
 
-export function WorkspaceSection({
-  draft,
-  set,
-  environments,
-  defaultEnvironment,
-}: {
+export interface EnvironmentRowsProps {
   draft: AgentConfigBlock;
   set: SetKortix;
   /** The `environments` kortix.yaml declares. */
   environments: WorkspaceEnvironment[];
   /** kortix.yaml `default_environment`, or null (the Kortix image). */
   defaultEnvironment: string | null;
-}) {
+}
+
+export function WorkspaceSection(props: EnvironmentRowsProps) {
+  const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
+  return (
+    <EditorSection
+      title={tI18nComplete.raw('text87bb59ba2f92')}
+      description={tI18nComplete.raw('text76a5e5a39b4a')}
+      lead
+    >
+      <EnvironmentRows {...props} />
+    </EditorSection>
+  );
+}
+
+/**
+ * The agent's sandbox environment (`environment`) and that environment's
+ * network, as two rows. The Workspace section holds them; the simple editor
+ * (`kortix_v2_ux` on) puts them in General's Properties.
+ */
+export function EnvironmentRows({ draft, set, environments, defaultEnvironment }: EnvironmentRowsProps) {
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
   const tTabs = useI18nTranslations('agentEditor.tabs');
   const chosen = draft.environment ?? null;
@@ -310,12 +330,9 @@ export function WorkspaceSection({
     set('environment', value ?? undefined);
   };
   return (
-    <EditorSection
-      title={tI18nComplete.raw('text87bb59ba2f92')}
-      description={tI18nComplete.raw('text76a5e5a39b4a')}
-      lead
-    >
-      <SettingRow label={tI18nComplete.raw('text9e471951a1b4')} help={help}>
+    <>
+      {/* A link to the old Workspace row (`?tab=workspace`) scrolls here. */}
+      <SettingRow label={tI18nComplete.raw('text9e471951a1b4')} help={help} focus="workspace">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -370,7 +387,7 @@ export function WorkspaceSection({
           {networkSummary(effective === undefined ? null : (effective?.network ?? null), tTabs)}
         </span>
       </SettingRow>
-    </EditorSection>
+    </>
   );
 }
 

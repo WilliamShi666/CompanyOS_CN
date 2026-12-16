@@ -359,8 +359,8 @@ describe('path_access on: a read config grant opens the diff of a hidden path, n
     const [row] = await db.select({ metadata: projects.metadata }).from(projects).where(eq(projects.projectId, w.projectId));
     const metadata = row!.metadata as { experimental?: Record<string, unknown> };
     await db.update(projects).set({ metadata: { ...metadata, experimental: { ...metadata.experimental, path_access: true } } }).where(eq(projects.projectId, w.projectId));
-    // A prompt in the agents folder takes the access of its agent's file (`/Agents/secretive.yaml`), never a /Config path's.
-    const grant = (level: 'reader' | 'writer', path = '/Agents/secretive.yaml') =>
+    // A prompt in the agents folder takes the access of its agent's file (`/Config/agents/secretive.yaml`), never a /Config path's.
+    const grant = (level: 'reader' | 'writer', path = '/Config/agents/secretive.yaml') =>
       db.execute(sql`
         insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id, object_type, object_id, source)
         select ${w.accountId}, 'user', ${manager.userId}, r.role_id, 'project', ${w.projectId}, 'config', ${path}, 'manual'

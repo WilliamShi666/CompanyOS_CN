@@ -1,7 +1,7 @@
 {
   "generatedAt": "static",
-  "count": 2105,
-  "aliases": 838,
+  "count": 2129,
+  "aliases": 850,
   "routes": [
     {
       "method": "GET",
@@ -3160,6 +3160,41 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/:workspaceId/board/channels",
+      "aliasOf": "/v1/workspaces/:workspaceId/board/channels"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/board/channels",
+      "aliasOf": "/v1/workspaces/:workspaceId/board/channels"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/board/channels/:channelId",
+      "aliasOf": "/v1/workspaces/:workspaceId/board/channels/:channelId"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/:workspaceId/board/channels/:channelId",
+      "aliasOf": "/v1/workspaces/:workspaceId/board/channels/:channelId"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/board/channels/:channelId/messages",
+      "aliasOf": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/board/channels/:channelId/messages",
+      "aliasOf": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/board/channels/:channelId/workers",
+      "aliasOf": "/v1/workspaces/:workspaceId/board/channels/:channelId/workers"
+    },
+    {
+      "method": "GET",
       "path": "/v1/projects/:workspaceId/bot-runs",
       "aliasOf": "/v1/workspaces/:workspaceId/bot-runs"
     },
@@ -3270,6 +3305,11 @@
     },
     {
       "method": "GET",
+      "path": "/v1/projects/:workspaceId/bots/:botId/messages",
+      "aliasOf": "/v1/workspaces/:workspaceId/bots/:botId/messages"
+    },
+    {
+      "method": "POST",
       "path": "/v1/projects/:workspaceId/bots/:botId/messages",
       "aliasOf": "/v1/workspaces/:workspaceId/bots/:botId/messages"
     },
@@ -3450,6 +3490,11 @@
     },
     {
       "method": "POST",
+      "path": "/v1/projects/:workspaceId/change-requests/:crId/reply",
+      "aliasOf": "/v1/workspaces/:workspaceId/change-requests/:crId/reply"
+    },
+    {
+      "method": "POST",
       "path": "/v1/projects/:workspaceId/change-requests/:crId/request-changes",
       "aliasOf": "/v1/workspaces/:workspaceId/change-requests/:crId/request-changes"
     },
@@ -3457,6 +3502,11 @@
       "method": "POST",
       "path": "/v1/projects/:workspaceId/change-requests/:crId/revert",
       "aliasOf": "/v1/workspaces/:workspaceId/change-requests/:crId/revert"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/:workspaceId/change-requests/:crId/risk",
+      "aliasOf": "/v1/workspaces/:workspaceId/change-requests/:crId/risk"
     },
     {
       "method": "GET",
@@ -4702,6 +4752,16 @@
       "method": "POST",
       "path": "/v1/projects/:workspaceId/restore",
       "aliasOf": "/v1/workspaces/:workspaceId/restore"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/review-policy",
+      "aliasOf": "/v1/workspaces/:workspaceId/review-policy"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/projects/:workspaceId/review-policy",
+      "aliasOf": "/v1/workspaces/:workspaceId/review-policy"
     },
     {
       "method": "POST",
@@ -6647,6 +6707,34 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/board/channels"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/board/channels"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/board/channels/:channelId"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/workspaces/:workspaceId/board/channels/:channelId"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/workers"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workspaces/:workspaceId/bot-runs"
     },
     {
@@ -6735,6 +6823,10 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/bots/:botId/messages"
+    },
+    {
+      "method": "POST",
       "path": "/v1/workspaces/:workspaceId/bots/:botId/messages"
     },
     {
@@ -6991,11 +7083,19 @@
     },
     {
       "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/change-requests/:crId/reply"
+    },
+    {
+      "method": "POST",
       "path": "/v1/workspaces/:workspaceId/change-requests/:crId/request-changes"
     },
     {
       "method": "POST",
       "path": "/v1/workspaces/:workspaceId/change-requests/:crId/revert"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/workspaces/:workspaceId/change-requests/:crId/risk"
     },
     {
       "method": "GET",
@@ -8320,6 +8420,14 @@
     {
       "method": "POST",
       "path": "/v1/workspaces/:workspaceId/restore"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/review-policy"
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/workspaces/:workspaceId/review-policy"
     },
     {
       "method": "POST",

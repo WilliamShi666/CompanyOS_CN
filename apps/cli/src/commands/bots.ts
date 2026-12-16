@@ -1,5 +1,5 @@
 /**
- * `kortix bots tasks` — your tasks with your agents (workspace flag `kortix_bot`).
+ * `kortix bots tasks` — your tasks with your agents (workspace flag `kortix_v2_ux`).
  * The CLI says "agent": an agent in the sidebar is what the code calls a Bot.
  * `--agent` is the flag's name; `--bot` stays accepted for scripts.
  *

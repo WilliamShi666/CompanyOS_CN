@@ -32,7 +32,7 @@ import { SheetScrollView } from '@/components/kortix/sheet-parts';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useCans, useFeatureFlag } from '@kortix/sdk/react';
-import { reviewVerdictAllowed, type ReviewVerdict } from '@kortix/sdk';
+import { isSuggestionReviewStale, reviewVerdictAllowed, type ReviewVerdict } from '@kortix/sdk';
 import { useColorScheme } from 'nativewind';
 import {
   REVIEW_CONTROL_ACTIONS,
@@ -59,6 +59,7 @@ import { shortRef } from '@/lib/review/review-detail';
 import { ReviewDetailSheet, type ReviewDetailSheetRef } from '@/components/review/ReviewDetailSheet';
 import { ReviewSwipeDeck } from '@/components/review/ReviewSwipeDeck';
 import { REVIEW_KIND_ICONS } from '@/components/review/review-icons';
+import { RiskSignal } from '@/components/review/RiskSignal';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -83,6 +84,8 @@ import {
   type ReviewTone,
 } from '@/lib/review/review-meta';
 import { planReviewVerdict, type ReviewedAccept } from '@/lib/review/review-verdict';
+import { reviewVerdictErrorText } from '@/lib/review/merge-error';
+import { riskLevelKey, riskReasonLine } from '@/lib/review/review-risk';
 import { reviewKeys, useReviewItems, useReviewVerdict } from '@/lib/review/use-review';
 import { THEME } from '@/lib/utils/theme';
 import { sessionDisplayTitle } from '@/lib/session/session-list';
@@ -123,18 +126,30 @@ const ReviewListRow = React.memo(function ReviewListRow({
   toneColor: (tone: ReviewTone) => string;
   onOpen: (id: string) => void;
 }) {
+  const { t } = useTranslation();
   const handlePress = React.useCallback(() => onOpen(item.id), [onOpen, item.id]);
   const meta = [item.agent, formatReviewAge(item.createdAt)].filter(Boolean).join(' · ');
+  // A change leads with its risk (signal bars) and says why it is not low
+  // risk, in place of its summary.
+  const reason = riskReasonLine(item);
+  const lead = reason ? t(reason.key, reason.values) : item.summary;
   const color = toneColor(reviewItemTone(item.kind, item.status));
+  const { risk } = item;
+  const pending = item.status === 'needs_you';
   const leading = React.useMemo(
-    () => <Icon as={REVIEW_KIND_ICONS[item.kind]} size={20} color={color} />,
-    [item.kind, color],
+    () =>
+      item.kind === 'change' ? (
+        <RiskSignal risk={risk} pending={pending} accessibilityLabel={t(riskLevelKey(risk))} />
+      ) : (
+        <Icon as={REVIEW_KIND_ICONS[item.kind]} size={20} color={color} />
+      ),
+    [item.kind, risk, pending, color, t],
   );
   return (
     <SettingsRow
       leading={leading}
       label={item.title}
-      description={item.summary ? `${item.summary} · ${meta}` : meta}
+      description={lead ? `${lead} · ${meta}` : meta}
       onPress={handlePress}
     />
   );
@@ -177,9 +192,15 @@ export function ReviewPage({
       haptics.success();
       toast.success(reviewVerdictToast(input.kind, input.verdict, input.number));
     },
-    onError: (failure) => {
+    onError: (failure, input) => {
       haptics.warning();
-      toast.error(reviewVerdictError(failure));
+      // A stale suggestion asks for a second look; a merge says why in one
+      // sentence, and that nothing was merged.
+      toast.error(
+        isSuggestionReviewStale(failure)
+          ? reviewVerdictError(failure)
+          : reviewVerdictErrorText(t, failure, input.plan.call),
+      );
     },
   });
   const sendVerdict = React.useCallback(
@@ -235,7 +256,8 @@ export function ReviewPage({
 
   // A verdict made here moves its item out of the segment at the tap.
   const visible = React.useMemo(
-    () => items.filter((item) => reviewSegmentForStatus(item.status) === segment),
+    () =>
+      items.filter((item) => reviewSegmentForStatus(item.status) === segment),
     [items, segment],
   );
   // The deck reads one page at a time: as it runs low, the next page loads.
@@ -341,6 +363,11 @@ export function ReviewPage({
               allows={(item, verdict) => reviewVerdictAllowed(item, verdict, cans)}
               onDecide={sendVerdict}
               onOpen={(item) => openItem(item.id)}
+              onConfirmMerge={(item) => {
+                haptics.tap();
+                setSelectedId(item.id);
+                sheetRef.current?.confirmMerge(item);
+              }}
               onSendBack={(item) => {
                 haptics.tap();
                 setSelectedId(item.id);

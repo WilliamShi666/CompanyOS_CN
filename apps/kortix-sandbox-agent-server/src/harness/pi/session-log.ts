@@ -537,8 +537,9 @@ export function piSessionLog(
    * ~75% of a scaled-up export).
    * `tail`: derive only the last `tail` entries of the root branch: a read of the newest page costs
    * the page, not the session. Children are derived whole; a child whose spawning call is before the
-   * window has `spawned_by: null` there, so the caller widens the window then. */
-  opts: { hashes?: boolean; tail?: number } = {},
+   * window has `spawned_by: null` there, so the caller widens the window then.
+   * `threadId`: derive messages only for the selected child (and the root for spawn links). */
+  opts: { hashes?: boolean; tail?: number; threadId?: string } = {},
 ): { log: SessionLog; hashes: Map<string, string>; images: Map<string, string> } {
   const created = s.header?.timestamp ?? iso(0)
   const hashMessages = opts.hashes !== false
@@ -559,8 +560,9 @@ export function piSessionLog(
     ...(s.header ? { ext: { pi: { version: PI_VERSION, native_id: s.header.id, data: { cwd: s.header.cwd, header_version: s.header.version ?? null, ...(Object.keys(store).length ? { codemode_store: store } : {}) } } } } : {}),
   }
   const children = s.children.map((child): SessionLogThread => {
-    const entries = child.agentMessages.map((m, i) => ({ type: 'message', id: `${child.id}:s${child.seqs[i]}`, index: i, message: m }))
-    const messages = finish(deriveThread({ threadId: child.id, entries, ids: (e) => child.messageIds[e.index] ?? undefined, transcript: child.transcript, busy: child.busy, child: true, seqOf: (e) => child.seqs[e.index]!, createdAt: child.createdAt, images }))
+    const selected = opts.threadId === undefined || opts.threadId === child.id
+    const entries = selected ? child.agentMessages.map((m, i) => ({ type: 'message', id: `${child.id}:s${child.seqs[i]}`, index: i, message: m })) : []
+    const messages = selected ? finish(deriveThread({ threadId: child.id, entries, ids: (e) => child.messageIds[e.index] ?? undefined, transcript: child.transcript, busy: child.busy, child: true, seqOf: (e) => child.seqs[e.index]!, createdAt: child.createdAt, images })) : []
     return { ...V, thread_id: child.id, parent_thread_id: s.rootId, spawned_by: spawnedBy(rootMessages, child.id), agent: child.agentName, title: child.title, created_at: iso(child.createdAt), messages }
   })
   const log: SessionLog = {

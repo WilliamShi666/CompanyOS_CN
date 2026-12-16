@@ -5,7 +5,9 @@ import type { AgentConfigSectionKey } from '../sections/view/agent-editor';
 import {
   ACCESS_VIEWS,
   AGENT_EDITOR_GROUPS,
+  AGENT_EDITOR_GROUPS_SIMPLE,
   AGENT_EDITOR_ROWS,
+  AGENT_EDITOR_ROWS_SIMPLE,
   AGENT_TABS,
   type AgentEditorRow,
   agentEditorHref,
@@ -18,6 +20,7 @@ import {
   resolveAgentLocation,
   sectionLocationHref,
   YAML_KEY_EDITOR_ROW,
+  YAML_KEY_EDITOR_ROW_SIMPLE,
 } from './agent-tabs';
 
 describe('changedItems', () => {
@@ -146,7 +149,7 @@ describe('YAML_KEY_ROW', () => {
   });
 });
 
-// ─── The one agent editor (flag `kortix_bot`) ───────────────────────────────
+// ─── The one agent editor (flag `kortix_v2_ux`) ───────────────────────────────
 
 const row = (params: Partial<Record<'tab' | 'view' | 'section', string>>, rows: readonly AgentEditorRow[] = AGENT_EDITOR_ROWS) =>
   resolveAgentEditorRow({ tab: params.tab ?? null, view: params.view ?? null, section: params.section ?? null }, rows);
@@ -273,5 +276,113 @@ describe('the one editor nav', () => {
         { behavior: { prompt: 'old' } },
       ),
     ).toEqual(['general', 'instructions', 'model', 'connections', 'secrets', 'kortix', 'tools', 'workspace']);
+  });
+});
+
+// ─── The simple nav (flag `kortix_v2_ux` on): three groups, merged rows ───────
+
+const simple = (params: Partial<Record<'tab' | 'view' | 'section', string>>, rows: readonly AgentEditorRow[] = AGENT_EDITOR_ROWS_SIMPLE) =>
+  resolveAgentEditorRow({ tab: params.tab ?? null, view: params.view ?? null, section: params.section ?? null }, rows, { simple: true });
+
+describe('the simple editor nav', () => {
+  test('three plain groups: Agent, Access, Work', () => {
+    expect(AGENT_EDITOR_GROUPS_SIMPLE.map((group) => [group.key, [...group.rows]])).toEqual([
+      ['agent', ['general', 'instructions', 'model', 'identity']],
+      ['access', ['people', 'connections', 'apps', 'files', 'secrets', 'kortix']],
+      ['work', ['triggers', 'channels', 'skills', 'extensions', 'tools']],
+    ]);
+    expect([...AGENT_EDITOR_ROWS_SIMPLE]).toEqual(AGENT_EDITOR_GROUPS_SIMPLE.flatMap((group) => [...group.rows]));
+  });
+
+  test('Rules, Commands and Workspace are no rows of their own', () => {
+    for (const merged of ['rules', 'commands', 'workspace'] as const) expect(AGENT_EDITOR_ROWS_SIMPLE).not.toContain(merged);
+  });
+
+  test('old deep links land on the row that holds them now', () => {
+    const cases: Record<string, { row: AgentEditorRow; focus?: string }> = {
+      rules: { row: 'kortix', focus: 'actions' },
+      agents: { row: 'kortix', focus: 'agents' },
+      actions: { row: 'kortix', focus: 'actions' },
+      permissions: { row: 'kortix', focus: 'actions' },
+      commands: { row: 'skills', focus: 'commands' },
+      advanced: { row: 'skills', focus: 'commands' },
+      workspace: { row: 'general', focus: 'workspace' },
+      kortix: { row: 'kortix' },
+      skills: { row: 'skills' },
+      general: { row: 'general' },
+    };
+    for (const [word, expected] of Object.entries(cases)) {
+      expect(simple({ tab: word })).toEqual(expected as never);
+      expect(simple({ section: word })).toEqual(expected as never);
+    }
+    expect(simple({ tab: 'access', view: 'permissions' })).toEqual({ row: 'kortix', focus: 'actions' });
+    expect(simple({ tab: 'runtime', view: 'workspace' })).toEqual({ row: 'general', focus: 'workspace' });
+    expect(simple({ tab: 'access', view: 'commands' })).toEqual({ row: 'skills', focus: 'commands' });
+    // The dialog's local state carries the row and its focus the same way.
+    expect(simple({ tab: 'skills', view: 'commands' })).toEqual({ row: 'skills', focus: 'commands' });
+    expect(simple({ tab: 'general', view: 'workspace' })).toEqual({ row: 'general', focus: 'workspace' });
+  });
+
+  test('every old word a link carried resolves to a row the simple nav has', () => {
+    const oldWords = [...AGENT_CONFIG_SECTIONS.map((s) => s.key), ...ACCESS_VIEWS, ...RUNTIME_VIEWS, 'permissions', ...AGENT_EDITOR_ROWS];
+    for (const word of oldWords) {
+      const found = simple({ tab: word });
+      expect(AGENT_EDITOR_ROWS_SIMPLE).toContain(found.row);
+      // Nothing an old link named lands on the fallback by accident.
+      if (word !== 'general' && word !== 'overview' && word !== 'basics' && word !== 'workspace') {
+        expect(found.row === 'general' && !found.focus).toBe(false);
+      }
+    }
+  });
+
+  test('a merged row the viewer lacks still falls back to the first row', () => {
+    expect(simple({ tab: 'commands' }, ['general', 'instructions', 'model'])).toEqual({ row: 'general' });
+    expect(simple({ tab: 'rules' }, ['general', 'model'])).toEqual({ row: 'general' });
+  });
+
+  test('flag off: a row the viewer lacks falls back to the first row, never to a merged holder', () => {
+    // The flag-off nav folds nothing: Rules missing means the first row, as before.
+    expect(row({ tab: 'rules' }, ['general', 'kortix'])).toEqual({ row: 'general' });
+    expect(row({ tab: 'commands' }, ['general', 'skills'])).toEqual({ row: 'general' });
+    expect(row({ tab: 'workspace' }, ['general', 'model'])).toEqual({ row: 'general' });
+    expect(row({ tab: 'advanced' })).toEqual({ row: 'skills' });
+  });
+
+  test('flag off: the old rows still resolve to themselves', () => {
+    expect(row({ tab: 'rules' })).toEqual({ row: 'rules' });
+    expect(row({ tab: 'commands' })).toEqual({ row: 'commands' });
+    expect(row({ tab: 'workspace' })).toEqual({ row: 'workspace' });
+  });
+
+  test('every agents.<name> key in kortix.yaml (v3) has a row in the simple nav', async () => {
+    const { AGENT_BLOCK_KEYS_V3 } = await import('@kortix/manifest-schema');
+    for (const key of AGENT_BLOCK_KEYS_V3) {
+      expect(AGENT_EDITOR_ROWS_SIMPLE).toContain((YAML_KEY_EDITOR_ROW_SIMPLE as Record<string, AgentEditorRow>)[key]);
+    }
+    // Temperature, Top-p and provider options are shown by the Model row's Tuning line.
+    expect(YAML_KEY_EDITOR_ROW_SIMPLE.temperature).toBe('model');
+    expect(YAML_KEY_EDITOR_ROW_SIMPLE.top_p).toBe('model');
+    expect(YAML_KEY_EDITOR_ROW_SIMPLE.options).toBe('model');
+    expect(YAML_KEY_EDITOR_ROW_SIMPLE.environment).toBe('general');
+    expect(YAML_KEY_EDITOR_ROW_SIMPLE.commands).toBe('skills');
+    expect(YAML_KEY_EDITOR_ROW_SIMPLE.subagents).toBe('kortix');
+  });
+
+  test('changedEditorRows (simple): merged rows mark the row that holds them; an unknown field marks General', () => {
+    expect(
+      changedEditorRows(
+        {
+          behavior: { prompt: 'new', model: 'x/y', permission: { bash: 'ask' } },
+          commands: ['weekly'],
+          subagents: ['scout'],
+          sandbox: 'gpu',
+          surprise: 1,
+        },
+        { behavior: { prompt: 'old' } },
+        { simple: true },
+      ),
+    ).toEqual(['general', 'instructions', 'model', 'kortix', 'skills', 'tools']);
+    // Flag off: unchanged.
+    expect(changedEditorRows({ surprise: 1, commands: ['a'] }, {})).toEqual(['commands', 'workspace']);
   });
 });

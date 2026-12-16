@@ -153,14 +153,14 @@ export async function listOpenAsks(input: {
   surfaceSessionId?: string;
   sessionIds?: readonly string[];
   limit?: number;
-  /** The project's metadata. With `kortix_bot` off, the closed Bot task read is skipped. Absent: it runs. */
+  /** The project's metadata. With `kortix_v2_ux` off, the closed Bot task read is skipped. Absent: it runs. */
   projectMetadata?: unknown;
 }): Promise<SessionAsk[]> {
   const limit = Math.min(Math.max(input.limit ?? 200, 1), 500);
   if (input.sessionIds && input.sessionIds.length === 0) return [];
   // A Bot task the person marked done or archived waits on no one: its asks leave every list but its own session's.
   // Dropped in each read, before its limit, so closed tasks never crowd out open asks. Re-opening the task brings them back.
-  const botTasks = !input.surfaceSessionId && (input.projectMetadata === undefined || resolveFeatureFlag(input.projectMetadata, 'kortix_bot'));
+  const botTasks = !input.surfaceSessionId && (input.projectMetadata === undefined || resolveFeatureFlag(input.projectMetadata, 'kortix_v2_ux'));
   const open = (...columns: AnyColumn[]) => (botTasks ? and(...columns.map(notInClosedBotTask)) : undefined);
   const qSurface = input.surfaceSessionId
     ? or(eq(sessionPendingQuestions.surfaceSessionId, input.surfaceSessionId), and(isNull(sessionPendingQuestions.surfaceSessionId), eq(sessionPendingQuestions.sessionId, input.surfaceSessionId)))

@@ -25,6 +25,7 @@ overrides:
   deepsec>@vercel/sandbox: 2.2.0
   cross-spawn@>=7.0.0 <7.1.1: 7.1.1
   ws@>=8.0.0 <8.23.0: 8.23.1
+  semver@>=7.0.0 <7.8.6: 7.8.6
 
 patchedDependencies:
   deepsec@2.1.2:
@@ -1042,8 +1043,8 @@ packages:
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
 
-  semver@7.8.0:
-    resolution: {integrity: sha512-AcM7dV/5ul4EekoQ29Agm5vri8JNqRyj39o0qpX6vDF2GZrtutZl5RwgD1XnZjiTAfncsJhMI48QQH3sN87YNA==}
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -1515,7 +1516,7 @@ snapshots:
       jiti: 2.7.0
       minimatch: 11.0.10
       proper-lockfile: 4.1.2
-      semver: 7.8.0
+      semver: 7.8.6
       typebox: 1.1.38
       undici: 8.12.2(patch_hash=mu6tw5d72jgydn6wat3dblh4w4)
       yaml: 2.9.0
@@ -2340,7 +2341,7 @@ snapshots:
 
   safer-buffer@2.1.2: {}
 
-  semver@7.8.0: {}
+  semver@7.8.6: {}
 
   send@1.2.1:
     dependencies:

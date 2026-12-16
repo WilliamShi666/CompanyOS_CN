@@ -2796,12 +2796,15 @@ flow(
     const storedAccess = async (sessionId: string) =>
       (await fixture.db.query(`SELECT metadata->'repository_access' AS access FROM kortix.project_sessions WHERE session_id = $1`, [sessionId])).rows[0]?.access;
     const query = (d: Descriptor) => (d.archive?.url ?? '').replace(/^[^?]*/, '');
-    let gitServer: Awaited<ReturnType<typeof serveFixtureRepoLocally>> = null;
+    // `as`, not a type annotation: the step callback assigns it, so a `null` initializer would narrow it to `null` in `finally`.
+    let gitServer = null as Awaited<ReturnType<typeof serveFixtureRepoLocally>>;
     try {
-      await ctx.step('the config (alpha with skill research, beta with skill vault, AGENTS.md, prompts/private.md) is committed, imported into a config volume, and config_volume is on', async () => {
+      await ctx.step('the config (alpha with skill research, beta with skill vault, AGENTS.md, prompts/private.md) is committed, imported into a config volume, path_access held off, and config_volume is on', async () => {
         await fixture.commit(VIEW_FILES, 'cfg-18: two agents and a private prompt file');
         const r = await operator.post('/v1/admin/api/projects/:id/config-volume/import', undefined, { params: { id: fixture.projectId } });
         r.status(200).body().has('$.status', 'imported');
+        // Drive-style access held back (an operator's rollback): config_volume on alone would switch it too (the fold, A8.5).
+        await setFeatureAsOperator(ctx, fixture.projectId, 'path_access', false);
         await setFeatureAsOperator(ctx, fixture.projectId, 'config_volume', true);
       });
 
@@ -2925,7 +2928,7 @@ const VIEW_GRANT = '/v1/drives/:driveId/access/:grantId';
 const VIEW_DAEMON = { accept: ['config-release-v3'], capabilities: ['agent-config.env-gz.v1', 'config.view.v1'] };
 /** A kortixd before PR7b: it keeps every release it ran (T31). */
 const OLD_DAEMON = { accept: ['config-release-v3'], capabilities: ['agent-config.env-gz.v1'] };
-/** CFG-18's config, with `alpha` reading files: the seed gives it read on `/Skills`, and its view lists every skill. */
+/** CFG-18's config, with `alpha` reading files: the seed gives it read on `/Config/skills`, and its view lists every skill. */
 const REVOKE_FILES: Record<string, string> = {
   ...VIEW_FILES,
   'kortix.yaml': VIEW_MANIFEST.replace('    kortix_permissions: [workspace.gitops.read]\n    skills: [research]', '    kortix_permissions: [workspace.gitops.read, workspace.file.read]\n    skills: [research]'),
@@ -2964,13 +2967,13 @@ flow(
       });
 
       const alpha = await fixture.mint({ agentName: 'alpha' });
-      await ctx.step("OWNER reads /Skills's access in Files → the seed's grant of the agent alpha there", async () => {
+      await ctx.step("OWNER reads /Config/skills's access in Files → the seed's grant of the agent alpha there", async () => {
         driveId = (await owner.get('/v1/drives', { query: { projectId: fixture.projectId } })).status(200).json<{ drives: Array<{ driveId: string }> }>().drives[0]!.driveId;
-        const access = (await owner.get(VIEW_ACCESS, { params: { driveId }, query: { path: '/Skills' } }))
+        const access = (await owner.get(VIEW_ACCESS, { params: { driveId }, query: { path: '/Config/skills' } }))
           .status(200)
           .json<{ grants: Array<{ grantId: string; path: string; principalType: string; label: string; level: string }> }>();
-        const seeded = access.grants.find((g) => g.path === '/Skills' && g.principalType === 'agent' && g.label === 'alpha');
-        if (!seeded || seeded.level === 'none') throw new Error(`alpha's grant on /Skills: ${JSON.stringify(access.grants)}`);
+        const seeded = access.grants.find((g) => g.path === '/Config/skills' && g.principalType === 'agent' && g.label === 'alpha');
+        if (!seeded || seeded.level === 'none') throw new Error(`alpha's grant on /Config/skills: ${JSON.stringify(access.grants)}`);
         grantId = seeded.grantId;
       });
 
@@ -2981,7 +2984,7 @@ flow(
         if (!files(before).includes('skills/vault/SKILL.md')) throw new Error(`files: ${files(before).join(',')}`);
       });
 
-      await ctx.step("OWNER removes alpha's grant on /Skills → 204 (no 409 agent_view_follows_release: the view follows it)", async () => {
+      await ctx.step("OWNER removes alpha's grant on /Config/skills → 204 (no 409 agent_view_follows_release: the view follows it)", async () => {
         (await owner.del(VIEW_GRANT, { params: { driveId, grantId } })).status(204);
       });
 

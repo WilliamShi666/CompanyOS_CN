@@ -25,9 +25,9 @@
  * name no other agent; a session with no view keeps the workspace's runtime
  * parts and no agent's; the owner of a workspace with no agents reads by
  * `project.file.read`; a root in a folder (`config/kortix.yaml`) opens no
- * `config/skills/**` file to an agent without read on `/Skills`; a view
+ * `config/skills/**` file to an agent without read on `/Config/skills`; a view
  * holds no config file the raw read route refuses the same agent session
- * (an agent IAM refuses the files keeps `/Agents` alone, Q3); and with the
+ * (an agent IAM refuses the files keeps `/Config/agents` alone, Q3); and with the
  * flag off, or on but unseeded, the
  * release ids are the ones of today.
  * Every id, name and file is synthetic.
@@ -100,7 +100,8 @@ const ON = { experimental: { config_volume: true, path_access: true }, ...SEEDED
 const UNSEEDED = { experimental: { config_volume: true, path_access: true } };
 const OFF = { experimental: { config_volume: true, path_access: false } };
 const ALPHA_FILES = ['AGENTS.md', 'prompts/plan.md', 'skills/research/SKILL.md'];
-const BETA_FILES = ['AGENTS.md', 'kortix.yaml', 'prompts/plan.md', 'prompts/private.md', 'skills/vault/SKILL.md'];
+/** `beta` reads /Config: the whole repository, the other agent's skill included (AD81). */
+const BETA_FILES = ['AGENTS.md', 'kortix.yaml', 'prompts/plan.md', 'prompts/private.md', 'skills/research/SKILL.md', 'skills/vault/SKILL.md'];
 /** Runtime parts: a default environment, an agent's own environment and pi package, required secrets; a default agent that is off. */
 const RUNTIME_VERSION = {
   'kortix.yaml': `default_agent: beta
@@ -164,33 +165,6 @@ agents:
   'AGENTS.md': '# Rules\n',
 };
 const NEUTRAL = "compiled governance failed: this session's view of the config did not compile; the server log names the cause";
-/** A root manifest in a folder (#14151): its skills are beside it, in `config/skills/`. */
-const NESTED_ROOT = 'config/kortix.yaml';
-const NESTED_VERSION = {
-  'config/kortix.yaml': `default_agent: alpha
-skills:
-  research: config/skills/research
-  vault: config/skills/vault
-agents:
-  alpha:
-    primary: true
-    description: Alpha agent.
-    prompt: You are alpha.
-    kortix_permissions: [workspace.file.read]
-    skills: [research]
-  beta:
-    description: Beta agent.
-    prompt: You are beta.
-    kortix_permissions: [workspace.file.read]
-    skills: [vault]
-`,
-  'AGENTS.md': '# Rules\n',
-  'config/skills/research/SKILL.md': '---\nname: research\ndescription: Research.\n---\nRESEARCH-MARKER\n',
-  'config/skills/vault/SKILL.md': '---\nname: vault\ndescription: Vault.\n---\nVault.\n',
-  'config/prompts/plan.md': 'The plan.\n',
-  // Workspace content: no config grant opens it (it is in /Project).
-  'memory/notes.md': 'MEMORY-MARKER\n',
-};
 /** A workspace that declares no agents: its sessions get their owner's view (`view:*`). */
 const NO_AGENTS_VERSION = {
   'kortix.yaml': 'skills:\n  research: skills/research\n  vault: skills/vault\nenv:\n  required: [SHARED_TOKEN]\n',
@@ -332,7 +306,7 @@ describe('path_access on, seeded: each session gets its own view', () => {
     for (const hidden of ['prompts/private.md', 'PRIVATE-MARKER', 'vault', 'VAULT-MARKER', 'BETA-PROMPT-MARKER']) {
       expect(JSON.stringify(alpha.descriptor)).not.toContain(hidden);
     }
-    // U ships though the agent reads none of it (OQ1): `alpha` holds no grant on /Skills or on AGENTS.md.
+    // U ships though the agent reads none of it (OQ1): `alpha` holds no grant on /Config/skills or on AGENTS.md.
     expect(members.has('skills/research/SKILL.md')).toBe(true);
     expect(members.has('AGENTS.md')).toBe(true);
   });
@@ -439,7 +413,7 @@ describe("path_access on: a session keeps its agent (OQ2); no session gets the r
   beforeAll(async () => {
     // A manager: the person may read the files (the launcher half of repository access) and run both agents.
     w = await setUp('crv-sites', ON, 'manager');
-    for (const root of ['/Agents', '/Skills', '/Config']) await grant(w, w.sa.alpha, root, 'read');
+    for (const root of ['/Config/agents', '/Config/skills', '/Config']) await grant(w, w.sa.alpha, root, 'read');
     await grant(w, w.sa.beta, '/Config', 'read');
   });
 
@@ -491,7 +465,7 @@ describe("path_access on: a session keeps its agent (OQ2); no session gets the r
         projectId: w.projectId,
         ...(flagRule ? { project: { projectId: w.projectId, manifestPath: w.project.manifestPath, metadata: ON } } : {}),
       });
-    // `alpha` reads /Agents, /Skills and /Config; `beta` reads /Config alone; a `default` session gets no view (`none`).
+    // `alpha` reads /Config/agents, /Config/skills and /Config; `beta` reads /Config alone; a `default` session gets no view (`none`).
     expect((await viewDesired(w, 'default')).variant).toBe('none');
     expect([await decide('alpha'), await decide('beta'), await decide('default')]).toEqual([false, false, false]);
     // The rule as with the flag off: the agent's `workspace.gitops.read` and the person's file read.
@@ -601,49 +575,6 @@ describe('view mode: the runtime parts of a session with no view; the manifest i
   });
 });
 
-describe('view mode, a root in a folder (`config/kortix.yaml`, #14151): the folder widens no view', () => {
-  let w: W;
-  beforeAll(async () => {
-    const set = await setUp('crv-nested', ON, 'member', NESTED_VERSION);
-    await db.update(projects).set({ manifestPath: NESTED_ROOT }).where(eq(projects.projectId, set.projectId));
-    w = { ...set, project: { ...set.project, manifestPath: NESTED_ROOT } };
-    // Read on /Config, none on /Skills: in the tree, `config/skills/**` is under /Config/config/skills.
-    await grant(w, w.sa.beta, '/Config', 'read');
-  });
-
-  test('an agent without read on /Skills gets no `config/skills/**` file but its own skill, and no workspace content: not in the archive, `files` or compiled config', async () => {
-    const beta = await viewDesired(w, 'beta');
-    expect(beta.variant).toBe('view:beta');
-    expect(paths(beta.descriptor.files)).toEqual(['AGENTS.md', 'config/kortix.yaml', 'config/prompts/plan.md', 'config/skills/vault/SKILL.md']);
-    const members = await archiveMembers(archiveOf(w.projectId, beta.descriptor.config_tree_id!)!);
-    expect([...members.keys()].sort()).toEqual(paths(beta.descriptor.files));
-    expect(JSON.parse(beta.descriptor.compiled_governance!).skills).toEqual({ vault: 'config/skills/vault' });
-    expect(JSON.stringify(beta.descriptor)).not.toContain('RESEARCH-MARKER');
-    expect(JSON.stringify(beta.descriptor)).not.toContain('config/skills/research');
-    // A /Config grant opens config paths only: the volume's `memory/notes.md` is no file of the view.
-    expect(JSON.stringify(beta.descriptor)).not.toContain('memory/');
-  });
-
-  test('read on /Skills too opens the other skill: a new tree id at the same version', async () => {
-    const before = await viewDesired(w, 'beta');
-    await grant(w, w.sa.beta, '/Skills', 'read');
-    try {
-      const after = await viewDesired(w, 'beta');
-      expect(paths(after.descriptor.files)).toEqual([
-        'AGENTS.md',
-        'config/kortix.yaml',
-        'config/prompts/plan.md',
-        'config/skills/research/SKILL.md',
-        'config/skills/vault/SKILL.md',
-      ]);
-      expect(after.descriptor.config_tree_id).not.toBe(before.descriptor.config_tree_id);
-    } finally {
-      await dropGrants(w, w.sa.beta);
-      await grant(w, w.sa.beta, '/Config', 'read');
-    }
-  });
-});
-
 /**
  * Parity with the raw read routes: `alpha`'s list leaves `project.file.read` out (IAM refuses it the files), `beta`'s
  * holds it. Each prompt is a file under `agents/`, which takes its agent file's level.
@@ -688,9 +619,9 @@ describe('view mode: a view holds no config file the raw read routes refuse the 
   const CONFIG_PATHS = Object.keys(PARITY_VERSION).filter((path) => !path.startsWith('memory/')).sort();
   beforeAll(async () => {
     w = await setUp('crv-parity', ON, 'member', PARITY_VERSION);
-    // `alpha`: a /Config and a /Skills grant, though IAM refuses it the files; `beta`: its own file, a folder, a skill.
-    for (const root of ['/Agents', '/Skills', '/Config']) await grant(w, w.sa.alpha, root, 'read');
-    for (const path of ['/Agents/beta.yaml', '/Config/prompts', '/Skills/research']) await grant(w, w.sa.beta, path, 'read');
+    // `alpha`: a /Config and a /Config/skills grant, though IAM refuses it the files; `beta`: its own file, a folder, a skill.
+    for (const root of ['/Config/agents', '/Config/skills', '/Config']) await grant(w, w.sa.alpha, root, 'read');
+    for (const path of ['/Config/agents/beta.yaml', '/Config/prompts', '/Config/skills/research']) await grant(w, w.sa.beta, path, 'read');
     for (const agent of ['alpha', 'beta'] as const) {
       const agentGrant = await resolveAgentGrant(agent, w.project);
       tokens[agent] = (
@@ -700,14 +631,14 @@ describe('view mode: a view holds no config file the raw read routes refuse the 
     clearAuthorizeCaches();
   });
 
-  test('over every config path, the view reads a path exactly when the raw route answers 200; the one exception is /Agents for an agent IAM refuses the files (Q3)', async () => {
+  test('over every config path, the view reads a path exactly when the raw route answers 200; the one exception is /Config/agents for an agent IAM refuses the files (Q3)', async () => {
     const answers: Record<string, { view: string[]; ok: string[]; statuses: number[] }> = {};
     for (const agent of ['alpha', 'beta'] as const) {
       const view = (await loadConfigView(w.project, `view:${agent}`, w.person))!;
       const statuses = await Promise.all(CONFIG_PATHS.map((path) => raw(agent, path)));
       answers[agent] = { view: CONFIG_PATHS.filter((path) => view.readable(path)), ok: CONFIG_PATHS.filter((_, i) => statuses[i] === 200), statuses: [...new Set(statuses)].sort() };
     }
-    // `alpha`: the raw routes' gate refuses every file (403); its /Config and /Skills grants open nothing in the view.
+    // `alpha`: the raw routes' gate refuses every file (403); its /Config and /Config/skills grants open nothing in the view.
     expect(answers.alpha!.statuses).toEqual([403]);
     expect(answers.alpha!.ok).toEqual([]);
     expect(answers.alpha!.view).toEqual(['agents/alpha.md', 'agents/beta.md']);
@@ -717,7 +648,7 @@ describe('view mode: a view holds no config file the raw read routes refuse the 
     expect(answers.beta!.statuses).toEqual([200, 404]);
   });
 
-  test("the box holds the view: alpha's is its use set and the agent files, no file its /Config or /Skills grant names; no workspace content", async () => {
+  test("the box holds the view: alpha's is its use set and the agent files, no file its /Config or /Config/skills grant names; no workspace content", async () => {
     const alpha = await viewDesired(w, 'alpha');
     expect(paths(alpha.descriptor.files)).toEqual(['AGENTS.md', 'agents/alpha.md', 'agents/beta.md', 'skills/research/SKILL.md', 'skills/research/notes.md']);
     for (const agent of ['alpha', 'beta'] as const) {
@@ -755,7 +686,7 @@ const LINK_VERSION = {
 
 describe('a link in a skill text reaches only what the view reads (#14190)', () => {
   const ALPHA_LINKED = ['AGENTS.md', 'prompts/plan.md', 'skills/research/SKILL.md'];
-  const BETA_LINKED = ['AGENTS.md', 'kortix.yaml', 'prompts/plan.md', 'prompts/private.md', 'skills/vault/SKILL.md'];
+  const BETA_LINKED = ['AGENTS.md', 'kortix.yaml', 'prompts/plan.md', 'prompts/private.md', 'skills/research/SKILL.md', 'skills/vault/SKILL.md'];
 
   test("a link to another agent's skill or a prompt the view does not read ships nowhere; a link to a file the view reads ships; a link into `memory/` or `apps/<slug>/` never ships", async () => {
     const w = await setUp('crv-links', ON, 'member', LINK_VERSION);
@@ -766,7 +697,7 @@ describe('a link in a skill text reaches only what the view reads (#14190)', () 
     expect([alpha.variant, beta.variant]).toEqual(['view:alpha', 'view:beta']);
     // (a) and (b): `alpha` reads the plan alone.
     expect(paths(alpha.descriptor.files)).toEqual(ALPHA_LINKED);
-    // (b) and (c): `beta` reads /Config, so its link to the private prompt ships; workspace content never does.
+    // (b) and (c): `beta` reads /Config, every config path below it (AD81), so its link to the private prompt ships; workspace content never does.
     expect(paths(beta.descriptor.files)).toEqual(BETA_LINKED);
     for (const [release, expected] of [[alpha, ALPHA_LINKED], [beta, BETA_LINKED]] as const) {
       const members = await archiveMembers(archiveOf(w.projectId, release.descriptor.config_tree_id!)!);
@@ -789,7 +720,7 @@ describe('a link in a skill text reaches only what the view reads (#14190)', () 
 });
 
 describe("view mode, a workspace with no agents: the owner's view reads by `project.file.read` (F2)", () => {
-  test('an owner without `project.file.read` gets no /Config or /Skills file and no compiled config; one with it reads them', async () => {
+  test('an owner without `project.file.read` gets no /Config or /Config/skills file and no compiled config; one with it reads them', async () => {
     const member = await setUp('crv-owner-member', ON, 'member', NO_AGENTS_VERSION);
     const denied = await viewDesired(member, 'default');
     expect([denied.variant, denied.view?.principal]).toEqual(['view:*', `owner:${member.person}`]);
@@ -905,7 +836,7 @@ describe("view mode, a roster read that fails (an outage): today's answer, never
 describe('view mode, a roster no one can read: no view, no clone (fails closed)', () => {
   test("the stored agent gets no view and no clone, though its grants read the whole tree; My Kortix keeps its own release", async () => {
     const w = await setUp('crv-unreadable', ON, 'manager', UNREADABLE_ROSTER_VERSION);
-    for (const root of ['/Agents', '/Skills', '/Config']) await grant(w, w.sa.alpha, root, 'read');
+    for (const root of ['/Config/agents', '/Config/skills', '/Config']) await grant(w, w.sa.alpha, root, 'read');
     const gone = await viewDesired(w, 'alpha');
     expect([gone.variant, gone.view]).toEqual(['none', null]);
     expect(await sessionGovernance(w.project, { sessionId: w.alpha.sessionId, agentName: 'alpha', repositoryAccess: true }, V(1))).toBe('{}');

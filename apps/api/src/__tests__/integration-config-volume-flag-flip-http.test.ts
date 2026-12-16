@@ -48,7 +48,7 @@ const upstream = createLocalGitUpstream('config-volume-flag-flip', HEAD_FILES);
 const fake = fakePlatinum();
 const store = new MemoryConfigArchiveStore();
 const OPERATOR = crypto.randomUUID();
-const saved = { configVolumes: config.KORTIX_CONFIG_VOLUMES };
+const saved = { configVolumes: config.KORTIX_CONFIG_VOLUMES, pathAccess: config.KORTIX_PATH_ACCESS };
 let projectId = '';
 let operatorSecret = '';
 let gitTip = '';
@@ -60,6 +60,9 @@ beforeAll(async () => {
   if (!process.env.TEST_DATABASE_URL) throw new Error('Run through pnpm test -- --db-only integration-config-volume-flag-flip-http');
   fake.install();
   config.KORTIX_CONFIG_VOLUMES = '';
+  // The kill switch of Drive-style access: config_volume on would switch it too (the fold, A8.5), a new version on
+  // top of the head this suite republishes. integration-path-access-fold.test.ts runs that switch.
+  config.KORTIX_PATH_ACCESS = 'off';
   const w = await workspaceWithVolume(fake, 'cvflip-http', { [V(1)]: HEAD_FILES });
   projectId = w.projectId;
   await db.update(projects).set({ repoUrl: upstream.repoUrl, metadata: {} }).where(eq(projects.projectId, projectId));
@@ -85,6 +88,7 @@ afterAll(async () => {
   await operatorBrowser?.dispose();
   await db.delete(platformUserRoles).where(eq(platformUserRoles.accountId, OPERATOR));
   config.KORTIX_CONFIG_VOLUMES = saved.configVolumes;
+  config.KORTIX_PATH_ACCESS = saved.pathAccess;
   fake.uninstall();
   upstream.remove();
 });

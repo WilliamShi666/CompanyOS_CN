@@ -58,7 +58,6 @@ import { type ComponentType, type ReactNode, useEffect, useMemo, useState } from
 
 import { DriveConflictsBar } from './drive-conflicts-bar';
 import {
-  CONFIG_TREE_FOLDERS,
   DriveFilesProvider,
   driveExplorerSource,
   distinguishPeople,
@@ -76,7 +75,7 @@ const FolderAccessDialog = dynamic(
   { ssr: false },
 );
 import { FolderAccessPanel, generalAccessTitle } from './folder-access-panel';
-import { configAudience, folderAudience, isConfigAccess, isConfigTreePath, workspaceLevel } from './folder-audience';
+import { CONFIG_TREE_FOLDERS, configAudience, folderAudience, isConfigAccess, isConfigTreePath, workspaceLevel } from './folder-audience';
 
 /**
  * The workspace file browser. Drive and Repo keep their own listings and
@@ -277,7 +276,7 @@ function FilesExplorer({ drive, projectId, jump }: { drive: Drive; projectId: st
         write: canWrite,
         maxUploadBytes,
         driveAt: isDrive,
-        // The API never renames, moves or deletes the config tree's top folders.
+        // The API never renames, moves or deletes the config tree's area folders (`/Config`, `/Config/agents`, `/Config/skills`).
         ...(configTree ? { fixedAt: (p: string) => !!fixedAt?.(p) || CONFIG_TREE_FOLDERS.includes(toDrivePath(p)) } : {}),
       },
     };

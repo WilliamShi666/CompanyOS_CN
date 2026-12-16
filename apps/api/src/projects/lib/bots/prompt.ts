@@ -1,5 +1,5 @@
 /**
- * The system prompt of a Bot chat session (flag `kortix_bot`): who the Bot is
+ * The system prompt of a Bot chat session (flag `kortix_v2_ux`): who the Bot is
  * and how it works. This file is the one source of the text.
  *
  * Delivery: session create puts the text in the session's runtime_context

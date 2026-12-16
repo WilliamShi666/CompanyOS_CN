@@ -3464,8 +3464,9 @@ export class PiRuntime {
     return messageId === reply?.id ? { seq: child.nextSeq, created_at: piEntryTime({ type: 'message', message: reply }) } : null
   }
 
-  /** What the session-log adapter (session-log.ts) reads; null while the runtime is down. */
-  sessionLogSnapshot(): PiSessionSnapshot | null {
+  /** What the session-log adapter reads; null while down. A page keeps all child headers,
+   * but materializes only its selected child's messages. Omit the scope for a full export. */
+  sessionLogSnapshot(threadId?: string): PiSessionSnapshot | null {
     const manager = this.pi?.session.sessionManager
     if (!manager || this.state !== 'ok') return null
     const entryMessageIds = this.entryMessageIds()
@@ -3480,18 +3481,19 @@ export class PiRuntime {
       entrySeqs: this.entrySeqs,
       transcript: this.transcript.all(),
       children: [...this.children.values()].map((child) => {
-        const agentMessages = child.agent ? child.agent.state.messages : child.agentMessages
+        const selected = threadId === undefined || threadId === child.id
+        const agentMessages = selected ? (child.agent ? child.agent.state.messages : child.agentMessages) : []
         return {
           id: child.id,
           title: child.title,
           agentName: child.agentName,
           createdAt: child.createdAt,
           agentMessages,
-          messageIds: this.childIds(child, agentMessages),
-          seqs: this.childSeqs(child),
+          messageIds: selected ? this.childIds(child, agentMessages) : [],
+          seqs: selected ? this.childSeqs(child, agentMessages) : [],
           nextSeq: child.nextSeq,
           reply: replying(child.agent, child.turnEvents),
-          transcript: child.transcript.all(),
+          transcript: selected ? child.transcript.all() : [],
           busy: child.agent !== null,
         }
       }),

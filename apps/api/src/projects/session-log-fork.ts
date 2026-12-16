@@ -64,9 +64,14 @@ export async function copySessionLog(tx: Tx, input: {
   await tx.insert(sessionLogs).values({ ...log, sessionId, generation: 0, journalSeenAt: null,
     record: { ...await rewriteRecord(log.record), session_id: sessionId, title: `${String(log.record.title ?? 'Conversation')} (fork)` } });
   for (const thread of threads) await tx.insert(sessionLogThreads).values({ ...thread, sessionId, record: await rewriteRecord(thread.record) });
-  for (const message of messages) {
-    const record = await rewriteRecord(message.record);
-    await tx.insert(sessionLogMessages).values({ ...message, sessionId, generation: 0, record, contentHash: sessionLogContentHash(record) });
+  // Bound SQL parameters and rewritten records while avoiding a roundtrip per message.
+  for (let offset = 0; offset < messages.length; offset += 200) {
+    const batch = [];
+    for (const message of messages.slice(offset, offset + 200)) {
+      const record = await rewriteRecord(message.record);
+      batch.push({ ...message, sessionId, generation: 0, record, contentHash: sessionLogContentHash(record) });
+    }
+    await tx.insert(sessionLogMessages).values(batch);
   }
   for (const blob of blobs) {
     if (blob.deletedAt) continue;

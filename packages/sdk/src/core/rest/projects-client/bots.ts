@@ -1,5 +1,5 @@
 /**
- * Bots (project flag `kortix_bot`). Bots v1 (Bots = Agents): a Bot IS a
+ * Bots (project flag `kortix_v2_ux`). Bots v1 (Bots = Agents): a Bot IS a
  * primary agent of kortix.yaml (`agents.<slug>.primary: true`), and `bot_id`
  * is the agent's slug. Name, description and instructions are the agent's
  * title, description and prompt; who may use it is the agent's IAM grants.
@@ -155,15 +155,41 @@ export type BotUpdateInput = Partial<BotCreateInput> & {
   capabilities?: BotCapability[];
 };
 
-/** The caller's one-to-one chat with a Bot: the session to open. */
+/** `running`: the worker's turn runs now. `done` / `failed`: its last turn ended. */
+export type BotChatWorkerStatus = 'running' | 'done' | 'failed';
+
+/** A session working on one thread of a chat. A reply in the thread reaches it. */
+export interface BotChatWorker {
+  run_id: string;
+  session_id: string;
+  /** The thread it works on: the `message_id` of the thread's root message. */
+  thread_root_id: string;
+  status: BotChatWorkerStatus;
+  /** ISO 8601. */
+  created_at: string;
+}
+
+/**
+ * The caller's one-to-one chat with a Bot. A chat with threads (`workers`
+ * present) has no session of its own: each thread has its worker session, and
+ * a person writes with `sendBotMessage`. Without `workers` (an older server),
+ * `session_id` is the chat session to open.
+ */
 export interface BotChat {
   bot_id: string;
-  /** The current session. */
+  /**
+   * The current session. In a chat with threads: the newest worker's session
+   * (or the chat's session from before threads), `''` when there is none yet.
+   */
   session_id: string;
-  /** Starts at 1; +1 each time the API replaces a session that can no longer continue. */
+  /** Starts at 1; +1 each time the API replaces a session that can no longer continue. Always 1 in a chat with threads. */
   generation: number;
   /** The chat's older sessions, newest first, at most 20; read-only history. */
   previous_session_ids: string[];
+  /** The chat's id (`BotMessage.chat_id`). Absent from an older server. */
+  chat_id?: string;
+  /** The sessions working on the chat's threads: every running one, then the newest finished ones. Absent from an older server. */
+  workers?: BotChatWorker[];
   /** People in the chat. v1: always 1 (a one-to-one chat). */
   member_count: number;
 }
@@ -252,7 +278,7 @@ export interface BotChannel {
 }
 
 /**
- * A one-time pairing code for the caller and one Bot (flag `kortix_bot`, on a
+ * A one-time pairing code for the caller and one Bot (flag `kortix_v2_ux`, on a
  * server with an iMessage provider).
  * The person sends `Connect to <Bot>: <code>` from their phone to `line_handle`;
  * `sms_url` opens Messages with that text filled in. `qr_url` is the same link
@@ -334,13 +360,26 @@ export async function unarchiveBot(projectId: string, botId: string): Promise<Bo
   return unwrap(await backendApi.post<Bot>(`${botPath(projectId, botId)}/unarchive`, {}), 'Bot unarchive failed');
 }
 
+/** How `openBotChat` opens the chat. */
+export interface BotChatOpenOptions {
+  /**
+   * Open the chat with threads (`?threads=1`): the API creates no session, and
+   * each thread gets its own worker (`BotChat.workers`). Post with
+   * `sendBotMessage`. Without it the API keeps the behavior an older client
+   * expects: it gets or creates the chat's one session (`session_id`).
+   */
+  threads?: boolean;
+}
+
 /**
- * Get or create the caller's chat with the Bot (`access.use`). Open `session_id` with
- * `useSession`. Safe to call on every mount: the same session comes back
- * until the API replaces it.
+ * Get or create the caller's chat with the Bot (`access.use`). Safe to call on
+ * every mount. With `threads: true` the chat comes back with its `workers` and
+ * no session is created. Without it, open `session_id` with `useSession`: the
+ * same session comes back until the API replaces it.
  */
-export async function openBotChat(projectId: string, botId: string): Promise<BotChat> {
-  return unwrap(await backendApi.post<BotChat>(`${botPath(projectId, botId)}/chat`, {}), 'Bot chat request failed');
+export async function openBotChat(projectId: string, botId: string, options?: BotChatOpenOptions): Promise<BotChat> {
+  const query = options?.threads ? '?threads=1' : '';
+  return unwrap(await backendApi.post<BotChat>(`${botPath(projectId, botId)}/chat${query}`, {}), 'Bot chat request failed');
 }
 
 /** The Bot's runs: the caller's own and channel runs, or all of them with `access.configure`. */
@@ -365,7 +404,7 @@ export async function listAllBotRuns(projectId: string): Promise<BotRun[]> {
 }
 
 /*
- * Bot chat messages (flag `kortix_bot`): the stored DM of the caller's chat
+ * Bot chat messages (flag `kortix_v2_ux`): the stored DM of the caller's chat
  * with a Bot, apart from the sessions that do the work. A `person` message is
  * stored when a prompt reaches the chat session (web, mobile and CLI alike).
  * An `agent` message is a post: `kortix board post` from the chat session or
@@ -376,13 +415,24 @@ export async function listAllBotRuns(projectId: string): Promise<BotRun[]> {
 
 /** `person`: a prompt the person sent. `agent`: a post of the Bot. */
 export type BotMessageAuthor = 'person' | 'agent';
-/** `person`: a prompt the person sent. `cli`: `kortix board post`. `auto`: the turn-end post. */
-export type BotMessageSource = 'person' | 'cli' | 'auto';
+/**
+ * `person`: a message the person sent. `cli`: `kortix board post`. `auto`: the
+ * turn-end post. `notice`: an outcome the Bot could not report itself (its
+ * work could not start, or failed); a host draws it as a quiet error row.
+ */
+export type BotMessageSource = 'person' | 'cli' | 'auto' | 'notice';
 
 /** A file a message carries: a path in the workspace of the session that posted it. */
 export interface BotMessageFile {
   path: string;
   kind: string;
+}
+
+/** A Kortix artifact a chat message hands over. */
+export interface BotMessageArtifact {
+  artifact_id: string;
+  /** `/workspaces/<project_id>/artifacts/<artifact_id>`. */
+  url: string;
 }
 
 /** One message of the DM. */
@@ -400,9 +450,21 @@ export interface BotMessage {
   run_id: string | null;
   /** The task whose session posted it; null when none. */
   task_id: string | null;
+  /**
+   * The thread the message belongs to: the `message_id` of its root. Null for
+   * a top-level message, which is itself a thread root. Absent from an older server.
+   */
+  thread_root_id?: string | null;
+  /**
+   * In a channel (`./board`): the agent a person addressed (person rows) or the
+   * agent that wrote it (agent rows). Null in a 1:1 chat. Absent from an older server.
+   */
+  agent_name?: string | null;
   /** Markdown. */
   text: string;
   files: BotMessageFile[];
+  /** Kortix artifacts the message hands over, oldest first. Each opens at `url`. */
+  artifacts?: BotMessageArtifact[];
   source: BotMessageSource;
   /** ISO 8601. */
   created_at: string;
@@ -415,11 +477,15 @@ export interface BotMessagesResponse {
   has_more: boolean;
 }
 
-/** `before`: only messages with a lower `seq`. `limit`: 1–200, the server's default 50. `q`: only messages whose text contains it, case-insensitive. */
+/**
+ * `before`: only messages with a lower `seq`. `limit`: 1–200, the server's default 50. `q`: only messages whose text contains it, case-insensitive.
+ * `thread_root_id`: only one thread, its root message and every reply in it.
+ */
 export interface BotMessageListOptions {
   before?: number;
   limit?: number;
   q?: string;
+  thread_root_id?: string;
 }
 
 /**
@@ -433,12 +499,43 @@ export async function listBotMessages(projectId: string, botId: string, options?
   if (options?.before !== undefined) params.set('before', String(options.before));
   if (options?.limit !== undefined) params.set('limit', String(options.limit));
   if (options?.q) params.set('q', options.q);
+  if (options?.thread_root_id) params.set('thread_root_id', options.thread_root_id);
   const query = params.toString();
   return unwrap(
     // The caller decides what a refusal means (a host draws the chat without its DM): no toast here.
     await backendApi.get<BotMessagesResponse>(`${botPath(projectId, botId)}/messages${query ? `?${query}` : ''}`, { showErrors: false }),
     'Bot messages request failed',
   );
+}
+
+/** A person's message to their chat with a Bot (`sendBotMessage`). */
+export interface BotMessageSendInput {
+  /** A v4 UUID the client makes (`generateSessionId()`): a retry with the same id returns the same message and starts nothing new. */
+  message_id: string;
+  /** Markdown, at most 32,000 characters. */
+  text: string;
+  /** Files already uploaded to the workspace, by path; at most 10. */
+  files?: { path: string }[];
+  /** Reply in this thread: the `message_id` of a top-level message of the same chat. Absent: the message starts a new thread. */
+  thread_root_id?: string;
+}
+
+/**
+ * Send a person's message to the caller's chat with a Bot (`access.use`,
+ * `POST …/bots/:botId/messages`). The message is stored first and comes back
+ * at once; the Bot's work starts after: a top-level message starts a thread
+ * with its own worker session (`BotChat.workers`), a reply reaches the worker
+ * of its thread. The Bot answers in the chat. A retry with the same
+ * `message_id` resolves the same message. Rejects with an `ApiError`: 429
+ * `bot_thread_limit` (the Bot already works on its most threads at once), 409
+ * `message_id_conflict` (the id names another message), 404 `bot_not_found`,
+ * 403 `bot_forbidden` (a session token), 403 `feature_disabled` (flag off).
+ */
+export async function sendBotMessage(projectId: string, botId: string, input: BotMessageSendInput): Promise<BotMessage> {
+  return unwrap(
+    await backendApi.post<{ message: BotMessage }>(`${botPath(projectId, botId)}/messages`, input, { showErrors: false }),
+    'Bot message send failed',
+  ).message;
 }
 
 /**
@@ -519,7 +616,7 @@ export async function removeBotMember(projectId: string, botId: string, principa
 
 /**
  * Issue a pairing code so the caller can text the Bot over iMessage (`access.use`,
- * flag `kortix_bot`). The code lives 15 minutes; a new code past 3 live ones
+ * flag `kortix_v2_ux`). The code lives 15 minutes; a new code past 3 live ones
  * retires the oldest. With the flag off, rejects with an `ApiError` 403
  * `feature_disabled`; with no iMessage provider on the server, 404 `imessage_unavailable`.
  * @deprecated Bots v1 retired this route (410 bot_route_retired). Kept permanently.
@@ -554,7 +651,7 @@ export async function removeBotImessageHandle(projectId: string, botId: string, 
 }
 
 /*
- * Bot tasks (flag `kortix_bot`): one unit of Bot work a person sees, opens,
+ * Bot tasks (flag `kortix_v2_ux`): one unit of Bot work a person sees, opens,
  * replies to and closes. Every task belongs to the caller's chat with one Bot
  * and is private to the caller, also on a Team Bot. Its child session
  * (`session_id`) is also its reply thread: reply with `createSessionPrompt`.

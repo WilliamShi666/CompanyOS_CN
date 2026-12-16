@@ -14,7 +14,7 @@
  * - A reader suggests (AD2): their level saves nothing, and a save is held.
  *
  * A split config served from its config volume; the writer and the reader
- * hold a share of `/Agents/alpha.yaml`. Every fixture is synthetic.
+ * hold a share of `/Config/agents/alpha.yaml`. Every fixture is synthetic.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { Workspace } from './helpers/config-volume-write-refusal';
@@ -74,15 +74,15 @@ const MEMBER = { actions: ['project.read', 'project.agent.read', 'project.member
 const setFlags = (w: Workspace, pathAccess: boolean) =>
   db.update(projects).set({ metadata: { experimental: { config_volume: true, change_request_automerge: true, path_access: pathAccess } } }).where(eq(projects.projectId, w.projectId));
 
-/** A workspace served from its volume with `path_access` on: a writer and a reader of `/Agents/alpha.yaml`. */
+/** A workspace served from its volume with `path_access` on: a writer and a reader of `/Config/agents/alpha.yaml`. */
 async function world(accounts: string[] = []) {
   const w = await fx.workspace('on', { main: CONFIG(accounts), volume: CONFIG(accounts) });
   await setFlags(w, true);
   await sync.syncProjectConnectors(w.projectId, w.accountId);
   const writer = await personWithId(w, MEMBER, 'agent-page-writer');
-  await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: writer.userId }, 'write');
+  await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: writer.userId }, 'write');
   const reader = await personWithId(w, MEMBER, 'agent-page-reader');
-  await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: reader.userId }, 'read');
+  await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: reader.userId }, 'read');
   return { w, writer, reader };
 }
 

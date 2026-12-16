@@ -18,6 +18,7 @@ export const NOTIFICATION_KINDS = [
   'capture_device_recovered',
   'channel_failed',
   'channel_recovered',
+  'review_waiting',
 ] as const;
 
 export type NotificationKindName = (typeof NOTIFICATION_KINDS)[number];
@@ -56,6 +57,10 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationKindPreferences = {
   // the workspace's managers (channels/core/delivery-health.ts).
   channel_failed: { push: true, email: true },
   channel_recovered: { push: true, email: false },
+  // Proposed changes wait for review (flag `review_automation`): at most one row
+  // per person, workspace and UTC day, on working day 2 and 5 of the wait. Push
+  // only by default; email joins the digest when the person turns it on.
+  review_waiting: { push: true, email: false },
 };
 
 /** Kinds emailed as soon as they happen. Every other kind with email on joins the digest. */

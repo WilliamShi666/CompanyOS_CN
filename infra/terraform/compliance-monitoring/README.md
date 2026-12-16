@@ -17,6 +17,16 @@ It manages:
   `TargetResponseTime` was retired on 2026-08-26 because its 2 s threshold
   flapped on streaming traffic; it is restored at Average > 30 s sustained for
   15 minutes, above the by-design streaming averages.
+- Prod outage alarms that page a person (`prod-outage-alarms.tf`, added
+  after the 2026-12-15 brownout that no alarm reported): API p95 above 8 s for
+  3 minutes, API `/v1` 5xx rate above 2 % (from the API request log, sandbox
+  proxy excluded), and gateway 5xx rate above 5 %. They publish to
+  `kortix-prod-euc1-outage-alerts`, which delivers to the Better Stack AWS
+  CloudWatch integration (an ALARM opens an incident, the OK resolves it).
+  The integration's endpoint is the Secrets Manager secret
+  `kortix-betterstack-cloudwatch-webhook` (eu-central-1). The thresholds and
+  the 7 days of data behind them are in the file's header.
+  `tests/prod_outage_alarms.tftest.hcl` checks them with mocked AWS reads.
 - CPU-utilization CloudWatch alarms for every running EC2 instance in
   eu-west-2, discovered on every plan so replacement workers remain covered
   (Drata DCF-86).

@@ -1,8 +1,10 @@
 /**
- * The runs of a Bot chat (v1, flag `kortix_bot`): one `agent_chat_runs` row
- * per session a chat owns. `chat`: the chat's own sessions (one per
- * generation), recorded by the create (`recordAgentChatSessionRun`) before the
- * box boots. `child`: background work a chat session (or one of its child
+ * The runs of a Bot chat (v1, flag `kortix_v2_ux`): one `agent_chat_runs` row
+ * per session a chat owns. `thread`: the worker of one thread (threads.ts),
+ * recorded by the create (`recordAgentChatSessionRun`) before the box boots,
+ * and settled at each turn end (`settleThreadWorkerTurn`) or by the sweep.
+ * `chat`: the chat's own sessions from before threads (one per generation),
+ * recorded the same way. `child`: background work a chat session (or one of its child
  * runs) starts with the `agent` tool, recorded when session create sees the
  * server-written spawn edge (`recordAgentChatChildRun`), and settled when its
  * turn ends (`finishAgentChatRun`, from `subagent-notice.ts`) or by the
@@ -17,7 +19,7 @@
 import type { BotRun, BotRunStep } from '@kortix/api-contract';
 import { BOT_LIMITS } from '@kortix/api-contract';
 import { agentChatRuns, agentChats, agentChatTasks } from '@kortix/db/schema';
-import { and, desc, eq, gte, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { resolveFeatureFlag } from '../../../feature-flags/registry';
 import { logger } from '../../../lib/logger';
@@ -54,11 +56,18 @@ export function runTitleFromBrief(brief: string | null | undefined): string {
 export interface AgentChatOwner {
   chatId: string;
   projectId: string;
+  /** The chat's agent; in a channel, the agent of the run. */
   agentName: string;
+  /** Set only on a channel's run: the agent it records (a 1:1 run records none). */
+  runAgentName?: string | null;
   /** The person the chat belongs to: every run of it works for them. */
   userId: string;
-  /** The session the chat continues now. */
+  /** The chat's session from before threads. */
   currentSessionId: string | null;
+  /** The run of `sessionId` (`thread`, `chat` or `child`); null when only `currentSessionId` matched. */
+  trigger: string | null;
+  /** The thread the run works on (a `thread` run, or work it started). */
+  threadRootId: string | null;
 }
 
 const ownerColumns = {
@@ -75,30 +84,40 @@ const ownerColumns = {
  */
 export async function agentChatOwnerOfSession(sessionId: string): Promise<AgentChatOwner | null> {
   const [run] = await db
-    .select(ownerColumns)
+    .select({
+      ...ownerColumns,
+      // A 1:1 keeps its own agent and person; a channel's run carries them (board-channels.ts).
+      agentName: sql<string>`coalesce(${agentChats.agentName}, ${agentChatRuns.agentName}, '')`,
+      userId: sql<string>`coalesce(${agentChats.userId}, ${agentChatRuns.requestedByUserId})`,
+      runAgentName: agentChatRuns.agentName,
+      trigger: agentChatRuns.trigger,
+      threadRootId: agentChatRuns.threadRootId,
+    })
     .from(agentChatRuns)
     .innerJoin(agentChats, eq(agentChats.chatId, agentChatRuns.chatId))
     .where(eq(agentChatRuns.sessionId, sessionId))
     .limit(1);
   if (run) return run;
   const [chat] = await db.select(ownerColumns).from(agentChats).where(eq(agentChats.currentSessionId, sessionId)).limit(1);
-  return chat ?? null;
+  // Only a 1:1 has a session of its own.
+  if (!chat?.agentName || !chat.userId) return null;
+  return { ...chat, agentName: chat.agentName, userId: chat.userId, trigger: null, threadRootId: null };
 }
 
 /**
  * What a person's prompt into `sessionId` targets, for the `prompt_sent` event: a Bot chat (a chat's
- * own session), a Bot task (a task's session) or any other session. `session` while `kortix_bot` is
+ * own session), a Bot task (a task's session) or any other session. `session` while `kortix_v2_ux` is
  * off, and when the read fails. Never throws.
  */
 export async function agentChatPromptTarget(projectMetadata: unknown, sessionId: string): Promise<'session' | 'bot_chat' | 'bot_task'> {
-  if (!resolveFeatureFlag(projectMetadata, 'kortix_bot')) return 'session';
+  if (!resolveFeatureFlag(projectMetadata, 'kortix_v2_ux')) return 'session';
   try {
     const [task] = await db.select({ taskId: agentChatTasks.taskId }).from(agentChatTasks).where(eq(agentChatTasks.sessionId, sessionId)).limit(1);
     if (task) return 'bot_task';
     const [chat] = await db
       .select({ trigger: agentChatRuns.trigger })
       .from(agentChatRuns)
-      .where(and(eq(agentChatRuns.sessionId, sessionId), eq(agentChatRuns.trigger, 'chat')))
+      .where(and(eq(agentChatRuns.sessionId, sessionId), inArray(agentChatRuns.trigger, ['chat', 'thread'])))
       .limit(1);
     return chat ? 'bot_chat' : 'session';
   } catch {
@@ -113,10 +132,27 @@ export async function agentChatPromptTarget(projectMetadata: unknown, sessionId:
  * a failure is logged and never fails the create; `ensureAgentChat` writes the
  * same row again.
  */
-export async function recordAgentChatSessionRun(input: { chatId: string; sessionId: string; userId: string; title: string }): Promise<void> {
+export async function recordAgentChatSessionRun(input: {
+  chatId: string;
+  sessionId: string;
+  userId: string;
+  title: string;
+  /** Set: the session is the worker of this thread (`trigger = 'thread'`). */
+  threadRootId?: string | null;
+  /** Set on a channel's thread worker: the agent it runs (a 1:1 run runs the chat's agent). */
+  agentName?: string | null;
+}): Promise<void> {
   await db
     .insert(agentChatRuns)
-    .values({ chatId: input.chatId, sessionId: input.sessionId, trigger: 'chat', requestedByUserId: input.userId, title: input.title.slice(0, TITLE_MAX) })
+    .values({
+      chatId: input.chatId,
+      sessionId: input.sessionId,
+      trigger: input.threadRootId ? 'thread' : 'chat',
+      threadRootId: input.threadRootId ?? null,
+      requestedByUserId: input.userId,
+      agentName: input.agentName ?? null,
+      title: input.title.slice(0, TITLE_MAX),
+    })
     .onConflictDoNothing({ target: agentChatRuns.sessionId })
     .catch(warn('chat run not recorded at create', input.sessionId));
 }
@@ -128,7 +164,7 @@ const TASK_BRIEF_MAX = 8_000;
  * A new session was created by its parent's own box (the server-written spawn
  * edge: the parent is the caller's session credential). When the parent is a
  * Bot chat session or a child run, record the new session as a `child` run of
- * that chat, before the create returns. Nothing while `kortix_bot` is off.
+ * that chat, before the create returns. Nothing while `kortix_v2_ux` is off.
  *
  * Bot tasks, in the same transaction as the run:
  * - `botTaskId` (a person's task, `createAgentChatTask`): the run is linked to that task of the chat.
@@ -145,7 +181,7 @@ export async function recordAgentChatChildRun(input: {
   notifyParent?: boolean;
   botTaskId?: string | null;
 }): Promise<void> {
-  if (!resolveFeatureFlag(input.projectMetadata, 'kortix_bot')) return;
+  if (!resolveFeatureFlag(input.projectMetadata, 'kortix_v2_ux')) return;
   try {
     const owner = await agentChatOwnerOfSession(input.parentSessionId);
     if (!owner) return;
@@ -158,7 +194,11 @@ export async function recordAgentChatChildRun(input: {
           sessionId: input.sessionId,
           parentSessionId: input.parentSessionId,
           trigger: 'child',
+          // Work a thread's worker starts belongs to that thread.
+          threadRootId: owner.threadRootId,
           requestedByUserId: owner.userId,
+          // Work a channel's worker starts runs for the same agent.
+          agentName: owner.runAgentName ?? null,
           title: runTitleFromBrief(input.brief),
         })
         .onConflictDoNothing({ target: agentChatRuns.sessionId })
@@ -172,7 +212,9 @@ export async function recordAgentChatChildRun(input: {
           .returning({ taskId: agentChatTasks.taskId, createdAt: agentChatTasks.createdAt });
         return task ? { taskId: task.taskId, created: false, waitMs: now.getTime() - task.createdAt.getTime() } : null;
       }
-      if (!input.notifyParent || owner.currentSessionId !== input.parentSessionId) return null;
+      // Background work of the chat's top level (a thread's worker, or the session from before threads) is a task.
+      const topLevel = owner.trigger === 'thread' || owner.currentSessionId === input.parentSessionId;
+      if (!input.notifyParent || !topLevel) return null;
       const taskId = randomUUID();
       await tx.insert(agentChatTasks).values({
         taskId,
@@ -240,7 +282,7 @@ export async function finishAgentChatRun(
   const settled = await db
     .update(agentChatRuns)
     .set({ status, finishedAt: now, updatedAt: now, ...(result ? { report, outputs: [...result.outputs] } : {}) })
-    .where(and(eq(agentChatRuns.sessionId, sessionId), eq(agentChatRuns.status, 'running'), eq(agentChatRuns.trigger, 'child')))
+    .where(and(eq(agentChatRuns.sessionId, sessionId), eq(agentChatRuns.status, 'running'), inArray(agentChatRuns.trigger, ['child', 'thread'])))
     .returning({ runId: agentChatRuns.runId, steps: agentChatRuns.steps, createdAt: agentChatRuns.createdAt })
     .catch((error: unknown) => {
       warn('run not settled', sessionId)(error);
@@ -263,7 +305,8 @@ export async function finishAgentChatRun(
       .innerJoin(projectsView, eq(projectsView.projectId, agentChats.projectId))
       .where(eq(agentChatTasks.runId, run.runId))
       .limit(1);
-    if (!task || task.state !== 'started') return null;
+    // Tasks live in 1:1 chats, which always have their agent and person.
+    if (!task || task.state !== 'started' || !task.userId || !task.agentName) return null;
     await db.update(agentChatTasks).set({ updatedAt: now }).where(eq(agentChatTasks.taskId, task.taskId));
     // A turn that armed a reminder and ended is Scheduled, not ready (`deriveBotTaskStatus`): no ready push or event
     // until a later turn ends with no reminder left.
@@ -300,17 +343,17 @@ async function holdsActiveReminder(projectId: string, projectMetadata: unknown, 
  * A prompt reached the session of a Bot task (a person's reply, a reminder fire, the Bot's follow-up): its settled run
  * runs again (`running`, `finished_at` null) and a done task is open again (`started`), with the reminders its close
  * switched off turned back on (`rearmSessionReminders`, as a re-open by PATCH). An archived task stays archived;
- * its run still runs, so its work is not lost. Nothing for any other session, or while `kortix_bot` is off. Best effort:
+ * its run still runs, so its work is not lost. Nothing for any other session, or while `kortix_v2_ux` is off. Best effort:
  * never throws. True when a run was re-opened.
  */
 export async function reopenAgentChatRun(projectMetadata: unknown, sessionId: string): Promise<boolean> {
-  if (!resolveFeatureFlag(projectMetadata, 'kortix_bot')) return false;
+  if (!resolveFeatureFlag(projectMetadata, 'kortix_v2_ux')) return false;
   try {
     const now = new Date();
     const [run] = await db
       .update(agentChatRuns)
       .set({ status: 'running', finishedAt: null, updatedAt: now })
-      .where(and(eq(agentChatRuns.sessionId, sessionId), eq(agentChatRuns.trigger, 'child'), ne(agentChatRuns.status, 'running')))
+      .where(and(eq(agentChatRuns.sessionId, sessionId), inArray(agentChatRuns.trigger, ['child', 'thread']), ne(agentChatRuns.status, 'running')))
       .returning({ runId: agentChatRuns.runId });
     if (!run) return false;
     const [done] = await db
@@ -334,29 +377,39 @@ export async function reopenAgentChatRun(projectMetadata: unknown, sessionId: st
   }
 }
 
-/** True when `sessionId` is a Bot chat's own session (a `chat` run, current or replaced). */
+/** True when `sessionId` speaks in an agent chat itself: a thread's worker, or a session from before threads. */
 export async function isAgentChatSession(sessionId: string): Promise<boolean> {
   const [row] = await db
     .select({ runId: agentChatRuns.runId })
     .from(agentChatRuns)
-    .where(and(eq(agentChatRuns.sessionId, sessionId), eq(agentChatRuns.trigger, 'chat')))
+    .where(and(eq(agentChatRuns.sessionId, sessionId), inArray(agentChatRuns.trigger, ['chat', 'thread'])))
     .limit(1);
   return !!row;
 }
 
 /**
- * Where a report for `parentSessionId` goes: a Bot chat session the chat has replaced since (a rotation) hands it to
- * the chat's current session, so the person still hears it. Any other parent keeps it. Never throws.
+ * Where a report for `parentSessionId` goes, so the person still hears it. A Bot chat session the chat has replaced
+ * since (a rotation) hands it to the chat's current session. A thread worker that a newer worker of its thread
+ * replaced hands it to that worker. Any other parent keeps it. Never throws.
  */
 export async function agentChatReportTarget(parentSessionId: string): Promise<string> {
   try {
     const [row] = await db
-      .select({ currentSessionId: agentChats.currentSessionId })
+      .select({ chatId: agentChatRuns.chatId, trigger: agentChatRuns.trigger, threadRootId: agentChatRuns.threadRootId, currentSessionId: agentChats.currentSessionId })
       .from(agentChatRuns)
       .innerJoin(agentChats, eq(agentChats.chatId, agentChatRuns.chatId))
-      .where(and(eq(agentChatRuns.sessionId, parentSessionId), eq(agentChatRuns.trigger, 'chat')))
+      .where(and(eq(agentChatRuns.sessionId, parentSessionId), inArray(agentChatRuns.trigger, ['chat', 'thread'])))
       .limit(1);
-    return row?.currentSessionId ?? parentSessionId;
+    if (!row) return parentSessionId;
+    if (row.trigger === 'chat') return row.currentSessionId ?? parentSessionId;
+    if (!row.threadRootId) return parentSessionId;
+    const [newest] = await db
+      .select({ sessionId: agentChatRuns.sessionId })
+      .from(agentChatRuns)
+      .where(and(eq(agentChatRuns.chatId, row.chatId), eq(agentChatRuns.threadRootId, row.threadRootId), eq(agentChatRuns.trigger, 'thread')))
+      .orderBy(desc(agentChatRuns.createdAt))
+      .limit(1);
+    return newest?.sessionId ?? parentSessionId;
   } catch {
     return parentSessionId;
   }
@@ -368,11 +421,11 @@ const STOPPED_RUN_SETTLE_MS = 6 * 60 * 60_000;
 const SWEEP_BATCH = 500;
 
 /**
- * Settle every running child run whose session ended without a subagent
- * notice (a crash, a deploy, a stop): `completed` settles `done`; `failed`, a
- * deleted session (no row, or a string `metadata.deletedAt`) settles
- * `failed`; `stopped` before `now - 6 h` settles `done`. Chat runs are never
- * swept. At most 500 rows per call. A tick of the `bot-runs` worker job.
+ * Settle every running child run, and every running thread worker, whose
+ * session ended without a subagent notice or a turn end (a crash, a deploy, a
+ * stop): `completed` settles `done`; `failed`, a deleted session (no row, or a
+ * string `metadata.deletedAt`) settles `failed`; `stopped` before `now - 6 h`
+ * settles `done`. Chat runs from before threads are never swept. At most 500 rows per call. A tick of the `bot-runs` worker job.
  * The run and its task take `updated_at = now`, so the task moves up its list.
  * A swept run has no report and sends no push: its turn end was lost.
  */
@@ -388,7 +441,7 @@ export async function sweepStaleAgentChatRuns(now: Date = new Date()): Promise<{
         FROM kortix.agent_chat_runs r
         LEFT JOIN kortix.project_sessions s ON s.session_id = r.session_id
        WHERE r.status = 'running'
-         AND r.trigger = 'child'
+         AND r.trigger IN ('child', 'thread')
          AND (
            s.session_id IS NULL
            OR jsonb_typeof(s.metadata -> 'deletedAt') = 'string'
@@ -448,7 +501,8 @@ export function serializeAgentChatRun(row: RunRow, botId: string): BotRun {
     bot_id: botId,
     session_id: row.sessionId,
     parent_session_id: row.parentSessionId,
-    trigger: row.trigger === 'chat' ? 'chat' : 'child',
+    // A thread's worker is the chat's own session on the wire.
+    trigger: row.trigger === 'chat' || row.trigger === 'thread' ? 'chat' : 'child',
     requested_by_user_id: row.requestedByUserId,
     space_id: null,
     title: row.title,
@@ -491,14 +545,20 @@ export async function loadChildRunCounts(
   if (chatIds.length === 0) return [];
   const since = new Date(now.getTime() - RECENT_RUN_DAYS * 24 * 60 * 60_000);
   const rows = await db
-    .select({ chatId: agentChatRuns.chatId, sessionId: agentChatRuns.sessionId, status: agentChatRuns.status, createdAt: agentChatRuns.createdAt })
+    .select({ chatId: agentChatRuns.chatId, sessionId: agentChatRuns.sessionId, trigger: agentChatRuns.trigger, status: agentChatRuns.status, createdAt: agentChatRuns.createdAt })
     .from(agentChatRuns)
     .where(
       and(
         inArray(agentChatRuns.chatId, [...chatIds]),
-        eq(agentChatRuns.trigger, 'child'),
+        // A thread's worker counts while it works (the agent shows working); only background work lists as a working session.
+        or(eq(agentChatRuns.trigger, 'child'), and(eq(agentChatRuns.trigger, 'thread'), eq(agentChatRuns.status, 'running'))),
         sql`(${agentChatRuns.status} = 'running' or ${agentChatRuns.createdAt} >= ${since.toISOString()}::timestamptz)`,
       ),
     );
-  return rows.map((row) => ({ chatId: row.chatId, sessionId: row.sessionId, running: row.status === 'running', recent: row.createdAt >= since }));
+  return rows.map((row) => ({
+    chatId: row.chatId,
+    sessionId: row.sessionId,
+    running: row.status === 'running',
+    recent: row.trigger === 'child' && row.createdAt >= since,
+  }));
 }

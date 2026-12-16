@@ -1,5 +1,5 @@
 /**
- * The idempotency key of a Bot chat session create (v1, flag `kortix_bot`).
+ * The idempotency key of a Bot chat session create (v1, flag `kortix_v2_ux`).
  * The rule of v0 (`lib/bots/chat-key.ts`), keyed on the chat: one chat per
  * (agent, person).
  */

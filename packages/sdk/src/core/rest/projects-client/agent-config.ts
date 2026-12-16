@@ -220,7 +220,7 @@ export interface AgentConfigResponse {
   builtin?: 'my_kortix';
   /**
    * With `path_access` on, for a person: their level on the agent's file
-   * `/Agents/<name>.yaml` and what it saves. `manage` saves every change;
+   * `/Config/agents/<name>.yaml` and what it saves. `manage` saves every change;
    * `write` saves the keys in `saves` (the agent's content: prompt, model,
    * skills, ...) and sends a change of any other key (a permission line:
    * connectors, secrets, apps, Kortix permissions, ...) as a suggestion a
@@ -304,7 +304,7 @@ export async function updateAgentConfig(
  *
  * With the config volume on, a save of an agent's block that needs a level
  * the writer lacks (with `path_access` on: a permission line such as
- * `connectors` or `secrets` at write on `/Agents/<name>.yaml`, any change at
+ * `connectors` or `secrets` at write on `/Config/agents/<name>.yaml`, any change at
  * read), or an agent session's save its agent may not apply alone, is held
  * for a person: the API answers 202 and saves nothing. `updateAgentConfig`
  * throws that answer as an `ApiError` (`status` 202, `code`

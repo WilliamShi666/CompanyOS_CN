@@ -318,7 +318,7 @@ export function registerSessionPromptsRoutes(): void {
       // at create would let a member send the first message as their granted
       // agent and every one after it as any other agent in the manifest. Falls
       // back to the session's own agent when the prompt names none. A Bot's
-      // chat also runs for whoever may use the Bot (the session id, flag `kortix_bot`).
+      // chat also runs for whoever may use the Bot (the session id, flag `kortix_v2_ux`).
       await resolveAndAuthorizeAgent(c, loaded, projectId, overrides.agent, visible.row.agentName, undefined, visible.row.spaceId, visible.row.sessionId);
       // `path_access` on (OQ2, AD32): the box holds its agent's view of the config; another agent runs in a new session.
       const switchRefused = await viewAgentSwitchRefusal(loaded.row, visible.row.agentName, overrides.agent, 'turn');
@@ -480,10 +480,10 @@ export function registerSessionPromptsRoutes(): void {
         });
       }
 
-      // A reply into a Bot task's session re-opens its run, and a done task (`kortix_bot`). Never throws.
+      // A reply into a Bot task's session re-opens its run, and a done task (`kortix_v2_ux`). Never throws.
       if (!enqueued.deduped) await reopenAgentChatRun(loaded.row.metadata, sessionId);
 
-      // A person's prompt into a Bot chat's own session joins the chat's DM (`kortix_bot`): web, mobile and the CLI
+      // A person's prompt into a Bot chat's own session joins the chat's DM (`kortix_v2_ux`): web, mobile and the CLI
       // all send here, and so do an OAuth app (the Kortix MCP `send_message`) and an API key acting for the person.
       // Keyed on the prompt's own id, so a retry (deduped) stores it once; awaited, so the person's row takes its
       // place before any post of the turn it starts. A session-bound credential (an agent's task report, a pointer
@@ -541,7 +541,7 @@ export function registerSessionPromptsRoutes(): void {
       });
 
       // A person's prompt; an agent's session token or an API key is not a person.
-      // `target`: a Bot chat, a Bot task or any other session (one read, only while `kortix_bot` is on). Not awaited.
+      // `target`: a Bot chat, a Bot task or any other session (one read, only while `kortix_v2_ux` is on). Not awaited.
       const promptModel =
         promptModelRef(overrides.model) ??
         (typeof (visible.row.metadata as Record<string, unknown> | null)?.model === 'string'
@@ -687,7 +687,7 @@ export function registerSessionPromptsRoutes(): void {
       const actor = { userId: loaded.userId, managesSession: visible.canManageLifecycle };
       // The audit row names whose prompt was removed, not only who removed it.
       const removed = async (row: Parameters<typeof serializeRemovedPrompt>[0]) => {
-        // A Bot chat's DM drops the person's message with its prompt (`kortix_bot`). Never throws.
+        // A Bot chat's DM drops the person's message with its prompt (`kortix_v2_ux`). Never throws.
         await deletePersonMessage(loaded.row.metadata, row.commandId);
         annotateAuditEvent({
           resourceType: 'session_prompt',
@@ -793,7 +793,7 @@ export function registerSessionPromptsRoutes(): void {
         // No drain kick and no hold release: an edit changes a waiting message,
         // it does not send one. `POST /prompts` would do both.
         outcome = await editInboxPrompt(sessionId, promptId, text, { userId: loaded.userId });
-        // A Bot chat's DM shows the person's message as edited (`kortix_bot`), also when the interrupt below
+        // A Bot chat's DM shows the person's message as edited (`kortix_v2_ux`), also when the interrupt below
         // finds the row already with the agent: the text changed. Never throws.
         if (outcome.outcome === 'edited') await editPersonMessage(loaded.row.metadata, outcome.row.commandId, text);
       }

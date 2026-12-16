@@ -1,5 +1,5 @@
 /**
- * Bot task product events (flag `kortix_bot`). Ids and kinds only: never a
+ * Bot task product events (flag `kortix_v2_ux`). Ids and kinds only: never a
  * title, a step, reply text or a Bot slug. The Bot is sent as `bot_kind`
  * (`my_kortix` or `custom`). Sent after the database write, never awaited,
  * never throws (shared/product-analytics.ts).

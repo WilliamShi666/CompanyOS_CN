@@ -647,6 +647,34 @@ const treeEntry = (e: ListedEntry): ConfigTreeEntry => ({
   ...(Number.isInteger(e.mode) ? { mode: (e.mode as number) & 0o777 } : {}),
 });
 
+/**
+ * The names of the entries at the top of the config at version `at`: its
+ * files and its folders, one level, no symlink (decision AD81: the seed
+ * gives the rest of the config its level entry by entry). Pages until the
+ * listing ends; each page stops with its own 60 s timeout. Throws
+ * `ConfigVersionInvalidError` for an unknown version.
+ */
+export async function listConfigTopEntries(cv: ConfigVolume, at: string): Promise<string[]> {
+  const names = new Set<string>();
+  let cursor: string | undefined;
+  try {
+    do {
+      const signal = AbortSignal.timeout(60_000);
+      const page = await whileIndexPending(() => listVolumeFilesPage(cv.volume, '/', { recursive: false, cursor, at, signal, limit: CONFIG_LIST_PAGE_ENTRIES }));
+      for (const e of page.entries as ListedEntry[]) {
+        const name = e.path.replace(/^\/+/, '').split('/')[0];
+        if (name && (e.type === 'file' || e.type === 'dir')) names.add(name);
+      }
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor);
+  } catch (err) {
+    if (isUnknownVersion(err)) throw unknownVersionError(at, err);
+    if (isMissingPath(err)) return [];
+    throw err;
+  }
+  return sortUtf8By([...names], (name) => name);
+}
+
 /** Sorts `files` in byte order of the UTF-8 paths, as git lists a tree (`localeCompare` would put `B.md` after `a.md`), with no allocation per comparison. */
 const sortedByPath = (files: ConfigTreeEntry[]) => sortUtf8By(files, (file) => file.path);
 

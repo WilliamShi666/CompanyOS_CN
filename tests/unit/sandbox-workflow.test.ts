@@ -587,7 +587,7 @@ describe('native test-lane workflow', () => {
     expect(hook).not.toContain('verify-attestation');
   });
 
-  test('a push to dev triggers guards, path-gated infra, and the requested TestFlight build', () => {
+  test('a push to dev triggers guards and path-gated infra', () => {
     // 2026-10-03 (Actions minutes). Dev deploy, CI, CodeQL, Drata and the
     // desktop build are dispatch, schedule, or release-branch only. Tests runs
     // nightly and on the staging pull request (testing reset, 2026-10-16).
@@ -613,7 +613,6 @@ describe('native test-lane workflow', () => {
       'deploy-api-router-dev.yml', // path-gated: the router worker
       'i18n-catalogs.yml', // path-gated: translations
       'kortixd-lockfile.yml', // path-gated: the daemon's package.json and bun.lock
-      'mobile-testflight.yml', // requested: mobile inputs, TestFlight only
       'secret-scan.yml', // ~15 s
       'secrets-guard.yml', // ~15 s
       'terraform-apply-global.yml', // path-gated: infra/terraform roots
@@ -622,6 +621,8 @@ describe('native test-lane workflow', () => {
     for (const file of ['ci.yml', 'secret-scan.yml', 'secrets-guard.yml', 'codeql.yml']) {
       expect(readFileSync(resolve(dir, file), 'utf8'), file).toMatch(/pull_request:[\s\S]*?branches: \[prod\]/);
     }
+    // One EAS iOS build a day at most, not one per mobile merge (2026-12-15).
+    expect(readFileSync(resolve(dir, 'mobile-testflight.yml'), 'utf8')).toMatch(/^ {2}schedule:\n {4}- cron: '/m);
     const deployDev = readFileSync(resolve(dir, 'deploy-dev.yml'), 'utf8');
     expect(deployDev).toContain('workflow_dispatch:');
     expect(deployDev).toMatch(/^ {6}surface:\n(?:.*\n)*? {8}default: changed/m);

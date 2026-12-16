@@ -1,5 +1,5 @@
 /**
- * What session create does for a Bot chat (v1, flag `kortix_bot`). Read by
+ * What session create does for a Bot chat (v1, flag `kortix_v2_ux`). Read by
  * `session-create.ts`; imports no session-lifecycle code.
  *
  * - A chat session: only `ensureAgentChat` passes its chat id
@@ -14,7 +14,7 @@
  *   (`recordAgentChatChildRun`, runs.ts).
  */
 import { AGENT_CHAT_NOTE_CONTEXT_KEY } from '@kortix/api-contract';
-import { agentChats } from '@kortix/db/schema';
+import { agentChatChannels, agentChats } from '@kortix/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { resolveFeatureFlag } from '../../../feature-flags/registry';
 import { logger } from '../../../lib/logger';
@@ -26,6 +26,7 @@ import type { ProjectRow } from '../serializers';
 import { agentChatNote, agentChatVersion } from './chat-note';
 import { loadAgentProfiles, profileOf, type AgentProfile } from './profiles';
 import { botPrompts, loadBotRoster, type BotAgent } from './roster';
+import { displayNameOf } from '../../review-policy-view';
 import { agentChatOwnerOfSession } from './runs';
 
 /**
@@ -45,18 +46,24 @@ export async function agentChatStamp(
   manifest: ParsedManifest | null,
   bot: BotAgent,
   profile: AgentProfile,
+  /** Set: the note of this thread's worker (threads.ts). */
+  threadRootId: string | null = null,
+  /** Set: the worker works in this channel (board-channels.ts), for this person. */
+  channel: { name: string; topic: string; askedBy: string } | null = null,
 ): Promise<{ note: string; version: string | null }> {
   const prompt = (await botPrompts(project, manifest, [bot])).get(bot.slug) ?? null;
   // The note follows the mount policy: My Kortix never mounts /drives/agent (`agentFolderEligible`), whatever its switch.
-  const note = agentChatNote({ name: bot.name, driveEnabled: profile.driveEnabled && !bot.builtin });
+  const note = agentChatNote({ name: bot.name, driveEnabled: profile.driveEnabled && !bot.builtin, threadRootId, channel });
   return { note, version: prompt === null ? null : agentChatVersion({ note, title: bot.name, prompt, model: bot.model }) };
 }
 
 export interface AgentChatSessionContext {
   chatId: string;
-  /** The person the chat belongs to. */
+  /** The person the chat belongs to; in a channel, the person the worker runs as. */
   userId: string;
   agentName: string;
+  /** `channel`: a channel thread's worker; its run records `agentName`. */
+  kind: 'dm' | 'channel';
   /** The `chat` run's title. */
   title: string;
   /** The runtime_context entries the platform sets on the chat session. */
@@ -66,32 +73,74 @@ export interface AgentChatSessionContext {
 /**
  * The context of a chat session of chat `chatId` in `project`, or null when
  * `chatId` names no v1 chat there (a v0 Bot id: session create then takes the
- * v0 path) or the chat's agent is no Bot any more.
+ * v0 path) or the chat's agent is no Bot any more. `threadRootId`: the
+ * session is that thread's worker, and its note says so.
  */
-export async function agentChatSessionContext(project: ProjectRow, chatId: string): Promise<AgentChatSessionContext | null> {
+export async function agentChatSessionContext(
+  project: ProjectRow,
+  chatId: string,
+  threadRootId: string | null = null,
+  /** The create's own agent and person: a channel has neither, so its worker runs these. */
+  createdAs: { agentName: string; userId: string } | null = null,
+): Promise<AgentChatSessionContext | null> {
   if (!isUuid(chatId)) return null;
-  const [chat] = await db
-    .select({ chatId: agentChats.chatId, agentName: agentChats.agentName, userId: agentChats.userId })
+  const [row] = await db
+    .select({ chatId: agentChats.chatId, kind: agentChats.kind, agentName: agentChats.agentName, userId: agentChats.userId, channelName: agentChatChannels.name, topic: agentChatChannels.topic })
     .from(agentChats)
+    .leftJoin(agentChatChannels, eq(agentChatChannels.chatId, agentChats.chatId))
     .where(and(eq(agentChats.chatId, chatId), eq(agentChats.projectId, project.projectId)))
     .limit(1);
-  if (!chat) return null;
+  if (!row) return null;
+  if (row.kind === 'channel') return channelWorkerContext(project, { chatId: row.chatId, name: row.channelName ?? '', topic: row.topic ?? '' }, threadRootId, createdAs);
+  if (!row.agentName || !row.userId) return null;
+  const chat = { chatId: row.chatId, agentName: row.agentName, userId: row.userId };
   try {
     const roster = await loadBotRoster(project);
     const bot = roster.bots.find((entry) => entry.slug === chat.agentName);
     const profile = profileOf(await loadAgentProfiles(project.projectId, [chat.agentName]), chat.agentName);
     // The agent left the roster between the open and the create: the session still runs it, with the note of a Bot named as its slug.
-    const stamp = await agentChatStamp(project, roster.manifest, bot ?? fallbackBot(chat.agentName), profile);
+    const stamp = await agentChatStamp(project, roster.manifest, bot ?? fallbackBot(chat.agentName), profile, threadRootId);
     return {
       chatId: chat.chatId,
       userId: chat.userId,
       agentName: chat.agentName,
+      kind: 'dm',
       title: `Chat with ${bot?.name ?? chat.agentName}`,
       context: { [AGENT_CHAT_NOTE_CONTEXT_KEY]: stamp.note, ...(stamp.version === null ? {} : { [AGENT_CHAT_VERSION_CONTEXT_KEY]: stamp.version }) },
     };
   } catch (error) {
     logger.warn('[agent-bots] chat context not built', { chat_id: chatId, error: error instanceof Error ? error.message : String(error) });
-    return { chatId: chat.chatId, userId: chat.userId, agentName: chat.agentName, title: `Chat with ${chat.agentName}`, context: {} };
+    return { chatId: chat.chatId, userId: chat.userId, agentName: chat.agentName, kind: 'dm', title: `Chat with ${chat.agentName}`, context: {} };
+  }
+}
+
+/**
+ * The context of a channel thread's worker (threads.ts): the agent and the
+ * person come from the create, never from the chat row. Null without a thread
+ * or an agent: a channel has no session of its own.
+ */
+async function channelWorkerContext(
+  project: ProjectRow,
+  channel: { chatId: string; name: string; topic: string },
+  threadRootId: string | null,
+  createdAs: { agentName: string; userId: string } | null,
+): Promise<AgentChatSessionContext | null> {
+  if (!threadRootId || !createdAs?.agentName) return null;
+  const base = { chatId: channel.chatId, userId: createdAs.userId, agentName: createdAs.agentName, kind: 'channel' as const, title: `#${channel.name}` };
+  try {
+    const roster = await loadBotRoster(project);
+    const bot = roster.bots.find((entry) => entry.slug === createdAs.agentName);
+    const profile = profileOf(await loadAgentProfiles(project.projectId, [createdAs.agentName]), createdAs.agentName);
+    const askedBy = (await displayNameOf(createdAs.userId)) ?? 'A person';
+    const stamp = await agentChatStamp(project, roster.manifest, bot ?? fallbackBot(createdAs.agentName), profile, threadRootId, {
+      name: channel.name,
+      topic: channel.topic,
+      askedBy,
+    });
+    return { ...base, context: { [AGENT_CHAT_NOTE_CONTEXT_KEY]: stamp.note, ...(stamp.version === null ? {} : { [AGENT_CHAT_VERSION_CONTEXT_KEY]: stamp.version }) } };
+  } catch (error) {
+    logger.warn('[agent-bots] channel worker context not built', { chat_id: channel.chatId, error: error instanceof Error ? error.message : String(error) });
+    return { ...base, context: {} };
   }
 }
 
@@ -111,7 +160,7 @@ export async function agentChatChildContext(input: {
   callerSessionId: string | null | undefined;
 }): Promise<Record<string, boolean> | null> {
   if (!input.parentSessionId || input.parentSessionId !== input.callerSessionId) return null;
-  if (!resolveFeatureFlag(input.projectMetadata, 'kortix_bot')) return null;
+  if (!resolveFeatureFlag(input.projectMetadata, 'kortix_v2_ux')) return null;
   try {
     return (await agentChatOwnerOfSession(input.parentSessionId)) ? { [BOT_CONTEXT_KEYS.task]: true } : null;
   } catch (error) {

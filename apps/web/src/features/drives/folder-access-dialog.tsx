@@ -57,7 +57,7 @@ export { AccessRow, DerivedAccessRow, GrantAvatar, NotGrantableNote, folderName 
  *   and everyone who may use that agent can open it.
  * - `path_access` on, a Files folder: people and teams too (agents while
  *   `shared_drives` is on). `/Project` follows repository access: agents only.
- * - `path_access` on, a config path (`/Agents`, `/Skills`, `/Config`): its
+ * - `path_access` on, a config path (`/Config` and everything in it): its
  *   people, teams and agents, and its general access ({@link ConfigAccessForm}).
  *
  * Nothing is written until Save, and the server checks every write.

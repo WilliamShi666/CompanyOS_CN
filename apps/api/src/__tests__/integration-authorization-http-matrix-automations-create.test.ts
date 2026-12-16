@@ -173,4 +173,4 @@ registerAuthorizationMatrix('automations-create', {
       }
     });
   },
-}, { metadata: { experimental: { kortix_bot: true, goals: true, reminders: true } } });
+}, { metadata: { experimental: { kortix_v2_ux: true, goals: true, reminders: true } } });

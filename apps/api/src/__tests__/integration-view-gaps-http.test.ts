@@ -19,8 +19,8 @@
  * 7. A flag-off config change may write a file an extension's pi source or
  *    a template dockerfile names: those are config paths now.
  *
- * The agent `worker` holds, by config grants: write on `/Agents/b.yaml`,
- * read on `/Skills`, and read on each top folder a test names. Every fixture
+ * The agent `worker` holds, by config grants: write on `/Config/agents/b.yaml`,
+ * read on `/Config/skills`, and read on each top folder a test names. Every fixture
  * is synthetic.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
@@ -162,7 +162,7 @@ describe('2. an agent key reads the config history at its agent\'s level (A4.9)'
 
   // Read on every top folder: no top is below read, so the seeded agent scope hides nothing, and only the level can.
   test('view mode: of a version that changes four paths, the key (read on every top folder) sees the two config files, never docs/open.md or workspace content, in the commit, its diff and the config version routes; the owner sees all four', async () => {
-    const w = await workspace(true, { files: OPEN, reads: ['/Agents', '/Config'] });
+    const w = await workspace(true, { files: OPEN, reads: ['/Config/agents', '/Config'] });
     const id = await landed(w, MIXED);
     const key = await agentKey(w, LIST);
     const config = ['agents/b.yaml', 'workflows/daily.md'];
@@ -172,7 +172,7 @@ describe('2. an agent key reads the config history at its agent\'s level (A4.9)'
   });
 
   test('flag off: the agent key sees every path of the version, as before', async () => {
-    const w = await workspace(false, { files: OPEN, reads: ['/Agents', '/Config'] });
+    const w = await workspace(false, { files: OPEN, reads: ['/Config/agents', '/Config'] });
     const id = await landed(w, MIXED);
     const key = await agentKey(w, LIST);
     expect(await historySeen(w, key, id)).toEqual({ status: [200, 200], files: MIXED_PATHS, patched: MIXED_PATHS });
@@ -182,7 +182,7 @@ describe('2. an agent key reads the config history at its agent\'s level (A4.9)'
 
 describe('3. a config version follows the reader\'s level on every path (A4.9)', () => {
   test('view mode: a session with read on every top folder sees the config files, never docs/open.md (no manifest names it) or workspace content', async () => {
-    const w = await workspace(true, { files: OPEN, reads: ['/Agents', '/Config'] });
+    const w = await workspace(true, { files: OPEN, reads: ['/Config/agents', '/Config'] });
     const id = await landed(w, MIXED);
     const s = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
     expect(await versionSeen(w, s.bearer.token, id, MIXED_PATHS)).toEqual({
@@ -195,12 +195,12 @@ describe('3. a config version follows the reader\'s level on every path (A4.9)',
     expect([text.includes('docs/open'), text.includes('open doc'), text.includes('memory/')]).toEqual([false, false, false]);
   });
 
-  test('view mode: a member without project.file.read whose level reads /Agents sees no /Config file below read', async () => {
+  test('view mode: a member without project.file.read whose level reads /Config/agents sees no /Config file below read', async () => {
     const w = await workspace(true, { files: OPEN });
     const id = await landed(w, MIXED);
     const member = await fx.personWithout(w, ['project.file.read', 'project.file.write', 'project.gitops.read', 'project.gitops.push']);
     const { storeGrant } = await import('./helpers/path-access-fixtures');
-    await storeGrant(w, 'config', '/Agents', { type: 'user', id: member.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents', { type: 'user', id: member.userId }, 'read');
     const seen = await versionSeen(w, member.bearer.token, id, MIXED_PATHS);
     expect([seen.status, seen.listed, seen.diff]).toEqual([[200, 200], ['agents/b.yaml'], ['agents/b.yaml']]);
   });
@@ -282,14 +282,14 @@ describe('4. a write whose scope the config cannot decide (A4.9)', () => {
     expect(JSON.stringify(r.body).includes('memory')).toBe(false);
   });
 
-  test("view mode: everyone's access on /Agents is removed; agents/b.yaml does not parse: the session of a member who may use agent b gets 409 config_invalid naming no file its level does not read", async () => {
+  test("view mode: everyone's access on /Config/agents is removed; agents/b.yaml does not parse: the session of a member who may use agent b gets 409 config_invalid naming no file its level does not read", async () => {
     const w = await workspace(true);
     const member = await scopedMember(w);
     const s = await fx.myKortixSession(w, member.userId);
     const head = await landed(w, broken('b'));
     const { db } = await import('../shared/db');
     const { sql } = await import('drizzle-orm');
-    await db.execute(sql`delete from kortix.role_assignments where scope_id = ${w.projectId} and object_type = 'config' and object_id = '/Agents' and principal_type <> 'service_account'`);
+    await db.execute(sql`delete from kortix.role_assignments where scope_id = ${w.projectId} and object_type = 'config' and object_id = '/Config/agents' and principal_type <> 'service_account'`);
     await db.execute(sql`update kortix.projects set metadata = jsonb_set(metadata, '{path_access_seed}', coalesce(metadata->'path_access_seed', '{"version":"synthetic","at":"2026-01-01T00:00:00Z"}'::jsonb) || '{"general": true}'::jsonb) where project_id = ${w.projectId}`);
     clearAuthorizeCaches();
     const r = await push(w, s.bearer.token, 'agents/b.yaml', FIX);

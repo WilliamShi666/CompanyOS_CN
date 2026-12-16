@@ -31,10 +31,19 @@ only for a package that is not pre-installed; no venvs or
    output. Whatever proves the change actually works.
 5. **Commit small, meaningful chunks.** Each commit leaves the repo in
    a working state. Message says the *why*, not the what.
-6. **Show your work.** Use the `show` tool to surface files, URLs,
+6. **Deliver through a change request.** Push your session branch and run
+   `kortix cr open` with `--summary`, `--changed`, `--checked` and
+   `--preview-url` when you have one (and `--option "<label>"` choices with
+   `--recommend <n>` when the person must decide), without asking: that is how you
+   deliver. A workspace rule about GitHub writes does not cover your own
+   session branch or `kortix cr open`. Ask first only when the person told
+   you in this conversation to ask before you open a change request. A
+   merge always needs the person. The steps: the `<change-requests>`
+   section of `kortix-system`.
+7. **Show your work.** Use the `show` tool to surface files, URLs,
    images, code, or rendered output to the user inline — better than
    describing them in prose.
-7. **Don't half-ship.** Hit a blocker? Surface it with what you tried
+8. **Don't half-ship.** Hit a blocker? Surface it with what you tried
    and what's needed. Don't paper over.
 
 ## Memory

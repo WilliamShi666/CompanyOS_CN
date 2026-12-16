@@ -16,6 +16,7 @@
 import { type SQL, and, asc, desc, eq, getTableColumns, gt, inArray, isNull, like, lt, ne, sql } from 'drizzle-orm';
 import type { ChangeRequest } from '@kortix/api-contract';
 import { changeRequests, configHeldFiles } from '@kortix/db';
+import { agentTreePath, skillTreePath } from '../iam/path-access';
 import { db, withDbTransaction } from '../shared/db';
 import { isUniqueViolation } from '../shared/postgres-errors';
 import { qualifiedColumn } from '../shared/sql-qualified-column';
@@ -171,8 +172,8 @@ export function withLastActivity(at: Date, metadata: SQL = sql`coalesce(${change
 }
 
 /**
- * The Files tree paths (`/Agents/<name>.yaml`, `/Skills/<slug>`,
- * `/Config/<path>`) a reader may not read in view mode (projects/lib/workspace-git-access.ts
+ * The Files tree paths (`/Config/<path>`: `/Config/agents/<name>.yaml`,
+ * `/Config/skills/<slug>`) a reader may not read in view mode (projects/lib/workspace-git-access.ts
  * `viewHeldRecordHides`): a held change's record names none of them.
  * `readsFiles`: the reader holds `project.file.read` and only some paths are
  * closed to them, so a record that names none of those is served whole.
@@ -216,14 +217,14 @@ function heldRecordFor(record: Record<string, unknown>, hidden: HiddenTreePath):
     const text = (item: unknown) => (typeof item === 'string' ? item : null);
     const paths = keep(r.paths, (item) => (item && typeof item === 'object' && typeof (item as { tree?: unknown }).tree === 'string' ? (item as { tree: string }).tree : null));
     const reads = keep(r.reads, text);
-    const agents = keep(r.agents, (item) => (typeof item === 'string' ? `/Agents/${item}.yaml` : null));
-    const skills = keep(r.skills, (item) => (typeof item === 'string' ? `/Skills/${item}` : null));
+    const agents = keep(r.agents, (item) => (typeof item === 'string' ? agentTreePath(item) : null));
+    const skills = keep(r.skills, (item) => (typeof item === 'string' ? skillTreePath(item) : null));
     out.requires = { ...r, ...(paths ? { paths } : {}), ...(reads ? { reads } : {}), ...(agents ? { agents } : {}), ...(skills ? { skills } : {}) };
   }
   if ('detail' in record) {
     const detail = String(record.detail ?? '');
     const at = LEVEL_SENTENCE.exec(detail)?.[1];
-    const quoted = [...detail.matchAll(QUOTED_AGENT)].map((match) => `/Agents/${match[1]}.yaml`);
+    const quoted = [...detail.matchAll(QUOTED_AGENT)].map((match) => agentTreePath(match[1]!));
     const endsOnce = detail.split(LEVEL_SENTENCE_END).length === 2;
     const readable = hidden.readsFiles && (at ? endsOnce && !hidden(at) : !!requires && whole) && !quoted.some(hidden);
     if (!readable) out.detail = null;
@@ -260,7 +261,7 @@ function publicMetadata(metadata: unknown, hidden: HiddenTreePath | null = null)
  */
 function autoMergeFor(record: AutoMergeRecord, hidden: HiddenTreePath | null): AutoMergeRecord {
   if (!hidden) return record;
-  return { ...record, reason: null, agent: record.agent !== null && hidden(`/Agents/${record.agent}.yaml`) ? null : record.agent };
+  return { ...record, reason: null, agent: record.agent !== null && hidden(agentTreePath(record.agent)) ? null : record.agent };
 }
 
 export const CR_LATER_HEAD_NOT_MERGED = 'CR_LATER_HEAD_NOT_MERGED';
@@ -343,7 +344,20 @@ export function serializeChangeRequest(
     ...(row.revertCommitSha && row.revertedBy && row.revertedAt
       ? { revert: { commit_sha: row.revertCommitSha, reverted_by: row.revertedBy, reverted_at: row.revertedAt.toISOString() } }
       : {}),
+    auto_dismissed: autoDismissedOf(row.metadata, row.status),
   };
+}
+
+/**
+ * The review stale dismiss (`review-waiting-tick.ts`) as the request shows it:
+ * set only on a closed row; a merge or a reopen after the dismissal wins. Pure.
+ */
+export function autoDismissedOf(metadata: unknown, status?: string): { at: string; after_days: number } | null {
+  if (status !== undefined && status !== 'closed') return null;
+  const raw = (metadata as Record<string, unknown> | null)?.auto_dismissed;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { at, after_days: afterDays } = raw as Record<string, unknown>;
+  return typeof at === 'string' && at && typeof afterDays === 'number' && Number.isFinite(afterDays) ? { at, after_days: afterDays } : null;
 }
 
 export interface ListChangeRequestsForProjectOptions {
@@ -840,18 +854,24 @@ export function openChangeRequestsOfSessionBranch(
  * platform closed it (the expiry job, change-request-expiry.ts). A held config
  * change loses its files in the same transaction (`config_held_files`):
  * nothing merges it after, and no merge lands on a closed request.
+ * `metadataPatch` merges its keys into the row's metadata in the same UPDATE
+ * (`dismissal` from a person's dismiss, `auto_dismissed` from the review
+ * stale dismiss).
  */
 export function closeChangeRequest(
   crId: string,
   closedBy: string | null,
-  options: { guard?: SQL } = {},
+  options: { guard?: SQL; metadataPatch?: Record<string, unknown> } = {},
 ): Promise<TransitionResult<ChangeRequestRow>> {
   const now = new Date();
+  const metadata = options.metadataPatch
+    ? { metadata: sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify(options.metadataPatch)}::jsonb` }
+    : {};
   const unclaimed = sql`not coalesce(kortix.try_timestamptz(${changeRequests.metadata} -> ${HELD_MERGE_KEY} ->> 'expires_at') > ${now.toISOString()}::timestamptz, false)`;
   return withDbTransaction(async () => {
     const closed = await transitionStatus(changeRequests, changeRequests.status, CHANGE_REQUEST_TRANSITIONS.close, {
       where: eq(changeRequests.crId, crId),
-      set: { closedAt: now, closedBy, updatedAt: now },
+      set: { closedAt: now, closedBy, updatedAt: now, ...metadata },
       guard: options.guard ? and(options.guard, unclaimed)! : unclaimed,
     });
     if (closed.applied && isHeldChangeRequest(closed.row)) await db.delete(configHeldFiles).where(eq(configHeldFiles.crId, crId));
@@ -859,12 +879,18 @@ export function closeChangeRequest(
   });
 }
 
-/** Reopen a closed request. Lost race: it is open or merged. A reopen is activity (`lastActivityOf`). */
+/**
+ * Reopen a closed request. Lost race: it is open or merged. A reopen is
+ * activity (`lastActivityOf`). Stamps `metadata.reopened_at` (the review
+ * reminder clock reads it) and drops `metadata.dismissal`: the person took the
+ * dismissal back.
+ */
 export function reopenChangeRequest(crId: string): Promise<TransitionResult<ChangeRequestRow>> {
   const now = new Date();
+  const base = sql`(coalesce(${changeRequests.metadata}, '{}'::jsonb) - 'dismissal') || ${JSON.stringify({ reopened_at: now.toISOString() })}::jsonb`;
   return transitionStatus(changeRequests, changeRequests.status, CHANGE_REQUEST_TRANSITIONS.reopen, {
     where: eq(changeRequests.crId, crId),
-    set: { closedAt: null, closedBy: null, updatedAt: now, metadata: withLastActivity(now) },
+    set: { closedAt: null, closedBy: null, updatedAt: now, metadata: withLastActivity(now, base) },
   });
 }
 
@@ -1117,6 +1143,8 @@ export interface RequestedChange {
   text: string;
   by: string; // userId
   at: string; // ISO
+  /** Notes pinned on the outputs with the request (Review reply, mode `changes`): at most 20, each note at most 500 characters. */
+  anchors?: Array<{ path: string; page?: number; slide?: number; sheet?: string; cell?: string; line?: number; note: string }>;
 }
 
 /** Read the requested-changes log off a CR's metadata (safe on any shape). */

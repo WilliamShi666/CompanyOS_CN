@@ -202,6 +202,19 @@ export async function mayReadProjects(
   return out;
 }
 
+/** The projects among `projectIds` whose change requests `userId` may read now (`project.gitops.read`): a `review_waiting` row's gate. */
+export async function mayReadProjectChangeRequests(
+  userId: string,
+  accountId: string,
+  projectIds: readonly string[],
+): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!userId || projectIds.length === 0) return out;
+  const accessible = await projectAccess(userId, accountId, PROJECT_ACTIONS.PROJECT_GITOPS_READ);
+  for (const projectId of projectIds) if (allows(accessible, projectId)) out.add(projectId);
+  return out;
+}
+
 /** The people among `userIds` who hold `action` (default `project.read`) on one project now. */
 export async function filterProjectRecipients(
   accountId: string,

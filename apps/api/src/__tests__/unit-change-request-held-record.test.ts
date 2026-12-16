@@ -57,7 +57,7 @@ const REQUIRES = {
   skills: ['notes', 'closed-skill'],
   reads: ['/Config/docs/open.md', '/Config/kortix.yaml'],
 };
-const HIDDEN = ['/Config/docs/open.md', '/Agents/secret-agent.yaml', '/Skills/closed-skill'];
+const HIDDEN = ['/Config/docs/open.md', '/Config/agents/secret-agent.yaml', '/Config/skills/closed-skill'];
 
 describe('a held change record for a reader in view mode', () => {
   test('requires leaves out each hidden path, agent and skill; the detail is null', () => {
@@ -74,7 +74,7 @@ describe('a held change record for a reader in view mode', () => {
   });
 
   test('a detail that names only readable paths and quotes a hidden agent by name is null; a session\'s record stores no requires', () => {
-    const detail = 'Saving this change needs write on /Agents/b.yaml. Its author has read there. Agent "worker" does not hold every grant of agent "secret-agent".';
+    const detail = 'Saving this change needs write on /Config/agents/b.yaml. Its author has read there. Agent "worker" does not hold every grant of agent "secret-agent".';
     const record = served({ detail }, HIDDEN);
     expect([record.requires, record.detail]).toEqual([undefined, null]);
   });

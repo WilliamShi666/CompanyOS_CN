@@ -1,5 +1,5 @@
 /**
- * Bots: `/v1/workspaces/:workspaceId/bots/*` (workspace flag `kortix_bot`).
+ * Bots: `/v1/workspaces/:workspaceId/bots/*` (workspace flag `kortix_v2_ux`).
  *
  * v1 (Bots = Agents). A Bot IS a primary agent of kortix.yaml
  * (`agents.<slug>.primary: true`, "Show in sidebar"). `bot_id` is the agent's
@@ -224,14 +224,39 @@ export type BotUpdateInput = z.infer<typeof BotUpdateInputSchema>;
  * The caller's one-to-one chat with a Bot. `POST .../bots/:botId/chat` gets or
  * creates it and returns the session to open with `useSession`.
  */
+/** A session working on one thread of a chat. */
+export const BotChatWorkerSchema = z.object({
+  run_id: z.string().uuid(),
+  session_id: z.string(),
+  /** The thread it works on: its root message. */
+  thread_root_id: z.string().uuid(),
+  status: z.enum(['running', 'done', 'failed']),
+  /** ISO 8601. */
+  created_at: z.string(),
+});
+export type BotChatWorker = z.infer<typeof BotChatWorkerSchema>;
+
 export const BotChatSchema = z.object({
   bot_id: z.string(),
-  /** The current session. */
+  /**
+   * @deprecated With `?threads=1` the chat has no session of its own: each
+   * thread has its worker (`workers`), and this is the newest worker's session
+   * (or the chat's session from before threads), `''` when there is none yet.
+   * Without it (a client from before threads): the chat's one session, which
+   * the client prompts itself.
+   */
   session_id: z.string(),
-  /** Starts at 1; +1 each time the API replaces a session that can no longer continue. */
+  /** @deprecated Always 1 with `?threads=1`; without it, +1 each time the chat's session is replaced. */
   generation: z.number().int().positive(),
-  /** The chat's older sessions, newest first, at most `BOT_LIMITS.previous_sessions_max`; read-only history. */
+  /** @deprecated The chat's earlier sessions (with `?threads=1`: from before threads), newest first; read-only history. */
   previous_session_ids: z.array(z.string()),
+  /** The chat's id (`BotMessage.chat_id`). Sent with `?threads=1`; absent without it and from an older server. */
+  chat_id: z.string().uuid().optional(),
+  /**
+   * The sessions working on the chat's threads: every running one, then the newest finished ones.
+   * Sent with `?threads=1`; absent without it and from an older server (a client then uses `session_id`).
+   */
+  workers: z.array(BotChatWorkerSchema).optional(),
   /** People in the chat. v1: always 1 (a one-to-one chat). */
   member_count: z.number().int().nonnegative(),
 });
@@ -452,7 +477,7 @@ export const BOT_ROUTES = {
 } as const;
 
 /**
- * Bot tasks (v1, flag `kortix_bot`): one unit of Bot work a person sees,
+ * Bot tasks (v1, flag `kortix_v2_ux`): one unit of Bot work a person sees,
  * opens, replies to and closes. Every task belongs to one person's chat with
  * one Bot and is private to that person, also on a Team Bot.
  *
@@ -637,7 +662,7 @@ export const BotSuggestionsRequestResponseSchema = z.object({ requested: z.boole
 export type BotSuggestionsRequestResponse = z.infer<typeof BotSuggestionsRequestResponseSchema>;
 
 /**
- * Routes (under `/v1/workspaces/:workspaceId`, flag `kortix_bot`):
+ * Routes (under `/v1/workspaces/:workspaceId`, flag `kortix_v2_ux`):
  * - `GET   /bot-tasks`               → BotTaskListResponse (`?bot=<slug>&view=open|scheduled|done|suggested&limit≤200`)
  * - `GET   /bot-tasks/:taskId`       → BotTaskDetail (the owner)
  * - `POST  /bots/:botId/tasks`       → BotTask (201; a person; idempotent on `task_id`)
@@ -656,7 +681,7 @@ export const BOT_TASK_ROUTES = {
 } as const;
 
 /**
- * Bot chat messages (v1, flag `kortix_bot`): the stored DM of one person's chat
+ * Bot chat messages (v1, flag `kortix_v2_ux`): the stored DM of one person's chat
  * with a Bot, apart from the sessions that do the work (Slack-CLI style).
  *
  * - A `person` message is stored when a prompt reaches the chat session (web,
@@ -677,10 +702,25 @@ export const BOT_MESSAGE_AUTHORS = ['person', 'agent'] as const;
 export const BotMessageAuthorSchema = z.enum(BOT_MESSAGE_AUTHORS);
 export type BotMessageAuthor = z.infer<typeof BotMessageAuthorSchema>;
 
-/** `person`: a prompt the person sent. `cli`: `kortix board post`. `auto`: the turn-end post. */
-export const BOT_MESSAGE_SOURCES = ['person', 'cli', 'auto'] as const;
+/**
+ * `person`: a message the person sent. `cli`: `kortix chat post`. `auto`: the
+ * turn-end post. `notice`: an outcome the agent could not report itself (its
+ * work could not start, or failed); the UI shows it as a quiet error row.
+ */
+export const BOT_MESSAGE_SOURCES = ['person', 'cli', 'auto', 'notice'] as const;
 export const BotMessageSourceSchema = z.enum(BOT_MESSAGE_SOURCES);
 export type BotMessageSource = z.infer<typeof BotMessageSourceSchema>;
+
+/**
+ * A Kortix artifact a chat message hands over. The client reads its title,
+ * kind and preview from the artifact itself; `url` opens it.
+ */
+export const BotMessageArtifactSchema = z.object({
+  artifact_id: z.string().uuid(),
+  /** `/workspaces/<project_id>/artifacts/<artifact_id>`. */
+  url: z.string(),
+});
+export type BotMessageArtifact = z.infer<typeof BotMessageArtifactSchema>;
 
 export const BotMessageSchema = z.object({
   message_id: z.string().uuid(),
@@ -696,10 +736,29 @@ export const BotMessageSchema = z.object({
   run_id: z.string().uuid().nullable(),
   /** The task whose session posted it; null when none. */
   task_id: z.string().uuid().nullable(),
+  /**
+   * The thread the message belongs to: the `message_id` of its root. Null for
+   * a top-level message, which is itself a thread root. Optional on the wire
+   * so older readers keep compiling; the API always sends it.
+   */
+  thread_root_id: z.string().uuid().nullable().optional(),
+  /**
+   * In a channel (`board.ts`): the agent a person addressed (person rows) or the
+   * agent that wrote it (agent rows). In a 1:1 chat: the chat's agent on agent rows, null on
+   * person rows. Optional on the wire.
+   */
+  agent_name: z.string().nullable().optional(),
   /** Markdown. */
   text: z.string(),
   /** Files the message carries (paths in the session's workspace). */
   files: z.array(z.object({ path: z.string(), kind: z.string() })),
+  /**
+   * Kortix artifacts the message hands over (a deck, doc, sheet or page),
+   * oldest first. A client shows each as a live preview that opens the
+   * artifact. Optional on the wire so older readers keep compiling; the API
+   * always sends it.
+   */
+  artifacts: z.array(BotMessageArtifactSchema).optional(),
   source: BotMessageSourceSchema,
   /** ISO 8601. */
   created_at: z.string(),
@@ -721,6 +780,8 @@ export const BotMessagesQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(BOT_LIMITS.messages_page_max).default(50),
   /** Only messages whose text contains this, case-insensitive. */
   q: z.string().max(200).optional(),
+  /** Only one thread: its root and its replies. */
+  thread_root_id: z.string().uuid().optional(),
 });
 export type BotMessagesQuery = z.infer<typeof BotMessagesQuerySchema>;
 
@@ -729,6 +790,11 @@ export const PostChatMessageBodySchema = z.object({
   text: z.string().min(1).max(BOT_LIMITS.message_text_max),
   /** Files to attach, as paths in the posting session's workspace. */
   files: z.array(z.object({ path: z.string() })).max(10).optional(),
+  /**
+   * Kortix artifacts to hand over, each as its id or its URL
+   * (`kortix board post --artifact`). The poster must be able to read each one.
+   */
+  artifacts: z.array(z.string().min(1).max(1_024)).max(10).optional(),
   /** Generated by the caller: a retried post with the same id returns the same message. */
   message_id: z.string().uuid().optional(),
 });
@@ -738,7 +804,24 @@ export const PostChatMessageResponseSchema = z.object({ message: BotMessageSchem
 export type PostChatMessageResponse = z.infer<typeof PostChatMessageResponseSchema>;
 
 /**
- * Routes (under `/v1/workspaces`, the same mount as `BOT_ROUTES`; flag `kortix_bot`, off: `403 feature_disabled`):
+ * A person's message to their chat with an agent (`POST /bots/:botId/messages`).
+ * The message is stored first; the agent's work starts after the answer
+ * (a top-level message starts a thread with its own working session; a reply
+ * reaches the session working on its thread).
+ */
+export const PostPersonMessageBodySchema = z.object({
+  /** Generated by the client: a retried post with the same id returns the same message and starts nothing new. */
+  message_id: z.string().uuid(),
+  text: z.string().max(BOT_LIMITS.message_text_max),
+  /** Files already uploaded to the workspace, as paths. */
+  files: z.array(z.object({ path: z.string().min(1).max(1_024) })).max(10).optional(),
+  /** Reply in this thread: the `message_id` of a top-level message of the same chat. Absent: a new thread. */
+  thread_root_id: z.string().uuid().optional(),
+});
+export type PostPersonMessageBody = z.infer<typeof PostPersonMessageBodySchema>;
+
+/**
+ * Routes (under `/v1/workspaces`, the same mount as `BOT_ROUTES`; flag `kortix_v2_ux`, off: `403 feature_disabled`):
  * - `GET  list`        `bots.messages.list`           → BotMessagesResponse. The caller's own chat with
  *   the agent; `404 bot_not_found` when the caller has no chat with it; a session token `403 bot_forbidden`.
  * - `POST sessionPost` `sessions.chatMessages.create` → PostChatMessageResponse (201). Only the
@@ -749,6 +832,8 @@ export type PostChatMessageResponse = z.infer<typeof PostChatMessageResponseSche
  */
 export const BOT_MESSAGE_ROUTES = {
   list: '/{workspaceId}/bots/{botId}/messages',
+  /** A person's message (`PostPersonMessageBody`) → `201 PostChatMessageResponse` (`200` for a retried id). */
+  personPost: '/{workspaceId}/bots/{botId}/messages',
   sessionPost: '/{workspaceId}/sessions/{sessionId}/chat-messages',
   sessionList: '/{workspaceId}/sessions/{sessionId}/chat-messages',
 } as const;

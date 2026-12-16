@@ -13,6 +13,18 @@ mock.module('../../files/project/hooks/use-change-requests', () => ({
   useChangeRequestMergePreview: () => ({ data: { is_up_to_date: false, can_merge: canMerge, conflicts } }),
   useMergeChangeRequest: () => ({ isPending: false, mutate: () => {} }),
   useCloseChangeRequest: () => ({ isPending: false, mutate: () => {} }),
+  useReopenChangeRequest: () => ({ isPending: false, mutate: () => {} }),
+}));
+// The viewer may do every review action here: permissions are not under test.
+mock.module('../../internal/lib/use-project-can', () => ({
+  useProjectCans: (_projectId: string, actions: readonly string[]) =>
+    Object.fromEntries(actions.map((action) => [action, { allowed: true, reason: null, isLoading: false, isError: false }])),
+}));
+// Review's merge toast (failure wording, Undo): not under test here.
+mock.module('../../files/project/merge-feedback', () => ({
+  FAILURE_TOAST_MS: 8000,
+  useMergeFeedback: () => ({ report: () => {} }),
+  useUndoMerge: () => () => {},
 }));
 mock.module('../../files/project/hooks/use-change-request-recovery', () => ({
   useChangeRequestRecovery: () => ({ startRecovery: () => {}, startingCrId: null }),

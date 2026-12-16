@@ -7,10 +7,10 @@
  * iam/path-access.ts): its `kortix_permissions` no longer move a path (T10).
  * The seed writes the grants that give every declared agent the level its
  * live rule gives it now, but for the other agents' files (decision AD56):
- * - `/Agents`: manage with `project.agent.write` and automerge, read with
+ * - `/Config/agents`: manage with `project.agent.write` and automerge, read with
  *   `project.agent.write` alone, else no row: the agent reads its own file;
- * - `/Agents/<agent>.yaml`: read (the agent's own file, AD19);
- * - `/Skills`: write with `project.skill.write` and automerge, read with
+ * - `/Config/agents/<agent>.yaml`: read (the agent's own file, AD19);
+ * - `/Config/skills`: write with `project.skill.write` and automerge, read with
  *   `project.file.read`, else none;
  * - `/Config`: the same with `project.file.write`.
  * "May" is IAM's answer for the agent (`agentPrincipalMay`: its list ∩ its
@@ -70,6 +70,9 @@ import {
   CONFIG_PATH_ACTION_WARNING,
   CONFIG_TREE,
   CONFIG_TREE_FOLDERS,
+  CONFIG_TREE_ROOT,
+  configAreaProbe,
+  configRestTrees,
   type GeneralAccessRow,
   type GeneralSeedRow,
   generalAccessFor,
@@ -104,7 +107,7 @@ import { AgentSplitRefusedError, splitAgentsForPathAccess } from './agent-split'
 import { grantsByAgent, grantsOfManifestText } from './agents/grants';
 import { loadProjectAgents } from './agents/parse';
 import { configReaderAt } from './config-source';
-import { findConfigVolume, statConfigPath } from './config-volume';
+import { findConfigVolume, listConfigTopEntries, statConfigPath } from './config-volume';
 import { servedConfigVolumeHead } from './lib/config-volume-head';
 import type { ProjectRow } from './lib/serializers';
 
@@ -200,6 +203,9 @@ export async function seedPathAccess(
   // The manifest at that version, imports merged: a manifest that does not read throws, and the flag stays off.
   const found = await (await configReaderAt(project, version, { gitAuth: 'none' })).readManifestFile({ strictRef: true });
   const root = found?.path ?? 'kortix.yaml';
+  // The rest of the config, entry by entry (AD81): `/Config` holds only the lowest level of the three areas.
+  const cv = await findConfigVolume(project.projectId);
+  const restTrees = configRestTrees(root, cv ? await listConfigTopEntries(cv, version) : []);
   const seeds: AgentSeed[] = [];
   const declared = grantsOfManifestText(found?.content ?? null);
   for (const [agent, grant] of declared) {
@@ -207,13 +213,13 @@ export async function seedPathAccess(
     const ids = { accountId: project.accountId, projectId: project.projectId, agentName: agent };
     const serviceAccountId = apply ? await ensureAgentServiceAccount(ids) : await activeAgentServiceAccountId(ids);
     const levels = await agentSeedLevelsOf(project, grant, serviceAccountId);
-    seeds.push({ agent, serviceAccountId, levels, rows: agentSeedGrants(levels, treePath(agentFilePath(root, agent), root)) });
+    seeds.push({ agent, serviceAccountId, levels, rows: agentSeedGrants(levels, treePath(agentFilePath(root, agent), root), restTrees) });
   }
   // The first seed's time stays: a later seed moves only the version (the `/Project` prune keeps what was shared after it).
   const first = pathAccessSeedOf(project.metadata);
   const at = first?.at ?? (opts.now ?? new Date()).toISOString();
   // General access: derived once, by the first seed that finds no `general` in the marker (AD38).
-  const general = pathAccessGeneralOf(project.metadata) ? null : opts.general === 'none' ? [] : await deriveGeneralRows(project.accountId);
+  const general = pathAccessGeneralOf(project.metadata) ? null : opts.general === 'none' ? [] : await deriveGeneralRows(project.accountId, restTrees);
   // A workspace that starts closed stays marked so by every later seed (AD55).
   const closed = opts.general === 'none' || pathAccessStartedClosed(project.metadata);
   const run = async (): Promise<PathAccessSeedResult> => {
@@ -251,7 +257,7 @@ export async function seedPathAccess(
  * Start Drive-style access on a workspace that was just created with
  * `path_access` on and holds its first config version (decision AD55): each
  * agent moves into its own file, the seed runs with no general access, and
- * `creatorId` gets manage on each top folder, as the owner of a new Drive
+ * `creatorId` gets manage on `/Config`, the whole repository, as the owner of a new Drive
  * folder does: an owner or an admin manages it already, the holder of a
  * custom role that creates workspaces would not. Then it stores the
  * workspace's own `path_access` choice, so a later change of the platform
@@ -261,18 +267,17 @@ export async function seedPathAccess(
 export async function startPathAccess(project: ProjectRow, creatorId: string): Promise<void> {
   await splitAgentsForPathAccess(project);
   await seedPathAccess(project, { general: 'none' });
+  // Manage on `/Config`, the whole repository (AD81): it covers the agent and skills folders below it.
   await withConfigGrantLock(project.projectId, async () => {
-    for (const path of CONFIG_TREE_FOLDERS) {
-      await setConfigGrant({
-        accountId: project.accountId,
-        projectId: project.projectId,
-        path,
-        principal: { type: 'user', id: creatorId },
-        level: 'manage',
-        source: 'system',
-        grantedBy: creatorId,
-      });
-    }
+    await setConfigGrant({
+      accountId: project.accountId,
+      projectId: project.projectId,
+      path: CONFIG_TREE_ROOT,
+      principal: { type: 'user', id: creatorId },
+      level: 'manage',
+      source: 'system',
+      grantedBy: creatorId,
+    });
   });
   await updateProjectRows(eq(projectsView.projectId, project.projectId), { metadata: metadataMergeSubtree('experimental', { path_access: true }) });
 }
@@ -284,7 +289,7 @@ export async function startPathAccess(project: ProjectRow, creatorId: string): P
  * the role rows. Reads the system roles (memoized), the account's custom
  * roles and each one's actions.
  */
-async function deriveGeneralRows(accountId: string): Promise<GeneralSeedRow[]> {
+async function deriveGeneralRows(accountId: string, restTrees: readonly string[]): Promise<GeneralSeedRow[]> {
   const [system, custom] = await Promise.all([loadSystemRoles(), accountCustomRoles(accountId)]);
   const member = system.byKey.get('project:member')?.actions ?? new Set<string>();
   const audiences = [...CONFIG_ROLE_AUDIENCE_SYSTEM_KEYS].flatMap((key) => {
@@ -292,7 +297,7 @@ async function deriveGeneralRows(accountId: string): Promise<GeneralSeedRow[]> {
     return role ? [{ roleId: role.roleId, actions: role.actions }] : [];
   });
   const customs = await Promise.all(custom.map(async (r) => ({ roleId: r.roleId, actions: new Set((await roleActionRows(r.roleId)).map((a) => a.action)) })));
-  return generalSeedRows(member, [...audiences, ...customs]);
+  return generalSeedRows(member, [...audiences, ...customs], restTrees);
 }
 
 /** The key of a general access row: its audience and its path. */
@@ -343,7 +348,7 @@ async function writeGeneralRows(project: ProjectRow, rows: readonly GeneralSeedR
  * from their live rule at a top folder (iam/path-access.ts `liveTopLevels`,
  * IAM asked as the person with a browser login). By design (AD43) two
  * differences show: a role with a write action and no `project.file.read`
- * (write now, nothing before), and an owner or admin at `/Skills` and
+ * (write now, nothing before), and an owner or admin at `/Config/skills` and
  * `/Config` (manage now, write before). Reads IAM's answers per person.
  */
 async function generalAccessDiffs(
@@ -362,7 +367,8 @@ async function generalAccessDiffs(
     const live = liveTopLevels((action) => held.has(action), root);
     const general = generalAccessFor(await configAudienceOf(actor, project.projectId), rows);
     for (const top of CONFIG_TREE_FOLDERS) {
-      const stored = personRule(top, general);
+      // The rest of `/Config` keeps its level on the root manifest and the fixed folders (AD81).
+      const stored = personRule(configAreaProbe(top, root), general);
       if (stored !== live[top]) out.push({ userId, path: top, live: live[top]!, stored });
     }
   }
@@ -449,7 +455,7 @@ export interface ConfigPruneGround {
  *   admin, any account member of the account's one workspace, a project
  *   role, a project group grant), or to a team the account no longer has.
  * A stored general access row (A2.12, AD40) is stale on the same path test
- * as a grant (a top folder's never is), and when its role is gone
+ * as a grant (an area folder's and a rest tree's never are, AD81), and when its role is gone
  * ({@link staleGeneralRows}).
  * Throws {@link ConfigGrantPruneUnavailableError} when it cannot check a path
  * (no config volume, or a stat that fails): it never keeps a grant it could
@@ -458,7 +464,8 @@ export interface ConfigPruneGround {
 export async function staleConfigGrants(project: Pick<ProjectRow, 'accountId' | 'projectId'>, at: ConfigPruneGround): Promise<Array<Pick<FolderGrant, 'grantId' | 'path'>>> {
   const { grants, general } = await listConfigRows(project.projectId);
   const goneRoles = general.length > 0 ? await staleGeneralRows(project, general) : [];
-  const tops = new Set<string>(Object.values(CONFIG_TREE));
+  // The area folders and the rest's trees hold the seed's per-area levels (AD81): never stale, as a top folder never was.
+  const tops = new Set<string>([...Object.values(CONFIG_TREE), ...configRestTrees(at.root)]);
   const generalBelow = general.filter((r) => !tops.has(r.path));
   if (grants.length === 0 && generalBelow.length === 0) return goneRoles;
   const held = new Map<string, boolean>();
@@ -466,7 +473,7 @@ export async function staleConfigGrants(project: Pick<ProjectRow, 'accountId' | 
   const cv = paths.length > 0 ? await findConfigVolume(project.projectId) : null;
   if (paths.length > 0 && !cv) throw new ConfigGrantPruneUnavailableError(new Error('no config volume'));
   // A grant stands on a level tree path: it names a file while any config path of it holds one (`levelTreeSources`:
-  // beside a root in a folder, `/Skills/<s>` is `config/skills/<s>` and the repository root's `skills/<s>`).
+  // beside a root in a folder, `/Config/skills/<s>` is `config/skills/<s>` and the repository root's `skills/<s>`).
   for (const path of paths) {
     try {
       let found = false;

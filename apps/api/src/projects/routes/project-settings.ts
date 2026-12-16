@@ -41,6 +41,7 @@ import {
 } from '../lib/effort-default';
 import {
   featureFlagDef,
+  featureFlagWriteKey,
   isFeatureFlagKey,
   isOperatorOnlyFeatureFlag,
   resolveFeatureFlag,
@@ -171,8 +172,11 @@ const patchFeatureFlagHandler = async (c: Context<AppEnv>) => {
   }
   // `project_channels` merged into `chat`, and `chat` is withdrawn into `channels`
   // (2026-11): released TUI, mobile and CLI builds still toggle Channels by the
-  // old keys, so both write `channels`.
-  const feature = body.feature === 'project_channels' || body.feature === 'chat' ? 'channels' : body.feature;
+  // old keys, so both write `channels`. `kortix_bot` is withdrawn into
+  // `kortix_v2_ux` (2026-12-15): released mobile builds toggle Agents by it, so it
+  // writes `kortix_v2_ux` (registry.ts featureFlagWriteKey).
+  const feature =
+    body.feature === 'project_channels' ? 'channels' : isFeatureFlagKey(body.feature) ? featureFlagWriteKey(body.feature) : body.feature;
   const enabled = body.enabled;
   // Floor 'read' (membership); project.settings.write is the gate below.
   const loaded = await loadProjectForUser(c, projectId, 'read');
@@ -209,7 +213,7 @@ const patchFeatureFlagHandler = async (c: Context<AppEnv>) => {
   // acting in a customer project through impersonation passes (`userId`
   // stays the operator's). A platform admin whose session did not pass TOTP
   // gets the coded step-up 403 (CASA ASVS 3.3.1).
-  if (isOperatorOnlyFeatureFlag(feature)) {
+  if (isOperatorOnlyFeatureFlag(feature, enabled)) {
     const standing = isProjectSessionPrincipal(c) ? 'none' : await platformAdminStanding(c);
     if (standing === 'mfa_required') throw adminMfaRequiredError();
     if (standing !== 'verified') {

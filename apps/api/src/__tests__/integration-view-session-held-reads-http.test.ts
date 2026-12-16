@@ -22,7 +22,7 @@
  * version holds and for one it does not.
  *
  * The sessions' agent `worker` holds, by config grants: write on
- * `/Agents/b.yaml`, read on `/Skills`, nothing on `/Config`. Every fixture
+ * `/Config/agents/b.yaml`, read on `/Config/skills`, nothing on `/Config`. Every fixture
  * is synthetic.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
@@ -87,7 +87,7 @@ describe('view mode: a session reads its own held change requests at its level (
     const w = await workspace(true);
     const s = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
     const other = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
-    // Read on /Skills suggests; the push at none on /Config joins the same held change.
+    // Read on /Config/skills suggests; the push at none on /Config joins the same held change.
     const own = heldOf(await push(w, s.bearer.token, 'skills/triage/SKILL.md', SKILL_EDIT));
     expect(heldOf(await push(w, s.bearer.token, 'workflows/daily.md', '# Session edit\n')).cr_id).toBe(own.cr_id);
     const theirs = heldOf(await push(w, other.bearer.token, 'skills/triage/notes.md', '# Their notes\n'));
@@ -157,7 +157,7 @@ describe('view mode: files/search answers the config at the session\'s level (A4
     });
   });
 
-  test('a read grant on /Config opens the root manifest and workflows/daily.md, never workspace content or a file the manifest does not name', async () => {
+  test('a read grant on /Config opens every config path, the agent files included (AD81), never workspace content or a file the manifest does not name', async () => {
     const w = await workspace(true, { files, reads: ['/Config'] });
     const s = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
     expect({
@@ -167,7 +167,7 @@ describe('view mode: files/search answers the config at the session\'s level (A4
       open: await search(w, s.bearer.token, 'open', true),
     }).toEqual({
       md: [200, ['skills/triage/SKILL.md', 'workflows/daily.md']],
-      text: [200, ['agents/b.yaml', 'kortix.yaml', 'skills/triage/SKILL.md']],
+      text: [200, ['agents/b.yaml', 'agents/worker.yaml', 'kortix.yaml', 'skills/triage/SKILL.md']],
       notes: [200, []],
       open: [200, []],
     });

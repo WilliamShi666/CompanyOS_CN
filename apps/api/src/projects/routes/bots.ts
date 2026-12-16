@@ -1,5 +1,5 @@
 /**
- * Bots: `/v1/workspaces/:workspaceId/bots/*`, legacy `/v1/projects/:workspaceId/bots/*` (project flag `kortix_bot`).
+ * Bots: `/v1/workspaces/:workspaceId/bots/*`, legacy `/v1/projects/:workspaceId/bots/*` (project flag `kortix_v2_ux`).
  *
  * v1, Bots = Agents: a Bot is a primary agent of kortix.yaml (`primary: true`),
  * My Kortix first. `bot_id` is the agent slug. The routes build a `BotActor`
@@ -49,6 +49,7 @@ import {
   BotUpdateInputSchema,
   PostChatMessageBodySchema,
   PostChatMessageResponseSchema,
+  PostPersonMessageBodySchema,
   type BotMessagesQuery,
 } from '@kortix/api-contract';
 import { canonicalAgentName } from '@kortix/shared';
@@ -63,6 +64,7 @@ import { auth, errors, json, lenientBody, queryText } from '../../openapi';
 import { workspaceIdParam } from '../../shared/route-params';
 import type { AppEnv } from '../../types';
 import { loadProjectForUser, projectCapabilityAllowed } from '../lib/access';
+import { artifactReaderOf } from '../lib/artifact-access';
 import { projectsApp } from '../lib/app';
 import type { ProjectRow } from '../lib/serializers';
 import * as bots from '../lib/agent-bots/service';
@@ -83,6 +85,9 @@ import { AgentBotError, AgentBotPassthroughError, type BotActor } from '../lib/a
 type BotContextC = Context<AppEnv>;
 
 const projectParams = z.object({ workspaceId: z.string() });
+const CHAT_OPEN_QUERY_DOCS = z.object({
+  threads: queryText('`1`: the threaded chat (no session is created). Absent: the chat\'s one session, for clients from before threads.'),
+});
 const botParams = projectParams.extend({ botId: z.string() });
 const BOT_ERRORS = errors(400, 403, 404);
 
@@ -112,7 +117,7 @@ async function scopeOf(c: BotContextC, tier: BotTier = 'session'): Promise<Scope
   const projectId = workspaceIdParam(c) ?? '';
   const loaded = await loadProjectForUser(c, projectId, tier === 'content' ? 'session' : tier);
   if (!loaded) return c.json({ error: 'Not found', code: 'bot_not_found' }, 404);
-  const gate = requireFeatureFlag(c, loaded.row.metadata, 'kortix_bot');
+  const gate = requireFeatureFlag(c, loaded.row.metadata, 'kortix_v2_ux');
   if (gate) return gate;
   // A chat's messages and a task's report are session content: the same leaf as the session log.
   if (tier === 'content' && !(await projectCapabilityAllowed(c, loaded.userId, loaded.row.accountId, loaded.row.projectId, 'project.session.read'))) {
@@ -214,7 +219,7 @@ function registerRetiredBotRoutes(): void {
         tags: ['bots'],
         deprecated: true,
         summary: route.summary,
-        description: 'Retired with Bots v1 (Bots are agents). Answers `410 bot_route_retired`. Flag `kortix_bot`; off: `403 feature_disabled`.',
+        description: 'Retired with Bots v1 (Bots are agents). Answers `410 bot_route_retired`. Flag `kortix_v2_ux`; off: `403 feature_disabled`.',
         ...auth,
         request: { params: retiredParams(route.path) },
         responses: { ...errors(403, 404, 410) },
@@ -236,7 +241,7 @@ function registerBotReadRoutes(): void {
       summary: 'List the Bots the caller can use',
       description:
         'The primary agents of the workspace the caller may use or configure, My Kortix first, then in kortix.yaml order. `?archived=1` adds the disabled ' +
-        'agents the caller may configure. Flag `kortix_bot`.',
+        'agents the caller may configure. Flag `kortix_v2_ux`.',
       ...auth,
       request: { params: projectParams, query: z.object({ archived: z.string().optional() }) },
       responses: { 200: json(BotListResponseSchema, 'The Bots'), ...BOT_ERRORS },
@@ -257,7 +262,7 @@ function registerBotReadRoutes(): void {
       'x-kortix-exposure': 'agent',
       tags: ['bots'],
       summary: 'Read one Bot',
-      description: "The Bot (`botId` = the agent slug) with the caller's rights (`access`), status and chat facts. Flag `kortix_bot`.",
+      description: "The Bot (`botId` = the agent slug) with the caller's rights (`access`), status and chat facts. Flag `kortix_v2_ux`.",
       ...auth,
       request: { params: botParams },
       responses: { 200: json(BotSchema, 'The Bot'), ...BOT_ERRORS },
@@ -277,7 +282,7 @@ function registerBotReadRoutes(): void {
       'x-kortix-exposure': 'agent',
       tags: ['bots'],
       summary: "List the working sessions of the caller's chat with a Bot",
-      description: "The child runs of the caller's chat with the Bot, newest first, at most 200. Flag `kortix_bot`.",
+      description: "The child runs of the caller's chat with the Bot, newest first, at most 200. Flag `kortix_v2_ux`.",
       ...auth,
       request: { params: botParams },
       responses: { 200: json(BotRunListResponseSchema, 'The runs'), ...BOT_ERRORS },
@@ -297,7 +302,7 @@ function registerBotReadRoutes(): void {
       'x-kortix-exposure': 'agent',
       tags: ['bots'],
       summary: "List the working sessions of all the caller's Bot chats",
-      description: "The child runs of every chat of the caller in the workspace, started in the last 30 days, newest first, at most 200. Flag `kortix_bot`.",
+      description: "The child runs of every chat of the caller in the workspace, started in the last 30 days, newest first, at most 200. Flag `kortix_v2_ux`.",
       ...auth,
       request: { params: projectParams },
       responses: { 200: json(BotRunListResponseSchema, 'The runs'), ...BOT_ERRORS },
@@ -323,7 +328,7 @@ function registerBotWriteRoutes(): void {
       description:
         'A new primary agent in kortix.yaml, its slug from the name. `visibility: private` (default, Personal): any member; the agent is granted to the ' +
         'caller only. `workspace` (Team): needs `project.agent.write`; the agent is granted to the whole workspace. `409 bot_exists` when another write ' +
-        'took the slug first. Flag `kortix_bot`.',
+        'took the slug first. Flag `kortix_v2_ux`.',
       ...auth,
       request: { params: projectParams, body: { content: { 'application/json': { schema: lenientBody(BotCreateInputSchema.shape) } } } },
       responses: { 201: json(BotSchema, 'The Bot'), ...BOT_ERRORS, ...errors(409) },
@@ -348,7 +353,7 @@ function registerBotWriteRoutes(): void {
       description:
         'Needs `configure` (the Personal Bot owner, or `project.agent.write`). `name`, `description`, `instructions`, `model` and `color` change the ' +
         "agent's kortix.yaml block; `visibility` changes its grants (`workspace` needs `project.agent.write`); `drive_enabled` and `capabilities` " +
-        'change its profile. My Kortix takes only `drive_enabled` and `capabilities`. Flag `kortix_bot`.',
+        'change its profile. My Kortix takes only `drive_enabled` and `capabilities`. Flag `kortix_v2_ux`.',
       ...auth,
       request: { params: botParams, body: { content: { 'application/json': { schema: lenientBody(BotUpdateInputSchema.shape) } } } },
       responses: { 200: json(BotSchema, 'The Bot'), ...BOT_ERRORS, ...errors(409) },
@@ -368,16 +373,22 @@ function registerBotWriteRoutes(): void {
       'x-kortix-action': 'project.read',
       'x-kortix-exposure': 'agent',
       tags: ['bots'],
-      summary: "Get or create the caller's chat with a Bot",
+      summary: "Open the caller's chat with an agent",
       description:
-        "Needs `use`. The caller's one-to-one chat with the Bot and the session it continues, created on the first call. A session that is gone, " +
-        'failed, runs an old Bot identity or no longer restores with its model view is replaced (`generation` + 1); older sessions are in ' +
-        "`previous_session_ids`. When the session cannot be created, the create error's status and body pass through. Flag `kortix_bot`.",
+        "Needs `use`. The caller's one-to-one chat with the agent, created on the first call. With `threads=1` (a client that sends " +
+        '`POST /bots/{botId}/messages`): opening it starts no session, a message does. `chat_id` and `workers` (the sessions working on the ' +
+        "chat's threads, every running one first) are set; `session_id`, `generation` and `previous_session_ids` are kept for older clients. " +
+        "Without it (older clients): the chat's one session, created or replaced as needed, and its create's error passes through. Flag `kortix_v2_ux`.",
       ...auth,
-      request: { params: botParams },
+      request: { params: botParams, query: CHAT_OPEN_QUERY_DOCS },
       responses: { 200: json(BotChatSchema, 'The chat'), ...BOT_ERRORS, ...errors(503) },
     }),
-    handler(async (c, scope) => c.json(await bots.openAgentBotChat(scope.project, scope.actor, param(c, 'botId')), 200)),
+    handler(async (c, scope) => {
+      const botId = param(c, 'botId');
+      // A client from before threads prompts the returned `session_id` itself: it keeps its session.
+      if (c.req.query('threads') === '1') return c.json(await bots.openThreadedAgentBotChat(scope.project, scope.actor, botId), 200);
+      return c.json(await bots.openAgentBotChat(scope.project, scope.actor, botId), 200);
+    }),
   );
 
   projectsApp.openapi(
@@ -389,7 +400,7 @@ function registerBotWriteRoutes(): void {
       'x-kortix-exposure': 'human',
       tags: ['bots'],
       summary: "Mark the caller's chat with a Bot read",
-      description: "Sets the chat's read time to now: `unread` turns false until the Bot writes again. Flag `kortix_bot`.",
+      description: "Sets the chat's read time to now: `unread` turns false until the Bot writes again. Flag `kortix_v2_ux`.",
       ...auth,
       request: { params: botParams },
       responses: { 204: { description: 'Marked read' }, ...BOT_ERRORS },
@@ -411,7 +422,7 @@ function registerBotWriteRoutes(): void {
       summary: "Set a Bot task's plan",
       description:
         "The task's session sends its whole plan, replacing the last one: at most 12 steps, each a title and `pending`, `in_progress` or `completed`. " +
-        "Only the task's own session token: `403` for any other caller, `404` when the session is no task of a Bot. Flag `kortix_bot`.",
+        "Only the task's own session token: `403` for any other caller, `404` when the session is no task of a Bot. Flag `kortix_v2_ux`.",
       ...auth,
       request: {
         params: projectParams.extend({ sessionId: z.string().min(1).max(128) }),
@@ -451,7 +462,7 @@ function registerBotTaskRoutes(): void {
         'every started task not done or archived. `view=scheduled`: the open tasks with an active reminder, and the active reminders the Bot chat sessions ' +
         'hold themselves (`kind: reminder`). `view=done`: tasks marked done in the last 30 days. `view=suggested`: the tasks a Bot suggested that the ' +
         'caller has not started or dismissed. `counts` covers the 200 open tasks updated last, and `counts.suggested` the suggestions. A Bot chat ' +
-        'session reads its own chat only. Flag `kortix_bot`.',
+        'session reads its own chat only. Flag `kortix_v2_ux`.',
       ...auth,
       request: {
         params: projectParams,
@@ -489,7 +500,7 @@ function registerBotTaskRoutes(): void {
       summary: 'Read one of the caller\'s Bot tasks',
       description:
         "The task with its full report, outputs, its session's active reminders and the ids of its open asks. Opening a task never starts its " +
-        "session's box. `404 bot_task_not_found` for another person's task. Flag `kortix_bot`.",
+        "session's box. `404 bot_task_not_found` for another person's task. Flag `kortix_v2_ux`.",
       ...auth,
       request: { params: taskParams },
       responses: { 200: json(BotTaskDetailSchema, 'The task'), ...BOT_ERRORS },
@@ -509,7 +520,7 @@ function registerBotTaskRoutes(): void {
       description:
         "Needs `use`; a person only. The task starts at once in its own session, a background child of the caller's chat with the Bot " +
         '(created when needed). `task_id` is generated by the client: repeating it returns the same task. `409 bot_task_limit` with `retry_at` ' +
-        'when the chat started too many sessions; `409 bot_task_exists` when the id names a task of another chat. Flag `kortix_bot`.',
+        'when the chat started too many sessions; `409 bot_task_exists` when the id names a task of another chat. Flag `kortix_v2_ux`.',
       ...auth,
       request: { params: botParams, body: { content: { 'application/json': { schema: lenientBody(BotTaskCreateInputSchema.shape) } } } },
       responses: { 201: json(BotTaskSchema, 'The task'), ...BOT_ERRORS, ...errors(409, 503) },
@@ -539,7 +550,7 @@ function registerBotTaskRoutes(): void {
         'sessions: it stays a suggestion); `archived` dismisses it; `done` is `400 bot_invalid`. `state: suggested` undoes a dismissal: only a ' +
         'dismissed suggestion that was never started returns to the suggestions (`400 bot_invalid` for any other task, ' +
         '`409 bot_suggestion_limit` when the chat is full). ' +
-        "`404 bot_task_not_found` for another person's task. Flag `kortix_bot`.",
+        "`404 bot_task_not_found` for another person's task. Flag `kortix_v2_ux`.",
       ...auth,
       request: { params: taskParams, body: { content: { 'application/json': { schema: lenientBody(BotTaskUpdateInputSchema.shape) } } } },
       responses: { 200: json(BotTaskSchema, 'The task'), ...BOT_ERRORS, ...errors(409, 503) },
@@ -566,7 +577,7 @@ function registerBotTaskRoutes(): void {
         'the connected apps the Bot holds (`apps`); the Bot reads what is open there and records up to 3 suggestions, which ' +
         '`GET /bot-tasks?view=suggested` then lists. With no connected app, nothing is queued: `200` and `requested: false`. At most one ' +
         'request per chat session and minute: a repeat in that minute queues nothing and answers the same. `409 bot_suggestion_limit` when the ' +
-        `chat already holds ${BOT_TASK_LIMITS.suggestions_max} suggestions. Flag \`kortix_bot\`.`,
+        `chat already holds ${BOT_TASK_LIMITS.suggestions_max} suggestions. Flag \`kortix_v2_ux\`.`,
       ...auth,
       request: { params: botParams },
       responses: {
@@ -599,6 +610,7 @@ const MESSAGES_QUERY_DOCS = z.object({
   before: queryText('Only messages with a lower `seq` (exclusive): the page before the one you hold.'),
   limit: queryText(`At most this many messages, 1-${BOT_LIMITS.messages_page_max}. Default 50.`),
   q: queryText('Only messages whose text contains this, case-insensitive. At most 200 characters.'),
+  thread_root_id: queryText('Only one thread: its root message and every reply in it.'),
 });
 
 /**
@@ -618,7 +630,7 @@ function registerBotMessageRoutes(): void {
       description:
         "The caller's own chat with the agent: the person's prompts and the agent's posts, one page, oldest first. `before` pages back by `seq`; `q` " +
         'filters by text. A person only: a session token reads its chat through `GET /sessions/{sessionId}/chat-messages` (`403 bot_forbidden`). ' +
-        '`404 bot_not_found` when the caller may not use the agent or has no chat with it. Flag `kortix_bot`.',
+        '`404 bot_not_found` when the caller may not use the agent or has no chat with it. Flag `kortix_v2_ux`.',
       ...auth,
       request: { params: botParams, query: MESSAGES_QUERY_DOCS },
       responses: { 200: json(BotMessagesResponseSchema, 'One page of the chat'), ...BOT_ERRORS },
@@ -633,6 +645,42 @@ function registerBotMessageRoutes(): void {
   projectsApp.openapi(
     createRoute({
       method: 'post',
+      path: '/{workspaceId}/bots/{botId}/messages',
+      operationId: 'bots.messages.create',
+      'x-kortix-action': 'project.read',
+      // A person only: a session token is refused (`403 bot_forbidden`).
+      'x-kortix-exposure': 'human',
+      tags: ['bots'],
+      summary: 'Send a message to an agent',
+      description:
+        "The caller's message to their own chat with the agent. It is stored first, then routed: a new message (no `thread_root_id`) starts a thread " +
+        'and a session that works on it; a reply in a thread goes to that thread\'s session. The agent answers in the chat. `message_id` (generated ' +
+        'by the caller) makes a retry return the same message (`200`) and start nothing new; the same id with other content is `409 message_id_conflict`. ' +
+        '`429 bot_thread_limit` when the agent already works on the most threads at once. `503 bot_chat_unavailable` when the message was not stored. ' +
+        'A person only: a session token is `403 bot_forbidden`. Flag `kortix_v2_ux`.',
+      ...auth,
+      request: {
+        params: botParams,
+        body: { content: { 'application/json': { schema: lenientBody(PostPersonMessageBodySchema.shape) } }, required: true },
+      },
+      responses: {
+        201: json(PostChatMessageResponseSchema, 'The message, stored and queued'),
+        200: json(PostChatMessageResponseSchema, 'The message of an earlier try with the same id'),
+        ...BOT_ERRORS,
+        ...errors(409, 429, 503),
+      },
+    }),
+    handler(async (c, scope) => {
+      const body = await parseBody(c, PostPersonMessageBodySchema);
+      if (body instanceof Response) return body;
+      const posted = await bots.postAgentBotPersonMessage(scope.project, scope.actor, param(c, 'botId'), body);
+      return c.json({ message: posted.message }, posted.created ? 201 : 200);
+    }, 'content'),
+  );
+
+  projectsApp.openapi(
+    createRoute({
+      method: 'post',
       path: '/{workspaceId}/sessions/{sessionId}/chat-messages',
       operationId: 'sessions.chatMessages.create',
       'x-kortix-action': 'project.read',
@@ -640,9 +688,12 @@ function registerBotMessageRoutes(): void {
       tags: ['bots'],
       summary: "Post to an agent's chat",
       description:
-        "`kortix board post`: the chat session, or a task session of that chat, posts a message to the person's chat with the agent, with files named by path. " +
+        "`kortix board post`: the chat session, or a task session of that chat, posts a message to the person's chat with the agent, with files named by path " +
+        'and Kortix artifacts named by id or URL (`artifacts`; each must be an artifact of this workspace the session may read, else `400 bot_invalid`, ' +
+        'one answer for an unknown, foreign or unreadable one). The message also carries, once per chat, the artifacts the session created and the ' +
+        "workspace's artifacts its text links; each comes back as `{ artifact_id, url }`. " +
         "`message_id` (generated by the caller) makes a retry return the same message. Only the session's own token: `403 bot_forbidden` for " +
-        'any other caller, `404 bot_not_found` when the session is not an agent chat or one of its tasks. Flag `kortix_bot`.',
+        'any other caller, `404 bot_not_found` when the session is not an agent chat or one of its tasks. Flag `kortix_v2_ux`.',
       ...auth,
       request: {
         params: sessionParams,
@@ -653,7 +704,9 @@ function registerBotMessageRoutes(): void {
     handler(async (c, scope) => {
       const body = await parseBody(c, PostChatMessageBodySchema);
       if (body instanceof Response) return body;
-      const posted = await botMessages.postAgentMessage(scope.project, scope.actor, param(c, 'sessionId'), body);
+      // `--artifact`: each one is read with the posting session's own artifact access.
+      const artifactViewer = body.artifacts?.length ? await artifactReaderOf(c, scope.project.projectId) : null;
+      const posted = await botMessages.postAgentMessage(scope.project, scope.actor, param(c, 'sessionId'), body, { artifactViewer });
       // Counts only. A session token is an agent: the actor path counts it for the person who started the session.
       if (posted.created) {
         captureActorEvent(c, {
@@ -683,7 +736,7 @@ function registerBotMessageRoutes(): void {
         'sees it in their tasks and starts or dismisses it; nothing runs until they start it. `suggestion_id` (generated by the caller) makes a ' +
         'retry return the same suggestion. A title the chat already holds as a suggested or started task returns that task (`200`, ' +
         `\`created: false\`). \`409 bot_suggestion_limit\` when the chat holds ${BOT_TASK_LIMITS.suggestions_max} suggestions. Only the session's own ` +
-        'token: `403 bot_forbidden` for any other caller, `404 bot_not_found` when the session is not an agent chat or one of its tasks. Flag `kortix_bot`.',
+        'token: `403 bot_forbidden` for any other caller, `404 bot_not_found` when the session is not an agent chat or one of its tasks. Flag `kortix_v2_ux`.',
       ...auth,
       request: {
         params: sessionParams,
@@ -715,8 +768,8 @@ function registerBotMessageRoutes(): void {
       summary: "Read an agent's chat from one of its sessions",
       description:
         '`kortix board history`: the whole chat the session belongs to, across every session of the chat, one page, oldest first. ' +
-        "`before` pages back by `seq`; `q` filters by text, case-insensitive. Only the session's own token: `403 bot_forbidden` for any " +
-        'other caller, `404 bot_not_found` when the session is not an agent chat or one of its tasks. Flag `kortix_bot`.',
+        "`before` pages back by `seq`; `q` filters by text, case-insensitive; `thread_root_id` keeps one thread (`--thread`). Only the session's own token: `403 bot_forbidden` for any " +
+        'other caller, `404 bot_not_found` when the session is not an agent chat or one of its tasks. Flag `kortix_v2_ux`.',
       ...auth,
       request: { params: sessionParams, query: MESSAGES_QUERY_DOCS },
       responses: { 200: json(BotMessagesResponseSchema, 'One page of the chat'), ...BOT_ERRORS },
@@ -735,7 +788,7 @@ const BotReminderSchema = z.record(z.string(), z.any());
 const BOT_REMINDER_ERRORS = errors(400, 403, 404, 409);
 const BOT_REMINDER_ACCESS =
   "Only the session's own token: `403 bot_forbidden` for any other caller, `404 bot_not_found` when the session is not an agent chat or one of its tasks. " +
-  'Flags `kortix_bot` and `reminders`.';
+  'Flags `kortix_v2_ux` and `reminders`.';
 
 /** A reminder row as a response: with whether it fires on its own now (`scheduling`), so a paused workspace is told at once. */
 async function botReminderBody(c: BotContextC, scope: Scope, row: Parameters<typeof serializeSessionReminder>[0]) {

@@ -3,22 +3,28 @@
  * `ReviewDetailSheet` (KRTX-1292) so the sheet keeps the verdict machinery and
  * this file keeps the content. `ReviewBody` renders approval, decision,
  * output, batch and change bodies; the change's Files rows push their diff in
- * the sheet itself (`ReviewFileDiff`).
+ * the sheet itself (`ReviewFileDiff`). A change's What changed lists its
+ * outputs as file rows (`change-outputs.ts`, web parity); a row previews the
+ * file full screen through `onPreviewOutput`.
  */
 import * as React from 'react';
 import { View } from 'react-native';
 import type { ReviewItem, ReviewVerdict } from '@kortix/sdk';
+import { useTranslation } from 'react-i18next';
 
 import { fileStatusMeta } from '@/components/diff/PatchDiffView';
+import { FileGlyph } from '@/components/files/file-icons';
 import { SettingsGroup, SettingsRow } from '@/components/kortix/settings-list';
 import { SelectableMarkdownText } from '@/components/kortix/selectable-markdown';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Icon } from '@/components/ui/icon';
-import { ClockIcon } from '@/lib/icons';
+import { ClockIcon, LinkIcon } from '@/lib/icons';
 import { Text } from '@/components/ui/text';
 import type { ChangeRequestDiff } from '@/lib/projects/projects-client';
 import { changeRequestWebUrl, splitFilePath } from '@/lib/review/review-detail';
+import { changeOutputs, type ChangeOutputRow } from '@/lib/review/change-outputs';
 import { formatApprovalExpiresIn } from '@/lib/review/review-meta';
+import { askedAnchorLine } from '@/lib/review/review-v2';
 import { openExternalLink, openLink } from '@/lib/utils/open-link';
 import { isSafeExternalLink } from '@/lib/markdown/safe-link';
 
@@ -76,6 +82,12 @@ interface ChangeFilesProps {
   diffFailed: boolean;
   onRetryDiff: () => void;
   onOpenFile: (path: string) => void;
+  /**
+   * Opens an output full screen at the change's head
+   * (`ChangeOutputPreviewSheet`). Omit where there is no preview: a "What
+   * changed" row then opens the file's diff.
+   */
+  onPreviewOutput?: (path: string) => void;
   isDark: boolean;
 }
 
@@ -214,21 +226,50 @@ function ChangeBody({
   diffFailed,
   onRetryDiff,
   onOpenFile,
+  onPreviewOutput,
   isDark,
 }: {
   projectId: string;
   item: Extract<ReviewItem, { kind: 'change' }>;
 } & ChangeFilesProps) {
+  const { t } = useTranslation();
   const { detail } = item;
   const files = diff?.files ?? [];
   const shown = files.slice(0, MAX_FILE_ROWS);
+  // The outputs: what the agent reported, else the files the change adds.
+  const outputs = changeOutputs(detail, diff?.files ?? detail.advanced.files);
+  const previewUrl = isSafeExternalLink(detail.previewUrl) ? detail.previewUrl : undefined;
+  const checked = [...(detail.checked ?? []), ...detail.verification.map((check) => check.label)];
   return (
     <>
-      {detail.whatChanged.length > 0 ? (
-        <Section title="What changed">
-          <SelectableMarkdownText isDark={isDark} allowGenui={false}>
-            {detail.whatChanged.join('\n')}
-          </SelectableMarkdownText>
+      {outputs.notes.length > 0 || outputs.rows.length > 0 || previewUrl ? (
+        <Section title={t('review.outputs.whatChanged')}>
+          {outputs.notes.length > 0 ? (
+            // The agent's report as markdown: selectable, no GenUI.
+            <SelectableMarkdownText isDark={isDark} allowGenui={false}>
+              {outputs.notes.join('\n')}
+            </SelectableMarkdownText>
+          ) : null}
+          {outputs.rows.length > 0 || previewUrl ? (
+            <SettingsGroup>
+              {outputs.rows.map((row) => (
+                <OutputRow key={row.path} row={row} onPreview={onPreviewOutput} onShowDiff={onOpenFile} />
+              ))}
+              {previewUrl ? (
+                <SettingsRow
+                  icon={LinkIcon}
+                  label={t('review.outputs.openPreview')}
+                  value={hostOf(previewUrl)}
+                  external
+                  dense
+                  onPress={() => openExternalLink(previewUrl)}
+                />
+              ) : null}
+            </SettingsGroup>
+          ) : null}
+          {outputs.more > 0 ? (
+            <Text variant="muted">{t('review.outputs.moreFiles', { count: outputs.more })}</Text>
+          ) : null}
         </Section>
       ) : null}
       {detail.impact ? (
@@ -241,14 +282,26 @@ function ChangeBody({
           <Lines lines={detail.conflicts} />
         </Section>
       ) : null}
-      {detail.verification.length > 0 ? (
-        <Section title="Checks">
-          <Lines lines={detail.verification.map((check) => check.label)} />
+      {checked.length > 0 ? (
+        <Section title={t('review.outputs.checked')}>
+          <Lines lines={checked} />
         </Section>
       ) : null}
       {detail.requestedChanges && detail.requestedChanges.length > 0 ? (
         <Section title="Requested changes">
-          <Lines lines={detail.requestedChanges.map((change) => change.text)} />
+          <View className="gap-2">
+            {detail.requestedChanges.map((change, index) => (
+              <View key={`${index}-${change.at ?? change.text}`} className="gap-1">
+                <Text>{change.text}</Text>
+                {(change.anchors ?? []).map((anchor, at) => (
+                  <View key={at} className="pl-3">
+                    <Text className="text-sm">{askedAnchorLine(anchor, t)}</Text>
+                    <Text variant="muted" className="text-sm">{anchor.note}</Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
         </Section>
       ) : null}
       {detail.crId ? (
@@ -292,5 +345,60 @@ function ChangeBody({
         ) : null
       ) : null}
     </>
+  );
+}
+
+/** The folder beside an output's name stays this narrow; the name keeps the rest. */
+const FOLDER_MAX_WIDTH = 140;
+
+/** "https://preview.example.com/x" → "preview.example.com". */
+function hostOf(url: string): string {
+  const match = /^https?:\/\/([^/?#]+)/i.exec(url);
+  return match ? match[1] : url;
+}
+
+/**
+ * One output: the type glyph, the name, its folder muted beside it, and what
+ * the agent says about it under them. A tap previews the file at the change's
+ * head; with no preview it opens the file's diff. A deleted file, or one the
+ * diff does not hold, opens the diff or nothing.
+ */
+function OutputRow({
+  row,
+  onPreview,
+  onShowDiff,
+}: {
+  row: ChangeOutputRow;
+  onPreview?: (path: string) => void;
+  onShowDiff: (path: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { name, dir } = splitFilePath(row.path);
+  const target = row.target;
+  const onPress = target
+    ? !row.deleted && onPreview
+      ? () => onPreview(target)
+      : () => onShowDiff(target)
+    : undefined;
+  return (
+    <SettingsRow
+      leading={<FileGlyph name={name} size={20} />}
+      label={name}
+      labelAccessory={
+        dir ? (
+          // The folder's end is the part that tells two folders apart.
+          <Text variant="muted" numberOfLines={1} ellipsizeMode="head" style={{ maxWidth: FOLDER_MAX_WIDTH }}>
+            {dir}
+          </Text>
+        ) : undefined
+      }
+      description={row.description}
+      dense
+      right={onPress ? undefined : null}
+      accessibilityLabel={
+        onPress && !row.deleted && onPreview ? t('review.outputs.previewFile', { name: row.path }) : row.path
+      }
+      onPress={onPress}
+    />
   );
 }

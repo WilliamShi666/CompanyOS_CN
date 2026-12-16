@@ -5,11 +5,11 @@
  * findings 8, 9 and 11 of the security review).
  *
  * The workspace started closed (AD55): nobody reads a file by role.
- * - READER reads change requests by role and `/Skills/triage` by a share. The
+ * - READER reads change requests by role and `/Config/skills/triage` by a share. The
  *   sessions of an agent they started, which reads every skill, suggest a
  *   change of `skills/triage` and one of `skills/vault`: READER reads why the
  *   first waits, and no sentence for the second. The owner reads both.
- * - WRITER may write `/Skills/triage`. A revert of a version that also
+ * - WRITER may write `/Config/skills/triage`. A revert of a version that also
  *   changed `skills/vault` answers 403 and names no path.
  * - An agent's removal of a file it may not read answers as the removal of a
  *   file that does not exist: 404, for both.
@@ -104,8 +104,8 @@ describe("a held change's record (finding 8)", () => {
   test('the person who started the session reads why a change waits only when they may read the file it names; the owner always', async () => {
     const w = await closedWorkspace();
     const reader = await personWithId(w, { actions: READS }, 'reader');
-    await storeGrant(w, 'config', '/Skills/triage', { type: 'user', id: reader.userId }, 'read');
-    const agents = [await session(w, { '/Skills': 'read' }, reader.userId), await session(w, {}, reader.userId)];
+    await storeGrant(w, 'config', '/Config/skills/triage', { type: 'user', id: reader.userId }, 'read');
+    const agents = [await session(w, { '/Config/skills': 'read' }, reader.userId), await session(w, {}, reader.userId)];
     const suggested = async (skill: string) =>
       requestOf(await save(agents.pop()!, { [`skills/${skill}/SKILL.md`]: skillMd(skill, 'Edited.') }));
     const requests = [await suggested('triage'), await suggested('vault')];
@@ -124,7 +124,7 @@ describe("a held change's record (finding 8)", () => {
         }),
       );
     };
-    const sentence = (skill: string) => `Saving this change needs write on /Skills/${skill}/SKILL.md. Its author has read there.`;
+    const sentence = (skill: string) => `Saving this change needs write on /Config/skills/${skill}/SKILL.md. Its author has read there.`;
     expect(await why(fx.as(w, reader.bearer))).toEqual([sentence('triage'), null]);
     expect(await why(w)).toEqual([sentence('triage'), sentence('vault')]);
   });
@@ -150,7 +150,7 @@ describe('a refusal (finding 9)', () => {
   test('a revert of a version that changed a file the person may not read answers 403 and names no path', async () => {
     const w = await closedWorkspace();
     const writer = await personWithId(w, { actions: [...READS, 'project.file.write', 'project.skill.write'] }, 'writer');
-    await storeGrant(w, 'config', '/Skills/triage', { type: 'user', id: writer.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/skills/triage', { type: 'user', id: writer.userId }, 'write');
     const both = await save(w, { 'skills/triage/SKILL.md': skillMd('triage', 'Second.'), 'skills/vault/SKILL.md': skillMd('vault', 'Second.') });
     expect(both.status).toBe(200);
     const version = (both.body.version as { id: string }).id;
@@ -162,7 +162,7 @@ describe('a refusal (finding 9)', () => {
 
   test("an agent's removal of a file it may not read answers as the removal of a file that does not exist", async () => {
     const w = await closedWorkspace();
-    const agent = await session(w, { '/Skills/triage': 'write' });
+    const agent = await session(w, { '/Config/skills/triage': 'write' });
     const [hidden, missing] = [await save(agent, {}, ['skills/vault/SKILL.md']), await save(agent, {}, ['skills/vault/other.md'])];
     expect([hidden.status, hidden.body.code]).toEqual([404, 'config_file_not_found']);
     expect([missing.status, missing.body]).toEqual([hidden.status, hidden.body]);
@@ -176,7 +176,7 @@ describe("a person's change of a config file nobody shared with them", () => {
   test('answers 403, saves and suggests nothing, and never tells whether the config holds the file or what it holds', async () => {
     const w = await closedWorkspace();
     const person = await personWithId(w, { actions: [...READS, 'project.file.write', 'project.skill.write', 'project.agent.write'] }, 'person');
-    await storeGrant(w, 'config', '/Skills/triage', { type: 'user', id: person.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/skills/triage', { type: 'user', id: person.userId }, 'write');
     const as = fx.as(w, person.bearer);
     /** Each pair differs only in what the config holds: the answers differ only in the path the person sent. */
     const alike = async (one: [string, () => ReturnType<typeof save>], other: [string, () => ReturnType<typeof save>]) => {
@@ -240,7 +240,7 @@ describe('kortix.yaml at level none, for a person who holds a section of it', ()
     }
     expect(fx.headOf(w)).toBe(head);
     // A file they read: a wrong revision conflicts, and the edit is theirs to suggest.
-    await storeGrant(w, 'config', '/Skills/triage', { type: 'user', id: person.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/skills/triage', { type: 'user', id: person.userId }, 'read');
     const triage = 'skills/triage/SKILL.md';
     expect((await edit(as, triage, blob('a guess')))[0]).toBe(409);
     expect((await edit(as, triage, blob(FILES[triage]!), skillMd('triage', 'Edited.')))[0]).toBe(202);
@@ -264,7 +264,7 @@ describe('the rule views of the connectors', () => {
     await seedPathAccess((await loadProjectRow(w.projectId))!, { general: 'none' });
     clearAuthorizeCaches();
     const person = await personWithId(w, { actions: [...READS, 'project.connector.read', 'project.connector.write'] }, 'connectors');
-    await storeGrant(w, 'config', '/Agents/reader.yaml', { type: 'user', id: person.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/reader.yaml', { type: 'user', id: person.userId }, 'read');
     const views = async (as: Workspace) => {
       const at = `/v1/connectors/projects/${w.projectId}`;
       const matrix = await call(as, 'GET', `${at}/rules-matrix`);
@@ -299,7 +299,7 @@ describe('the rule views of the connectors', () => {
     expect(await usersOf(w)).toEqual(['drafter', 'reader']);
     expect(await usersOf(as)).toEqual([]);
     expect(await refusal(as)).toEqual([[], 'policy set "careful" is used by 2 agents nobody shared with you. Give those agents another set first.']);
-    await storeGrant(w, 'config', '/Agents/reader.yaml', { type: 'user', id: person.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/reader.yaml', { type: 'user', id: person.userId }, 'read');
     expect(await usersOf(as)).toEqual(['reader']);
     expect(await refusal(as)).toEqual([['reader'], 'policy set "careful" is used by "reader" and 1 agent nobody shared with you. Give those agents another set first.']);
     expect(await refusal(w)).toEqual([['drafter', 'reader'], 'policy set "careful" is used by "drafter", "reader". Give those agents another set first.']);
@@ -327,7 +327,7 @@ describe('a form that edits the files of agents the request does not name', () =
   test('a person: 403 that names no file while the agent is closed to them; its readers learn which file it is', async () => {
     const w = await closedWorkspace(WITH);
     const person = await personWithId(w, { actions }, 'forms');
-    await storeGrant(w, 'config', '/Skills/triage', { type: 'user', id: person.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/skills/triage', { type: 'user', id: person.userId }, 'write');
     const as = fx.as(w, person.bearer);
     const head = fx.headOf(w);
     for (const [method, path, body] of forms(w)) {
@@ -336,10 +336,10 @@ describe('a form that edits the files of agents the request does not name', () =
     }
     expect(fx.headOf(w)).toBe(head);
     expect(await db.select().from(changeRequests).where(eq(changeRequests.projectId, w.projectId))).toEqual([]);
-    await storeGrant(w, 'config', '/Agents/drafter.yaml', { type: 'user', id: person.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/drafter.yaml', { type: 'user', id: person.userId }, 'read');
     for (const [method, path, body] of forms(w)) {
       const r = await call(as, method, path, body);
-      expect([method, path, r.status, (r.body.reason as { text: string }).text]).toEqual([method, path, 202, expect.stringContaining('/Agents/drafter.yaml. Its author has read there.')]);
+      expect([method, path, r.status, (r.body.reason as { text: string }).text]).toEqual([method, path, 202, expect.stringContaining('/Config/agents/drafter.yaml. Its author has read there.')]);
     }
   });
 
@@ -349,13 +349,13 @@ describe('a form that edits the files of agents the request does not name', () =
       expect((await call(w, 'POST', `/v1/connectors/projects/${w.projectId}/connectors/sync`)).status).toBe(200);
       const id = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'reader' });
       await storeGrant(w, 'config', '/Config/kortix.yaml', { type: 'service_account', id }, 'write');
-      if (reads) await storeGrant(w, 'config', '/Agents/drafter.yaml', { type: 'service_account', id }, 'read');
+      if (reads) await storeGrant(w, 'config', '/Config/agents/drafter.yaml', { type: 'service_account', id }, 'read');
       clearAuthorizeCaches();
       const agent = (await fx.agentSession(w, w.owner, [...actions.filter((action) => !action.startsWith('project.agent.')), 'project.config.automerge'], 'reader', { repository_access: false, repository_access_view: true })).bearer;
       // The connector's delete: an agent's rename of a policy set asks a person first, whatever its rules say.
       const [method, path, body] = forms(w)[1]!;
       const r = await call(agent, method, path, body);
-      expect([r.status, String((r.body.reason as { text: string } | undefined)?.text), JSON.stringify(r.body).includes('drafter')]).toEqual([202, expect.stringContaining(reads ? 'on /Agents/drafter.yaml. Its author has read there.' : 'edits a file that is not shared with its author'), reads]);
+      expect([r.status, String((r.body.reason as { text: string } | undefined)?.text), JSON.stringify(r.body).includes('drafter')]).toEqual([202, expect.stringContaining(reads ? 'on /Config/agents/drafter.yaml. Its author has read there.' : 'edits a file that is not shared with its author'), reads]);
     }
   });
 });
@@ -384,14 +384,14 @@ describe('a save that makes the config invalid', () => {
     expect((await issues(as, { 'kortix.yaml': ROOT('calm').replace('default_agent: reader', 'default_agent: ghost') })).paths.sort()).toEqual(['config', 'default_agent']);
     const open = ['agents.drafter.policy_sets.synthetic-crm'];
     expect((await issues(w, renamed)).paths).toEqual(open);
-    await storeGrant(w, 'config', '/Agents/drafter.yaml', { type: 'user', id: person.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/drafter.yaml', { type: 'user', id: person.userId }, 'read');
     expect((await issues(as, renamed)).paths).toEqual(open);
   });
 
   test('the issue of a file the author sent lists no name of a file closed to them', async () => {
     const w = await closedWorkspace({ ...FILES, 'kortix.yaml': ROOT('careful', 'environments:\n  synthetic-machine:\n    image: ubuntu:24.04\n'), 'agents/reader.yaml': READER('') });
     const person = await personWithId(w, { actions }, 'lists');
-    await storeGrant(w, 'config', '/Agents/reader.yaml', { type: 'user', id: person.userId }, 'manage');
+    await storeGrant(w, 'config', '/Config/agents/reader.yaml', { type: 'user', id: person.userId }, 'manage');
     const wrong = { 'agents/reader.yaml': READER('    environment: synthetic-machin\n    policy_sets: { synthetic-crm: other }\n') };
     const [theirs, owners] = [await save(fx.as(w, person.bearer), wrong), await save(w, wrong)].map((r) => [r.status, (r.body.issues as Array<{ path: string }>).map((issue) => issue.path).sort(), JSON.stringify(r.body)] as const);
     expect(theirs!.slice(0, 2)).toEqual(owners!.slice(0, 2));
@@ -464,7 +464,7 @@ describe('a route that repeats a line of a config file', () => {
     };
     expect(await agents(w)).toEqual([200, ['reader']]);
     expect(await agents(fx.as(w, reader.bearer))).toEqual([200, []]);
-    await storeGrant(w, 'config', '/Agents/reader.yaml', { type: 'user', id: reader.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/reader.yaml', { type: 'user', id: reader.userId }, 'read');
     expect(await agents(fx.as(w, reader.bearer))).toEqual([200, ['reader']]);
   });
 
@@ -472,11 +472,11 @@ describe('a route that repeats a line of a config file', () => {
     const w = await closedWorkspace(WITH);
     const manager = await personWithId(w, { actions: [...actions, 'project.write', 'project.file.write'] }, 'manager');
     const { driveId } = await ensureProjectDrive(w.accountId, w.projectId);
-    await storeGrant(w, 'config', '/Skills/triage', { type: 'user', id: manager.userId }, 'manage');
+    await storeGrant(w, 'config', '/Config/skills/triage', { type: 'user', id: manager.userId }, 'manage');
     const as = fx.as(w, manager.bearer);
     const listed = async (who: Workspace) => ((await call(who, 'GET', `/v1/drives/${driveId}/principals`)).body.agents as Array<{ id: string }>).map(({ id }) => id);
     const share = async (name: string) => {
-      const r = await call(as, 'PUT', `/v1/drives/${driveId}/access`, { path: '/Skills/triage', principalType: 'agent', principalId: name, level: 'read' });
+      const r = await call(as, 'PUT', `/v1/drives/${driveId}/access`, { path: '/Config/skills/triage', principalType: 'agent', principalId: name, level: 'read' });
       return [r.status, r.body.error];
     };
     const missing = await share('nobody');
@@ -489,7 +489,10 @@ describe('a route that repeats a line of a config file', () => {
     await upsertResourceGrant({ accountId: w.accountId, projectId: w.projectId, resourceType: 'agent', resourceId: 'reader', principalType: 'member', principalId: manager.userId, grantedBy: w.owner });
     clearAuthorizeCaches();
     expect(await listed(as)).toEqual(['reader']);
-    expect((await share('reader'))[0]).toBe(200);
+    // Seen now: no longer the answer of a missing one. Its rules leave out project.file.read, so a /Config/skills share gives
+    // it nothing and is refused by name (AD77).
+    const seen = await call(as, 'PUT', `/v1/drives/${driveId}/access`, { path: '/Config/skills/triage', principalType: 'agent', principalId: 'reader', level: 'read' });
+    expect([seen.status, seen.body.code]).toEqual([422, 'agent_cannot_read_files']);
   });
 
   test("an agent's mount plan names no folder the person does not see, mounted or past the limit", async () => {
@@ -545,7 +548,7 @@ describe('the forms that edit an agent or a skill, for a person its file is not 
     expect(await forms('reader')).toEqual(Array.from({ length: 6 }, () => [403, 'agent_config_not_shared']));
     expect(fx.headOf(w)).toBe(head);
     // Shared with them at read: the form takes the edit.
-    await storeGrant(w, 'config', '/Agents/reader.yaml', { type: 'user', id: person.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/reader.yaml', { type: 'user', id: person.userId }, 'read');
     expect((await forms('reader'))[0]).toEqual([202, undefined]);
   });
 
@@ -562,7 +565,7 @@ describe('the forms that edit an agent or a skill, for a person its file is not 
     expect(await create('unknown')).toEqual(taken);
     // With a level on the folder the name is taken as before: the create never writes over a skill.
     for (const level of ['read', 'write'] as const) {
-      await storeGrant(w, 'config', '/Skills/vault', { type: 'user', id: person.userId }, level);
+      await storeGrant(w, 'config', '/Config/skills/vault', { type: 'user', id: person.userId }, level);
       expect((await create('vault')).slice(0, 2)).toEqual([409, 'skill_exists']);
     }
   });
@@ -592,7 +595,7 @@ describe("an agent's write of a file it may not read", () => {
     const w = await closedWorkspace();
     const vault = 'skills/vault/SKILL.md';
     const triage = 'skills/triage/SKILL.md';
-    const agents = [await session(w, { '/Skills/triage': 'read' }), await session(w, {}), await session(w, {})];
+    const agents = [await session(w, { '/Config/skills/triage': 'read' }), await session(w, {}), await session(w, {})];
     const equal = await save(agents[0]!, { [vault]: FILES[vault]! });
     const other = await save(agents[1]!, { [vault]: skillMd('vault', 'A guess.') });
     expect([equal.status, other.status]).toEqual([202, 202]);
@@ -624,8 +627,8 @@ describe("who merges an agent's held change (finding 11)", () => {
   test('path_access on: a service account gets 403 CR_HELD_NEEDS_PERSON and nothing is saved; the owner merges', async () => {
     const w = await closedWorkspace();
     const bot = await robot(w);
-    await storeGrant(w, 'config', '/Skills', { type: 'service_account', id: bot.id }, 'manage');
-    const crId = await shared(await save(await session(w, { '/Skills': 'read' }), { 'skills/triage/SKILL.md': skillMd('triage', 'Edited.') }));
+    await storeGrant(w, 'config', '/Config/skills', { type: 'service_account', id: bot.id }, 'manage');
+    const crId = await shared(await save(await session(w, { '/Config/skills': 'read' }), { 'skills/triage/SKILL.md': skillMd('triage', 'Edited.') }));
     const head = fx.headOf(w);
     const refused = await merge(bot.bearer, crId);
     expect([refused.status, refused.body.code, fx.headOf(w)]).toEqual([403, 'CR_HELD_NEEDS_PERSON', head]);

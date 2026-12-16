@@ -7,6 +7,7 @@ import type { TriggerRun } from '@kortix/api-contract';
 import { gatewayRequestLogs, projectTriggerExecutions } from '@kortix/db';
 import { and, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { isSecretKey } from '../connectors/args-preview';
+import { createReadPermits } from '../shared/cost-read-guard';
 import { db } from '../shared/db';
 import { totalSpendSql } from '../shared/llm-spend';
 import { isUuid } from '../shared/validate';
@@ -188,10 +189,26 @@ export function triggerRunCostsQuery(projectId: string, executionIds: readonly s
     .where(and(eq(t.projectId, projectId), inArray(t.executionId, [...executionIds])));
 }
 
+/**
+ * At most 2 run-cost reads at once on this API process; 8 more wait without a
+ * connection, and the next one is refused with the retryable 429
+ * `cost_read_busy`. One read is one statement on the request pool
+ * (DEFAULT_DB_POOL_MAX = 6), so these reads never hold more than 2 of its
+ * connections. Prod, 2026-12-15: a browser App paged 19 loops' runs in
+ * parallel, each spend read took 2 to 13 s on a misestimated plan, and the
+ * reads held all 18 pool connections of the 3 API tasks for 10 minutes; every
+ * other route waited for a connection and about 900 requests failed.
+ */
+const withRunCostPermit = createReadPermits({
+  limit: 2,
+  maxWaiting: 8,
+  message: 'Too many trigger run cost reads are queued on this server. Retry shortly.',
+});
+
 /** Spend by run id for the returned runs; a run with no session maps to null. */
 async function triggerRunCosts(projectId: string, executionIds: readonly string[]): Promise<Map<string, number | null>> {
   if (executionIds.length === 0) return new Map();
-  const rows = await triggerRunCostsQuery(projectId, executionIds);
+  const rows = await withRunCostPermit(async () => await triggerRunCostsQuery(projectId, executionIds));
   return new Map(rows.map((r) => [r.executionId, r.costUsd === null ? null : Number(r.costUsd)]));
 }
 

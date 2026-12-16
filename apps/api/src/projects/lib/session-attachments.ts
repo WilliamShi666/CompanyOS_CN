@@ -95,7 +95,8 @@ export function createSessionAttachmentStore(storage: {
         sessionId,
         attachmentId: "00000000-0000-0000-0000-000000000000",
       });
-      await removePrefix(`${projectId}/${sessionId}`);
+      const prefix = `${projectId}/${sessionId}`;
+      await removeTree(prefix, () => removePrefix(prefix));
     },
     /**
      * Every session's files under one project. Storage lists one level, and
@@ -103,11 +104,26 @@ export function createSessionAttachmentStore(storage: {
      * and empties each folder it names.
      */
     async removeProject(projectId: string) {
-      await drainListing(projectId, `Could not delete the session files of project ${projectId}`, async (names) => {
-        for (const name of names) await removePrefix(`${projectId}/${name}`);
-      });
+      await removeTree(projectId, () =>
+        drainListing(projectId, `Could not delete the session files of project ${projectId}`, async (names) => {
+          for (const name of names) await removePrefix(`${projectId}/${name}`);
+        }),
+      );
     },
   };
+
+  /**
+   * Every object under `prefix/`. The S3 backend deletes the whole tree in one
+   * call: a store whose folders are real (Platinum's volume S3) keeps listing
+   * an emptied folder, so a folder walk there never ends. Supabase Storage
+   * has no such call and walks folders with `walkFolders`.
+   */
+  async function removeTree(prefix: string, walkFolders: () => Promise<void>) {
+    const bucket = storage.from(SESSION_ATTACHMENT_BUCKET);
+    if (!bucket.removeTree) return walkFolders();
+    const removed = await bucket.removeTree(prefix);
+    if (removed.error && !missing(removed.error)) throw removed.error;
+  }
 
   /** Delete every object one level under `prefix`, a page at a time. */
   async function removePrefix(prefix: string) {

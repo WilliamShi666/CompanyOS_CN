@@ -40,7 +40,7 @@ describe('a daemon without config.view.v1 (T31)', () => {
     await descriptorOf(w, drafter, OLD_DAEMON);
     expect(s.scheduled).toEqual([]);
 
-    expect(await unshare(w, await agentGrantId(w, '/Skills', 'drafter'))).toBe(204);
+    expect(await unshare(w, await agentGrantId(w, '/Config/skills', 'drafter'))).toBe(204);
     const narrower = await descriptorOf(w, drafter, OLD_DAEMON);
     expect(narrower.hasView).toBe(false);
     expect(narrower.paths).not.toContain(SKILL_FILE);

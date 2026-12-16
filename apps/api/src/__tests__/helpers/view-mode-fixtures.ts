@@ -44,7 +44,7 @@ export const GIT_NEEDS_MANAGE = [403, 'session_repository_access_denied', 'git_n
 export function viewModeFixtures(fake: FakePlatinum, fx: ReturnType<typeof heldChangeFixtures>) {
   /**
    * A workspace served from its config volume, automerge on; `view`: `path_access` on and seeded (view mode). The
-   * `worker` agent holds by config grants: write on `/Agents/b.yaml`, read on `/Skills`, and read on each of `reads`.
+   * `worker` agent holds by config grants: write on `/Config/agents/b.yaml`, read on `/Config/skills`, and read on each of `reads`.
    * `files`: the config and the volume's other files, in place of {@link CONFIG} and {@link CONTENT}.
    */
   async function workspace(view: boolean, opts: { reads?: string[]; files?: Record<string, string> } = {}): Promise<Workspace> {
@@ -54,8 +54,8 @@ export function viewModeFixtures(fake: FakePlatinum, fx: ReturnType<typeof heldC
     const seed = view ? { path_access_seed: { version: 'synthetic', at: new Date().toISOString() } } : {};
     await db.update(projects).set({ metadata: { experimental, ...seed } }).where(eq(projects.projectId, w.projectId));
     const worker = { type: 'service_account' as const, id: await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'worker' }) };
-    await storeGrant(w, 'config', '/Agents/b.yaml', worker, 'write');
-    await storeGrant(w, 'config', '/Skills', worker, 'read');
+    await storeGrant(w, 'config', '/Config/agents/b.yaml', worker, 'write');
+    await storeGrant(w, 'config', '/Config/skills', worker, 'read');
     for (const top of opts.reads ?? []) await storeGrant(w, 'config', top, worker, 'read');
     return w;
   }

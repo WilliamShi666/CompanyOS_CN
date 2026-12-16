@@ -385,8 +385,8 @@ describe('a new box boot', () => {
       sandboxId: sessionId, sessionId, accountId: viewed.account_id, projectId: viewed.project_id,
       status: 'active', metadata: { initSucceededAt: new Date(epoch).toISOString() },
     });
-    const saved = { KORTIX_PATH_ACCESS: config.KORTIX_PATH_ACCESS, PLATINUM_API_KEY: config.PLATINUM_API_KEY };
-    Object.assign(config, { KORTIX_PATH_ACCESS: 'on', PLATINUM_API_KEY: saved.PLATINUM_API_KEY || 'synthetic' });
+    const saved = { PLATINUM_API_KEY: config.PLATINUM_API_KEY };
+    Object.assign(config, { PLATINUM_API_KEY: saved.PLATINUM_API_KEY || 'synthetic' });
     try {
       await recordBootRelayTiming({
         sandboxId: sessionId,

@@ -44,6 +44,7 @@ describe('KIND_LABEL', () => {
       capture_device_recovered: 'Capture computer recording again',
       channel_failed: 'Channel failing',
       channel_recovered: 'Channel working again',
+      review_waiting: 'Changes waiting for review',
       message: 'Message',
       mention: 'Mentions',
     });

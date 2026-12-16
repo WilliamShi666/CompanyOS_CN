@@ -141,4 +141,4 @@ registerAuthorizationMatrix('sessions-chat-reminders', {
   [CREATE]: cell => exercise(cell, CREATE),
   [LIST]: cell => exercise(cell, LIST),
   [DELETE]: cell => exercise(cell, DELETE),
-}, { metadata: { experimental: { kortix_bot: true } } });
+}, { metadata: { experimental: { kortix_v2_ux: true } } });

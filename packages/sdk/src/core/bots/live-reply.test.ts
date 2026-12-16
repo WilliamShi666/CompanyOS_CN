@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
-import type { BotMessage } from '../rest/projects-client/bots';
+import type { BotChat, BotChatWorker, BotMessage } from '../rest/projects-client/bots';
 import { SESSION_LOG_PROMPT_EXT, SESSION_LOG_PROMPT_EXT_VERSION } from '../session-log/prompts-view';
 import { SESSION_LOG_MINOR, SESSION_LOG_SCHEMA, type SessionLogBlock, type SessionLogMessage } from '../session-log/types';
-import { botChatRefreshMark, botLiveReply } from './live-reply';
+import { botChatRefreshMark, botLiveReply, botThreadLiveReplies } from './live-reply';
 
 const CHAT = 'kses_chat';
 const TASK = 'kses_task';
@@ -208,5 +208,67 @@ describe('botChatRefreshMark', () => {
   test('a running tool call does not change it until it finishes', () => {
     const running = base.map((m) => (m.message_id === 'm_answer' ? { ...m, blocks: [...m.blocks, bash('c9', 'running')] } : m));
     expect(botChatRefreshMark(running)).toBe(botChatRefreshMark(base));
+  });
+});
+
+describe('botThreadLiveReplies', () => {
+  const ROOT_A = '00000000-0000-4000-8000-00000000000a';
+  const ROOT_B = '00000000-0000-4000-8000-00000000000b';
+  const ROOT_C = '00000000-0000-4000-8000-00000000000c';
+  const W_A = 'kses_worker_a';
+  const W_B = 'kses_worker_b';
+  const W_C = 'kses_worker_c';
+  const worker = (session_id: string, thread_root_id: string, status: BotChatWorker['status']): BotChatWorker => ({
+    run_id: `00000000-0000-4000-9000-${session_id.slice(-1).padStart(12, '0')}`,
+    session_id,
+    thread_root_id,
+    status,
+    created_at: at(0),
+  });
+  const chat = (workers?: BotChatWorker[]): Pick<BotChat, 'session_id' | 'workers'> => ({ session_id: workers ? W_A : CHAT, ...(workers ? { workers } : {}) });
+
+  test('each running worker gives its thread a live reply, from its own log and its own posts, busy by default', () => {
+    const logs: Record<string, SessionLogMessage[]> = { [W_A]: turn('Thread A so f', 'streaming'), [W_B]: turn('Thread B so f', 'streaming') };
+    const replies = botThreadLiveReplies(chat([worker(W_A, ROOT_A, 'running'), worker(W_B, ROOT_B, 'running')]), [], (sid) => logs[sid]);
+    expect(replies.map((r) => [r.threadRootId, r.sessionId, r.text, r.streaming])).toEqual([
+      [ROOT_A, W_A, 'Thread A so f', true],
+      [ROOT_B, W_B, 'Thread B so f', true],
+    ]);
+  });
+
+  test('a running worker whose log the host does not hold yet still shows the thread as working (no text, no activity)', () => {
+    const replies = botThreadLiveReplies(chat([worker(W_A, ROOT_A, 'running')]), [], () => undefined);
+    expect(replies).toEqual([{ threadRootId: ROOT_A, sessionId: W_A, messageId: null, text: '', streaming: false, at: '', activity: '', postedAs: null }]);
+  });
+
+  test("a post of the worker's session carries its reply; a post of another worker never does", () => {
+    const logs: Record<string, SessionLogMessage[]> = { [W_A]: turn('Same words.'), [W_B]: turn('Same words.') };
+    const posted = post('Same words.', { session_id: W_A, thread_root_id: ROOT_A, source: 'cli', created_at: at(10) });
+    const replies = botThreadLiveReplies(chat([worker(W_A, ROOT_A, 'running'), worker(W_B, ROOT_B, 'running')]), [posted], (sid) => logs[sid]);
+    expect(replies.find((r) => r.threadRootId === ROOT_A)?.postedAs).toBe(posted.message_id);
+    expect(replies.find((r) => r.threadRootId === ROOT_B)?.postedAs).toBeNull();
+  });
+
+  test('a finished worker counts only while the host holds its log, and as idle: its reply stays until its post lands', () => {
+    const logs: Record<string, SessionLogMessage[]> = { [W_B]: turn('Finished reply.') };
+    const workers = [worker(W_B, ROOT_B, 'done'), worker(W_C, ROOT_C, 'failed')];
+    const before = botThreadLiveReplies(chat(workers), [], (sid) => logs[sid]);
+    expect(before.map((r) => [r.threadRootId, r.text, r.streaming, r.postedAs])).toEqual([[ROOT_B, 'Finished reply.', false, null]]);
+    const auto = post('Finished reply.', { session_id: W_B, thread_root_id: ROOT_B, created_at: at(26) });
+    expect(botThreadLiveReplies(chat(workers), [auto], (sid) => logs[sid])[0]?.postedAs).toBe(auto.message_id);
+  });
+
+  test('busy overrides the default per session: an idle running worker with no text shows nothing', () => {
+    const replies = botThreadLiveReplies(chat([worker(W_A, ROOT_A, 'running')]), [], () => [], { busy: () => false });
+    expect(replies).toEqual([]);
+  });
+
+  test('without workers (an older server) the chat session is the one live reply, with no thread, idle unless busy says so', () => {
+    const logs: Record<string, SessionLogMessage[]> = { [CHAT]: turn('Here is the dr', 'streaming') };
+    const legacy = botThreadLiveReplies(chat(), [], (sid) => logs[sid], { busy: (sid) => sid === CHAT });
+    expect(legacy).toEqual([{ threadRootId: null, sessionId: CHAT, ...botLiveReply([], logs[CHAT]!, busy)! }]);
+    expect(botThreadLiveReplies(chat(), [], () => [])).toEqual([]);
+    expect(botThreadLiveReplies({ session_id: '' }, [], () => [], { busy: () => true })).toEqual([]);
+    expect(botThreadLiveReplies(null, [], () => [])).toEqual([]);
   });
 });

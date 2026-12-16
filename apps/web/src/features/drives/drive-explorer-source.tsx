@@ -30,7 +30,7 @@ import {
 } from '@kortix/sdk';
 import { changeRequestsKey, driveFolderQueryOptions, qk, useFeatureFlag, useWorkspaceSearch } from '@kortix/sdk/react';
 import { useTranslations } from '@/i18n/use-translations';
-import { isConfigTreePath } from './folder-audience';
+import { CONFIG_TREE_ROOT, isConfigTreePath } from './folder-audience';
 import { useFilesStore } from '@kortix/ui/internal/stores/files-store';
 import { ScopedCache } from '@kortix/ui/internal/lib/storage/managed-storage';
 import { type QueryClient, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -46,10 +46,10 @@ const DriveFilesContext = createContext<{
 } | null>(null);
 
 /**
- * Files shows the workspace config as `/Agents`, `/Skills` and `/Config`:
- * `path_access` is on and the config volume serves the workspace (AD36).
- * Both flags are read off the project row the page already loads; a missing
- * row reads as off.
+ * Files shows the workspace config in one folder, `/Config`: `path_access`
+ * is on and the config volume serves the workspace (AD81). Both flags are
+ * read off the project row the page already loads; a missing row reads as
+ * off.
  */
 export function useConfigTreeInFiles(projectId: string | null | undefined): boolean {
   const pathAccess = useFeatureFlag(projectId, 'path_access').enabled;
@@ -118,20 +118,13 @@ const fromDrivePath = (p: string) => p.replace(/^\/+/, '');
 
 /**
  * Top-level folders that only hold drives: a person's (`/Users/<name>`), an
- * agent's, a space's, a bot's, a private channel's. Users stays as a folder;
- * the other holders give way to the drives they hold (`useHeldDrives`).
+ * agent's (`/Agents/<agent>`), a space's, a bot's, a private channel's. Users
+ * stays as a folder; the other holders give way to the drives they hold
+ * (`useHeldDrives`). The config tree's `/Config` is no holder (AD81).
  */
 const HOLDERS: readonly string[] = ['/Users', '/Agents', '/Spaces', '/Bots', '/Channels'];
 
-/**
- * The config tree's top folders while Files shows the workspace config
- * (`configTree`, AD36): plain folders, never a drive and never a holder.
- * `/Agents` lists the agents' `<name>.yaml` beside the Bots' folders.
- */
-export const CONFIG_TREE_FOLDERS: readonly string[] = ['/Agents', '/Skills', '/Config'];
-
-const isHolder = (e: DriveEntry, configTree = false) =>
-  e.type === 'dir' && e.path !== '/Users' && HOLDERS.includes(e.path) && !(configTree && CONFIG_TREE_FOLDERS.includes(e.path));
+const isHolder = (e: DriveEntry) => e.type === 'dir' && e.path !== '/Users' && HOLDERS.includes(e.path);
 
 /** `/Users/ana` for any path inside a held drive (`/Users/ana/notes`), else null. */
 export function heldDriveOf(path: string): string | null {
@@ -148,28 +141,27 @@ export function heldDriveOf(path: string): string | null {
  */
 function isDriveAt(path: string, configTree = false): boolean {
   const p = toDrivePath(path);
-  if (configTree && CONFIG_TREE_FOLDERS.includes(p)) return false;
+  // The config tree's root (`/Config`, AD81) is a plain folder, never a drive.
+  if (configTree && p === CONFIG_TREE_ROOT) return false;
   if (p.split('/').filter(Boolean).length === 1) return !HOLDERS.includes(p);
   return heldDriveOf(p) === p;
 }
 
 /**
  * The top of Drive lists folders and named drives. Non-Users holders in the
- * listing of `/` give way to the drives they hold; with `configTree`,
- * `/Agents` stays a folder (AD36).
+ * listing of `/` give way to the drives they hold.
  * `entries` is undefined until `top` and every holder have listed.
  */
 export function useHeldDrives(
   driveId: string,
   top: readonly DriveEntry[] | undefined,
-  configTree = false,
 ): { entries: DriveEntry[] | undefined; error: unknown; retry: () => Promise<unknown> } {
-  const holders = (top ?? []).filter((e) => isHolder(e, configTree)).map((e) => e.path);
+  const holders = (top ?? []).filter(isHolder).map((e) => e.path);
   const held = useQueries({ queries: holders.map((h) => driveFolderQueryOptions(driveId, h)) });
   const error = held.find((q) => q.error)?.error ?? null;
   const retry = () => Promise.all(held.filter((q) => q.isError).map((q) => q.refetch()));
   const entries = top && !held.some((q) => !q.data)
-    ? [...top.filter((e) => !isHolder(e, configTree)), ...held.flatMap((q) => q.data?.entries ?? [])]
+    ? [...top.filter((e) => !isHolder(e)), ...held.flatMap((q) => q.data?.entries ?? [])]
     : undefined;
   return { entries, error, retry };
 }
@@ -203,7 +195,7 @@ const idle = <T,>(): ExplorerQueryResult<T> => ({
 });
 
 function useDriveFileList(dirPath: string): ExplorerQueryResult<FileNode[]> {
-  const { driveId, userId, personalFolder, configTree } = useDriveFilesContext();
+  const { driveId, userId, personalFolder } = useDriveFilesContext();
   const t = useTranslations('drives');
   const path = toDrivePath(dirPath);
   const scope = userId ? `${userId}:${driveId}:${path}` : null;
@@ -218,7 +210,7 @@ function useDriveFileList(dirPath: string): ExplorerQueryResult<FileNode[]> {
     if (!scope || !query.data || query.dataUpdatedAt === 0) return;
     if (query.data.entries.length <= MAX_CACHED_ENTRIES) folderCache.set(scope, query.data);
   }, [scope, query.data, query.dataUpdatedAt]);
-  const held = useHeldDrives(driveId, path === '/' ? query.data?.entries : undefined, configTree);
+  const held = useHeldDrives(driveId, path === '/' ? query.data?.entries : undefined);
   const listed = path === '/' ? held.entries : query.data?.entries;
   const entries = useMemo(() => path === '/Users' && listed ? distinguishPeople(listed) : listed, [path, listed]);
   const data = useMemo<FileNode[] | undefined>(

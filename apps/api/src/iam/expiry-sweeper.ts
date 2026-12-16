@@ -94,7 +94,7 @@ export async function runGrantExpirySweepOnce(): Promise<void> {
   }
   for (const row of scopes.values()) await followAssignment(row);
   for (const projectId of views) followConfigView(projectId);
-  // A lapsed grant on an agent: with Bots (`kortix_bot`) on, the running boxes
+  // A lapsed grant on an agent: with Bots (`kortix_v2_ux`) on, the running boxes
   // of its project drop that agent's own folder (/drives/agent) now, as a
   // revoke does (drives/agent-folder.ts `onAgentGrantChange`, never throws).
   const agents = new Map<string, { projectId: string; agentName: string }>();

@@ -10,9 +10,9 @@ import { CountBadge } from '../../../primitives/count-badge';
 import { useUiPathname } from '../../../providers/ui-provider';
 import { tasksNavCount } from '../../bots/bot-nav-model';
 
-/** The Tasks page's path, or null where the host does not serve it or `kortix_bot` is off. */
+/** The Tasks page's path, or null where the host does not serve it or `kortix_v2_ux` is off. */
 export function useTasksHref(projectId: string): string | null {
-  const flag = useFeatureFlag(projectId, 'kortix_bot');
+  const flag = useFeatureFlag(projectId, 'kortix_v2_ux');
   return flag.enabled ? (uiRoutes().tasks?.(projectId) ?? null) : null;
 }
 
@@ -28,7 +28,7 @@ export function useTasksNavCount(projectId: string, enabled: boolean): number {
 }
 
 /**
- * The Tasks row (`kortix_bot`): the caller's Bot tasks, with the count of the
+ * The Tasks row (`kortix_v2_ux`): the caller's Bot tasks, with the count of the
  * ones that wait on them (a question to answer, a result to review). Its
  * count shares the Tasks page's list read, so a hover finds the list cached;
  * the link prefetches the route on intent (`ProjectNavRow`). Nothing while

@@ -15,6 +15,8 @@
  *
  * Reduce motion (2026-11-14) sits between them: it also changes the app
  * everywhere, and it is a per-device setting like the keyboard modifier.
+ * Tabs (2026-12-15, desktop app only) follows it: the title-bar tab strip,
+ * on by default since the `desktop_tabs` flag graduated, per device.
  *
  * `PreferencesTabView` is the pure, props-only half. Its localized copy is a
  * required prop, so the view cannot render user-facing fallback text from the
@@ -58,6 +60,8 @@ export interface PreferencesCopy {
   languageDescription: string;
   motionTitle: string;
   motionDescription: string;
+  tabsTitle: string;
+  tabsDescription: string;
   keyboardTitle: string;
   keyboardDescription: string;
   modifierKey: string;
@@ -137,6 +141,9 @@ interface PreferencesTabViewProps {
   reduceMotion?: boolean;
   onReduceMotionChange?: (reduce: boolean) => void;
 
+  // Desktop tabs. Desktop app only; null hides the row.
+  desktopTabs?: { enabled: boolean; onChange: (enabled: boolean) => void } | null;
+
   // Keyboard shortcuts
   keyboardModifier?: TabSwitchModifier;
   onKeyboardModifierChange?: (value: TabSwitchModifier) => void;
@@ -153,6 +160,7 @@ export function PreferencesTabView({
   onLocaleChange = () => {},
   reduceMotion = false,
   onReduceMotionChange = () => {},
+  desktopTabs = null,
   keyboardModifier = 'ctrl',
   onKeyboardModifierChange = () => {},
   modifierLabel = 'Ctrl',
@@ -188,6 +196,16 @@ export function PreferencesTabView({
             aria-label={copy.motionTitle}
           />
         </SettingsRow>
+        {desktopTabs ? (
+          <SettingsRow label={copy.tabsTitle} description={copy.tabsDescription}>
+            <Switch
+              id="preferences-desktop-tabs"
+              checked={desktopTabs.enabled}
+              onCheckedChange={desktopTabs.onChange}
+              aria-label={copy.tabsTitle}
+            />
+          </SettingsRow>
+        ) : null}
       </SettingsRowGroup>
 
       {/* Keyboard shortcuts: a section label over the settings card, then the list. */}
@@ -277,6 +295,8 @@ export function PreferencesTab() {
   const modifierLabel = useUserPreferencesStore((s) => s.getModifierLabel());
   const reduceMotion = useReduceMotionSetting();
   const setReduceMotion = useUserPreferencesStore((s) => s.setReduceMotion);
+  const desktopTabsOn = useUserPreferencesStore((s) => s.preferences.desktopTabs !== false);
+  const setDesktopTabs = useUserPreferencesStore((s) => s.setDesktopTabs);
 
   // `useLanguage` reads the signed-in user (via `useAuth`) for its persisted
   // locale, so this container only ever runs this read while mounted, i.e.
@@ -305,6 +325,8 @@ export function PreferencesTab() {
       languageDescription: t('languageDescription'),
       motionTitle: t('motionTitle'),
       motionDescription: t('motionDescription'),
+      tabsTitle: t('tabsTitle'),
+      tabsDescription: t('tabsDescription'),
       keyboardTitle: t('keyboardTitle'),
       keyboardDescription: t('keyboardDescription'),
       modifierKey: t('modifierKey'),
@@ -358,6 +380,7 @@ export function PreferencesTab() {
       onLocaleChange={(next) => void setLanguage(next)}
       reduceMotion={reduceMotion}
       onReduceMotionChange={setReduceMotion}
+      desktopTabs={isDesktop() ? { enabled: desktopTabsOn, onChange: setDesktopTabs } : null}
       keyboardModifier={keyboardModifier}
       onKeyboardModifierChange={(modifier) =>
         setKeyboardPreferences({ tabSwitchModifier: modifier, closeTabModifier: modifier })

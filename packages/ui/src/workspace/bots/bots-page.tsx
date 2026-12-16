@@ -58,7 +58,7 @@ export { TasksPage } from './tasks/tasks-page';
 const LEAD = 'flex w-5 shrink-0 justify-center';
 
 /**
- * `/workspaces/<id>/bot[/<botId>]` (flag `kortix_bot`). A Bot is a primary
+ * `/workspaces/<id>/bot[/<botId>]` (flag `kortix_v2_ux`). A Bot is a primary
  * agent the person chats with one to one; it does the work in the
  * background and brings back the result.
  *
@@ -70,7 +70,7 @@ const LEAD = 'flex w-5 shrink-0 justify-center';
  */
 export function BotsPage({ projectId, botId = null }: { projectId: string; botId?: string | null }) {
   const t = useTranslations('botPage');
-  const flag = useFeatureFlag(projectId, 'kortix_bot');
+  const flag = useFeatureFlag(projectId, 'kortix_v2_ux');
   const railFlag = useFeatureFlag(projectId, 'sidebar_rail').enabled;
   const agentRailFlag = useFeatureFlag(projectId, 'agent_rail').enabled;
   const isMobile = useIsMobile();
@@ -110,7 +110,7 @@ export function BotsPage({ projectId, botId = null }: { projectId: string; botId
     );
   }
   if (!flag.enabled) {
-    return <FeatureGateScreen featureKey="kortix_bot" featureName={t('title')} description={t('description')} />;
+    return <FeatureGateScreen featureKey="kortix_v2_ux" featureName={t('title')} description={t('description')} />;
   }
 
   const dialog = creating ? (

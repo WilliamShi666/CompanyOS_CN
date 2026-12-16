@@ -37,6 +37,21 @@ const handlers = new Map<string, Handler>();
 let running = 0;
 let first = 0;
 
+/** Jobs one replica runs at once, across its queues (`replica/job-queue.ts` passes it to `runJobBatch`). */
+export const REPLICA_JOB_SLOTS = 4;
+// replica-local: a draining replica claims no new work through `runQueueNow` (`stopImmediateClaims`).
+let immediateClaimsStopped = false;
+
+/** The replica drains for shutdown: `runQueueNow`, and the drain after a settled job, claim nothing more. */
+export function stopImmediateClaims(): void {
+  immediateClaimsStopped = true;
+}
+
+/** The inverse of {@link stopImmediateClaims} (tests, a restart in one process). */
+export function resumeImmediateClaims(): void {
+  immediateClaimsStopped = false;
+}
+
 /**
  * Register the handler of one queue. `visibilityMs` must exceed the handler's
  * worst run time. `batch`: jobs of this queue running at once on a replica
@@ -214,6 +229,41 @@ export async function runJobBatch(
   first += 1;
   if (opts.wait !== false) await Promise.all(started);
   return started.length;
+}
+
+/**
+ * Claim and start this queue's due jobs on this replica now, instead of after
+ * the loop's idle wait: a person waits on the job (an agent chat message).
+ * The same claim as the loop, so a job runs once whichever claims it first.
+ * Up to the queue's `batch` run at once, and never the replica's last slot
+ * ({@link REPLICA_JOB_SLOTS}). Each job that settles claims the next due one:
+ * a job no call could claim (no free slot) still runs on a replica whose loop
+ * is off. After {@link stopImmediateClaims} it claims nothing. Returns how
+ * many jobs started. Never throws.
+ */
+export async function runQueueNow(queue: string, limit = 1): Promise<number> {
+  const handler = handlers.get(queue);
+  if (!handler || immediateClaimsStopped) return 0;
+  // Its own batch, and never the replica's last slot: one stays for the other queues (as `runJobBatch`).
+  const free = Math.min(limit, (handler.batch ?? limit) - handler.running, REPLICA_JOB_SLOTS - 1 - running);
+  if (free < 1) return 0;
+  const jobs = await claimJobs([queue], free, handler.visibilityMs).catch((error: unknown) => {
+    logger.warn('[job-queue] immediate claim failed; the loop claims it', { queue, error: String(error) });
+    return [] as Job[];
+  });
+  for (const job of jobs) {
+    handler.running += 1;
+    running += 1;
+    trackDetached(
+      runJob(handler, job).finally(() => {
+        handler.running -= 1;
+        running -= 1;
+        // Drain: what waited for this slot runs now. A retry is not due yet, so the chain stops.
+        void runQueueNow(queue, 1);
+      }),
+    );
+  }
+  return jobs.length;
 }
 
 /** Run one claimed job and settle it. Never throws. */

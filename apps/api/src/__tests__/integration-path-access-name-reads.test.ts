@@ -12,7 +12,7 @@
  *   manifest; `GET …/agents/reader/config` and `/capabilities` answer 403
  *   `agent_config_not_shared`; the connector access views leave it out. An
  *   agent they may not run answers 404, as before. A share of the agent's
- *   file opens that agent, a share of `/Skills/<name>` that skill, a share
+ *   file opens that agent, a share of `/Config/skills/<name>` that skill, a share
  *   of `/Config` the manifest, the commands and the tools.
  *   What the server derives from the merged manifest follows the same levels
  *   (AD66): its issues, a broken import's text and the default agent's name.
@@ -22,7 +22,7 @@
  *   reads the manifest, the skills and the agent's configuration.
  * - An agent's session reads what its own agent can do and, without the edit
  *   right on agents, not what another can (AD56).
- * - A manager whose general access on `/Agents` a person lowered sees their
+ * - A manager whose general access on `/Config/agents` a person lowered sees their
  *   real level on the agent page, not manage (finding 12).
  * - Flag off: the answers are the ones before.
  *
@@ -155,7 +155,7 @@ describe('a workspace that started closed (AD55)', () => {
     for (const path of ['/agents/reader/config', '/agents/reader/capabilities']) {
       const r = await get(as, path);
       expect([path, r.status, r.body.code]).toEqual([path, 403, 'agent_config_not_shared']);
-      expect(String(r.body.error)).toContain('/Agents/reader.yaml');
+      expect(String(r.body.error)).toContain('/Config/agents/reader.yaml');
     }
     // One they may not run: no word that it exists.
     for (const path of ['/agents/drafter/config', '/agents/drafter/capabilities']) {
@@ -186,10 +186,10 @@ describe('a workspace that started closed (AD55)', () => {
     expect((await access(w, '/agents/reader/access')).status).toBe(200);
   });
 
-  test("a share opens what it names: the agent's file that agent, a skill's folder that skill, /Config the manifest, the commands and the tools", async () => {
+  test("a share opens what it names: the agent's file that agent, a skill's folder that skill, the manifest, commands and tools folders theirs; /Config itself everything (AD81)", async () => {
     const { w, runner, as } = await closedWorkspace();
     const me = { type: 'user' as const, id: runner.userId };
-    await storeGrant(w, 'config', '/Agents/reader.yaml', me, 'read');
+    await storeGrant(w, 'config', '/Config/agents/reader.yaml', me, 'read');
     expect((await detail(as)).agent('reader')).toHaveProperty('scope');
     const config = await get(as, '/agents/reader/config');
     expect([config.status, (config.body.access as { level: string }).level]).toEqual([200, 'read']);
@@ -197,13 +197,17 @@ describe('a workspace that started closed (AD55)', () => {
     expect((await access(as, '/agents/reader/access')).status).toBe(200);
     expect((await detail(as)).own).toMatchObject({ skills: [], commands: [], manifest: false });
 
-    await storeGrant(w, 'config', '/Skills/triage', me, 'read');
+    await storeGrant(w, 'config', '/Config/skills/triage', me, 'read');
     expect((await detail(as)).own).toMatchObject({ skills: ['triage'], commands: [], manifest: false });
     expect(catalogOf(await get(as, '/capabilities'))).toEqual({ skills: ['triage'], tools: [] });
 
-    await storeGrant(w, 'config', '/Config', me, 'read');
-    expect((await detail(as)).own).toMatchObject({ skills: ['triage'], commands: ['report'], manifest: true });
+    for (const path of ['/Config/kortix.yaml', '/Config/commands', '/Config/tools']) await storeGrant(w, 'config', path, me, 'read');
+    expect((await detail(as)).own).toMatchObject({ agents: ['reader'], skills: ['triage'], commands: ['report'], manifest: true });
     expect(catalogOf(await get(as, '/capabilities'))).toEqual({ skills: ['triage'], tools: ['ledger'] });
+
+    // A grant on /Config covers the whole repository: every agent file and skill folder too.
+    await storeGrant(w, 'config', '/Config', me, 'read');
+    expect((await detail(as)).own).toMatchObject({ agents: ['drafter', 'reader'], skills: ['triage', 'vault'], commands: ['report'], manifest: true });
   });
 
   test("what the merged manifest says of a closed agent's file stays closed: its issues and their count, and the default agent's name; a share of the file opens them", async () => {
@@ -229,24 +233,24 @@ describe('a workspace that started closed (AD55)', () => {
     // The issue of an agent they read lists no name of a file they do not.
     const friend = await personWithId(w, { actions: READS }, 'friend');
     await upsertResourceGrant({ accountId: w.accountId, projectId: w.projectId, resourceType: 'agent', resourceId: 'reader', principalType: 'member', principalId: friend.userId, grantedBy: w.owner });
-    for (const path of ['/Agents/reader.yaml', '/Config/kortix.yaml']) await storeGrant(w, 'config', path, { type: 'user', id: friend.userId }, 'read');
+    for (const path of ['/Config/agents/reader.yaml', '/Config/kortix.yaml']) await storeGrant(w, 'config', path, { type: 'user', id: friend.userId }, 'read');
     const typo = (await detail(fx.as(w, friend.bearer))).config.manifest_health.issues.filter((issue) => issue.message.includes('synthetic-typo'));
     expect(typo).toHaveLength(1);
     expect(JSON.stringify(typo)).not.toContain('synthetic-machine');
 
-    await storeGrant(w, 'config', '/Config', me, 'read');
+    for (const path of ['/Config/kortix.yaml', '/Config/machines.yaml']) await storeGrant(w, 'config', path, me, 'read');
     const reader = await seen(as);
     expect(reader).toMatchObject({ counted: true, defaultAgent: null, keys: ['synthetic_root_key'] });
     expect(reader.text).not.toMatch(closed);
     expect(reader.text).not.toContain('synthetic_reader_key');
 
-    await storeGrant(w, 'config', '/Agents/reader.yaml', me, 'read');
+    await storeGrant(w, 'config', '/Config/agents/reader.yaml', me, 'read');
     const shared = await seen(as);
     expect(shared).toMatchObject({ counted: true, defaultAgent: null, keys: ['synthetic_reader_key', 'synthetic_root_key'] });
     expect(shared.text).not.toMatch(closed);
     expect((await get(as, '/agents/reader/config')).body).toMatchObject({ agent: 'reader', default_agent: null });
 
-    await storeGrant(w, 'config', '/Agents/drafter.yaml', me, 'read');
+    await storeGrant(w, 'config', '/Config/agents/drafter.yaml', me, 'read');
     expect(await seen(as)).toMatchObject({ defaultAgent: 'drafter', keys: ['synthetic_drafter_key', 'synthetic_reader_key', 'synthetic_root_key'] });
     // The owner reads every issue, the misplaced section's too.
     const owner = await seen(w);
@@ -271,8 +275,8 @@ describe('a workspace that started closed (AD55)', () => {
     const reader = { secrets: ['SYNTHETIC_TOKEN'], connectors: [CRM] };
     // The names stay: a manager gives people access to an agent by its name. Unknown holders are null, never "none".
     expect(await seen(manager)).toEqual({ agents: ['drafter', 'reader'], skills: [], declares: {}, holders: null, blocked: null });
-    await storeGrant(w, 'config', '/Skills/triage', { type: 'user', id: person.userId }, 'read');
-    await storeGrant(w, 'config', '/Agents/reader.yaml', { type: 'user', id: person.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/skills/triage', { type: 'user', id: person.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/reader.yaml', { type: 'user', id: person.userId }, 'read');
     expect(await seen(manager)).toEqual({ agents: ['drafter', 'reader'], skills: ['triage'], declares: { reader }, holders: ['reader'], blocked: null });
     expect(await seen(w)).toEqual({ agents: ['drafter', 'reader'], skills: ['triage', 'vault'], declares: { reader, drafter: { secrets: ['SYNTHETIC_TOKEN'], connectors: [] } }, holders: ['drafter', 'reader'], blocked: null });
   });
@@ -308,7 +312,7 @@ describe('a workspace that started closed (AD55)', () => {
     // `reader` and `drafter` name who may run them: to this manager they do not exist. `retired` names nobody.
     expect([await rules(manager, 'reader'), await rules(manager, 'drafter'), await rules(manager, 'retired')]).toEqual([[404, 'agent_not_found'], [404, 'agent_not_found'], [403, 'agent_config_not_shared']]);
 
-    await storeGrant(w, 'config', '/Agents/reader.yaml', { type: 'user', id: person.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/reader.yaml', { type: 'user', id: person.userId }, 'read');
     const shared = await seen(manager);
     expect(shared.listed).toEqual(['@reader', 'shared']);
     expect(shared.text).not.toMatch(/drafter|retired/);
@@ -336,9 +340,9 @@ describe('a workspace that started closed (AD55)', () => {
     expect(closed.slugs).toEqual(['(config)']);
     expect(closed.text).toContain('is not shared with you');
     expect(closed.text).not.toMatch(/drafter|synthetic-hidden|synthetic-root-broken|synthetic-nonsense/);
-    await storeGrant(w, 'config', '/Config', me, 'read');
+    await storeGrant(w, 'config', '/Config/kortix.yaml', me, 'read');
     expect((await errors(as)).slugs).toEqual(['(config)', 'synthetic-root-broken']);
-    await storeGrant(w, 'config', '/Agents/drafter.yaml', me, 'read');
+    await storeGrant(w, 'config', '/Config/agents/drafter.yaml', me, 'read');
     const whole = ['kortix_email', 'synthetic-hidden', 'synthetic-root-broken'];
     expect((await errors(as)).slugs).toEqual(whole);
     expect((await errors(w)).slugs).toEqual(whole);
@@ -377,7 +381,7 @@ describe('a workspace that started closed (AD55)', () => {
     expect(await seen(w)).toMatchObject({ ...every, catalog: { tools: ['ledger', 'probe'] } });
 
     // Reads the skills folder, the root manifest and the files the entries run; neither `shared/ops.yaml` nor `vendor/pdf`.
-    for (const path of ['/Skills', '/Config/kortix.yaml', '/Config/tools', '/Config/commands']) await storeGrant(w, 'config', path, me, 'read');
+    for (const path of ['/Config/skills', '/Config/kortix.yaml', '/Config/tools', '/Config/commands']) await storeGrant(w, 'config', path, me, 'read');
     expect((await get(as, '/files/content?path=vendor/pdf/SKILL.md')).status).toBe(404);
     const closed = await seen(as);
     expect(closed).toMatchObject({ skills: ['triage', 'vault'], commands: ['report'], catalog: { tools: ['ledger'] } });
@@ -458,13 +462,13 @@ describe('a workspace switched on later keeps what its roles read (AD11, AD38)',
     expect((await detail(fx.as(w, noFiles.bearer))).own).toEqual({ agents: [], skills: ['triage', 'vault'], commands: ['report'], manifest: false });
   });
 
-  test('a person took the general access on /Config and /Skills away: who read them by role lists no command, tool or skill of theirs; a role that never read them keeps the names', async () => {
+  test('a person took the general access on every path of /Config but /Config/agents away: who read them by role lists no command, tool or skill of theirs; a role that never read them keeps the names', async () => {
     const { w, as } = await withRunner(await workspaceAt('off', FILES));
     const noFiles = fx.as(w, (await personWithId(w, { actions: READS.filter((action) => action !== 'project.file.read') }, 'names-only')).bearer);
     expect(await world.operatorPut(w.projectId, 'path_access', true)).toMatchObject({ status: 200, body: { enabled: true } });
     await db.execute(sql`
       delete from kortix.role_assignments
-       where object_type = 'config' and object_id in ('/Config', '/Skills') and scope_id::text = ${w.projectId} and principal_type not in ('user', 'service_account', 'group')`);
+       where object_type = 'config' and object_id <> '/Config/agents' and object_id not like '/Config/agents/%' and scope_id::text = ${w.projectId} and principal_type not in ('user', 'service_account', 'group')`);
     clearAuthorizeCaches();
     expect((await detail(as)).own).toEqual({ agents: ['reader'], skills: [], commands: [], manifest: false });
     expect(catalogOf(await get(as, '/capabilities'))).toEqual({ skills: [], tools: [] });
@@ -479,18 +483,24 @@ describe('a workspace switched on later keeps what its roles read (AD11, AD38)',
     expect([other.status, other.body.code]).toEqual([403, 'agent_config_not_shared']);
 
     const id = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'drafter' });
-    await storeGrant(w, 'config', '/Agents/reader.yaml', { type: 'service_account', id }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/reader.yaml', { type: 'service_account', id }, 'read');
     expect((await get(bearer, '/agents/reader/capabilities')).status).toBe(200);
   });
 
-  test('a manager whose general access on /Agents was lowered to read reads that level on the agent page; untouched, manage', async () => {
+  test('a manager whose general access on /Config/agents and /Config was lowered to read reads that level on the agent page; untouched, manage', async () => {
     const w = await workspaceAt('seeded', FILES);
     const manager = fx.as(w, (await personWithId(w, { projectRole: 'manager' }, 'manager')).bearer);
     const level = async () => ((await get(manager, '/agents/reader/config')).body.access as { level: string }).level;
     expect(await level()).toBe('manage');
     await db.execute(sql`
       update kortix.role_assignments set role_id = (select role_id from kortix.roles where account_id is null and key = 'folder-reader')
-       where object_type = 'config' and object_id = '/Agents' and scope_id::text = ${w.projectId} and principal_type = 'role'`);
+       where object_type = 'config' and object_id = '/Config/agents' and scope_id::text = ${w.projectId} and principal_type = 'role'`);
+    clearAuthorizeCaches();
+    // The role's row on /Config (write) still covers /Config/agents: a level is the best row that reaches the path (AD81).
+    expect(await level()).toBe('write');
+    await db.execute(sql`
+      update kortix.role_assignments set role_id = (select role_id from kortix.roles where account_id is null and key = 'folder-reader')
+       where object_type = 'config' and object_id = '/Config' and scope_id::text = ${w.projectId} and principal_type = 'role'`);
     clearAuthorizeCaches();
     expect(await level()).toBe('read');
   });

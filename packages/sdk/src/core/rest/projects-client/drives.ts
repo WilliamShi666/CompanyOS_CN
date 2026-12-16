@@ -3,9 +3,11 @@
 // `/Users/<name>`, private until they share it and mounted as their desktop
 // in their sessions. A Files folder is shared with agents (`shared_drives`
 // on): a person reaches it through an agent they may use. With `path_access`
-// on, Files also shows the workspace config (`/Agents`, `/Skills`, `/Config`),
-// and any path, a config path or a Files folder, is shared with people, teams
-// and agents. A config write
+// on, Files also shows the workspace config in one folder, `/Config`, path for
+// path as in the repository (`/Config/kortix.yaml`,
+// `/Config/agents/<name>.yaml`, `/Config/skills/<slug>/SKILL.md`), and any
+// path, a config path or a Files folder, is shared with people, teams and
+// agents. A config write
 // below the writer's level is held for a person as a suggestion
 // (`driveWriteHeld`), never saved.
 
@@ -31,8 +33,8 @@ export type FolderAccess = 'none' | FolderLevel;
  *   also shared with a person or a team: the share counts for them, never for
  *   a session of theirs. Its other `user` and `group` grants are Kortix's own
  *   (a person's folder, a private channel's members).
- * - With `path_access` on, a config path (`/Agents`, `/Skills`, `/Config` and
- *   below) is shared with a person, a team or an agent.
+ * - With `path_access` on, a config path (`/Config` and below) is shared
+ *   with a person, a team or an agent.
  * - With `path_access` off, no path takes a person or a team.
  * - `project`: deprecated. Never returned or accepted since 2026-11-03; kept
  *   so existing code compiles.
@@ -43,7 +45,8 @@ export type FolderPrincipalType = 'user' | 'group' | 'agent' | 'project';
  * Who a config path's stored general access names (Drive-style Access Plan
  * A2.12, the API from 2026-12-12): `workspace`, everyone with access to the
  * workspace (no principal id); `role`, everyone who holds one workspace role
- * (its role id), set on a top folder (`/Agents`, `/Skills`, `/Config`) only.
+ * (its role id), set on `/Config` or on a file or folder directly in it
+ * (`/Config/agents`, `/Config/skills`, `/Config/workflows`) only.
  */
 export type FolderGeneralAudience = 'workspace' | 'role';
 
@@ -230,12 +233,12 @@ export function driveLimitRefusal(error: unknown): DriveLimitRefusal | null {
  * - `project_folder_not_shareable`: 400 on a share in `/Project` while `path_access` is off (it follows repository access); 409 on a move of a shared folder into `/Project`.
  * - `project_folder_follows_repository` (409): a person or a team named in `/Project` while `path_access` is on; their access there is their repository access. Share it with an agent instead.
  * - `agent_view_follows_release` (409): from an API before 2026-12-11 only: the grant gave an agent its read of the config. The API now removes it, and the agent's running sessions take their narrower view.
- * - `files_reserved_name_taken` (409): a top-level Drive name looks like `Agents`, `Skills` or `Config` (`folders` names them).
+ * - `files_reserved_name_taken` (409): a top-level Drive name looks like `Config` (`folders` names them).
  * - `files_move_crosses_config` (409): nothing moves between the config tree and the rest of Files.
  * - `config_tree_folder_needs_file` (400): a config folder exists through its files; save a file in it.
  * - `config_tree_block_upload` (400): a config file is saved whole, at most 64 MiB.
  * - `general_access_not_stored` (409): general access is set (`workspace`, `role`) only once the workspace stores it; the operator's `path_access` switch stores it.
- * - `general_role_top_folder_only` (400): a role's general access is set on `/Agents`, `/Skills` or `/Config`, never below.
+ * - `general_role_top_folder_only` (400): a role's general access is set on `/Config` or on a file or folder directly in it, never deeper.
  *
  * A config change the writer may only suggest is no refusal: see {@link driveWriteHeld}.
  */
@@ -317,7 +320,7 @@ function throwIfHeld<T>(data: T): T {
  * The suggestion a Files write became, or `null` when the error is not one.
  *
  * With `path_access` on, a save, move or delete in the config tree
- * (`/Agents`, `/Skills`, `/Config`) that needs a level the writer lacks on a
+ * (`/Config` and everything in it) that needs a level the writer lacks on a
  * path it changes (read where it needs write, write where a permission line
  * or a removal of what others are shared needs manage), or an agent session's
  * change its agent may not save alone, is held for a person: the API answers
@@ -393,13 +396,13 @@ export interface FolderGrant {
  * to it.
  */
 export interface FolderGeneralAccess {
-  /** The workspace action the rule asks, e.g. `project.agent.write` on `/Agents`, `project.file.write` on `/Config`. */
+  /** The workspace action the rule asks, e.g. `project.agent.write` on `/Config/agents`, `project.file.write` on `/Config`. */
   action: string;
   level: FolderLevel;
   /**
-   * What a plain member gets by the rule: `read` in `/Agents`; `none` in
-   * `/Skills` and `/Config`, where only a role that reads the workspace's files
-   * (or a config grant) reads.
+   * What a plain member gets by the rule: `read` in `/Config/agents`; `none`
+   * in `/Config/skills` and the rest of `/Config`, where only a role that
+   * reads the workspace's files (or a config grant) reads.
    */
   others: 'read' | 'none';
 }
@@ -632,13 +635,14 @@ export async function listProjectMounts(driveId: string): Promise<AgentMountPlan
  * - A Files folder is shared with an agent (`shared_drives` on, else 403
  *   `feature_disabled`): every session of the agent mounts it, and everyone
  *   who may use the agent reaches it. The caller needs manage there.
- * - With `path_access` on, a Files folder (a Bot's folder `/Agents/<agent>`
- *   too) is also shared with a person (`user`) or a team (`group`). The
+ * - With `path_access` on, a Files folder (an agent's own folder
+ *   `/Agents/<agent>` too) is also shared with a person (`user`) or a team
+ *   (`group`). The
  *   caller needs manage there. The share counts for the person or the team's
  *   members, never for a session of theirs. `/Project` and every path in it
  *   follow repository access: 409 `project_folder_follows_repository`.
- * - With `path_access` on, a config path (`/Agents`, `/Skills`, `/Config` and
- *   below) is shared with a person, a team or an `agent`. The caller needs
+ * - With `path_access` on, a config path (`/Config` and below) is shared
+ *   with a person, a team or an `agent`. The caller needs
  *   manage there, or is a workspace owner or admin. The path must exist in
  *   the config.
  * - A person must reach the workspace and a team be one of the account (400
@@ -648,7 +652,7 @@ export async function listProjectMounts(driveId: string): Promise<AgentMountPlan
  *   `session_cannot_share`).
  * - General access of a config path (A2.12): `workspace` sets what everyone
  *   in the workspace gets; `role` (a role id) what everyone who holds the
- *   role gets, on `/Agents`, `/Skills` or `/Config` only (400
+ *   role gets, on `/Config` or on a file or folder directly in it only (400
  *   `general_role_top_folder_only`). Before the workspace stores general
  *   access: 409 `general_access_not_stored`. It needs manage, as a share.
  *

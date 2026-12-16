@@ -168,8 +168,8 @@ function readsHistoryByLevel(actor: Actor): boolean {
 /**
  * The files of an agent or a skill IAM closes to `actor` in `projectId`
  * (`objectRuleFor`, the rule of the agent and skill scope), by the name the
- * path takes: an agent's file or prompt (`/Agents/<name>.yaml`), a file of
- * skill folder `/Skills/<slug>`. Null when IAM closes none (two IAM answers).
+ * path takes: an agent's file or prompt (`/Config/agents/<name>.yaml`), a file of
+ * skill folder `/Config/skills/<slug>`. Null when IAM closes none (two IAM answers).
  */
 async function closedByName(actor: Actor, projectId: string, root: string): Promise<((path: string) => boolean) | null> {
   const [agent, skill] = await Promise.all([objectRuleFor(actor, projectId, 'agent'), objectRuleFor(actor, projectId, 'skill')]);
@@ -222,8 +222,8 @@ export async function namedWhenScopeUndecided(actor: Actor, project: ProjectRow,
 }
 
 /**
- * {@link viewHistoryHides} on Files tree paths (`/Agents/<name>.yaml`,
- * `/Skills/<slug>`, `/Config/<path>`), an agent or a skill IAM closes to
+ * {@link viewHistoryHides} on Files tree paths (`/Config/agents/<name>.yaml`,
+ * `/Config/skills/<slug>`, `/Config/<path>`), an agent or a skill IAM closes to
  * `actor` included (`byName`), as the request's diff leaves its file out:
  * what a held change's record (`metadata.held_change`) leaves out for
  * `actor` (projects/change-requests.ts `heldRecordFor`), and the held

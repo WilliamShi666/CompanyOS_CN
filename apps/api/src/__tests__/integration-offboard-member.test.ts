@@ -472,4 +472,36 @@ describe("the member's own Files folder passes to the earliest-joined other owne
       });
     }
   }
+
+  const leave = async (world: World, userId: string) =>
+    app.request(`/v1/accounts/${world.team}/leave`, { method: 'POST', headers: { Authorization: `Bearer ${await bearer(world.team, userId)}` } });
+  const managers = async (accountId: string, folder: string) =>
+    (await folderRows(accountId)).filter((r) => r.object_id === folder).map((r) => `${r.principal_id}:${r.source}`).sort();
+
+  for (const pathAccess of [false, true]) {
+    test(`path_access ${pathAccess ? 'on' : 'off'}: the owner who took over a folder leaves too, and the next owner takes it over`, async () => {
+      const world = await seedWorld(`offboard-takeover-leaves-${pathAccess}`);
+      const { firstOwner, folder } = await seedFolders(world, pathAccess);
+      expect((await leave(world, world.member)).status).toBe(200);
+      expect(await managers(world.team, folder)).toEqual([`${firstOwner}:manual`, `${world.member}:system`].sort());
+
+      expect((await leave(world, firstOwner)).status).toBe(200);
+      // The leaver's takeover went with the rest of their grants; the next owner manages the folder, and the record stays.
+      expect(await managers(world.team, folder)).toEqual([`${world.owner}:manual`, `${world.member}:system`].sort());
+    });
+  }
+
+  test('a member who comes back gets their folder again; the owner keeps manage, and it passes on no more', async () => {
+    const world = await seedWorld('offboard-returning-member');
+    const { firstOwner, drive, folder } = await seedFolders(world, true);
+    expect((await leave(world, world.member)).status).toBe(200);
+    await insertIntoView(db, accountMembers, { accountId: world.team, userId: world.member, accountRole: 'member' });
+
+    expect(await ensurePersonalFolder(drive, world.member)).toBe(folder);
+    expect(await managers(world.team, folder)).toEqual([`${firstOwner}:manual`, `${world.member}:system`].sort());
+
+    // The folder is its person's again: the owner who took it over leaves, and nobody takes it over.
+    expect((await leave(world, firstOwner)).status).toBe(200);
+    expect(await managers(world.team, folder)).toEqual([`${world.member}:system`]);
+  });
 });

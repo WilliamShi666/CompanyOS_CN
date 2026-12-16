@@ -31,6 +31,7 @@ import {
   connectorCallToReviewItem,
   decidedCallState,
 } from './review-adapters';
+import { RISK_RULES_VERSION } from './change-request-risk';
 import {
   type ApprovalCaller,
   type ApprovalResolvers,
@@ -38,6 +39,7 @@ import {
   approvalTargetOf,
   mayResolveApproval,
 } from './lib/approval-authority';
+import { openChangeRequestsWithOutdatedRisk, riskNeedsCompute, scheduleChangeRequestRisk } from './change-request-risk-compute';
 
 type ReviewItemRow = typeof reviewItems.$inferSelect;
 type ChangeRequestRow = typeof changeRequests.$inferSelect;
@@ -187,7 +189,7 @@ function compareInboxOrder(a: InboxCursor, b: InboxCursor): number {
 }
 
 /** `created_at` as `YYYY-MM-DDTHH:MM:SS.ffffffZ`, the cursor's spelling. */
-const microIso = (column: AnyColumn) =>
+const microIso = (column: AnyColumn | SQL) =>
   sql<string>`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 /** The SQL twin of `SEGMENT_RANK` over one source's status column. */
@@ -200,7 +202,7 @@ function afterCursorSql(
   after: InboxCursor | null | undefined,
   source: number,
   rank: SQL,
-  at: AnyColumn,
+  at: AnyColumn | SQL,
   id: AnyColumn,
 ): SQL | undefined {
   if (!after) return undefined;
@@ -213,6 +215,13 @@ function afterCursorSql(
         : sql`${id} < ${after.id}::uuid`;
   return sql`(${rank} > ${after.rank} or (${rank} = ${after.rank} and (${at} < ${ts} or (${at} = ${ts} and ${tie}))))`;
 }
+
+/**
+ * The time a row sorts by within its segment: pending rows by when they were
+ * raised, decided rows (Done) by when they were decided, newest first.
+ */
+const nativeSortTime = sql`(case when ${reviewItems.status} in ('needs_you', 'waiting') then ${reviewItems.createdAt} else coalesce(${reviewItems.actedAt}, ${reviewItems.createdAt}) end)`;
+const changeSortTime = sql`(case when ${changeRequests.status} = 'open' then ${changeRequests.createdAt} else coalesce(${changeRequests.mergedAt}, ${changeRequests.closedAt}, ${changeRequests.createdAt}) end)`;
 
 /** The CR statuses whose inbox status falls in `segment` (`CR_REVIEW_STATUS`). */
 export function changeRequestStatusesForSegment(
@@ -258,6 +267,13 @@ export interface InboxSources {
     query: InboxQuery & { limit: number },
   ) => Promise<Sortable<ChangeRequestRow>[]>;
   connectorApprovals: () => Promise<PendingConnectorCall[]>;
+  /**
+   * Open change requests, on any page, whose stored rating is missing or
+   * outdated (`openChangeRequestsWithOutdatedRisk`). Each read queues their
+   * computation, so every open change is rated within a few polls, not only
+   * the rows of the loaded page.
+   */
+  outdatedRisk?: () => Promise<string[]>;
 }
 
 /**
@@ -295,6 +311,20 @@ function safeMap<T, R>(label: string, rows: T[], fn: (row: T) => R): R[] {
   return out;
 }
 
+/**
+ * A change request as an inbox item. A missing, outdated or old rating is
+ * queued for computation: the next read shows the new one. The list and the
+ * read by id (the pane's link to a change past the loaded pages) both go
+ * through here, so opening a change never leaves it on "Checking risk…".
+ */
+export function changeRequestInboxItem(
+  row: ChangeRequestRow,
+  scheduleRisk: (crId: string) => void = scheduleChangeRequestRisk,
+): ReturnType<typeof changeRequestToReviewItem> {
+  if (riskNeedsCompute(row)) scheduleRisk(row.crId);
+  return changeRequestToReviewItem(row);
+}
+
 // `can_resolve` + `resolvers` are set on connector calls only.
 type InboxItem = ReturnType<typeof serializeReviewItem> & {
   can_resolve?: boolean;
@@ -319,14 +349,18 @@ export async function collectInboxItems(
     /** The caller's resolve verdict for one pending call (`mayResolveApproval`)
      *  and who decides it. Undefined: no verdict, fail closed. */
     connectorCallVerdict?: (row: PendingConnectorCall) => ConnectorCallVerdict | undefined;
+    /** Queues a change request's rating. Tests replace it. */
+    scheduleRisk?: (crId: string) => void;
   } = {},
 ): Promise<{ items: InboxItem[]; nextCursor: string | null }> {
   const limit = opts.limit ?? REVIEW_PAGE_DEFAULT_LIMIT;
   const query = { ...opts, limit };
-  const [nativeRows, crRows, execRows] = await Promise.all([
+  const scheduleRisk = opts.scheduleRisk ?? scheduleChangeRequestRisk;
+  const [nativeRows, crRows, execRows, outdatedRisk] = await Promise.all([
     safeSource('native', () => sources.native(query)),
     safeSource('change_requests', () => sources.changeRequests(query)),
     safeSource('connector_calls', sources.connectorApprovals),
+    sources.outdatedRisk ? safeSource('outdated_risk', sources.outdatedRisk) : Promise.resolve([] as string[]),
   ]);
   const placed = (item: InboxItem, source: number, id: string, row: Sortable<{ createdAt: Date }>) => ({
     item,
@@ -342,8 +376,10 @@ export async function collectInboxItems(
     ...safeMap('native', nativeRows, (row) =>
       placed(serializeReviewItem(row), SOURCE_RANK.native, row.reviewItemId, row),
     ),
+    // A missing or stale rating is computed in the background; this page
+    // shows the stored one and the next poll the new one.
     ...safeMap('change_requests', crRows, (row) =>
-      placed(changeRequestToReviewItem(row), SOURCE_RANK.change_request, row.crId, row),
+      placed(changeRequestInboxItem(row, scheduleRisk), SOURCE_RANK.change_request, row.crId, row),
     ),
     ...safeMap('connector_calls', execRows, (row) =>
       placed(
@@ -354,6 +390,8 @@ export async function collectInboxItems(
       ),
     ),
   ];
+  // After the page's own rows: the open changes past it with an outdated rating.
+  for (const crId of outdatedRisk) scheduleRisk(crId);
   const segmentStatuses = opts.segment ? statusesForSegment(opts.segment) : null;
   const matching = all
     .filter(
@@ -480,7 +518,7 @@ export async function listInboxItems(
     {
       native: (q) =>
         db
-          .select({ ...getTableColumns(reviewItems), sortAt: microIso(reviewItems.createdAt) })
+          .select({ ...getTableColumns(reviewItems), sortAt: microIso(nativeSortTime) })
           .from(reviewItems)
           .where(
             and(
@@ -493,19 +531,19 @@ export async function listInboxItems(
                 q.after,
                 SOURCE_RANK.native,
                 nativeRank,
-                reviewItems.createdAt,
+                nativeSortTime,
                 reviewItems.reviewItemId,
               ),
             ),
           )
-          .orderBy(nativeRank, desc(reviewItems.createdAt), desc(reviewItems.reviewItemId))
+          .orderBy(nativeRank, desc(nativeSortTime), desc(reviewItems.reviewItemId))
           .limit(q.limit + 1),
       changeRequests: async (q) => {
         if (q.kind && q.kind !== 'change') return [];
         const statuses = q.segment ? changeRequestStatusesForSegment(q.segment) : null;
         if (statuses?.length === 0) return [];
         return db
-          .select({ ...getTableColumns(changeRequests), sortAt: microIso(changeRequests.createdAt) })
+          .select({ ...getTableColumns(changeRequests), sortAt: microIso(changeSortTime) })
           .from(changeRequests)
           .where(
             and(
@@ -517,17 +555,22 @@ export async function listInboxItems(
                 q.after,
                 SOURCE_RANK.change_request,
                 crRank,
-                changeRequests.createdAt,
+                changeSortTime,
                 changeRequests.crId,
               ),
             ),
           )
-          .orderBy(crRank, desc(changeRequests.createdAt), desc(changeRequests.crId))
+          .orderBy(crRank, desc(changeSortTime), desc(changeRequests.crId))
           .limit(q.limit + 1);
       },
       connectorApprovals: async () => calls,
+      outdatedRisk: () =>
+        openChangeRequestsWithOutdatedRisk(projectId, view.where(changeRequests.originSessionId, changeRequests.createdBy)),
     },
-    { ...query, connectorCallVerdict: await connectorCallVerdicts(calls, resolveCaller) },
+    {
+      ...query,
+      connectorCallVerdict: await connectorCallVerdicts(calls, resolveCaller),
+    },
   );
 }
 
@@ -559,7 +602,7 @@ export async function getInboxItem(
     if (!row || !(await view.allows({ sessionId: row.originSessionId, createdBy: row.createdBy }))) return null;
     // A request reads its branches: one that names a branch the caller may not open is not theirs to read (`readableCr`).
     if (!(await view.refsVisible(row.baseRef, row.headRef))) return null;
-    return changeRequestToReviewItem(row);
+    return changeRequestInboxItem(row, scheduleChangeRequestRisk);
   }
   if (source === 'call') {
     const [call] = await pendingConnectorCalls(projectId, view, undefined, rawId);
@@ -617,8 +660,12 @@ export async function reviewSummary(
   projectId: string,
   resolveCaller: () => Promise<ApprovalCaller>,
   view: ReadView,
-): Promise<{ needs_you_total: number; needs_you_by_session: Record<string, number> }> {
-  const [nativeCounts, crCounts, calls] = await Promise.all([
+): Promise<{
+  needs_you_total: number;
+  needs_you_by_session: Record<string, number>;
+  segment_totals: { waiting: number; done: number };
+}> {
+  const [nativeCounts, crCounts, calls, waiting, done] = await Promise.all([
     safeSource('native', () =>
       db
         .select({ sessionId: reviewItems.originSessionId, count: sql<number>`count(*)::int` })
@@ -646,18 +693,59 @@ export async function reviewSummary(
         .groupBy(changeRequests.originSessionId),
     ),
     safeSource('connector_calls', () => pendingConnectorCalls(projectId, view)),
+    segmentTotal(projectId, 'waiting', view),
+    segmentTotal(projectId, 'done', view),
   ]);
   const verdict = await connectorCallVerdicts(calls, resolveCaller);
-  const callCounts = calls
-    .filter((call) => verdict(call)?.canResolve === true)
-    .map((call) => ({ sessionId: call.sessionId, count: 1 }));
+  const resolvable = calls.filter((call) => verdict(call)?.canResolve === true);
+  const callCounts = resolvable.map((call) => ({ sessionId: call.sessionId, count: 1 }));
   let total = 0;
   const bySession: Record<string, number> = {};
   for (const { sessionId, count } of [...nativeCounts, ...crCounts, ...callCounts]) {
     total += count;
     if (sessionId) bySession[sessionId] = (bySession[sessionId] ?? 0) + count;
   }
-  return { needs_you_total: total, needs_you_by_session: bySession };
+  return {
+    needs_you_total: total,
+    needs_you_by_session: bySession,
+    // A pending call the caller may not resolve waits on someone else: Waiting.
+    segment_totals: { waiting: waiting + calls.length - resolvable.length, done },
+  };
+}
+
+/**
+ * How many review items and change requests one segment holds, for the Review
+ * page's view menu (an empty view is not offered). Connector calls that were
+ * decided are not counted: they are not change requests or review items.
+ */
+async function segmentTotal(projectId: string, segment: 'waiting' | 'done', view: ReadView): Promise<number> {
+  const [native, crs] = await Promise.all([
+    safeSource('native', () =>
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(reviewItems)
+        .where(
+          and(
+            eq(reviewItems.projectId, projectId),
+            inArray(reviewItems.status, statusesForSegment(segment)),
+            view.where(reviewItems.originSessionId, reviewItems.createdBy),
+          ),
+        ),
+    ),
+    safeSource('change_requests', () =>
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(changeRequests)
+        .where(
+          and(
+            eq(changeRequests.projectId, projectId),
+            inArray(changeRequests.status, changeRequestStatusesForSegment(segment)),
+            changeRequestRowsVisible(view),
+          ),
+        ),
+    ),
+  ]);
+  return (native[0]?.count ?? 0) + (crs[0]?.count ?? 0);
 }
 
 export interface InsertReviewItemInput {
@@ -834,4 +922,33 @@ export async function bulkActReview(
     results.push(outcome === 'resolved' ? { id, ok: true } : { id, ok: false, code: outcome });
   }
   return { rows, results };
+}
+
+/**
+ * Every open change the caller may read that is low risk and ready to merge
+ * now, on any page: rated low for its current head under the current rules,
+ * ready and unblocked, and no person set it above low for that head. "Low
+ * risk N" and Merge all count from it.
+ */
+export async function lowRiskReadyTotal(projectId: string, view: ReadView): Promise<number> {
+  const risk = sql`${changeRequests.metadata} -> 'risk'`;
+  const override = sql`${changeRequests.metadata} -> 'risk_override'`;
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(changeRequests)
+    .where(
+      and(
+        eq(changeRequests.projectId, projectId),
+        eq(changeRequests.status, 'open'),
+        isNotNull(changeRequests.headCommitSha),
+        sql`${risk} ->> 'level' = 'low'`,
+        sql`${risk} ->> 'ready' = 'true'`,
+        sql`coalesce(jsonb_typeof(${risk} -> 'blocked'), 'null') = 'null'`,
+        sql`${risk} ->> 'head_sha' = ${changeRequests.headCommitSha}`,
+        sql`${risk} ->> 'rules_version' = ${String(RISK_RULES_VERSION)}`,
+        sql`not (coalesce(${override} ->> 'head_sha', '') = ${changeRequests.headCommitSha} and coalesce(${override} ->> 'level', 'low') <> 'low')`,
+        view.where(changeRequests.originSessionId, changeRequests.createdBy),
+      ),
+    );
+  return Number(row?.n ?? 0);
 }

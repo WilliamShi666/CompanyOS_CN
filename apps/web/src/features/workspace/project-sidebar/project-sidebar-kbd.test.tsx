@@ -8,7 +8,8 @@
 import { afterEach, expect, mock, test } from 'bun:test';
 import React, { act } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { qk } from '@kortix/sdk/react';
+import { PROJECT_ACTIONS } from '@kortix/sdk';
+import { permissionProbeKey, qk } from '@kortix/sdk/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 
@@ -372,32 +373,45 @@ test('sidebar_rail on, desktop: the rail holds Home and More (Search only with a
   expect(links[0]!.textContent).toBe('spaces.review');
 });
 
-// The pages this harness serves (Drive needs a platform that stores files). Apps is the library of
-// Apps and artifacts (KRTX-5370): it shows where Artifacts are on, and there is no Artifacts row.
-const PAGE_HREFS = ['review', 'admin', 'goals', 'apps'].map((page) => `/workspaces/synthetic-project/${page}`);
-const ARTIFACTS_HREF = '/workspaces/synthetic-project/artifacts';
+// The pages this harness serves (Drive needs a platform that stores files). Apps and Artifacts are
+// two rows (#14612): Apps shows to a caller who can deploy an App, Artifacts with the `artifacts` flag.
+const PAGE_HREFS = ['review', 'admin', 'goals', 'apps', 'artifacts'].map((page) => `/workspaces/synthetic-project/${page}`);
 const linkedHrefs = (scope: ParentNode | null) =>
   scope ? [...scope.querySelectorAll('a[href]')].map((a) => a.getAttribute('href') ?? '') : [];
 
+/** The viewer may deploy Apps: the permission probe answer, cached as the API returns it. */
+function seedAppDeployer(client: QueryClient) {
+  client.setQueryData(qk.project.summary('synthetic-project'), {
+    project_id: 'synthetic-project',
+    account_id: 'synthetic-account',
+  });
+  client.setQueryData(
+    permissionProbeKey('synthetic-account', 'synthetic-viewer', PROJECT_ACTIONS.PROJECT_APP_DEPLOY, {
+      resourceType: 'project',
+      resourceId: 'synthetic-project',
+    }),
+    { allowed: true },
+  );
+}
+
 test('sidebar_rail off: every page is a row of the one sidebar', async () => {
   otherFlagsOn = true;
-  await mountSidebar(1280);
+  await mountSidebar(1280, seedAppDeployer);
   expect(document.querySelector('nav[aria-label="navigation"]')).toBeNull();
-  // With kortix_bot on, the pages below the agents fold under their More row: open it first.
+  // With kortix_v2_ux on, the pages below the agents fold under their More row: open it first.
   const fold = [...document.querySelectorAll<HTMLButtonElement>('[data-slot="sidebar-inner"] button[aria-expanded="false"]')].find((button) =>
     /more/i.test(button.textContent ?? ''),
   );
   if (fold) await act(async () => fold.click());
   const rows = linkedHrefs(document.querySelector('[data-slot="sidebar-inner"]'));
   for (const href of PAGE_HREFS) expect(rows).toContain(href);
-  expect(rows).not.toContain(ARTIFACTS_HREF);
 });
 
 test('sidebar_rail on: every page stays reachable, Customize on the rail and the rest in its More menu', async () => {
   otherFlagsOn = true;
   railOn = true;
   unpinRail();
-  await mountSidebar(1280);
+  await mountSidebar(1280, seedAppDeployer);
   const rail = document.querySelector('nav[aria-label="navigation"]');
   expect(rail).not.toBeNull();
   expect(linkedHrefs(rail)).toContain('/workspaces/synthetic-project/admin');
@@ -406,7 +420,6 @@ test('sidebar_rail on: every page stays reachable, Customize on the rail and the
   await act(async () => rail?.querySelector<HTMLButtonElement>('button[aria-label="more"]')?.click());
   // The More menu is portaled out of the rail: the rail plus the open menu are the whole navigation.
   for (const href of PAGE_HREFS) expect(linkedHrefs(document)).toContain(href);
-  expect(linkedHrefs(document)).not.toContain(ARTIFACTS_HREF);
 });
 
 test('sidebar_rail on: the pin on a More row puts that page on the rail above More, and the pin again takes it off', async () => {

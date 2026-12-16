@@ -9,7 +9,7 @@ export const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '
 
 const registrySource = readFileSync(resolve(repositoryRoot, 'apps/api/src/feature-flags/registry.ts'), 'utf8');
 const platformDefaults = new Map(
-  [...registrySource.matchAll(/\n {4}key: '([a-z_]+)',[\s\S]*?\n {4}platformDefault: \(\) => ([^,\n]+),/g)].map(([, key, value]) => [key, value.trim()]),
+  [...registrySource.matchAll(/\n {4}key: '([a-z0-9_]+)',[\s\S]*?\n {4}platformDefault: \(\) => ([^,\n]+),/g)].map(([, key, value]) => [key, value.trim()]),
 );
 
 /**

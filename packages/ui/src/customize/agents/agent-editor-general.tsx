@@ -3,7 +3,9 @@
 /**
  * The one agent editor's General row: the agent's name, description and
  * one line of fact, then its switches (Properties). Everything else has its
- * own row in the nav: Instructions, People, Channels, Files, Identity.
+ * own row in the nav: Instructions, People, Channels, Files, Identity. With
+ * `kortix_v2_ux` on (`simple`) Properties also holds the sandbox environment
+ * (`environment`), and no group has a card around it.
  *
  *   ┌ ▣  Scout                                   [Edit] ┐
  *   │    Finds leads and drafts the first email.        │
@@ -16,7 +18,7 @@
  */
 
 import type { AgentConfigBlock, ProjectConfigSummary } from '@kortix/sdk';
-import { type KeyboardEvent, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useState } from 'react';
 
 import { useTranslations } from '../../i18n';
 import { cn } from '../../internal/lib/utils';
@@ -53,6 +55,8 @@ export function AgentGeneral({
   meta,
   showSpace,
   sourcePath,
+  simple = false,
+  environment,
 }: {
   projectId: string;
   agent: Agent;
@@ -71,13 +75,17 @@ export function AgentGeneral({
   meta: string;
   showSpace: boolean;
   sourcePath: string;
+  /** The editor with `kortix_v2_ux` on: no card around a group. */
+  simple?: boolean;
+  /** The environment rows (`EnvironmentRows`), in Properties. Only a kortix.yaml writer gets them. */
+  environment?: ReactNode;
 }) {
   const t = useTranslations('agentSettings.general');
   const description = editor.oc.description ?? block.behavior?.description ?? agent.description ?? '';
   const color = editor.oc.color ?? undefined;
 
   return (
-    <EditorSectionStyleProvider value="panel">
+    <EditorSectionStyleProvider value={simple ? 'flush' : 'panel'}>
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-10">
         <IdentityHero
           slug={agent.name}
@@ -96,6 +104,7 @@ export function AgentGeneral({
         {builtin ? (
           <p className="text-muted-foreground text-sm text-pretty">{t('builtinNote', { name })}</p>
         ) : (
+          // A link to the old Workspace row (`?tab=workspace`) scrolls to the environment row.
           <OverviewSettings
             agent={agent}
             config={config}
@@ -105,6 +114,7 @@ export function AgentGeneral({
             sourcePath={sourcePath}
             projectId={projectId}
             identityElsewhere
+            environment={environment}
           />
         )}
         <AgentFileScopeSection projectId={projectId} agentName={agent.name} agentLabel={name} />

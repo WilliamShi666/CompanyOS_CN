@@ -17,7 +17,7 @@ import { SpaceView } from '@kortix/ui/workspace';
 /**
  * /workspaces/[id]/chat — Chat (flag `channels`; `chat` resolves with it): the
  * person's chat with Kortix. Every message is a thread; Kortix's newest reply
- * shows under it. With Bots on (`kortix_bot`) the page opens My Kortix's Bot
+ * shows under it. With Bots on (`kortix_v2_ux`) the page opens My Kortix's Bot
  * instead: one 1:1 chat per agent.
  */
 export default function OneChatPage() {
@@ -25,7 +25,7 @@ export default function OneChatPage() {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tFlag = useTranslations('settings.featureFlags.flags.channels');
   const flag = useFeatureFlag(id, 'chat');
-  const bots = useFeatureFlag(id, 'kortix_bot');
+  const bots = useFeatureFlag(id, 'kortix_v2_ux');
   const botHref = bots.enabled ? (uiRoutes().bots?.(id, MY_KORTIX_AGENT_NAME) ?? null) : null;
   const router = useRouter();
   const beforeSend = useProjectSendGate(id);
@@ -34,7 +34,8 @@ export default function OneChatPage() {
   }, [botHref, router]);
   if (flag.isLoading || bots.isLoading || botHref) return null;
   if (!flag.enabled) {
-    return <FeatureGateScreen featureKey="channels" featureName={tFlag('name')} description={tI18nComplete.raw('textfe0dab79db43')} />;
+    // The legacy `channels` is hidden (operator-only since `kortix_v2_ux` replaced it): no enable button here.
+    return <FeatureGateScreen featureKey="channels" featureName={tFlag('name')} description={tI18nComplete.raw('textfe0dab79db43')} internalOnly />;
   }
   return (
     <SpaceView

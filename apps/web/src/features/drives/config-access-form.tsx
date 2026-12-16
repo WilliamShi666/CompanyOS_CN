@@ -18,7 +18,6 @@ import { useMemo, useState } from 'react';
 import { AccessRow, GrantAvatar, LevelSelect } from './access-rows';
 import { SHARE_PICK_LEVEL, usePickedPrincipals } from './use-picked-principals';
 import {
-  CONFIG_TREE_TOPS,
   type ConfigAccessDraft,
   type NamedAccess,
   configAudience,
@@ -26,6 +25,7 @@ import {
   generalRoleId,
   grantKey,
   isGeneralAccessRole,
+  isGeneralRoleTree,
   maxLevel,
   namedKey,
   planConfigAccess,
@@ -38,11 +38,12 @@ import { useSaveAccess } from './use-save-access';
 const CONFIG_KINDS = ['member', 'group', 'agent'] as const;
 
 /**
- * Who reaches one path of the workspace config in Files (`/Agents`,
- * `/Skills`, `/Config`; `path_access` on): its people, teams and agents,
- * each at view, edit or share; and its general access, which a person with
- * share edits: everyone in the workspace on any path, each role that gets
- * more on a top folder only. Rows set above show, muted, and only add.
+ * Who reaches one path of the workspace config in Files (`/Config` and
+ * everything in it; `path_access` on): its people, teams and agents, each at
+ * view, edit or share; and its general access, which a person with share
+ * edits: everyone in the workspace on any path, each role that gets more on
+ * an area folder or an entry directly in `/Config` only
+ * ({@link isGeneralRoleTree}). Rows set above show, muted, and only add.
  */
 export function ConfigAccessForm({
   driveId,
@@ -68,9 +69,9 @@ export function ConfigAccessForm({
 
   const canManage = view.access === 'manage';
   const editGeneral = canManage && current.generalStored;
-  const top = CONFIG_TREE_TOPS.includes(path);
+  const roleRows = isGeneralRoleTree(path);
   const pick = usePickedPrincipals(driveId, projectId, canManage, CONFIG_KINDS);
-  const roles = useAccountRoles(accountId, editGeneral && top);
+  const roles = useAccountRoles(accountId, editGeneral && roleRows);
   const { saving, save } = useSaveAccess(driveId, path, true);
   const plan = planConfigAccess(current, draft);
   const dirty = plan.put.length + plan.remove.length > 0;
@@ -222,7 +223,7 @@ export function ConfigAccessForm({
               />
             ))}
           </ul>
-          {editGeneral && top && addable.length > 0 ? (
+          {editGeneral && roleRows && addable.length > 0 ? (
             <Select
               value=""
               disabled={locked}

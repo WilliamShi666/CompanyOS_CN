@@ -62,6 +62,26 @@ import { heldChangeDiff, heldChangesAtTreePath, heldMergePreview, suggestionTree
 import { mayRunSessionAgent } from '../lib/http-session-agent-gate';
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { workspaceIdParam } from '../../shared/route-params';
+import { mergeChangeRequestOutcome, parseChangeRequestOutcome } from '../change-request-outcome';
+
+/** OpenAPI shape of the optional `outcome` body field (change-request-outcome.ts). */
+const OutcomeBodySchema = z
+  .object({
+    summary: z.string().max(200).optional().openapi({ description: 'One sentence: what the change does for the person. Up to 200 characters.' }),
+    changed: z.array(z.string().max(160)).max(8).optional().openapi({ description: 'What changed, one line each. Up to 8 lines of 160 characters.' }),
+    checked: z.array(z.string().max(160)).max(8).optional().openapi({ description: 'What the agent checked, one line each. Up to 8 lines of 160 characters.' }),
+    preview_url: z.string().optional().openapi({ description: 'An http or https link where the person can see the result.' }),
+    options: z
+      .array(z.object({ label: z.string().max(60), recommended: z.boolean().optional() }))
+      .max(3)
+      .optional()
+      .openapi({ description: 'Choices the person picks from when a decision is needed. Up to 3 labels of 60 characters; at most one `recommended`.' }),
+  })
+  .optional()
+  .openapi({
+    description:
+      'What the change did, as the agent reports it. Stored in `metadata.outcome`. On PATCH the named keys replace the stored ones. An invalid shape answers 400 `CR_OUTCOME_INVALID`.',
+  });
 
 // ─── Change Requests ────────────────────────────────────────────────────────
 // Kortix-native PR layer. The CR is metadata stored alongside the project;
@@ -149,7 +169,7 @@ export function registerChangeRequestsRoutes(): void {
               'Only held config changes: `person` (a person\'s suggestion, `head_ref` `held:person`), `session` (an agent session\'s, `held:<session_id>`) or `any`. Anything else is a 400.',
             ),
             path: queryText(
-              'Only the held config changes that change this Files tree path or a path below it (`/Agents`, `/Skills`, `/Config` and below). A merged or closed one keeps no held files and never matches. Anything else is a 400.',
+              'Only the held config changes that change this Files tree path or a path below it (`/Config` and below). A merged or closed one keeps no held files and never matches. Anything else is a 400.',
             ),
           })
           .passthrough(),
@@ -207,7 +227,7 @@ export function registerChangeRequestsRoutes(): void {
       }
       const rawPath = normalizeString(c.req.query('path'));
       const tree = rawPath != null ? suggestionTreePath(rawPath) : null;
-      if (rawPath != null && tree == null) return c.json({ error: 'Invalid path: name a path in /Agents, /Skills or /Config' }, 400);
+      if (rawPath != null && tree == null) return c.json({ error: 'Invalid path: name a path in /Config' }, 400);
       // In view mode, a held change's record names no path the caller may not read, and a path it may not read
       // filters as one no held change touches (M1, `viewHeldRecordHides`); an agent session's, at its level (A4.6).
       const hidden = await viewHeldRecordHides(loaded.actor, loaded.row, sessionReadsConfigOnly(c));
@@ -253,6 +273,7 @@ export function registerChangeRequestsRoutes(): void {
               description:
                 'Session that made the changes. It gets the request-changes notes and the merge notice, so it must be a session you may prompt (403 `CR_SESSION_CANNOT_PROMPT`). Set automatically for a session token.',
             }),
+            outcome: OutcomeBodySchema,
           }) } } },
       },
       responses: {
@@ -282,6 +303,8 @@ export function registerChangeRequestsRoutes(): void {
       if (!title) return c.json({ error: 'title is required' }, 400);
       // Null when the body gives none: an update keeps the request's own.
       const givenDescription = normalizeString(body.description);
+      const outcomeParse = parseChangeRequestOutcome(body.outcome);
+      if (!outcomeParse.ok) return c.json({ error: outcomeParse.error, code: outcomeParse.code }, 400);
       const headRef = normalizeString(body.head_ref ?? body.headRef);
       if (!headRef) return c.json({ error: 'head_ref is required' }, 400);
       // The session must be resolved BEFORE the base, because a session's own
@@ -429,6 +452,8 @@ export function registerChangeRequestsRoutes(): void {
       const marks = {
         ...(actorIsSession && originSessionId ? { [OPENED_BY_SESSION_KEY]: originSessionId } : {}),
         ...(automergeOrigin ? { [AUTO_MERGE_ORIGIN_KEY]: automergeOrigin } : {}),
+        // The agent's report and choices (review v2, change-request-outcome.ts).
+        ...(outcomeParse.outcome ? { outcome: outcomeParse.outcome } : {}),
       };
       const values = {
         accountId: loaded.row.accountId,
@@ -722,7 +747,7 @@ export function registerChangeRequestsRoutes(): void {
   );
 
   // PATCH /v1/projects/:projectId/change-requests/:crId
-  // Body: { title?, description? }
+  // Body: { title?, description?, outcome? }
 
   projectsApp.openapi(
     createRoute({
@@ -732,18 +757,19 @@ export function registerChangeRequestsRoutes(): void {
       'x-kortix-action': PROJECT_ACTIONS.PROJECT_GITOPS_PUSH,
       'x-kortix-exposure': 'agent',
       tags: ['change-requests'],
-      summary: 'Edit a change request title or description',
+      summary: 'Edit a change request title, description or outcome',
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string(), crId: z.string() }),
         body: { content: { 'application/json': { schema: lenientBody({
             title: z.string().optional().openapi({ description: 'New title.' }),
             description: z.string().optional().openapi({ description: 'New description.' }),
+            outcome: OutcomeBodySchema,
           }) } } },
       },
       responses: {
         200: json(ChangeRequestSchema, 'The updated change request'),
-        ...errors(404, 409),
+        ...errors(400, 404, 409),
       },
     }),
     async (c) => {
@@ -755,6 +781,9 @@ export function registerChangeRequestsRoutes(): void {
       // Editing a CR is part of the change-request capability,
       // `project.gitops.push` (see the create route above).
       await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_GITOPS_PUSH);
+
+      const outcomeParse = parseChangeRequestOutcome(body.outcome);
+      if (!outcomeParse.ok) return c.json({ error: outcomeParse.error, code: outcomeParse.code }, 400);
 
       const cr = await readableCr(c, loaded, crId);
       if (!cr) return c.json({ error: 'Change request not found' }, 404);
@@ -769,6 +798,14 @@ export function registerChangeRequestsRoutes(): void {
       const title = normalizeString(body.title);
       if (title) updates.title = title;
       if (typeof body.description === 'string') updates.description = body.description;
+
+      if (outcomeParse.outcome) {
+        // One statement merges the outcome into metadata.outcome and writes
+        // the other fields, so no concurrent metadata write is lost.
+        const merged = await mergeChangeRequestOutcome(cr.crId, projectId, outcomeParse.outcome, updates);
+        if (!merged) return c.json({ error: 'Change request is no longer open' }, 409);
+        return c.json(serializeChangeRequest(merged, null, await viewHeldRecordHides(loaded.actor, loaded.row)));
+      }
 
       const [row] = await db
         .update(changeRequests)

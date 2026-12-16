@@ -1,6 +1,6 @@
 /**
  * `kortix board remind` — an agent sets, lists and cancels reminders on its
- * own chat (workspace flags `kortix_bot` and `reminders`).
+ * own chat (workspace flags `kortix_v2_ux` and `reminders`).
  *
  * A reminder re-prompts the calling session at its time: the chat session, or
  * a task session of that chat. The reminder is a Loop on that session
@@ -27,7 +27,7 @@ import { C, formatUtcInstant, status } from '../style.ts';
 import { terminalName, terminalText } from '../terminal-text.ts';
 import { ownSessionId } from './chat.ts';
 
-const FLAG = 'kortix_bot';
+const FLAG = 'kortix_v2_ux';
 /** `REMINDER_PROMPT_MAX_LENGTH` in apps/api/src/projects/lib/session-reminders.ts. */
 const TEXT_MAX = 10_000;
 

@@ -161,7 +161,7 @@ export function registerAgentAccessRoutes(app: OpenAPIHono, deps: ConnectorRoute
       const slug = c.req.param('slug')!;
       const admin = await deps.resolveAdmin(c, projectId);
       if (!admin) return c.json({ error: 'forbidden' }, 403);
-      // The agent's permission lines (AD13, M4): manage on its file `/Agents/<name>.yaml`. `project.agent.write`
+      // The agent's permission lines (AD13, M4): manage on its file `/Config/agents/<name>.yaml`. `project.agent.write`
       // gives it; with `path_access` on, the person's level on the file decides (A2.11, A7.4).
       const gate = await assertAgentFileManager(c, projectId, agentName);
       if (!gate) return c.json({ error: 'forbidden' }, 403);

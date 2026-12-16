@@ -19,7 +19,7 @@
  * on, an agent file `agents/<name>.yaml` reads as none for a principal IAM
  * closes that agent to, as the Files tree reads it (`configTreeLevels`), and
  * a person whose role lacks `project.file.read` (the member) passes the read
- * gate where the role rule reads (`/Agents`, A2.11): the scope then answers
+ * gate where the role rule reads (`/Config/agents`, A2.11): the scope then answers
  * by level. Today the scope leaves a split agent's own file readable. Principals: the owner, a
  * manager, a viewer (reads files), a member (no file read), a service
  * account, a governed agent session, My Kortix (a session that acts as its
@@ -40,7 +40,7 @@
  * - An archive that holds the agent folder is refused while an undeclared
  *   file there can be a closed agent's.
  * - A plain member pulls the config as `kortix config pull` reads it (the
- *   config versions, then each file raw): `/Agents` only, the agents IAM lets
+ *   config versions, then each file raw): `/Config/agents` only, the agents IAM lets
  *   them use; a member with read grants on every top folder pulls it all
  *   (A2.11). With the flag off the pull stops at the versions' 403.
  *
@@ -253,10 +253,10 @@ function withAgentFileRule(principal: Principal, answer: [string, number, unknow
 /**
  * A2.11: with the flag on, a person whose role lacks `project.file.read` (the
  * member) passes the read gate where the role rule reads: an agent file, a
- * listing or a search of `/Agents`, the config versions. The scope then
+ * listing or a search of `/Config/agents`, the config versions. The scope then
  * answers by level. This member is closed to every agent, so an agent file
  * reads as missing and the listing, the search and the versions list no path.
- * `/Skills` and `/Config` stay 403: the rule gives the member none there.
+ * `/Config/skills` and `/Config` stay 403: the rule gives the member none there.
  */
 const LEVEL_OPENED: Record<string, [number, unknown]> = {
   'files/content?path=agents/closed.yaml': [404, []],
@@ -276,7 +276,7 @@ function withLevelRule(principal: Principal, answer: [string, number, unknown], 
   return withAgentFileRule(principal, answer, missing);
 }
 
-describe('path_access on: config reads answer through the level, exactly as today but for the agent files of closed agents and the member\'s /Agents', () => {
+describe('path_access on: config reads answer through the level, exactly as today but for the agent files of closed agents and the member\'s /Config/agents', () => {
   test('every principal × every read surface: the same status and the same listed paths, flag off and on, but the agent file rule', async () => {
     const off = await readWorkspace(false);
     const on = await readWorkspace(true);
@@ -327,8 +327,8 @@ describe('path_access on: config reads answer through the level, exactly as toda
     }
     // The manager tier reads an agent no grant row names; a viewer, a member-tier role, does not.
     expect([status('manager', 'files/content?path=agents/open.yaml'), status('viewer', 'files/content?path=agents/open.yaml')]).toEqual([200, 404]);
-    // A member reads no file in `/Config` or `/Skills`: the route's own gate answers first, the same either way. In
-    // `/Agents` the role rule reads: off 403, on the level's answer (A2.11).
+    // A member reads no file in `/Config` or `/Config/skills`: the route's own gate answers first, the same either way. In
+    // `/Config/agents` the role rule reads: off 403, on the level's answer (A2.11).
     expect(status('member', 'files/content?path=workflows/daily.md')).toBe(403);
     expect(status('member', 'files?path=skills')).toBe(403);
     expect([statusOff('member', 'config/versions'), status('member', 'config/versions')]).toEqual([403, 200]);
@@ -368,13 +368,13 @@ describe('config grants open a path the scope hides: with path_access on only, n
       const oneFile = await person(w, { actions: viewer });
       const [team] = await db.insert(accountGroups).values({ accountId: w.accountId, name: 'Synthetic team' }).returning({ groupId: accountGroups.groupId });
       await db.insert(accountGroupMembers).values({ groupId: team!.groupId, userId: inTeam.userId });
-      for (const path of ['/Skills/notes', '/Agents/closed.yaml']) {
+      for (const path of ['/Config/skills/notes', '/Config/agents/closed.yaml']) {
         await storeGrant(w, 'config', path, { type: 'user', id: granted.userId }, 'read');
         await storeGrant(w, 'config', path, { type: 'group', id: team!.groupId }, 'read');
         await storeGrant(w, 'folder', path, { type: 'user', id: filesOnly.userId }, 'read');
       }
       // One file of the skill: that file opens; the folder, its other files and its archive stay closed.
-      await storeGrant(w, 'config', '/Skills/notes/SKILL.md', { type: 'user', id: oneFile.userId }, 'read');
+      await storeGrant(w, 'config', '/Config/skills/notes/SKILL.md', { type: 'user', id: oneFile.userId }, 'read');
       clearAuthorizeCaches();
       for (const [label, who] of [['user grant', granted], ['team grant', inTeam], ['folder grant', filesOnly], ['one file', oneFile]] as const) {
         const statuses: number[] = [];
@@ -414,7 +414,7 @@ describe('a read config grant never opens a write: only a grant at write or abov
     const none = await person(w, { projectRole: 'manager' });
     const reader = await person(w, { projectRole: 'manager' });
     const writer = await person(w, { projectRole: 'manager' });
-    for (const path of ['/Skills/notes', '/Agents/closed.yaml']) {
+    for (const path of ['/Config/skills/notes', '/Config/agents/closed.yaml']) {
       await storeGrant(w, 'config', path, { type: 'user', id: reader.userId }, 'read');
       await storeGrant(w, 'config', path, { type: 'user', id: writer.userId }, 'write');
     }
@@ -485,8 +485,8 @@ describe("a session never reaches its person's config grants (AD12): per credent
     const [team] = await db.insert(accountGroups).values({ accountId: w.accountId, name: 'Synthetic team' }).returning({ groupId: accountGroups.groupId });
     await db.insert(accountGroupMembers).values({ groupId: team!.groupId, userId: ana.userId });
     const worker = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'worker' });
-    await storeGrant(w, 'config', '/Skills/notes', { type: 'user', id: ana.userId }, 'read');
-    await storeGrant(w, 'config', '/Agents/closed.yaml', { type: 'group', id: team!.groupId }, 'read');
+    await storeGrant(w, 'config', '/Config/skills/notes', { type: 'user', id: ana.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/closed.yaml', { type: 'group', id: team!.groupId }, 'read');
     await db.execute(sql`
       insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id, object_type, object_id, source)
       select ${w.accountId}, 'service_account', ${worker}, r.role_id, 'project', ${w.projectId}, 'config', '/Config/workflows', 'manual'
@@ -526,8 +526,8 @@ describe("a session never reaches its person's config grants (AD12): per credent
       reached[label] = [principal.kind, principal.grants.map((g) => g.path).sort()];
     }
     expect(reached).toEqual({
-      'person (browser)': ['person', ['/Agents/closed.yaml', '/Skills/notes']],
-      'person PAT': ['person', ['/Agents/closed.yaml', '/Skills/notes']],
+      'person (browser)': ['person', ['/Config/agents/closed.yaml', '/Config/skills/notes']],
+      'person PAT': ['person', ['/Config/agents/closed.yaml', '/Config/skills/notes']],
       'session-bound PAT': ['borrowed', []],
       'My Kortix': ['borrowed', []],
       'ungoverned agent session': ['borrowed', []],
@@ -645,7 +645,7 @@ describe('path_access on: a person without project.file.read pulls the config th
     return { status: 200, files: files.map((f) => f.path).sort(), raw, unlisted };
   }
 
-  test('a plain member pulls /Agents only, the agents IAM lets them use; with read grants on every top folder, everything; flag off: 403', async () => {
+  test('a plain member pulls /Config/agents only, the agents IAM lets them use; with read grants on every top folder, everything; flag off: 403', async () => {
     await configObjectType();
     const answers: Record<'off' | 'on', Record<string, unknown>> = { off: {}, on: {} };
     for (const flag of ['off', 'on'] as const) {
@@ -654,7 +654,7 @@ describe('path_access on: a person without project.file.read pulls the config th
       const reader = await person(w, { projectRole: 'member' });
       // The plain member may use the agent `open`: IAM closes every other agent and the `notes` skill to the member tier.
       await upsertResourceGrant({ accountId: w.accountId, projectId: w.projectId, resourceType: 'agent', resourceId: 'open', principalType: 'member', principalId: plain.userId, grantedBy: w.owner });
-      for (const top of ['/Agents', '/Skills', '/Config']) await storeGrant(w, 'config', top, { type: 'user', id: reader.userId }, 'read');
+      for (const top of ['/Config/agents', '/Config/skills', '/Config']) await storeGrant(w, 'config', top, { type: 'user', id: reader.userId }, 'read');
       clearAuthorizeCaches();
       answers[flag] = { plain: await pull(w, plain.token), reader: await pull(w, reader.token) };
     }
@@ -666,7 +666,7 @@ describe('path_access on: a person without project.file.read pulls the config th
         status: 200,
         files: ['agents/open.yaml'],
         raw: { 'agents/open.yaml': 200 },
-        // A closed agent's file answers as a missing one; `/Skills` and `/Config` refuse at the gate.
+        // A closed agent's file answers as a missing one; `/Config/skills` and `/Config` refuse at the gate.
         unlisted: {
           'kortix.yaml': 403,
           'agents/closed.yaml': 404,

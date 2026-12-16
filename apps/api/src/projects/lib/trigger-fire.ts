@@ -17,6 +17,7 @@ import { keepRunFailure } from '../trigger-execution-store';
 import { TRIGGER_REUSE_RETIRED_AT } from './trigger-run-outcome';
 import { disableSessionReminder, reminderPromptText } from './session-reminders';
 import { reopenAgentChatRun } from './agent-bots/runs';
+import { postThreadNotice, workerThreadOf } from './agent-bots/messages';
 import { triggerTargetOf } from './runtime-triggers';
 import { accountMemberRow } from '../../iam/membership-read';
 import type { TriggerFireSource } from './trigger-webhook-auth';
@@ -656,7 +657,7 @@ async function fireSessionReminder(
     : 'no-session';
   if (typeof outcome === 'object') return outcome;
   if (outcome === 'queued' || outcome === 'deduped') {
-    // A fire into a Bot task's session re-opens its run, and a done task (`kortix_bot`). Never throws.
+    // A fire into a Bot task's session re-opens its run, and a done task (`kortix_v2_ux`). Never throws.
     if (outcome === 'queued') await reopenAgentChatRun(project.metadata, sessionId!);
     return { status: 'queued', sessionId: sessionId!, deduped: outcome === 'deduped', reason: 'prompt queued for delivery' };
   }
@@ -664,6 +665,8 @@ async function fireSessionReminder(
   // A failed box is not a decision to stop; a deleted session is. The reminder
   // carries on in a successor session, so work kept in Files outlives a box.
   if (outcome === 'failed' && sessionId) return fireReminderSuccessor(input, runAs, sessionId);
+  const inThread = sessionId ? await remindInWorkerThread(input, sessionId) : null;
+  if (inThread) return inThread;
   await disableSessionReminder(project.projectId, spec.slug, new Date());
   return {
     status: 'failed',
@@ -671,6 +674,38 @@ async function fireSessionReminder(
     errorCode: 'reminder_session_gone',
     retryable: false,
   };
+}
+
+/** The notice a reminder posts in its thread. A leading "Remind me about:" is dropped. Pure. */
+export function reminderNoticeText(prompt: string): string {
+  const full = prompt.trim().replace(/^remind me about:\s*/i, '').replace(/[.\s]+$/, '').replace(/\s+/g, ' ');
+  // A reminder on a long reply names it in one short line, not the whole reply.
+  const text = full.length > 160 ? `${full.slice(0, 157).trimEnd()}…` : full;
+  return text ? `Reminder: ${text}. Reply to pick it up.` : 'Reminder. Reply to pick it up.';
+}
+
+/**
+ * A reminder on a thread's worker session that failed or was deleted. A new
+ * session would be an orphan no one reads, so none starts: the reminder is
+ * posted in the thread as a notice, where a reply starts a worker. A one-time
+ * reminder then stops; a repeating one stays on and posts again next time.
+ * A notice that is not stored fails the fire (retryable), so no reminder is
+ * lost. Null when the session is no thread worker.
+ */
+async function remindInWorkerThread(
+  input: Parameters<typeof fireGitTrigger>[0],
+  sessionId: string,
+): Promise<Awaited<ReturnType<typeof fireGitTrigger>> | null> {
+  const { spec, project } = input;
+  const thread = await workerThreadOf(sessionId);
+  if (!thread) return null;
+  const key = `reminder:${spec.slug}:${input.idempotencyKey ?? sessionId}`;
+  const posted = await postThreadNotice(thread.chatId, thread.threadRootId, key, reminderNoticeText(spec.promptTemplate ?? ''));
+  if (!posted) {
+    return { status: 'failed', error: 'The reminder could not be posted in its thread', errorCode: 'reminder_notice_failed', retryable: true };
+  }
+  if (!spec.cron) await disableSessionReminder(project.projectId, spec.slug, new Date());
+  return { status: 'fired' };
 }
 
 /**
@@ -684,6 +719,8 @@ async function fireReminderSuccessor(
   failedSessionId: string,
 ): ReturnType<typeof fireGitTrigger> {
   const { spec, project } = input;
+  const inThread = await remindInWorkerThread(input, failedSessionId);
+  if (inThread) return inThread;
   // A goal's owner failed: the successor becomes the goal's owner (adopted in
   // its post-create step), within the goal's session cap.
   const goal = await goalSuccessorAllowed(project.projectId, spec.slug);

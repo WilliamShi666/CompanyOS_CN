@@ -1,5 +1,5 @@
 /**
- * A Bot's member grants (`bot_members`, flag `kortix_bot`): the people and
+ * A Bot's member grants (`bot_members`, flag `kortix_v2_ux`): the people and
  * IAM groups that use a private Bot (access.ts reads them), and the sharing
  * of the Bot's chat sessions that follows them (`syncBotChatSharing`).
  * The routes' rules (who may add or remove a grant) live in service.ts.

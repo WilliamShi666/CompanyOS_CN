@@ -54,7 +54,9 @@ const exempt = (a) =>
 
 const run = spawnSync('npx', ['--yes', 'pnpm@8.11.0', 'audit', '--audit-level', 'moderate', '--json'], {
   encoding: 'utf8',
-  maxBuffer: 64 * 1024 * 1024,
+  // One advisory on a common package lists every path to it: semver's of
+  // 2026-12-16 made a 412 MB report, which a 64 MB buffer cut into bad JSON.
+  maxBuffer: 1024 * 1024 * 1024,
 });
 let report;
 try {

@@ -202,13 +202,15 @@ describe('a workspace key with a scope acts inside it: a grant never stands for 
     // No key scope: both read through the grant.
     expect(await tree(member.as)).toMatchObject({ status: 200, body: { text: 'X1\n' } });
     expect((await content(member.as, 'workflows/x.md')).status).toBe(200);
-    expect(await listed(member.as)).toEqual(['/Config/workflows:read']);
+    // `/Config` names the agents folder too: the member reads it through the workspace's general access (AD81).
+    expect(await listed(member.as)).toEqual(['/Config/agents:read', '/Config/workflows:read']);
     // A scope that leaves project.file.read out, and a scope that holds it while the role does not: neither route reads.
     for (const permissions of [['project.session.read'], ['project.file.read']]) {
       const key = await scopedKey(w, member.userId, permissions);
       expect([permissions, (await content(key, 'workflows/x.md')).status]).toEqual([permissions, 403]);
       expect([permissions, (await tree(key)).status]).toEqual([permissions, 404]);
-      expect([permissions, await listed(key)]).toEqual([permissions, []]);
+      // Only the agents folder, which a key reads without project.file.read (grantWithinScope); the grant's folder stays out.
+      expect([permissions, await listed(key)]).toEqual([permissions, ['/Config/agents:read']]);
     }
   });
 
@@ -264,7 +266,7 @@ describe("an agent's key and a bot's key act inside their scope too: their confi
     expect(await save(wide.as, w, { 'workflows/x.md': 'X3\n' })).toMatchObject({ status: 200, body: { status: 'applied' } });
   });
 
-  test("a bot key: its creator grant (manage on /Agents/writer-edit.yaml) saves the agent's prompt with no key scope, and not with a scope that leaves project.agent.write out", async () => {
+  test("a bot key: its creator grant (manage on /Config/agents/writer-edit.yaml) saves the agent's prompt with no key scope, and not with a scope that leaves project.agent.write out", async () => {
     const w = await workspaceAt('seeded', FILES);
     const open = await principalKey(w, { acts_as: 'bot', bot: 'synthetic-bot' });
     // A custom role for the bot: it reads and pushes config, and never writes agents by its role.
@@ -276,7 +278,7 @@ describe("an agent's key and a bot's key act inside their scope too: their confi
       values (${w.accountId}, 'service_account', ${open.serviceAccountId}, ${roleId}, 'project', ${w.projectId})`);
     clearAuthorizeCaches();
     await withConfigGrantLock(w.projectId, () =>
-      setConfigGrant({ accountId: w.accountId, projectId: w.projectId, path: '/Agents/writer-edit.yaml', principal: { type: 'agent', id: open.serviceAccountId }, level: 'manage', source: 'system', grantedBy: null }),
+      setConfigGrant({ accountId: w.accountId, projectId: w.projectId, path: '/Config/agents/writer-edit.yaml', principal: { type: 'agent', id: open.serviceAccountId }, level: 'manage', source: 'system', grantedBy: null }),
     );
     // The prompt beside the agent file takes its level (`levelTreePath`); a manifest part would also need check 3's section action.
     const edit = (text: string) => ({ 'agents/writer-edit.md': `${text}\n` });

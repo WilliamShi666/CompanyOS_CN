@@ -5,7 +5,8 @@
  * opened the old Bot settings modal) opens the same editor the workspace
  * settings page shows (`agent-editor.tsx`, host `dialog`).
  *
- * About 980 × 700 on a desktop, a full-screen sheet below `md`. The open row
+ * Up to 1180 × 860 on a desktop (92% of the window height when shorter), a
+ * full-screen sheet below `md`. The open row
  * is local state held by the opener (`row`), so a host can open it on any row.
  * Escape closes it, except while a menu, a select or a field has focus: then
  * the first Escape leaves that. Every way out (Escape, the ×, a click outside,

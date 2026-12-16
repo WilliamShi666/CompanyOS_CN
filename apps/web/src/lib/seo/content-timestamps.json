@@ -5,7 +5,7 @@
   "marketing:developers": "2026-11-11T11:32:50.000Z",
   "marketing:enterprise": "2026-11-11T11:32:50.000Z",
   "marketing:pricing": "2026-12-14T15:35:00.000Z",
-  "marketing:legal": "2026-12-14T20:00:38.000Z",
+  "marketing:legal": "2026-12-15T16:17:03.000Z",
   "marketing:security": "2026-11-11T11:32:50.000Z",
   "marketing:self-hosted": "2026-11-11T11:32:50.000Z",
   "marketing:services": "2026-12-14T18:45:22.000Z",
@@ -23,11 +23,11 @@
   "marketing:mobile": "2026-11-11T11:32:50.000Z",
   "marketing:slack": "2026-11-11T11:32:50.000Z",
   "marketing:teams": "2026-11-11T11:32:50.000Z",
-  "docs:audit-actions": "2026-12-13T16:07:49.000Z",
+  "docs:audit-actions": "2026-12-15T15:50:31.000Z",
   "docs:capture": "2026-11-11T00:19:40.000Z",
   "docs:capture/rollout": "2026-11-10T19:37:22.000Z",
   "docs:connect/chrome": "2026-11-24T00:55:50.000Z",
-  "docs:developers": "2026-12-14T18:11:19.000Z",
-  "docs:guide": "2026-12-14T14:42:28.000Z",
+  "docs:developers": "2026-12-15T16:09:49.000Z",
+  "docs:guide": "2026-12-15T16:09:49.000Z",
   "docs:index": "2026-12-07T17:48:47.000Z"
 }

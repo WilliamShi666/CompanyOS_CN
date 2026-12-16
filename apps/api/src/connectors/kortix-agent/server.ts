@@ -7,7 +7,7 @@
  * gateway marks it rejected; a tool error (`isError`) for a refused call,
  * and for every call while the workspace's flag for the service is off
  * (`agent_vault`, `agent_payments`, `platinum_browser`): however the connector was added, nothing stored is read.
- * With `kortix_bot` on, also for every call from a session whose agent's own
+ * With `kortix_v2_ux` on, also for every call from a session whose agent's own
  * capability list (`agent_profiles.capabilities`, ./agent-capabilities.ts)
  * leaves the service out.
  *
@@ -116,7 +116,7 @@ async function callTool(service: KortixAgentService, rpc: Rpc, state: AccountSta
   if (flag && !(await flagEnabled(state.projectId, flag))) {
     return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: toolError(featureDisabledBody(flag).error) } };
   }
-  // The calling session's agent must hold the capability too (Bots, `kortix_bot`). The Browser's
+  // The calling session's agent must hold the capability too (Bots, `kortix_v2_ux`). The Browser's
   // signed token names its session; the gateway names it for the others, after every declared header.
   const capability = capabilityOfService(service);
   const callerSession = caller?.sessionId ?? (request.headers.get(KORTIX_CALLER_SESSION_HEADER) || null);
