@@ -175,11 +175,13 @@ describe('tasksNavCount', () => {
 });
 
 describe('botRowSignal', () => {
-  test('unread wins over working; a needs-you count is never a signal', () => {
-    expect(botRowSignal(bot('a', { unread: true, working_count: 2, needs_you_count: 4 } as Partial<Bot>))).toBe('unread');
-    expect(botRowSignal(bot('a', { working_count: 1, needs_you_count: 4 } as Partial<Bot>))).toBe('working');
+  test('needs-you wins over unread, unread over working', () => {
+    expect(botRowSignal(bot('a', { unread: true, working_count: 2, needs_you_count: 4 } as Partial<Bot>))).toBe('needs_you');
+    expect(botRowSignal(bot('a', { status: 'waiting' } as Partial<Bot>))).toBe('needs_you');
+    expect(botRowSignal(bot('a', { unread: true, working_count: 2 } as Partial<Bot>))).toBe('unread');
+    expect(botRowSignal(bot('a', { working_count: 1 } as Partial<Bot>))).toBe('working');
     expect(botRowSignal(bot('a', { status: 'working' } as Partial<Bot>))).toBe('working');
-    expect(botRowSignal(bot('a', { needs_you_count: 4, open_inbox_count: 3 } as Partial<Bot>))).toBeNull();
+    expect(botRowSignal(bot('a', { open_inbox_count: 3 } as Partial<Bot>))).toBeNull();
   });
 
   test('an archived Bot shows nothing', () => {

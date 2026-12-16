@@ -26,7 +26,6 @@ import {
   ArrowUpIcon,
   CaretDownIcon,
   CodeIcon,
-  CopyIcon,
   DotsThreeIcon,
   TextAlignCenterIcon,
   TextAlignLeftIcon,
@@ -61,6 +60,7 @@ import {
   tidOf,
   type HtmlSource,
 } from './html-source';
+import { Copy } from '@kortix/ui/icons';
 
 const SAVE_MS = 700;
 const HISTORY = 100;
@@ -743,7 +743,7 @@ export function BoardDesigner({
               </DropdownMenuTrigger>
             </Hint>
             <DropdownMenuContent align="end" className="min-w-44">
-              <DropdownMenuItem onSelect={() => act('duplicate')}><CopyIcon aria-hidden />{t('duplicate')}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => act('duplicate')}><Copy aria-hidden />{t('duplicate')}</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => act('up')}><ArrowUpIcon aria-hidden />{t('moveUp')}</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => act('down')}><ArrowDownIcon aria-hidden />{t('moveDown')}</DropdownMenuItem>
               <DropdownMenuSeparator />

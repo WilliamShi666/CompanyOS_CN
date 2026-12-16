@@ -16,11 +16,12 @@ import { Label } from '@kortix/ui/label';
 import Loading from '@kortix/ui/loading';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { errorToast, successToast } from '@kortix/ui/toast';
-import { DesktopIcon, DownloadSimpleIcon, MoonIcon, ShieldCheckIcon, SunIcon, TrashIcon } from '@phosphor-icons/react';
+import { DesktopIcon, MoonIcon, ShieldCheckIcon, SunIcon, TrashIcon } from '@phosphor-icons/react';
 import { useConvex, useQuery } from 'convex/react';
 import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { DownloadIcon } from '@kortix/ui/icons';
 
 function Card({ title, body, children }: { title: string; body?: string; children: React.ReactNode }) {
   return (
@@ -134,7 +135,7 @@ export default function AccountPage() {
       <Card title="My activity" body={`What you did at ${firm.name}, newest first. The firm’s audit log keeps the same record.`}>
         <div className="mb-3 flex justify-end">
           <Button variant="outline" disabled={!activity?.length} onClick={exportActivity}>
-            <DownloadSimpleIcon className="size-4" /> Export CSV
+            <DownloadIcon className="size-4" /> Export CSV
           </Button>
         </div>
         {activity === undefined && Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="my-1.5 h-8" />)}
@@ -269,7 +270,7 @@ function DataCard({ firmId }: { firmId: Id<'firms'> }) {
   return (
     <Card title="Your data" body="Your profile, the matters, conversations and documents you created here, and your activity, in one JSON file.">
       <Button variant="outline" disabled={pending} onClick={download} data-testid="download-my-data">
-        {pending ? <Loading className="size-4" /> : <DownloadSimpleIcon className="size-4" />} Download my data
+        {pending ? <Loading className="size-4" /> : <DownloadIcon className="size-4" />} Download my data
       </Button>
     </Card>
   );

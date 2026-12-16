@@ -25,7 +25,6 @@ import { cn } from '../../../lib/utils';
 import {
   CheckIcon as Check,
   CodeSimpleIcon as Code,
-  CopyIcon as Copy,
   TreeStructureIcon as Diagram,
   WarningIcon as Warning,
 } from '@phosphor-icons/react';
@@ -39,6 +38,7 @@ import {
   withViewerTheme,
 } from './mermaid-utils';
 import { Download } from '../../../internal/icons/download';
+import { Copy } from '../../../icons';
 
 type MermaidModule = typeof import('mermaid').default;
 

@@ -1,23 +1,11 @@
-import { Skeleton } from '@kortix/ui/skeleton';
+import { ReviewRouteSkeleton } from '@kortix/ui/workspace/review/review-skeleton';
 
 /**
- * Navigation Suspense boundary for /workspaces/[id]/review.
- * Paints lightweight list chrome immediately on click and gives Next.js a
- * cacheable prefetch target under the dynamic `[id]` layout.
+ * Navigation Suspense boundary for /workspaces/[id]/review. It paints the
+ * page's own frame (the top bar, then the change page skeleton the page draws
+ * while its list loads) on click, and gives Next.js a cacheable prefetch
+ * target under the dynamic `[id]` layout.
  */
 export default function ProjectReviewLoading() {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-hidden>
-      <div className="border-border flex h-11 shrink-0 items-center justify-between border-b px-4">
-        <Skeleton className="h-4 w-24" />
-        <Skeleton className="h-7 w-28 rounded-lg" />
-      </div>
-      <div className="mx-auto w-full max-w-3xl space-y-2 p-6">
-        <Skeleton className="h-14 w-full rounded-xl" />
-        <Skeleton className="h-14 w-full rounded-xl" />
-        <Skeleton className="h-14 w-full rounded-xl" />
-        <Skeleton className="h-14 w-full rounded-xl" />
-      </div>
-    </div>
-  );
+  return <ReviewRouteSkeleton />;
 }

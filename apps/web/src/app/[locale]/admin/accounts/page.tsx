@@ -13,7 +13,6 @@ import {
   ProhibitIcon as Ban,
   CheckCircleIcon as CheckCircle2,
   CheckIcon,
-  CopyIcon,
   CreditCardIcon as CreditCard,
   ArrowSquareOutIcon as ExternalLink,
   EyeIcon as Eye,
@@ -107,6 +106,7 @@ import {
   type OverrideTriState,
   type OverridesDraft,
 } from './overrides-form';
+import { Copy as CopyIcon } from '@kortix/ui/icons';
 
 const PAGE_SIZE = 50;
 /** Grant/debit presets in credits (1 credit = $0.01): $5 … $100. */

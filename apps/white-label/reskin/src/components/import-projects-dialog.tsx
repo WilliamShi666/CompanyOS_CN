@@ -14,7 +14,7 @@ import type { ImportableProject } from '@/server/project-adoption';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { errorToast, successToast } from '@kortix/ui/toast';
-import { DownloadSimpleIcon } from '@phosphor-icons/react';
+import { DownloadIcon } from '@kortix/ui/icons';
 
 /**
  * Import a project that already exists on the Kortix account.
@@ -70,7 +70,7 @@ export function ImportProjectsDialog() {
     <Modal open={open} onOpenChange={setOpen}>
       <ModalTrigger asChild>
         <Button variant="ghost" className="gap-1.5">
-          <DownloadSimpleIcon className="size-4 shrink-0" /> Import
+          <DownloadIcon className="size-4 shrink-0" /> Import
         </Button>
       </ModalTrigger>
       <ModalContent className="lg:max-w-lg">

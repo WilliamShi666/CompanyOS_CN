@@ -11,7 +11,7 @@ import { EmptyState } from '@kortix/ui/empty-state';
 import { ErrorState } from '@kortix/ui/error-state';
 import { Hint } from '@kortix/ui/hint';
 import { InputGroupSearch, InputGroupSearchClear, InputGroupSearchIcon, InputGroupSearchInput } from '@kortix/ui/input-group';
-import { Skeleton } from '@kortix/ui/skeleton';
+import { useLoadReveal } from '@kortix/ui/load-reveal';
 import { SortMenu, useStoredSort } from '@kortix/ui/sort-menu';
 import { Tabs, TabsList, TabsTrigger } from '@kortix/ui/tabs';
 import {
@@ -41,6 +41,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { GoalStarter } from './goal-starter';
+import { GOALS_PAGE as PAGE, GoalsListSkeleton } from './goals-skeleton';
 
 const NewGoalModal = dynamic(
   () => import('./new-goal-modal').then((m) => m.NewGoalModal),
@@ -49,8 +50,6 @@ const NewGoalModal = dynamic(
 
 type GoalSort = 'activity' | 'name' | 'created';
 const GOAL_SORTS: GoalSort[] = ['activity', 'name', 'created'];
-/** The page column, as on the Artifacts page: the title, the sticky toolbar and the list share its edges. */
-const PAGE = 'mx-auto w-full max-w-5xl px-4 md:px-10';
 
 /** Goals in the picked order; each group below keeps it. */
 function sortGoals(goals: ProjectGoal[], sort: GoalSort): ProjectGoal[] {
@@ -77,6 +76,7 @@ export function GoalsPage({ projectId }: { projectId: string }) {
   const t = useTranslations('goals');
   const tSpaces = useTranslations('spaces');
   const goals = useProjectGoals(projectId);
+  const reveal = useLoadReveal(goals.isLoading);
   const config = useProjectConfig(projectId);
   // A goal sits in its bound space, else its agent's space, else Project-wide.
   // Spaces are Work in progress: with `chat` off every goal is project-wide.
@@ -327,97 +327,100 @@ export function GoalsPage({ projectId }: { projectId: string }) {
               }
             />
           ) : goals.isLoading ? (
-            <div className="flex flex-col gap-2">
-              {[0, 1, 2].map((i) => (
-                <Skeleton key={i} className="h-14 w-full rounded-lg" />
-              ))}
+            <div aria-busy>
+              <GoalsListSkeleton />
             </div>
-          ) : !hasGoals ? (
-            <section
-              className="flex flex-col gap-6 pt-4 md:pt-10"
-              aria-labelledby="goals-start-title"
-              data-testid="goals-empty"
-            >
-              <div className="flex min-w-0 flex-col gap-1">
-                <h2
-                  id="goals-start-title"
-                  className="text-foreground text-lg font-medium text-balance"
-                >
-                  {t('galleryTitle')}
-                </h2>
-                <p className="text-muted-foreground text-sm text-pretty">
-                  {t('galleryDescription')}
-                </p>
-              </div>
-              <GoalStarter projectId={projectId} />
-            </section>
           ) : (
-            <>
-              <SpaceFilterTabs spaces={spaces} groups={groups} value={space} onValueChange={setSpace} />
-              {all.length === 0 ? (
-                <EmptyState
-                  size="sm"
-                  media={<EmptyArt icon={TargetIcon} />}
-                  title={
-                    query
-                      ? t('noMatch')
-                      : mine
-                      ? t('noneAssigned')
-                      : t('spaceEmpty', {
-                          space: spaceFilterLabel(space, spaces, tSpaces('projectWide')),
-                        })
-                  }
-                  action={
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setSearch('');
-                        if (mine) setMine(false);
-                        else setSpace(ALL_SPACES);
-                      }}
-                    >
-                      {t('showAll')}
-                    </Button>
-                  }
+            // One element from the first load on: a tab, a search or a refetch keeps it, so the fade runs once.
+            <div className={cn('flex flex-col gap-8', reveal)}>
+              {!hasGoals ? (
+              <section
+                className="flex flex-col gap-6 pt-4 md:pt-10"
+                aria-labelledby="goals-start-title"
+                data-testid="goals-empty"
+              >
+                <div className="flex min-w-0 flex-col gap-1">
+                  <h2
+                    id="goals-start-title"
+                    className="text-foreground text-lg font-medium text-balance"
+                  >
+                    {t('galleryTitle')}
+                  </h2>
+                  <p className="text-muted-foreground text-sm text-pretty">
+                    {t('galleryDescription')}
+                  </p>
+                </div>
+                <GoalStarter projectId={projectId} />
+              </section>
+              ) : (
+              <>
+                <SpaceFilterTabs spaces={spaces} groups={groups} value={space} onValueChange={setSpace} />
+                {all.length === 0 ? (
+                  <EmptyState
+                    size="sm"
+                    media={<EmptyArt icon={TargetIcon} />}
+                    title={
+                      query
+                        ? t('noMatch')
+                        : mine
+                        ? t('noneAssigned')
+                        : t('spaceEmpty', {
+                            space: spaceFilterLabel(space, spaces, tSpaces('projectWide')),
+                          })
+                    }
+                    action={
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setSearch('');
+                          if (mine) setMine(false);
+                          else setSpace(ALL_SPACES);
+                        }}
+                      >
+                        {t('showAll')}
+                      </Button>
+                    }
+                  />
+                ) : null}
+                <GoalGroup
+                  projectId={projectId}
+                  title={t('needsYou')}
+                  goals={needsYou}
+                  spaceLabel={spaceLabel}
+                  now={now}
+                  countTone="waiting"
                 />
-              ) : null}
-              <GoalGroup
-                projectId={projectId}
-                title={t('needsYou')}
-                goals={needsYou}
-                spaceLabel={spaceLabel}
-                now={now}
-                countTone="waiting"
-              />
-              <GoalGroup
-                projectId={projectId}
-                title={t('needsAttention')}
-                goals={attention}
-                spaceLabel={spaceLabel}
-                now={now}
-              />
-              <GoalGroup
-                projectId={projectId}
-                title={t('working')}
-                goals={working}
-                spaceLabel={spaceLabel}
-                now={now}
-              />
-              <GoalGroup
-                projectId={projectId}
-                title={t('pausedGroup')}
-                goals={paused}
-                spaceLabel={spaceLabel}
-                now={now}
-              />
-              <GoalGroup
-                projectId={projectId}
-                title={t('closed')}
-                goals={closed}
-                spaceLabel={spaceLabel}
-                now={now}
-              />
-            </>
+                <GoalGroup
+                  projectId={projectId}
+                  title={t('needsAttention')}
+                  goals={attention}
+                  spaceLabel={spaceLabel}
+                  now={now}
+                />
+                <GoalGroup
+                  projectId={projectId}
+                  title={t('working')}
+                  goals={working}
+                  spaceLabel={spaceLabel}
+                  now={now}
+                />
+                <GoalGroup
+                  projectId={projectId}
+                  title={t('pausedGroup')}
+                  goals={paused}
+                  spaceLabel={spaceLabel}
+                  now={now}
+                />
+                <GoalGroup
+                  projectId={projectId}
+                  title={t('closed')}
+                  goals={closed}
+                  spaceLabel={spaceLabel}
+                  now={now}
+                />
+              </>
+              )}
+            </div>
           )}
         </div>
       </div>

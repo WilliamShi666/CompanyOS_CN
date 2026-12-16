@@ -52,7 +52,6 @@ import {
   ClockCounterClockwiseIcon,
   CornersOutIcon,
   DotsThreeIcon,
-  DownloadSimpleIcon,
   FileHtmlIcon,
   FileImageIcon,
   FilePdfIcon,
@@ -120,6 +119,7 @@ import { settleSaves } from './doc-autosave';
 import { DOWNLOAD_FORMAT_ICON } from './download-format';
 import { ShareArtifactDialog } from './share-artifact-dialog';
 import { rootRem, useElementWidth } from './use-element-width';
+import { DownloadIcon } from '@kortix/ui/icons';
 
 /** An icon-only button (a narrow header) names itself in a hint; a labelled one needs none. */
 /** A small status mark beside the title (visibility, pinned): focusable for its hint. */
@@ -688,7 +688,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, besi
             {downloads.length ? (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>
-                  <DownloadSimpleIcon /> {t('download')}
+                  <DownloadIcon /> {t('download')}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
                   {downloads.map((choice) => {
@@ -1008,7 +1008,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, besi
                     aria-label={compact ? t('download') : undefined}
                     onClick={() => runDownload(downloads[0]!)}
                   >
-                    <DownloadSimpleIcon className="size-3.5" aria-hidden />
+                    <DownloadIcon className="size-3.5" aria-hidden />
                     {compact ? null : t('download')}
                   </Button>
                 </Hint>
@@ -1020,7 +1020,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, besi
                       variant="secondary"
                       aria-label={compact ? t('download') : undefined}
                     >
-                      <DownloadSimpleIcon className="size-3.5" aria-hidden />
+                      <DownloadIcon className="size-3.5" aria-hidden />
                       {compact ? null : t('download')}
                     </Button>
                   </DropdownMenuTrigger>

@@ -22,6 +22,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@kortix/ui/button';
 import { SettingsPageHeader } from '@kortix/ui/settings-section-header';
 import { Skeleton } from '@kortix/ui/skeleton';
+import { SettingsRowsSkeleton } from '@kortix/ui/customize/shared/capability-skeleton';
 import { cn } from '@kortix/ui';
 
 import type { HubTarget } from '@kortix/ui/internal/stores/account-panel-store';
@@ -114,55 +115,28 @@ export function AccountPane({
 }
 
 /**
- * The pane's loading shape, drawn like the Settings pane the hub opens on:
- * the title block (when the route does not know its title yet), then
- * sections of a muted label over a bordered card whose rows hold a title and
- * a description on the left and a control on the right. Same borders and
- * gaps as the loaded cards, so the hand-over paints in place.
+ * The pane's loading shape for a form pane: the title block (when the route
+ * does not know its title yet), one group of rows, then a section label over
+ * a second group. The rows are `SettingsRowsSkeleton`, drawn in the same group
+ * container as `SettingsRowGroup`, so the hand-over paints in place.
  */
 export function AccountPaneSkeleton({ withTitle = false }: { withTitle?: boolean }) {
   return (
     <div className="space-y-10" aria-hidden>
       {withTitle ? (
         <div className="space-y-2">
-          <Skeleton className="h-7 w-40 rounded-lg" />
-          <Skeleton className="h-4 w-64 rounded-lg" />
+          <Skeleton className="h-7 w-40 rounded-lg py-0" />
+          <Skeleton className="h-4 w-64 rounded-lg py-0" />
         </div>
       ) : null}
-      {SKELETON_SECTIONS.map((rows, s) => (
-        <section key={s} className="space-y-3">
-          <div className="space-y-1.5">
-            <Skeleton className="h-3.5 w-20 rounded-md" />
-            {s > 0 ? <Skeleton className="h-3 w-56 rounded-md" /> : null}
-          </div>
-          <div className="divide-y rounded-xl border">
-            {rows.map((row, i) => (
-              <div key={i} className="flex items-center gap-4 px-4 py-4">
-                <div className="min-w-0 flex-1 space-y-2">
-                  <Skeleton className={cn('h-3.5 rounded-md', row.titleWidth)} />
-                  <Skeleton className={cn('h-3 rounded-md', row.bodyWidth)} />
-                </div>
-                <Skeleton className={cn('shrink-0 rounded-lg', row.control)} />
-              </div>
-            ))}
-          </div>
-        </section>
-      ))}
+      <SettingsRowsSkeleton rows={2} />
+      <section className="space-y-3">
+        <div className="space-y-1.5">
+          <Skeleton className="h-3.5 w-20 rounded-md py-0" />
+          <Skeleton className="h-3 w-56 rounded-md py-0" />
+        </div>
+        <SettingsRowsSkeleton rows={4} />
+      </section>
     </div>
   );
 }
-
-/** Two sections like General and Security: a field row, then toggle and
- *  input rows, with title widths that vary like real copy. */
-const SKELETON_SECTIONS: Array<Array<{ titleWidth: string; bodyWidth: string; control: string }>> = [
-  [
-    { titleWidth: 'w-28', bodyWidth: 'w-72', control: 'h-8 w-16' },
-    { titleWidth: 'w-32', bodyWidth: 'w-24', control: 'h-8 w-14' },
-  ],
-  [
-    { titleWidth: 'w-52', bodyWidth: 'w-80', control: 'h-5 w-9 rounded-full' },
-    { titleWidth: 'w-44', bodyWidth: 'w-64', control: 'h-8 w-24' },
-    { titleWidth: 'w-28', bodyWidth: 'w-72', control: 'h-8 w-24' },
-    { titleWidth: 'w-48', bodyWidth: 'w-80', control: 'h-5 w-9 rounded-full' },
-  ],
-];

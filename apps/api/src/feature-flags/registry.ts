@@ -747,7 +747,7 @@ const FLAGS: readonly FeatureFlagDef[] = [
     key: 'sidebar_rail',
     name: 'Sidebar rail',
     description:
-      'On desktop, a fixed icon rail sits beside the sidebar: Home, Search and More at the top, Help, Customize and the panel toggle at the bottom. More lists every other page, and a pin on a row puts that page on the rail. With the panel collapsed, hovering Home, Spaces or Customize shows the panel on that list.',
+      'On desktop, a fixed icon rail sits beside the sidebar: the Kortix logo, Home, Agents, Artifacts, Review and More at the top, Help, Customize and the panel toggle at the bottom. More lists every other page, and a pin on Drive, Apps or Goals puts that page on the rail. Review shows a dot while something waits on you. With the panel collapsed, hovering Home, Agents, Artifacts or Customize shows the panel on that list.',
     stability: 'experimental',
     wip: true,
     available: () => true,

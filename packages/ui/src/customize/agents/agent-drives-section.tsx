@@ -16,6 +16,7 @@ import {
 } from '../../files/drives/use-drives';
 import { useTranslations } from '../../i18n';
 import { agentDisplayName } from '../../internal/components/agent-mark';
+import { cn } from '../../internal/lib/utils';
 import { uiRoutes } from '../../lib/routes';
 import { Button } from '../../primitives/button';
 import { ConfirmDialog } from '../../primitives/confirm-dialog';
@@ -30,6 +31,7 @@ import { errorToast } from '../../primitives/toast';
 import { ManageButton } from '../sections/view/agent-editor-access-fields';
 import { EditorList } from '../sections/view/agent-editor-primitives';
 import { CapabilityPageShell } from '../shared/capability-page-shell';
+import { ListRowsSkeleton, useLoadReveal } from '../shared/capability-skeleton';
 import {
   ALL_MOUNT_AGENTS,
   type WorkspaceMountRow,
@@ -112,16 +114,13 @@ export function AgentDrivesSection({
     }
   };
 
+  const reveal = useLoadReveal(isLoading);
   let body;
   if (isLoading) {
     body = (
-      <EditorList>
-        {[0, 1].map((i) => (
-          <li key={i} className="flex min-h-12 items-center gap-3 px-4 py-2">
-            <Skeleton className="h-4 w-48 rounded-md" />
-          </li>
-        ))}
-      </EditorList>
+      <div aria-busy>
+        <ListRowsSkeleton rows={3} />
+      </div>
     );
   } else if (isError) {
     body = (
@@ -147,7 +146,7 @@ export function AgentDrivesSection({
     );
   } else {
     body = (
-      <div className="space-y-3">
+      <div className={cn('space-y-3', reveal)}>
         <EditorList>
           {rows.map((row) => (
             <MountRow

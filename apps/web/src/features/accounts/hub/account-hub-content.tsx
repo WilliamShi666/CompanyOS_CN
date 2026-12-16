@@ -133,7 +133,9 @@ import {
   UsersIcon as Users,
 } from '@phosphor-icons/react';
 import { useAccountPanelId, useHubSearchParams } from '@kortix/ui/internal/account-hub/account-hub-location';
+import { cn } from '@kortix/ui';
 import { AccountPane, AccountPaneSkeleton } from './account-pane';
+import { ListRowsSkeleton, SettingsRowsSkeleton, useLoadReveal } from '@kortix/ui/customize/shared/capability-skeleton';
 import { MemberTableHead, MemberTableRow, ROLE_TONE, memberHandle, type RoleTone } from './member-table';
 import { pendingInviteExpiryLines } from './pending-invite-expiry';
 import { WorkspaceAgentRows } from './workspace-agent-rows';
@@ -218,6 +220,7 @@ export function AccountHubContent({
 
   // Shared with the settings shell's breadcrumb — same key, one request.
   const accountQuery = useAccountDetail(accountId);
+  const reveal = useLoadReveal(accountQuery.isLoading);
 
   const membersQuery = useAccountMembers(accountId);
 
@@ -405,11 +408,12 @@ export function AccountHubContent({
           }
         />
       ) : accountQuery.isLoading ? (
-        <AccountPaneSkeleton />
+        <div aria-busy>{paneWidth(activeSection) === 'list' ? <ListRowsSkeleton /> : <AccountPaneSkeleton />}</div>
       ) : account ? (
         /* Keyed remount on section switch, no transition: a settings tab is
-           switched many times a session, and a rise on every switch read as lag. */
-        <div key={activeSection} className="min-w-0">
+           switched many times a session, and a rise on every switch read as
+           lag. `reveal` fades only the first load, out of its skeleton. */
+        <div key={activeSection} className={cn('min-w-0', reveal)}>
           {activeSection === 'billing' && sectionVisible.billing ? (
             <div className="space-y-6">
               {/* Scope every billing hook nested below to this account so a
@@ -529,7 +533,7 @@ export function AccountHubContent({
 
           {activeSection === 'groups' && sectionVisible.groups ? (
             entitlementsLoading ? (
-              <Skeleton className="h-64 w-full rounded-lg" />
+              <ListRowsSkeleton />
             ) : (
               <GroupsTab
                 accountId={account.account_id}
@@ -552,7 +556,7 @@ export function AccountHubContent({
 
           {activeSection === 'roles' && sectionVisible.roles ? (
             entitlementsLoading ? (
-              <Skeleton className="h-64 w-full rounded-lg" />
+              <ListRowsSkeleton />
             ) : (
               <RolesTab
                 accountId={account.account_id}
@@ -565,7 +569,7 @@ export function AccountHubContent({
           {activeSection === 'audit' && canReadAudit ? (
             <div className="space-y-10">
               {entitlementsLoading ? (
-                <Skeleton className="h-64 w-full rounded-lg" />
+                <ListRowsSkeleton />
               ) : auditEnabled ? (
                 <AuditTab
                   accountId={account.account_id}
@@ -639,7 +643,7 @@ export function AccountHubContent({
           {activeSection === 'identity' && canWriteAccount && !activeSetup ? (
             <div className="space-y-10">
               {entitlementsLoading ? (
-                <Skeleton className="h-40 w-full rounded-lg" />
+                <SettingsRowsSkeleton rows={2} />
               ) : enterpriseIdentityEnabled ? (
                 <>
                   <SsoCard accountId={account.account_id} canManage={canWriteAccount} />
@@ -657,7 +661,7 @@ export function AccountHubContent({
               mirroring the server's 402 on the write routes. */}
           {activeSection === 'branding' && sectionVisible.branding ? (
             entitlementsLoading ? (
-              <Skeleton className="h-64 w-full rounded-lg" />
+              <SettingsRowsSkeleton rows={4} />
             ) : brandingEnabled ? (
               <BrandingTab accountId={account.account_id} canManage={canWriteAccount} />
             ) : (

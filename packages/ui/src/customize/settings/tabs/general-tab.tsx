@@ -7,7 +7,6 @@ import type { GlyphSelection } from '../../../primitives/glyph-picker';
 import { Input } from '../../../primitives/input';
 import { SettingsRow, SettingsRowGroup } from '../../../primitives/settings-row';
 import { SettingsSubsectionHeader } from '../../../primitives/settings-subsection-header';
-import { Skeleton } from '../../../primitives/skeleton';
 import { errorToast, successToast } from '../../../primitives/toast';
 import { TypeToConfirmDialog } from '../../../primitives/type-to-confirm-dialog';
 import { ErrorState } from '../../../primitives/error-state';
@@ -23,6 +22,8 @@ import {
 } from '../../../internal/hooks/projects/project-rename-cache';
 import { useDebounce } from '../../../hooks/use-debounce';
 import { useTranslations } from '../../../i18n';
+import { cn } from '../../../internal/lib/utils';
+import { SettingsRowsSkeleton, useLoadReveal } from '../../shared/capability-skeleton';
 import { PROJECT_LANDING_PATH } from '../../../internal/lib/onboarding/landing-destination';
 import { forgetLastProjectId } from '../../../internal/lib/onboarding/last-project-cookie';
 import { PROJECT_ACTIONS } from '../../../internal/lib/project-actions';
@@ -198,15 +199,15 @@ export function GeneralTabView({
 }: GeneralTabViewProps) {
   const showSettings = part !== 'danger';
   const showDanger = part !== 'settings';
+  const reveal = useLoadReveal(isLoading);
   return (
     <div className="mx-auto w-full max-w-2xl space-y-8">
       {/* Danger zone alone is a Workspace settings page: its header names it. */}
       <SettingsTabHeader tab={showSettings ? 'general' : 'danger-zone'} />
 
       {isLoading ? (
-        <div className="space-y-5">
-          <Skeleton className="h-40 rounded-lg" />
-          <Skeleton className="h-20 rounded-lg" />
+        <div aria-busy>
+          <SettingsRowsSkeleton rows={showSettings ? 3 : 2} />
         </div>
       ) : isError ? (
         <ErrorState
@@ -220,7 +221,7 @@ export function GeneralTabView({
           }
         />
       ) : (
-        <>
+        <div className={cn('space-y-8', reveal)}>
           {showSettings ? generalFieldsSlot : null}
           {/* The Workspace group: icon, name, then the id, in one box. No
               section label: the pane heading above already reads "General". */}
@@ -263,7 +264,7 @@ export function GeneralTabView({
               </SettingsRowGroup>
             </section>
           ) : null}
-        </>
+        </div>
       )}
 
       {leaveDialog}

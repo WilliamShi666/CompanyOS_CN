@@ -1,23 +1,10 @@
-import { extractGatewayErrorDetails, parseNoticeBatch, parseSubagentNotice, toolKind, unwrapError, type BotRun, type GatewayErrorDetails, type SessionLogBlock, type SessionLogMessage, type ToolCallBlock } from '@kortix/sdk';
+import { extractGatewayErrorDetails, parseNoticeBatch, parseSubagentNotice, toolKind, unwrapError, type BotRun, type BotRunStep, type GatewayErrorDetails, type SessionLogBlock, type SessionLogMessage, type ToolCallBlock } from '@kortix/sdk';
 import type { KortixSendError } from '@kortix/sdk/react';
 import { fileTagBlocks, isBotHandoff, parseBotSender, parsePeerMessagePrompt, parseReminderPrompt, parseSessionAttachmentRef, removeSpans, reportFiles } from '@kortix/shared';
 
 import { stripKortixSystemTags } from '../../internal/lib/utils/kortix-system-tags';
+import { separateGenuiClosers, splitGenui } from '../../markdown/code/genui-fence';
 import { parseReplyContexts, serializeReplyContext, stripReplyContexts } from '../../session/thread/reply-context';
-
-/** One thing the Agent has in progress in a chat: a thread, or a session it started. */
-export interface ChatTask {
-  key: string;
-  /** Plain text; '' when the message has neither text nor a file. */
-  title: string;
-  state: 'working' | 'waiting';
-  /** When the person last wrote in the thread, or the session started (ISO 8601). */
-  since: string;
-  /** The thread; null: a session the Agent started. */
-  rootId: string | null;
-  /** The session that works on it; null while it waits. */
-  sessionId: string | null;
-}
 
 /**
  * The Bot chat as a conversation: what the person typed and what the Bot
@@ -44,6 +31,8 @@ export type ConversationItem =
       at: string;
       sender: BotSender | null;
       blocks?: readonly SessionLogBlock[];
+      /** The session that works on this message's thread: the bubble's actions open it. Absent: none yet. */
+      workSessionId?: string;
       /** The message did not send: the typed send error, or null when the server gave up without one. */
       unsent?: KortixSendError | null;
       /** Why it did not send, in words, when the refusal has no typed error (the Agent's thread limit). */
@@ -91,11 +80,11 @@ export type ConversationItem =
    */
   | { kind: 'notice'; key: string; at: string; text: string; failure?: true }
   /**
-   * A threaded 1:1: the Agent works on a thread now. It shows the worker's
-   * text as it streams in, and what the worker does. `rootId`: the thread; null
-   * for a session the Agent started, which works on its own. `sessionId`: the
-   * thread's running worker; null before the chat lists it. `about`: the
-   * title of that session.
+   * A threaded 1:1: the ONE row of what the Agent works on now, however many
+   * things work (`chatTimeline` picks the one it describes). It shows what the
+   * worker does. `rootId`: the thread; null for a session the Agent started,
+   * which works on its own. `sessionId`: the thread's running worker; null
+   * before the chat lists it. `about`: the title of that session.
    */
   | {
       kind: 'working';
@@ -104,15 +93,17 @@ export type ConversationItem =
       rootId: string | null;
       sessionId: string | null;
       about?: string;
-      /** The thread has no worker yet and waits for one to start. */
-      waiting?: true;
-      /** Everything in progress, when it is more than one thing: the list draws in place of the line. */
-      tasks?: ChatTask[];
+      /** The thread has no worker `START_GRACE_MS` after its last ask: the line says its start takes longer than usual. */
+      slowStart?: true;
+      /** The plan of the session the Agent started (`BotRun.steps`), drawn under the line. Absent: it wrote none. */
+      steps?: readonly BotRunStep[];
     };
 
 /** The message another one answers: its thread, and one plain line of its text. */
 export interface AnswersMessage {
   rootId: string;
+  /** That message: a click on the line scrolls to it. */
+  messageId: string;
   text: string;
 }
 
@@ -685,6 +676,40 @@ export function learnSendIds(
 /** The longest quote a reply carries (characters); a longer message is cut and ends in "…". */
 export const REPLY_EXCERPT_MAX = 400;
 
+/** A piece of a post: its words, or one ```openui block as its whole fence. */
+export interface PostPart {
+  kind: 'words' | 'block';
+  text: string;
+}
+
+/**
+ * A post cut where its ```openui blocks stand, in order: a block is drawn on
+ * the page, between the bubbles that hold the words. A post without one is one
+ * part. Pure.
+ */
+export function postParts(text: string): PostPart[] {
+  if (!text.trim()) return [];
+  if (!/openui/i.test(text)) return [{ kind: 'words', text }];
+  const parts: PostPart[] = [];
+  for (const segment of splitGenui(separateGenuiClosers(text))) {
+    if (segment.kind === 'markdown') {
+      if (segment.text.trim()) parts.push({ kind: 'words', text: segment.text.trim() });
+      continue;
+    }
+    const fence = '`'.repeat([...segment.code.matchAll(/`+/g)].reduce((longest, run) => Math.max(longest, run[0].length + 1), 3));
+    parts.push({ kind: 'block', text: `${fence}openui${segment.version === 1 ? '' : `-v${segment.version}`}\n${segment.code}${segment.closed ? `\n${fence}` : ''}` });
+  }
+  return parts;
+}
+
+/** A post's words, without its ```openui blocks: a quote or a title of it never shows their source. Pure. */
+export function postWords(text: string): string {
+  return postParts(text)
+    .filter((part) => part.kind === 'words')
+    .map((part) => part.text)
+    .join('\n\n');
+}
+
 /**
  * The quote a reply carries for `text` (plain text, markdown already
  * stripped): trimmed, blank-line runs collapsed, and cut to `max` characters
@@ -741,38 +766,45 @@ export function bubbleCorners(index: number, count: number, edge: 'start' | 'end
 /** The kinds a Bot run draws as chips and captions, not bubbles or cards: they end a run of joined corners. */
 const UNJOINED_KINDS: ReadonlySet<ConversationItem['kind']> = new Set(['task', 'reminder', 'remind', 'notice', 'working']);
 
-/** How many parts an item stacks in a run: a post's text bubble and each card under it (artifacts, then files). */
-function partCount(item: ConversationItem): number {
-  if (item.kind === 'bot') return (item.text.trim() ? 1 : 0) + (item.artifacts?.length ?? 0) + new Set(item.files?.map((file) => file.path)).size;
-  return UNJOINED_KINDS.has(item.kind) ? 0 : 1;
+/**
+ * The parts an item stacks in a run, in order: a post's bubbles, each card
+ * under it (artifacts, then files), and the blocks between them. `false`: a
+ * block, drawn on the page, which no bubble joins.
+ */
+function stackedParts(item: ConversationItem): boolean[] {
+  if (item.kind !== 'bot') return UNJOINED_KINDS.has(item.kind) ? [] : [true];
+  const cards = (item.artifacts?.length ?? 0) + new Set(item.files?.map((file) => file.path)).size;
+  return [...postParts(item.text).map((part) => part.kind === 'words'), ...Array.from({ length: cards }, () => true)];
 }
 
 /**
  * The corners of every part of one run (`bubbleCorners` on
  * `edge`): the text bubbles and the cards under them join as one stack. An
  * item that names what it answers (a line above its bubble) starts a new
- * stack, and so does what follows a chip or a caption. One list per item. Pure.
+ * stack, and so does what follows a chip, a caption or a drawn block (which
+ * has no corners: ''). One list per item. Pure.
  */
 export function runPartCorners(items: readonly ConversationItem[], edge: 'start' | 'end'): string[][] {
   const stacks: number[] = [];
-  const place: { stack: number; from: number; count: number }[] = [];
   let open = false;
-  for (const item of items) {
-    const count = partCount(item);
-    if (count === 0) {
-      open = false;
-      place.push({ stack: -1, from: 0, count: 0 });
-      continue;
-    }
-    const answers = (item.kind === 'bot' || item.kind === 'person') && item.answers;
+  const places = items.map((item) => {
+    const parts = stackedParts(item);
+    if (parts.length === 0 || ((item.kind === 'bot' || item.kind === 'person') && item.answers)) open = false;
+    const place = parts.map((joins) => {
+      if (!joins) {
+        open = false;
+        return null;
+      }
+      if (!open) stacks.push(0);
+      open = true;
+      const stack = stacks.length - 1;
+      return { stack, at: stacks[stack]!++ };
+    });
     // A message that did not send carries a line under its bubble.
-    if (!open || answers) stacks.push(0);
-    const stack = stacks.length - 1;
-    place.push({ stack, from: stacks[stack]!, count });
-    stacks[stack]! += count;
-    open = !(item.kind === 'person' && item.unsent !== undefined);
-  }
-  return place.map(({ stack, from, count }) => Array.from({ length: count }, (_, i) => bubbleCorners(from + i, stacks[stack]!, edge)));
+    if (item.kind === 'person' && item.unsent !== undefined) open = false;
+    return place;
+  });
+  return places.map((place) => place.map((part) => (part ? bubbleCorners(part.at, stacks[part.stack]!, edge) : '')));
 }
 
 // ── Tasks ───────────────────────────────────────────────────────────────────

@@ -7,8 +7,8 @@ import { downloadCsv } from '@/lib/csv';
 import { api } from '@convex/_generated/api';
 import { Button } from '@kortix/ui/button';
 import { Skeleton } from '@kortix/ui/skeleton';
-import { DownloadSimpleIcon } from '@phosphor-icons/react';
 import { useMutation, useQuery } from 'convex/react';
+import { DownloadIcon } from '@kortix/ui/icons';
 
 export default function UsagePage() {
   return (
@@ -71,7 +71,7 @@ function Usage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <p className="text-xs text-muted-foreground">Last 30 days</p>
         <Button variant="secondary" onClick={exportCsv} disabled={total === 0}>
-          <DownloadSimpleIcon className="size-4" /> Export CSV
+          <DownloadIcon className="size-4" /> Export CSV
         </Button>
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="usage-total">

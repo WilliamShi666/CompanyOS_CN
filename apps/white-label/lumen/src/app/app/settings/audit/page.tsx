@@ -10,9 +10,9 @@ import { Button } from '@kortix/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kortix/ui/select';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@kortix/ui/table';
-import { DownloadSimpleIcon } from '@phosphor-icons/react';
 import { useMutation, useQuery } from 'convex/react';
 import { useState } from 'react';
+import { DownloadIcon } from '@kortix/ui/icons';
 
 
 const SYSTEM: Record<string, string> = { system: 'Lumen', operator: 'Lumen operator', stripe: 'Billing' };
@@ -102,7 +102,7 @@ function Audit() {
         </Select>
         <div className="flex-1" />
         <Button variant="secondary" onClick={exportCsv} disabled={shown.length === 0}>
-          <DownloadSimpleIcon className="size-4" /> Export CSV
+          <DownloadIcon className="size-4" /> Export CSV
         </Button>
       </div>
       {/* Phone: one card per event (time, who, what); the table needs ≥ 640 px. */}

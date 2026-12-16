@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { toV1 } from '@kortix/api-contract/session-log'
 import { ExternalSessionLogAdapter } from '@/harness/shared/external-session-log'
 import {
+  CHAT_POST_NOTE_TYPE,
   FOLLOW_THROUGH_NOTE_TYPE,
   GOAL_NOTE_TYPE,
   HIDDEN_NOTE_TYPES,
@@ -10,6 +11,7 @@ import {
   REPLY_NOTE_TYPE,
   createExternalTurnGuardController,
   externalPromptOrigin,
+  followThroughNote,
   isHiddenNote,
   openWait,
   sessionLogMessagesToGuardMessages,
@@ -587,12 +589,41 @@ describe('ExternalSessionLogAdapter hidden-note filtering', () => {
     expect(controller.checkToolCall({ command: 'kortix goals stop --reason "x"' })).toBeNull()
   })
 
-  test('isHiddenNote and HIDDEN_NOTE_TYPES hide REPLY_NOTE_TYPE (kortix-reply)', () => {
+  test('isHiddenNote and HIDDEN_NOTE_TYPES hide REPLY_NOTE_TYPE and CHAT_POST_NOTE_TYPE', () => {
     expect(REPLY_NOTE_TYPE).toBe('kortix-reply')
+    expect(CHAT_POST_NOTE_TYPE).toBe('kortix-chat-post')
     expect(HIDDEN_NOTE_TYPES.has(REPLY_NOTE_TYPE)).toBe(true)
+    expect(HIDDEN_NOTE_TYPES.has(CHAT_POST_NOTE_TYPE)).toBe(true)
     expect(isHiddenNote({ type: 'custom_message', customType: REPLY_NOTE_TYPE })).toBe(true)
+    expect(isHiddenNote({ type: 'custom_message', customType: CHAT_POST_NOTE_TYPE })).toBe(true)
+    expect(isHiddenNote({ type: 'message', customType: CHAT_POST_NOTE_TYPE })).toBe(false)
     expect(isHiddenNote({ type: 'custom_message', customType: FOLLOW_THROUGH_NOTE_TYPE })).toBe(true)
     expect(isHiddenNote({ type: 'custom_message', customType: GOAL_NOTE_TYPE })).toBe(true)
     expect(isHiddenNote({ type: 'custom_message', customType: 'other' })).toBe(false)
+  })
+
+  test('followThroughNote preserves ordinary non-chat wording by default and adds board post instruction in chat mode', async () => {
+    const wait = { kind: 'offer' as const, offer: 'Want me to check tomorrow?' }
+    expect(followThroughNote(wait)).not.toContain('kortix board post')
+    expect(followThroughNote(wait, false)).not.toContain('kortix board post')
+    expect(followThroughNote(wait, true)).toContain(', with `kortix board post`')
+
+    const controller = createExternalTurnGuardController({
+      env: { KORTIX_FEATURE_FLAGS: 'reminders' },
+      sessionId: 'sess-ft-nonchat',
+      isChildSession: false,
+      hasActiveReminder: async () => false,
+    })
+    const prep = await controller.prepareTurn('Send the update')
+    const state = controller.createRunState(prep)
+    const adapter = makeAdapter('sess-ft-nonchat')
+    const u1 = adapter.recordUserPrompt({ messageId: 'ft_u1', text: 'Send the update' })
+    const a1 = adapter.startAssistantMessage({ messageId: 'ft_a1', replyTo: u1.message_id })
+    adapter.appendTextDelta('sess-ft-nonchat', a1.message_id, 'ft_t1', 'Sent. Want me to check tomorrow?')
+    adapter.completeAssistantMessage('sess-ft-nonchat', a1.message_id, { status: 'complete' })
+    const result = await controller.evaluateAfterTurn(adapter.getTurnMessagesSince(u1.message_id), state)
+    expect(result?.hiddenNoteType).toBe(FOLLOW_THROUGH_NOTE_TYPE)
+    expect(result?.prompt).toContain('[follow-through]')
+    expect(result?.prompt).not.toContain('kortix board post')
   })
 })

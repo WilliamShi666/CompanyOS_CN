@@ -9,7 +9,6 @@ import {
   PaperclipIcon,
   PlugsConnectedIcon,
   PuzzlePieceIcon,
-  RobotIcon,
   SlidersHorizontalIcon,
   StackIcon,
   TerminalWindowIcon,
@@ -23,6 +22,7 @@ import { ContextRing } from '../context-ring';
 import { MenuCard, MenuRow, MenuSectionHeading, MenuTipFrame } from './menu-shell';
 import { usePublishSuggestionListbox } from './suggestion-aria';
 import type { SlashRow, SlashSection } from './slash-items';
+import { AgentIcon } from '../../../icons';
 
 /**
  * Per-row glyph. Commands are grouped by `Command.source` upstream
@@ -62,7 +62,7 @@ function SlashRowIcon({
       case 'switch-model':
         return <ArrowsClockwiseIcon className={className} />;
       case 'switch-agent':
-        return <RobotIcon className={className} />;
+        return <AgentIcon className={className} />;
       case 'set-reasoning-effort':
         return <BrainIcon className={className} />;
       case 'attach-file':

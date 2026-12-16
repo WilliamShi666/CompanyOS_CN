@@ -20,8 +20,6 @@ import {
   ArrowLineUpIcon,
   ArrowUpIcon,
   ClipboardTextIcon,
-  CopyIcon,
-  CopySimpleIcon,
   ImageIcon,
   ScissorsIcon,
   SelectionAllIcon,
@@ -39,6 +37,7 @@ import { useModKey } from '../doc-chrome';
 import { DeckAskContext } from './deck-ask';
 import type { TableOp } from './deck-insert';
 import type { ReorderDirection } from './deck-model';
+import { Copy } from '@kortix/ui/icons';
 
 export interface ElementActions {
   cut(): void;
@@ -130,7 +129,7 @@ export function ElementContextMenu({
         <ContextMenuShortcut>{k('X')}</ContextMenuShortcut>
       </ContextMenuItem>
       <ContextMenuItem disabled={!any} onClick={actions.copy}>
-        <CopyIcon /> {t('copy')}
+        <Copy /> {t('copy')}
         <ContextMenuShortcut>{k('C')}</ContextMenuShortcut>
       </ContextMenuItem>
       <ContextMenuItem disabled={!editable} onClick={() => actions.paste(false)}>
@@ -138,7 +137,7 @@ export function ElementContextMenu({
         <ContextMenuShortcut>{k('V')}</ContextMenuShortcut>
       </ContextMenuItem>
       <ContextMenuItem disabled={!edit} onClick={actions.duplicate}>
-        <CopySimpleIcon /> {t('duplicate')}
+        <Copy /> {t('duplicate')}
         <ContextMenuShortcut>{k('D')}</ContextMenuShortcut>
       </ContextMenuItem>
       <ContextMenuItem variant="destructive" disabled={!edit} onClick={actions.remove}>

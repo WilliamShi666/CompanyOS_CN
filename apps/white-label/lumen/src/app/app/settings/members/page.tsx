@@ -13,10 +13,11 @@ import Loading from '@kortix/ui/loading';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kortix/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@kortix/ui/table';
 import { errorToast, successToast } from '@kortix/ui/toast';
-import { CopyIcon, PaperPlaneTiltIcon, PlusIcon, TrashIcon, XIcon } from '@phosphor-icons/react';
+import { PaperPlaneTiltIcon, PlusIcon, TrashIcon, XIcon } from '@phosphor-icons/react';
 import { useQuery } from 'convex/react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { Copy as CopyIcon } from '@kortix/ui/icons';
 
 const inviteLink = (id: string) => `${window.location.origin}/invite/${id}`;
 

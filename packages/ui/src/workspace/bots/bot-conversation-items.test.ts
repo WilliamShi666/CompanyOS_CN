@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { BOT_HANDOFF_CLOSE, BOT_HANDOFF_OPEN, reminderPromptText, stampBotSender } from '@kortix/shared';
 
-import { bubbleCorners, conversationItems, reminderMessage, reminderSet, runPartCorners, conversationRows, failedTurnPrompt, failureIsTransient, learnSendIds, GROUP_GAP_MS, lastPersonText, messageTime, parseReply, personText, REPLY_EXCERPT_MAX, replyExcerpt, sendFailureIsTransient, showSender, sideOf, taskReports, taskTitle, withReply, withTasks, type ConversationItem } from './bot-conversation-items';
+import { bubbleCorners, conversationItems, reminderMessage, reminderSet, runPartCorners, conversationRows, failedTurnPrompt, failureIsTransient, learnSendIds, GROUP_GAP_MS, lastPersonText, messageTime, parseReply, personText, postParts, postWords, REPLY_EXCERPT_MAX, replyExcerpt, sendFailureIsTransient, showSender, sideOf, taskReports, taskTitle, withReply, withTasks, type ConversationItem } from './bot-conversation-items';
 
 function message(
   id: string,
@@ -611,7 +611,33 @@ describe('replies', () => {
   });
 });
 
+describe('postParts', () => {
+  const block = '```openui\nroot = Badge("New")\n```';
+
+  test('a post is cut where its blocks stand; a post without one is one part', () => {
+    expect(postParts('Pro fits best.')).toEqual([{ kind: 'words', text: 'Pro fits best.' }]);
+    expect(postParts('  ')).toEqual([]);
+    expect(postParts(`Pro fits best.\n\n${block}\n\nWant me to switch?`)).toEqual([
+      { kind: 'words', text: 'Pro fits best.' },
+      { kind: 'block', text: block },
+      { kind: 'words', text: 'Want me to switch?' },
+    ]);
+    // A fence of another language is words, also when it shows the block syntax.
+    expect(postParts('OpenUI:\n```ts\nconst a = 1;\n```')).toEqual([{ kind: 'words', text: 'OpenUI:\n```ts\nconst a = 1;\n```' }]);
+  });
+
+  test('a quote of a post is its words, never the source of a block', () => {
+    expect(postWords(`Pro fits best.\n\n${block}\n\nWant me to switch?`)).toBe('Pro fits best.\n\nWant me to switch?');
+    expect(postWords('Pro fits best.')).toBe('Pro fits best.');
+  });
+});
+
 describe('runPartCorners', () => {
+  test('a block stands on the page: the bubbles around it do not join across it', () => {
+    const post: ConversationItem = { ...bot('b1'), text: 'Pro fits best.\n\n```openui\nroot = Badge("New")\n```\n\nWant me to switch?' } as ConversationItem;
+    expect(runPartCorners([post, bot('b2')], 'start')).toEqual([['rounded-2xl', '', bubbleCorners(0, 2, 'start')], [bubbleCorners(1, 2, 'start')]]);
+  });
+
   const bot = (key: string): ConversationItem => ({ kind: 'bot', key, text: key, at: '2026-01-01T00:00:00Z', streaming: false });
   const chip: ConversationItem = { kind: 'remind', key: 'c', at: '2026-01-01T00:00:00Z', text: 'Stretch', reminderId: 'reminder.0123456789ab' };
   const fired: ConversationItem = { kind: 'reminder', key: 'r', at: '2026-01-01T00:00:00Z', text: 'Stretch', recurring: false };

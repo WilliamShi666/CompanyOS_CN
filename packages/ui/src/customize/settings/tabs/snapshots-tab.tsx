@@ -33,6 +33,7 @@ import { useLocale, useTranslations } from '../../../i18n';
 import { PROJECT_ACTIONS } from '../../../internal/lib/project-actions';
 import { useProjectCan } from '../../../internal/lib/use-project-can';
 import { cn } from '../../../internal/lib/utils';
+import { useLoadReveal } from '../../shared/capability-skeleton';
 import {
   type ProjectSnapshotBuild,
   type ProjectSnapshotStatus,
@@ -774,6 +775,7 @@ export function SnapshotsTabView({
   // since brought up — belongs in the log below, not in a banner. Same
   // condition as `sandbox-view.tsx`'s own `showStatusBanner`.
   const showStatusBanner = status?.state === 'blocked' || status?.state === 'degraded';
+  const reveal = useLoadReveal(isLoading);
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-8">
@@ -787,7 +789,7 @@ export function SnapshotsTabView({
             top-level heading here would be a duplicate, not a fix for the
             'snapshots' id no longer existing in either heading registry. */}
         {isLoading ? (
-          <div className="space-y-2">
+          <div className="space-y-2" aria-busy aria-hidden>
             {['snapshot-skeleton-1', 'snapshot-skeleton-2', 'snapshot-skeleton-3'].map((row) => (
               <Skeleton key={row} className="h-16 rounded-lg" />
             ))}
@@ -804,7 +806,7 @@ export function SnapshotsTabView({
             }
           />
         ) : (
-          <>
+          <div className={cn('space-y-8', reveal)}>
             {showStatusBanner && status ? (
               <SandboxStatusBanner
                 status={status}
@@ -852,7 +854,7 @@ export function SnapshotsTabView({
             </section>
 
             <HowItWorks copy={copy} />
-          </>
+          </div>
         )}
       </div>
     </div>

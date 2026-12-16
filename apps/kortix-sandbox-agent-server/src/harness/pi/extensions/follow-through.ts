@@ -32,6 +32,7 @@ import {
 } from '../../shared/external-turn-guards'
 
 export {
+  CHAT_POST_NOTE_TYPE,
   FOLLOW_THROUGH_NOTE_TYPE,
   HIDDEN_NOTE_TYPES,
   LOOPS_FLAG,
@@ -52,6 +53,8 @@ export interface FollowThroughOptions {
   hasWakeUp: () => Promise<boolean>
   /** False for a turn the guard leaves alone (a peer message, a trigger-started session). */
   applies: () => boolean
+  /** The session is a person's chat: the note says to post the line. */
+  chat?: boolean
   /** Called with each note sent, for the log. */
   onNudge?: (wait: OpenWait) => void
 }
@@ -74,7 +77,7 @@ export function followThrough(options: FollowThroughOptions): InlineExtension {
         options.onNudge?.(wait)
         // The model reads the note; the session log leaves it out (`isHiddenNote`), so the person never sees it.
         // pi replaces the entries with each hook's result: keep what an earlier hook (goal mode) added.
-        return { entries: [...event.entries, { type: 'custom_message' as const, customType: FOLLOW_THROUGH_NOTE_TYPE, content: followThroughNote(wait), display: false }], continue: true }
+        return { entries: [...event.entries, { type: 'custom_message' as const, customType: FOLLOW_THROUGH_NOTE_TYPE, content: followThroughNote(wait, options.chat), display: false }], continue: true }
       })
     },
   }

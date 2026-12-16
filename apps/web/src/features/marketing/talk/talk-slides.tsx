@@ -41,7 +41,6 @@ import {
   MagnifyingGlassIcon,
   MapTrifoldIcon,
   PlugsConnectedIcon,
-  RobotIcon,
   RocketLaunchIcon,
   ShieldCheckIcon,
   StarIcon,
@@ -58,6 +57,7 @@ import { DitherField } from '@/features/marketing/kit/dither-field';
 import { WorkspaceFramework } from '@/features/marketing/landing-hero/workspace-framework';
 
 import { QR } from './qr';
+import { AgentIcon } from '@kortix/ui/icons';
 
 const A = '/talk';
 export const CANVAS = { w: 1920, minH: 1080, maxH: 1200 } as const;
@@ -665,7 +665,7 @@ export const SLIDES: readonly TalkSlide[] = [
         nodes={[
           { icon: LightningIcon, label: 'Trigger', title: 'An event', sources: [{ label: 'Error logs' }, { label: 'Database health' }, { label: 'Slack triage', app: 'slack' }, { label: 'Meetings' }, { label: 'Red-team agent' }] },
           { icon: TicketIcon, label: 'Intake', title: 'A ticket', body: 'One per event.', apps: ['linear'] },
-          { icon: RobotIcon, label: 'Worker', title: 'An agent', body: 'Reproduces, fixes, proves it.' },
+          { icon: AgentIcon, label: 'Worker', title: 'An agent', body: 'Reproduces, fixes, proves it.' },
           { icon: ShieldCheckIcon, label: 'Gate', title: 'Checks', body: 'Tests and review.', apps: ['github'] },
           { icon: GitMergeIcon, label: 'Merge', title: 'Merged', body: 'No human click.' },
         ]}
@@ -722,7 +722,7 @@ export const SLIDES: readonly TalkSlide[] = [
         nodes={[
           { icon: LightningIcon, label: 'Trigger', title: 'An event', sources: [{ label: 'An error alert' }, { label: 'A new issue', app: 'github' }, { label: 'A failed CI run', app: 'github' }, { label: 'Every night' }] },
           { icon: TicketIcon, label: 'Intake', title: 'A ticket', body: 'One per event.' },
-          { icon: RobotIcon, label: 'Worker', title: 'An agent', body: 'Any coding agent, headless in CI.' },
+          { icon: AgentIcon, label: 'Worker', title: 'An agent', body: 'Any coding agent, headless in CI.' },
           { icon: ShieldCheckIcon, label: 'Gate', title: 'Checks', body: 'Required, on the branch.', apps: ['github'] },
           { icon: GitMergeIcon, label: 'Merge', title: 'Merged', body: 'Auto-merge on green.' },
         ]}
@@ -754,7 +754,7 @@ export const SLIDES: readonly TalkSlide[] = [
             <div className="mt-12">
               {(
                 [
-                  [RobotIcon, 'Agents', 'agents/sales/inbound.md'],
+                  [AgentIcon, 'Agents', 'agents/sales/inbound.md'],
                   [LightbulbIcon, 'Skills', 'skills/qualify-lead/SKILL.md'],
                   [PlugsConnectedIcon, 'Connectors', 'connectors: in kortix.yaml'],
                   [ShieldCheckIcon, 'Rules', 'policies: Allow, Ask, Block'],
@@ -817,7 +817,7 @@ export const SLIDES: readonly TalkSlide[] = [
           </div>
           <div className="bg-card rounded-md p-10">
             <div className="flex items-center gap-4">
-              <RobotIcon className="text-kortix-base size-10" />
+              <AgentIcon className="text-kortix-base size-10" />
               <span className="text-foreground font-mono text-3xl">sales-inbound</span>
             </div>
             <div className="mt-6">
@@ -850,7 +850,7 @@ export const SLIDES: readonly TalkSlide[] = [
           nodes={[
             { icon: PlugsConnectedIcon, label: 'Data', title: 'Your whole stack', logos: ['slack', 'gmail', 'hubspot', 'salesforce', 'notion', 'github', 'linear', 'stripe', 'googledrive', 'snowflake', 'teams', 'zendesk', 'intercom', 'postgresql', 'sentry'] },
             { icon: LightningIcon, label: 'Trigger', title: 'An event', sources: [{ label: 'A new email', app: 'gmail' }, { label: 'A deal update', app: 'hubspot' }, { label: 'A failed payment', app: 'stripe' }, { label: 'Every day at 8:00' }] },
-            { icon: RobotIcon, label: 'Agent', title: 'Does the work', body: 'Any model. Its own identity and computer.' },
+            { icon: AgentIcon, label: 'Agent', title: 'Does the work', body: 'Any model. Its own identity and computer.' },
             { icon: ArrowsClockwiseIcon, label: 'Improve', title: 'Gets better', body: 'From sessions and feedback, with your OK.' },
           ]}
         />
@@ -933,7 +933,7 @@ export const SLIDES: readonly TalkSlide[] = [
         nodes={[
           { icon: LightningIcon, label: 'Trigger', title: 'A new lead', sources: [{ label: 'A signup', app: 'stripe' }, { label: 'A demo request', app: 'gmail' }, { label: 'Every day at 7:00' }] },
           { icon: MagnifyingGlassIcon, label: 'Check', title: 'Reasons not to reach out', body: 'An open ticket? A teammate in touch?', apps: ['plain'] },
-          { icon: RobotIcon, label: 'Research', title: 'CRM, calls, the web', body: 'A second agent checks every fact.', apps: ['linkedin'] },
+          { icon: AgentIcon, label: 'Research', title: 'CRM, calls, the web', body: 'A second agent checks every fact.', apps: ['linkedin'] },
           { icon: UserIcon, label: 'Person', person: true, title: 'Send, edit or cancel', body: 'In Slack.', apps: ['slack'] },
         ]}
       />
@@ -950,7 +950,7 @@ export const SLIDES: readonly TalkSlide[] = [
         loop="Every escalation improves the wiki"
         nodes={[
           { icon: ChatsCircleIcon, label: 'Trigger', title: 'A conversation', sources: [{ label: 'An email', app: 'gmail' }, { label: 'An in-app message' }, { label: 'A Slack thread', app: 'slack' }, { label: 'A failed payment', app: 'stripe' }] },
-          { icon: RobotIcon, label: 'Agent', title: 'Answers it', body: 'Wiki, docs, code, account, billing.', apps: ['github', 'stripe'] },
+          { icon: AgentIcon, label: 'Agent', title: 'Answers it', body: 'Wiki, docs, code, account, billing.', apps: ['github', 'stripe'] },
           { icon: ShieldCheckIcon, label: 'Agent', title: 'Fixes what it may', body: 'A refund within limits. Bugs go to the factory.', apps: ['linear'] },
           { icon: UserIcon, label: 'Person', person: true, title: 'Only the exceptions', body: 'Escalations, and a daily report.', apps: ['slack'] },
         ]}

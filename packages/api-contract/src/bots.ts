@@ -691,12 +691,13 @@ export const BOT_TASK_ROUTES = {
  *
  * - A `person` message is stored when a prompt reaches the chat session (web,
  *   mobile and CLI alike), idempotent on the prompt's own message id.
- * - An `agent` message is a post: `kortix board post` from the chat session or
- *   one of its task sessions (`cli`), or, at the end of a chat session's turn,
- *   the turn's last visible text (`auto`). The platform skips the `auto` post
- *   when that text is empty or equals (trimmed, whitespace collapsed) a message
- *   the session already posted since the turn's person message. A task session
- *   never auto-posts.
+ * - An `agent` message is a post the agent writes for the person (`cli`,
+ *   `kortix board post` from the chat session or one of its task sessions): the
+ *   outcome in words, with the files, artifacts or ```openui blocks that show
+ *   it. What a session writes as its own text is not a message.
+ * - `auto` is the safety net: a turn a person asked for that ended well with no
+ *   post gets its last text as one message. A turn that posted gets nothing
+ *   more. A task session never auto-posts.
  * - `seq` orders one chat, from 1. A page is the newest messages before
  *   `before`, returned oldest first.
  *
@@ -708,9 +709,10 @@ export const BotMessageAuthorSchema = z.enum(BOT_MESSAGE_AUTHORS);
 export type BotMessageAuthor = z.infer<typeof BotMessageAuthorSchema>;
 
 /**
- * `person`: a message the person sent. `cli`: `kortix chat post`. `auto`: the
- * turn-end post. `notice`: an outcome the agent could not report itself (its
- * work could not start, or failed); the UI shows it as a quiet error row.
+ * `person`: a message the person sent. `cli`: `kortix board post`. `auto`: the
+ * last text of a turn that posted nothing. `notice`: an outcome the agent could
+ * not report itself (its work could not start, failed, or was stopped); the UI
+ * shows it as a quiet error row.
  */
 export const BOT_MESSAGE_SOURCES = ['person', 'cli', 'auto', 'notice'] as const;
 export const BotMessageSourceSchema = z.enum(BOT_MESSAGE_SOURCES);
@@ -790,8 +792,16 @@ export const BotMessagesQuerySchema = z.object({
 });
 export type BotMessagesQuery = z.infer<typeof BotMessagesQuerySchema>;
 
-/** A post from a Bot session (`kortix board post`). */
+/**
+ * A post from a Bot session (`kortix board post`): the outcome message, with
+ * the outcome itself as files, artifacts, or ```openui blocks in the text.
+ */
 export const PostChatMessageBodySchema = z.object({
+  /**
+   * Markdown for the person, the outcome first. It may hold ```openui blocks
+   * (`@kortix/sdk/genui`) after at least one line of words; a block that does
+   * not render as written answers `400 bot_invalid` with the reason.
+   */
   text: z.string().min(1).max(BOT_LIMITS.message_text_max),
   /** Files to attach, as paths in the posting session's workspace. */
   files: z.array(z.object({ path: z.string() })).max(10).optional(),
@@ -820,8 +830,14 @@ export const PostPersonMessageBodySchema = z.object({
   text: z.string().max(BOT_LIMITS.message_text_max),
   /** Files already uploaded to the workspace, as paths. */
   files: z.array(z.object({ path: z.string().min(1).max(1_024) })).max(10).optional(),
-  /** Reply in this thread: the `message_id` of a top-level message of the same chat. Absent: a new thread. */
+  /** Reply in this thread: the `message_id` of a top-level message of the same chat. Absent: a new thread, or with `continue_thread` the chat's last thread. */
   thread_root_id: z.string().uuid().optional(),
+  /**
+   * True, with no `thread_root_id`: the message continues the chat's last thread when that thread can take it
+   * (its worker has not started, or it is idle and recent), and starts a new thread otherwise. The stored
+   * message's `thread_root_id` says where it went. Absent: a message with no `thread_root_id` always starts a new thread.
+   */
+  continue_thread: z.boolean().optional(),
 });
 export type PostPersonMessageBody = z.infer<typeof PostPersonMessageBodySchema>;
 

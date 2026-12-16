@@ -1,9 +1,9 @@
 'use client';
 
-import type { BotMessage, BotRun, BotTask, ToolCallBlock } from '@kortix/sdk';
+import type { BotRun, BotTask, ToolCallBlock } from '@kortix/sdk';
 import { useBotTasks, useBotThreadLiveReply, usePrefetchBotTask, useWorkspaceSession, type KortixSendError } from '@kortix/sdk/react';
 import { ArrowBendUpRightIcon, BellSimpleIcon, GlobeSimpleIcon, XCircleIcon } from '@phosphor-icons/react';
-import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useMemo, useRef, type ReactNode } from 'react';
 
 import { useLocale, useTranslations } from '../../i18n';
 import { cn } from '../../lib/utils';
@@ -16,7 +16,7 @@ import { Button, buttonVariants } from '../../primitives/button';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '../../primitives/item';
 import { Dotm3x3_19 } from '../../primitives/dot-matrix/dotm-3x3-19';
 import { STATUS_TEXT } from '../../primitives/status';
-import { useUiPathname, useUiShallowNavigate } from '../../providers/ui-provider';
+import { UiLink as Link, useUiPathname, useUiShallowNavigate } from '../../providers/ui-provider';
 import { TurnErrorDisplay } from '../../session/status/session-error-banner';
 import { SessionBusyIndicator } from '../../session/status/session-busy-indicator';
 import { ShowGroupRenderer } from '../../session/tool/show-group-renderer';
@@ -26,17 +26,29 @@ import { parseFileReferences } from '../../session/thread/message-parsing';
 import { MESSAGE_TEXT_CLASS } from '../../session/turn/message-row';
 import { ThrottledMarkdown } from '../../session/turn/throttled-markdown';
 import { MessageAttachments, normalizeAttachments } from '../../session/turn/user-message';
-import { bubbleCorners, messageTime, parseReply, runPartCorners, sendFailureIsTransient, taskTitle, type AnswersMessage, type ConversationItem, type ConversationRow } from './bot-conversation-items';
+import { messageTime, parseReply, postParts, runPartCorners, sendFailureIsTransient, taskTitle, type AnswersMessage, type ConversationItem, type ConversationRow, type PostPart } from './bot-conversation-items';
 import { shownResultGlyph, shownResults, type BotMediaItem } from './bot-media';
 import { BotMessageActions } from './bot-message-actions';
 import { TaskStatusGlyph, useTaskStatusWord, useTaskWhen } from './tasks/task-status';
 import { BotFileCard } from './bot-result-card';
 import { FailureNoticeRow, NoticeRow } from './bot-thread-summary';
 import { ChatTaskList } from './chat-task-list';
-import { liveKey } from './bot-conversation-dm';
-import { threadMessages } from './bot-conversation-threads';
 import { uiRoutes } from '../../lib/routes';
 import { ArtifactChatCard } from '../../artifacts/artifact-session';
+
+/**
+ * Whether a threaded chat links to the hidden sessions that do its work. Off for everyone:
+ * the Agent's chat is where its work is read. A developer turns it on in a development build
+ * with `localStorage.setItem('kortix:debug-work', '1')`, to debug a run that never answered.
+ */
+function debugWorkLinks(): boolean {
+  if (process.env.NODE_ENV !== 'development' || typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem('kortix:debug-work') === '1';
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The rows of a Bot chat, drawn: time lines, the Bot's runs and other
@@ -91,16 +103,9 @@ export interface GroupProps {
   senderName?: (item: ConversationItem) => string | null;
   /** What the busy turn does now, beside the working indicator ("Reading files..."). Absent: the rotating working labels. */
   statusText?: string;
-  /** A threaded 1:1: open a thread in the right panel (the line over a message that names what it answers). Absent: that line is plain text. */
-  onOpenThread?: (rootId: string) => void;
+  /** A threaded 1:1: scroll to a message (the line over a message that names what it answers). Absent: that line is plain text. */
+  onShowMessage?: (messageId: string) => void;
 }
-
-/**
- * The stored messages of a threaded 1:1 (`useBotMessages`). A working row reads
- * its thread's posts here, so the text its worker writes goes once a post holds
- * it. A context: a new message re-draws the working rows, not every row.
- */
-export const ChatMessagesContext = createContext<readonly BotMessage[]>([]);
 
 type RowViewProps = GroupProps & {
   row: ConversationRow;
@@ -151,7 +156,7 @@ export const RowView = memo(function RowView({ row, unsent: _unsent, resend, ...
         resend={resend}
         onReply={props.onReply}
         sender={first ? (props.senderName?.(first) ?? null) : null}
-        onOpenThread={props.onOpenThread}
+        onShowMessage={props.onShowMessage}
       />
     );
   }
@@ -190,7 +195,7 @@ export function BotGroup({
   unread,
   onReply,
   statusText,
-  onOpenThread,
+  onShowMessage,
 }: GroupProps & { items: ConversationItem[] }) {
   const last = items[items.length - 1];
   const shapes = runPartCorners(items, 'start');
@@ -207,7 +212,7 @@ export function BotGroup({
             runtimeSessionId={runtimeSessionId}
             retry={item === last && item.kind === 'failed' ? retry?.(item) : undefined}
             onReply={onReply}
-            onOpenThread={onOpenThread}
+            onShowMessage={onShowMessage}
           />
         );
         return withUnread(item, index, unread, node);
@@ -223,15 +228,15 @@ export function BotGroup({
 
 /**
  * The line over a message that does not follow what it answers (`chatTimeline`):
- * that message, on one line. A click opens its thread in the right panel.
+ * that message, on one line. A click scrolls to it.
  */
-function AnswersLine({ answers, onOpen, align }: { answers: AnswersMessage; onOpen?: (rootId: string) => void; align: 'start' | 'end' }) {
+function AnswersLine({ answers, onShow, align }: { answers: AnswersMessage; onShow?: (messageId: string) => void; align: 'start' | 'end' }) {
   const t = useTranslations('botPage.chat');
   return (
     <button
       type="button"
-      disabled={!onOpen}
-      onClick={() => onOpen?.(answers.rootId)}
+      disabled={!onShow}
+      onClick={() => onShow?.(answers.messageId)}
       aria-label={t('answers', { text: answers.text })}
       className={cn(
         'group/answers text-muted-foreground focus-visible:ring-ring relative mt-1 flex items-center gap-1.5 rounded-sm px-3.5 text-xs outline-none focus-visible:ring-2',
@@ -255,7 +260,7 @@ function BotItem({
   runtimeSessionId,
   retry,
   onReply,
-  onOpenThread,
+  onShowMessage,
 }: {
   item: ConversationItem;
   /** The corners of this item's parts in its run: its bubble, then each card under it (`runPartCorners`). */
@@ -265,7 +270,7 @@ function BotItem({
   runtimeSessionId?: string;
   retry?: (() => void) | 'reattach';
   onReply?: (item: ConversationItem) => void;
-  onOpenThread?: (rootId: string) => void;
+  onShowMessage?: (messageId: string) => void;
 }) {
   const t = useTranslations('botPage');
   const { projectId } = useSessionIds();
@@ -302,7 +307,7 @@ function BotItem({
     ) : (
       <NoticeRow text={item.text} className={cn('py-1', entering && ENTER)} />
     );
-  if (item.kind === 'working') return <ThreadWorkingItem item={item} entering={entering} onOpenThread={onOpenThread} />;
+  if (item.kind === 'working') return <ThreadWorkingItem item={item} entering={entering} />;
   if (item.kind === 'failed') {
     // A Retry that only a file blocks says so, where the Retry would stand.
     const reattach = retry === 'reattach' ? <p className="text-muted-foreground text-xs">{t('chat.reattachToRetry')}</p> : null;
@@ -325,36 +330,56 @@ function BotItem({
     );
   }
   if (item.kind !== 'bot') return null;
-  // A post that only hands over files has no bubble.
-  const message = item.text.trim() ? (
-    <div data-item-key={item.key} className={cn('group/message flex w-full items-center gap-1', ITEM_SCROLL_MARGIN, entering && ENTER)}>
-      <Bubble variant="secondary" align="start" className={cn('mr-0', shape, BUBBLE_WIDTH)}>
-        <div className={REPLY_CLASS}>
-          <ThrottledMarkdown content={item.text} isStreaming={item.streaming} revealKey={item.streaming ? item.key : undefined} />
-        </div>
-      </Bubble>
-      {item.streaming ? null : (
-        <BotMessageActions
-          text={item.text}
-          reply
-          remind
-          onReply={onReply ? () => onReply(item) : undefined}
-          time={<FullTime at={item.at} />}
-          workHref={item.workSessionId && projectId ? uiRoutes().session(projectId, item.workSessionId) : undefined}
-          remindSessionId={item.workSessionId}
-        />
-      )}
-    </div>
-  ) : null;
+  // A post that only hands over files has no bubble. Its ```openui blocks stand on the page, between the bubbles of its words.
+  const parts = postParts(item.text);
+  const actions = item.streaming ? null : (
+    <BotMessageActions
+      text={item.text}
+      reply
+      remind
+      onReply={onReply ? () => onReply(item) : undefined}
+      time={<FullTime at={item.at} />}
+      workHref={item.workSessionId && projectId ? uiRoutes().session(projectId, item.workSessionId) : undefined}
+      remindSessionId={item.workSessionId}
+    />
+  );
+  const draw = (part: PostPart, index: number) => {
+    const last = index === parts.length - 1;
+    const streaming = item.streaming && last;
+    const markdown = (
+      <div className={REPLY_CLASS}>
+        <ThrottledMarkdown content={part.text} isStreaming={streaming} revealKey={streaming ? `${item.key}:${index}` : undefined} />
+      </div>
+    );
+    return (
+      <div key={index} className="flex w-full items-center gap-1">
+        {part.kind === 'block' ? (
+          // The block brings its own margins and edges: none here, so it is never a box in a box.
+          <div className={cn('w-full py-1 [&_[data-genui-block]]:my-0', BUBBLE_WIDTH)}>{markdown}</div>
+        ) : (
+          <Bubble variant="secondary" align="start" className={cn('mr-0', shapes[index], BUBBLE_WIDTH)}>
+            {markdown}
+          </Bubble>
+        )}
+        {index === 0 ? actions : null}
+      </div>
+    );
+  };
+  const message =
+    parts.length > 0 ? (
+      <div data-item-key={item.key} className={cn('group/message flex w-full flex-col gap-1', ITEM_SCROLL_MARGIN, entering && ENTER)}>
+        {parts.map(draw)}
+      </div>
+    ) : null;
   const artifacts = item.artifacts ?? [];
   const files = item.files?.length ? postFiles(item.files, item.at) : [];
   if (artifacts.length === 0 && files.length === 0 && !item.answers) return <PostedBy sessionId={item.workSessionId}>{message}</PostedBy>;
   // Under its text, what the post hands over: the artifacts (the outcome itself) first, then the files, one card each.
-  const cards = shapes.slice(message ? 1 : 0);
+  const cards = shapes.slice(parts.length);
   return (
     <PostedBy sessionId={item.workSessionId}>
-      <div className="flex w-full flex-col items-start gap-1">
-        {item.answers ? <AnswersLine answers={item.answers} onOpen={onOpenThread} align="start" /> : null}
+      <div data-item-key={message ? undefined : item.key} className={cn('flex w-full flex-col items-start gap-1', !message && ITEM_SCROLL_MARGIN)}>
+        {item.answers ? <AnswersLine answers={item.answers} onShow={onShowMessage} align="start" /> : null}
         {message}
         {artifacts.length > 0 ? <MessageArtifacts urls={artifacts} shapes={cards} entering={entering} /> : null}
         {files.length > 0 ? <ResultItems items={files} shapes={cards.slice(artifacts.length)} entering={entering} /> : null}
@@ -385,40 +410,39 @@ function MessageArtifacts({ urls, shapes, entering = false }: { urls: readonly s
 }
 
 /**
- * What the Agent works on now, at the end of a threaded 1:1: the text its
- * worker writes (`useBotThreadLiveReply`), drawn as the post it becomes until
- * that post lands, and the working line with what the worker does. The line
- * steps aside only while the text itself streams in. With more than one thing
- * in progress, the list of them (`ChatTaskList`) stands in place of the line.
+ * What the Agent works on now, at the end of a threaded 1:1: ONE line,
+ * however many things work. A thread's line says what its worker does
+ * (`useBotThreadLiveReply`) and opens that session; a start that takes longer
+ * than usual says so. The text the worker writes stays in its session: the
+ * chat shows only what it posts. A session the Agent started shows its plan
+ * under the line (`ChatTaskList`).
  */
-function ThreadWorkingItem({
-  item,
-  entering,
-  onOpenThread,
-}: {
-  item: Extract<ConversationItem, { kind: 'working' }>;
-  entering: boolean;
-  onOpenThread?: (rootId: string) => void;
-}) {
+function ThreadWorkingItem({ item, entering }: { item: Extract<ConversationItem, { kind: 'working' }>; entering: boolean }) {
   const t = useTranslations('botPage.chat');
   const { projectId } = useSessionIds();
-  const messages = useContext(ChatMessagesContext);
-  const posts = useMemo(() => (item.rootId ? threadMessages(item.rootId, messages) : []), [item.rootId, messages]);
-  const live = useBotThreadLiveReply(projectId, item.sessionId, { enabled: item.sessionId !== null, threadRootId: item.rootId, messages: posts });
-  const reply: ConversationItem | null =
-    live?.messageId && live.text && !live.postedAs
-      ? { kind: 'bot', key: liveKey(live.messageId), text: live.text, at: messageTime(live.at), streaming: live.streaming, post: 'live' }
-      : null;
+  const live = useBotThreadLiveReply(projectId, item.sessionId, { enabled: item.sessionId !== null, threadRootId: item.rootId });
+  // A session the Agent started has no log here: it says "Working" and its title.
+  const line = <WorkingLine text={live?.activity || (item.slowStart ? t('slowStart') : item.rootId === null ? t('threadWorking') : undefined)} about={item.about} />;
   return (
-    <>
-      {reply ? <BotItem item={reply} shapes={[bubbleCorners(0, 1, 'start')]} entering={entering} /> : null}
-      {item.tasks ? (
-        <ChatTaskList tasks={item.tasks} projectId={projectId} onOpenThread={onOpenThread} className={cn(entering && ENTER)} />
-      ) : reply && live?.streaming ? null : (
-        // A session the Agent started has no log here: it says "Working" and its title.
-        <WorkingLine text={live?.activity || (item.waiting ? t('waitingToStart') : item.rootId === null ? t('threadWorking') : undefined)} about={item.about} className={cn(entering && ENTER)} />
+    <div className={cn('flex max-w-full min-w-0 flex-col items-start gap-1', entering && ENTER)}>
+      {/* Debugging only (`debugWorkLinks`): a person never opens the hidden session from the chat. */}
+      {debugWorkLinks() && projectId && item.sessionId ? (
+        <div className="group/working flex max-w-full min-w-0 items-center gap-1">
+          {line}
+          <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground opacity-0 transition-opacity duration-(--duration-fast) group-hover/working:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+          >
+            <Link href={uiRoutes().session(projectId, item.sessionId)}>{t('viewWork')}</Link>
+          </Button>
+        </div>
+      ) : (
+        line
       )}
-    </>
+      {item.steps ? <ChatTaskList steps={item.steps} /> : null}
+    </div>
   );
 }
 
@@ -470,7 +494,7 @@ function PersonGroup({
   resend,
   onReply,
   sender,
-  onOpenThread,
+  onShowMessage,
 }: {
   /** `end`: the viewer's own run, on the right. `start`: someone else's, on the left. */
   align: 'start' | 'end';
@@ -482,7 +506,7 @@ function PersonGroup({
   onReply?: (item: ConversationItem) => void;
   /** The name over the run; null draws none. */
   sender: string | null;
-  onOpenThread?: (rootId: string) => void;
+  onShowMessage?: (messageId: string) => void;
 }) {
   const people = items.filter((item) => item.kind === 'person');
   const shapes = runPartCorners(people, align).map((parts) => parts[0] ?? '');
@@ -496,7 +520,7 @@ function PersonGroup({
               index,
               unread,
               <Fragment key={item.key}>
-                {item.answers ? <AnswersLine answers={item.answers} onOpen={onOpenThread} align={align} /> : null}
+                {item.answers ? <AnswersLine answers={item.answers} onShow={onShowMessage} align={align} /> : null}
                 <PersonItem
                   align={align}
                   item={item}
@@ -552,7 +576,10 @@ function PersonItem({
   const own = align === 'end';
   // The bubble's inner edge: `ml-0` on the right (own), `mr-0` on the left (someone else's).
   const edge = own ? 'ml-0' : 'mr-0';
-  const actions = <BotMessageActions text={text} onReply={onReply ? () => onReply(item) : undefined} time={<FullTime at={item.at} />} at={item.at} side={own ? 'end' : 'start'} />;
+  const { projectId } = useSessionIds();
+  // Debugging only (`debugWorkLinks`): the hidden session that works on this message.
+  const workHref = debugWorkLinks() && item.workSessionId && projectId ? uiRoutes().session(projectId, item.workSessionId) : undefined;
+  const actions = <BotMessageActions text={text} onReply={onReply ? () => onReply(item) : undefined} time={<FullTime at={item.at} />} at={item.at} side={own ? 'end' : 'start'} workHref={workHref} />;
   const bubble = quote || text;
   return (
     <div data-item-key={item.key} className={cn('group/message flex w-full items-center gap-1', ITEM_SCROLL_MARGIN, own && 'justify-end', entering && ENTER)}>

@@ -19,6 +19,8 @@ export const GOAL_MODE_BOX_FLAG = 'goal_mode'
 export const GOAL_NOTE_TYPE = 'kortix-goal' as const
 /** Reply guard hidden note type (matches `pi/extensions/reply-guard.ts`). */
 export const REPLY_NOTE_TYPE = 'kortix-reply' as const
+/** Chat post guard hidden note type (matches `pi/extensions/chat-post.ts`). */
+export const CHAT_POST_NOTE_TYPE = 'kortix-chat-post' as const
 /** Nudges per run: each one is a model request. */
 export const MAX_NUDGES = 3
 
@@ -29,6 +31,7 @@ export const HIDDEN_NOTE_TYPES: Set<string> = new Set([
   FOLLOW_THROUGH_NOTE_TYPE,
   GOAL_NOTE_TYPE,
   REPLY_NOTE_TYPE,
+  CHAT_POST_NOTE_TYPE,
 ])
 
 /** Why the run must not settle yet under follow-through. */
@@ -273,8 +276,8 @@ export async function openWait(
   return wait
 }
 
-/** The hidden note the model reads before it may end the turn. */
-export function followThroughNote(wait: OpenWait): string {
+/** The hidden note the model reads before it may end the turn. `chat`: the person sees only what the agent posts (`chat-post.ts`). */
+export function followThroughNote(wait: OpenWait, chat = false): string {
   const why =
     wait.kind === 'offer'
       ? `Your reply offers a later check instead of setting it: "${wait.offer}"`
@@ -284,7 +287,7 @@ export function followThroughNote(wait: OpenWait): string {
   return [
     `[follow-through] ${why}`,
     'Never ask the person whether to follow up. Own the wait: set it now with `kortix_schedules` (`wake_on` when an event can wake you, else `follow_up`), with a `text` for the turn that wakes up: what is pending, what to check, what to do for each outcome, when to stop.',
-    'Then tell the person in one line what you set: "⏳ I\'ll check the thread for her reply at 21:30 and tell you." Do not repeat the rest of your reply.',
+    `Then tell the person in one line what you set${chat ? ', with `kortix board post`' : ''}: "⏳ I'll check the thread for her reply at 21:30 and tell you." Do not repeat the rest of your reply.`,
     'Set nothing and reply with nothing when nothing really comes back: the work is complete and verified, or a running hand-off, workflow or team reports back by itself.',
   ].join('\n')
 }

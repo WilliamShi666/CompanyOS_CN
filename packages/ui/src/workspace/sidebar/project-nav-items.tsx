@@ -93,6 +93,7 @@ export const ProjectNavItems = memo(function ProjectNavItems({
   bots = true,
   customize = true,
   pin,
+  omit = [],
   counts = true,
 }: {
   projectId: string;
@@ -103,6 +104,8 @@ export const ProjectNavItems = memo(function ProjectNavItems({
   customize?: boolean;
   /** The rail's More menu: each row gets a pin button that shows the page on the rail. */
   pin?: { pins: readonly PinnablePage[]; toggle: (id: PinnablePage) => void };
+  /** Rows the host shows elsewhere (the icon rail's own buttons). */
+  omit?: readonly NavRowId[];
   /** False (the rail's More menu): no count badges. */
   counts?: boolean;
 }) {
@@ -114,7 +117,7 @@ export const ProjectNavItems = memo(function ProjectNavItems({
     : reviewFirst(shown);
   return (
     <>
-      {rows.filter((id) => (review || id !== 'review') && (customize || id !== 'customize') && (bots && !pin ? true : id !== 'bots')).map((id) =>
+      {rows.filter((id) => !omit.includes(id) && (review || id !== 'review') && (customize || id !== 'customize') && (bots && !pin ? true : id !== 'bots')).map((id) =>
         pin && id !== 'customize' && id !== 'bots' && id !== 'memory' && id !== 'artifacts' && id !== 'tasks' ? (
           <PinnableRow key={id} pinned={pin.pins.includes(id)} onToggle={() => pin.toggle(id)}>
             <NavItem id={id} projectId={projectId} counts={counts} />

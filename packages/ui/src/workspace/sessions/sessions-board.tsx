@@ -15,7 +15,6 @@ import {
   MagnifyingGlassIcon,
   PushPinIcon,
   PushPinSlashIcon,
-  RobotIcon,
   SquareIcon,
   XIcon,
 } from '@phosphor-icons/react';
@@ -74,6 +73,7 @@ import {
 } from './board-grouping';
 import { BoardPeek } from './board-peek';
 import { BoardStateMark } from './board-state-mark';
+import { AgentIcon } from '../../icons';
 
 /** The board polls while it is open: agents change state every few seconds. */
 const BOARD_POLL_MS = 5_000;
@@ -326,7 +326,7 @@ export function SessionsBoard({ projectId }: { projectId: string }) {
         >
           <InputGroupSearch>
             <InputGroupSearchIcon>
-              {dispatch.isPending ? <Loading className="size-4 shrink-0" /> : <RobotIcon />}
+              {dispatch.isPending ? <Loading className="size-4 shrink-0" /> : <AgentIcon />}
             </InputGroupSearchIcon>
             <InputGroupSearchInput
               value={input}
@@ -434,7 +434,7 @@ export function SessionsBoard({ projectId }: { projectId: string }) {
           }
         />
       ) : sessions.length === 0 ? (
-        <EmptyState size="sm" icon={RobotIcon} title={t('emptyTitle')} description={t('emptyDescription')} />
+        <EmptyState size="sm" icon={AgentIcon} title={t('emptyTitle')} description={t('emptyDescription')} />
       ) : groups.length === 0 ? (
         <EmptyState
           size="sm"

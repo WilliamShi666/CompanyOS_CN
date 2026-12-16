@@ -37,7 +37,6 @@ import {
   HandPointingIcon,
   LockKeyIcon,
   PlugIcon,
-  RobotIcon,
   UsersIcon,
   WarningIcon,
   type Icon,
@@ -65,6 +64,7 @@ import {
   type KortixPlatformTool,
   type KortixToolError,
 } from './kortix-tool-card';
+import { AgentIcon } from '../../../icons';
 
 /**
  * The card of a My Kortix platform tool (`kortix_agents`, `kortix_sessions`, …).
@@ -90,7 +90,7 @@ import {
 type ObjectKey = 'agents' | 'sessions' | 'schedules' | 'connectors' | 'people' | 'access' | 'usage' | 'changeRequests' | 'memory';
 
 const TOOL_META: Record<KortixPlatformTool, { icon: Icon; object: ObjectKey }> = {
-  kortix_agents: { icon: RobotIcon, object: 'agents' },
+  kortix_agents: { icon: AgentIcon, object: 'agents' },
   kortix_sessions: { icon: ChatsCircleIcon, object: 'sessions' },
   kortix_schedules: { icon: CalendarDotsIcon, object: 'schedules' },
   kortix_connectors: { icon: PlugIcon, object: 'connectors' },

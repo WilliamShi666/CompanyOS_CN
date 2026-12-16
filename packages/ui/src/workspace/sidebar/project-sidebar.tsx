@@ -681,6 +681,7 @@ function RailedProjectSidebar({
 }: ProjectSidebarShellProps & { agentRail: boolean }) {
   const t = useTranslations('sidebar');
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tArtifacts = useTranslations('artifacts');
   const { state, peek } = useSidebar();
   const isExpanded = state === 'expanded';
   const pathname = useUiPathname();
@@ -708,6 +709,8 @@ function RailedProjectSidebar({
       ? t('iconRail.bot')
       : showingPage === 'apps'
         ? tI18nComplete.raw('text89dd748442c1')
+        : showingPage === 'artifacts'
+          ? tArtifacts('title')
         : showingPage === 'goals'
           ? t('goals')
           : '';
@@ -852,7 +855,8 @@ function RailedProjectSidebar({
               </Tabs>
             ) : (
               <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
-                {showingSettings ? t('customize') : showingSpaces ? tGroups('heading') : showingPage ? pageLabel : t('sessions')}
+                {/* Customize: no title, its search field leads the panel. */}
+                {showingSettings ? null : showingSpaces ? tGroups('heading') : showingPage ? pageLabel : t('sessions')}
               </span>
             )}
             {agentRail || showingSettings ? null : showingPage ? (

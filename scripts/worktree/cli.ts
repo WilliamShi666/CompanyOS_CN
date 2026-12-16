@@ -701,7 +701,7 @@ async function cmdStart(a: Args) {
     step('Cloudflare tunnel (cloud sandbox callback)');
     tunnel = await tunnelStart;
     if (tunnel) sub(`KORTIX_URL → ${tunnel.url}`);
-    else warn('no tunnel (cloudflared missing or timed out) — cloud sandboxes won’t be reachable; `brew install cloudflared` and restart, or pass --no-tunnel to silence');
+    else warn('no tunnel yet (cloudflared missing or timed out) — cloud sandboxes can’t reach this API and sessions won’t start until one is up; retrying every minute (`brew install cloudflared` if it is missing, or pass --no-tunnel to silence)');
   }
 
   let stripe: StripeListen | null = null;
@@ -749,16 +749,45 @@ async function cmdStart(a: Args) {
   // API with the new KORTIX_URL. Existing boxes pick the new gateway URL up on
   // their next prompt (env sync); their daemon callbacks stay on the old host.
   const startTunnelWatchdog = () => {
-    if (!tunnel) return;
+    if (a.flags['no-tunnel']) return;
     const localHealthy = () => tunnelAnswers(`http://localhost:${e.ports.api}`, '/v1/health', 2000);
     let failuresMs: number[] = [];
+    // KORTIX_URL is baked at spawn: a new tunnel needs a new API process.
+    const adopt = async (next: Tunnel): Promise<boolean> => {
+      if (stopping) { try { next.proc.kill(); } catch {} return false; }
+      tunnel = next;
+      failuresMs = [];
+      apiRestarting = true;
+      try { api.kill(); } catch {}
+      await Promise.race([api.exited, Bun.sleep(4000)]);
+      if (stopping) {
+        try { next.proc.kill(); } catch {}
+        apiRestarting = false;
+        return false;
+      }
+      api = spawnApi(next.url);
+      void watchApi();
+      apiRestarting = false;
+      return true;
+    };
     void (async () => {
       while (!stopping) {
         await Bun.sleep(60_000);
-        if (stopping || !tunnel) return;
-        if (!(await localHealthy())) {
-          tunnel.takeOutput();
+        if (stopping) return;
+        const healthy = await localHealthy();
+        if (stopping) return;
+        if (!healthy) {
+          tunnel?.takeOutput();
           continue; // not the tunnel's fault
+        }
+        if (!tunnel) {
+          // No tunnel came up at start. Without one no cloud sandbox reaches
+          // this API and every session start fails, so keep trying.
+          const first = await startTunnel(e.ports.api);
+          if (stopping) { try { first?.proc.kill(); } catch {} return; }
+          if (!first) { warn('still no tunnel (cloudflared gave no URL) — will retry next minute'); continue; }
+          if (await adopt(first)) ok(`tunnel up: KORTIX_URL → ${first.url} (API restarted)`);
+          continue;
         }
         const procExited = tunnel.proc.exitCode !== null;
         if (!procExited && tunnelInGrace(Date.now(), tunnel.mintedAtMs)) {
@@ -768,6 +797,7 @@ async function cmdStart(a: Args) {
         let failure: TunnelFailure | null = null;
         if (!procExited) {
           const urlAnswers = await tunnelAnswers(tunnel.url);
+          if (stopping) return;
           failure = tunnelProbeFailure({
             urlAnswers,
             output: tunnel.takeOutput(),
@@ -787,16 +817,9 @@ async function cmdStart(a: Args) {
         warn(`tunnel ${tunnel.url} is DEAD after ${livedS}s (${reason}) — rotating + restarting the API…`);
         try { tunnel.proc.kill(); } catch {}
         const next = await startTunnel(e.ports.api);
+        if (stopping) { try { next?.proc.kill(); } catch {} return; }
         if (!next) { warn('tunnel rotation FAILED (cloudflared gave no URL) — will retry next minute'); continue; }
-        tunnel = next;
-        failuresMs = [];
-        apiRestarting = true;
-        try { api.kill(); } catch {}
-        await Promise.race([api.exited, Bun.sleep(4000)]);
-        api = spawnApi(tunnel.url);
-        void watchApi();
-        apiRestarting = false;
-        ok(`tunnel rotated: KORTIX_URL → ${tunnel.url} (API restarted)`);
+        if (await adopt(next)) ok(`tunnel rotated: KORTIX_URL → ${next.url} (API restarted)`);
       }
     })();
   };

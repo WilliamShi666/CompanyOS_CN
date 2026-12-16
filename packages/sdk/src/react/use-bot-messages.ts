@@ -84,8 +84,10 @@ function cachedChatId(queryClient: QueryClient, projectId: string, botId: string
  * Send a person's message to the caller's chat with a Bot (`sendBotMessage`).
  * Optimistic: the message joins the newest page of the whole DM, and of its
  * thread when `thread_root_id` names one, under its own `message_id`, with
- * the next `seq` and `user_id: null`; the stored message replaces it when
- * the server answers. A refusal takes only that message back out and rejects with the `ApiError` (429
+ * the next `seq` and `user_id: null`; the stored message replaces it in
+ * place when the server answers. With `continue_thread` the optimistic row
+ * names no thread: the stored one names the thread the server chose. A
+ * refusal takes only that message back out and rejects with the `ApiError` (429
  * `bot_thread_limit`, 409 `message_id_conflict`); the caller shows it. On
  * settle the DM, every thread of it, and the chat (`useBotChat`: its
  * `workers`) read again. Resolves the stored message.
@@ -99,6 +101,7 @@ export function useSendBotMessage(projectId: string, botId: string) {
         text: draft.text,
         ...(draft.files?.length ? { files: draft.files.map((file) => ({ path: file.path })) } : {}),
         ...(draft.thread_root_id ? { thread_root_id: draft.thread_root_id } : {}),
+        ...(draft.continue_thread ? { continue_thread: true } : {}),
       }),
     onMutate: async (draft) => {
       draft.message_id ??= generateSessionId();

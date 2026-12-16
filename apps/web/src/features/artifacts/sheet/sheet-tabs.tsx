@@ -23,7 +23,6 @@ import Hint from '@kortix/ui/hint';
 import { errorToast } from '@kortix/ui/toast';
 import {
   CaretDownIcon,
-  CopyIcon,
   FileCsvIcon,
   FileXlsIcon,
   LinkIcon,
@@ -51,6 +50,7 @@ import {
   type ReadableWorkbook,
   type SheetEngine,
 } from './sheet-workbook';
+import { Copy } from '@kortix/ui/icons';
 
 type Controller = XlsxViewerController;
 
@@ -404,7 +404,7 @@ export function SheetTabsBar({
                       <PencilSimpleIcon aria-hidden /> {t('renameSheet')}
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => void duplicate(tab)}>
-                      <CopyIcon aria-hidden /> {t('duplicateSheet')}
+                      <Copy aria-hidden /> {t('duplicateSheet')}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem

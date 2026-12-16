@@ -3,9 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig, resolveHarness } from '@/harness/harness'
+import { AGENT_CHAT_NOTE_CONTEXT_KEY } from '@/harness/pi/agent-chat'
 import { requirePiConfig } from '@/harness/pi/config'
 import { createPiHarnessService, piDefinition, piMinimalDefinition } from '@/harness/pi/service'
+import { piSessionLog } from '@/harness/pi/session-log'
 import { resetKortixEventBusForTests } from '@/services/event-bus/kortix-event-bus'
+import { startFakeModel } from './helpers/fake-model'
 
 const tempDirs: string[] = []
 const cleanups: Array<() => Promise<void> | void> = []
@@ -376,5 +379,167 @@ describe('PI (pi) vs PI Minimal (pi-minimal) profile split', () => {
     for (const excluded of ['kortix_agent', 'kortix_task_stop', 'kortix_send_message', 'kortix_list_agents', 'codemode', 'workflow', 'show']) {
       expect(tools).not.toContain(excluded)
     }
+  })
+
+  test('pi (PI) in a depth-0 chat session runs follow-through with chat board post before chat-post guard and hides both notes from session log', async () => {
+    const model = startFakeModel('test-model', { 'test-model': { name: 'Test Model', limit: { context: 128_000, output: 4_096 } } })
+    cleanups.push(() => model.stop())
+    model.script([
+      { text: 'Done. Want me to check the thread tomorrow?' },
+      { text: "⏳ I'll check the thread tomorrow." },
+      { text: '' },
+    ])
+
+    const controlPlane = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname
+        if (req.method === 'GET' && path === '/v1/workspaces/proj_chat_guard/sessions/ses_full_chat/chat-reminders') {
+          return Response.json({ reminders: [] })
+        }
+        return new Response('not found', { status: 404 })
+      },
+    })
+    cleanups.push(() => controlPlane.stop(true))
+
+    const workspace = makeTempDir('kortix-pi-chat-ws-')
+    const stateDir = makeTempDir('kortix-pi-chat-state-')
+    const agentDir = makeTempDir('kortix-pi-chat-agent-')
+    const packagesDir = makeTempDir('kortix-pi-chat-pkgs-')
+
+    const env: NodeJS.ProcessEnv = {
+      KORTIX_HARNESS: 'pi',
+      KORTIX_WORKSPACE: workspace,
+      KORTIX_PROJECT_TARGET: workspace,
+      KORTIX_PI_STATE_DIR: stateDir,
+      KORTIX_PI_AGENT_DIR: agentDir,
+      KORTIX_PI_PACKAGES_DIR: packagesDir,
+      KORTIX_LLM_BASE_URL: model.url,
+      KORTIX_API_URL: `http://127.0.0.1:${controlPlane.port}/v1`,
+      KORTIX_PROJECT_ID: 'proj_chat_guard',
+      KORTIX_TOKEN: 'test-token',
+      KORTIX_MODEL: 'kortix/test-model',
+      KORTIX_SESSION_ID: 'ses_full_chat',
+      KORTIX_FEATURE_FLAGS: 'reminders',
+      KORTIX_SESSION_CONTEXT: JSON.stringify({ [AGENT_CHAT_NOTE_CONTEXT_KEY]: 'Reply via kortix board post.' }),
+    }
+
+    const cfg = loadConfig(env)
+    const service = createPiHarnessService(requirePiConfig(cfg), undefined, {
+      profile: 'full',
+      sessionId: 'ses_full_chat',
+      env,
+    })
+    cleanups.push(() => service.lifecycle.stop())
+
+    await service.lifecycle.start()
+    const rt = service.runtime()!
+    expect(await rt.admit({ text: 'Handle the email thread', files: [] }).done).toBe('completed')
+
+    expect(model.bodies).toHaveLength(3)
+    const secondReq = JSON.stringify(model.bodies[1]!.messages)
+    expect(secondReq).toContain('[follow-through]')
+    expect(secondReq).toContain(', with `kortix board post`')
+    expect(secondReq).not.toContain('[chat-post]')
+
+    const thirdReq = JSON.stringify(model.bodies[2]!.messages)
+    expect(thirdReq).toContain('[chat-post] Your turn is ending and you posted nothing')
+
+    const { log } = piSessionLog(rt.sessionLogSnapshot()!)
+    const exported = JSON.stringify(log.threads[0]!.messages.filter((m) => m.kind !== 'context'))
+    expect(exported).not.toContain('[follow-through]')
+    expect(exported).not.toContain('[chat-post]')
+  })
+
+  test('pi (PI) in an ordinary non-chat session uses reply-guard instead of chat-post', async () => {
+    const model = startFakeModel('test-model', { 'test-model': { name: 'Test Model', limit: { context: 128_000, output: 4_096 } } })
+    cleanups.push(() => model.stop())
+    model.script([{ text: 'Ordinary reply.' }, { text: '' }, { text: 'Recovered reply.' }])
+
+    const workspace = makeTempDir('kortix-pi-nonchat-ws-')
+    const stateDir = makeTempDir('kortix-pi-nonchat-state-')
+    const agentDir = makeTempDir('kortix-pi-nonchat-agent-')
+    const packagesDir = makeTempDir('kortix-pi-nonchat-pkgs-')
+
+    const env: NodeJS.ProcessEnv = {
+      KORTIX_HARNESS: 'pi',
+      KORTIX_WORKSPACE: workspace,
+      KORTIX_PROJECT_TARGET: workspace,
+      KORTIX_PI_STATE_DIR: stateDir,
+      KORTIX_PI_AGENT_DIR: agentDir,
+      KORTIX_PI_PACKAGES_DIR: packagesDir,
+      KORTIX_LLM_BASE_URL: model.url,
+      KORTIX_TOKEN: 'test-token',
+      KORTIX_MODEL: 'kortix/test-model',
+      KORTIX_SESSION_ID: 'ses_full_nonchat',
+    }
+
+    const cfg = loadConfig(env)
+    const service = createPiHarnessService(requirePiConfig(cfg), undefined, {
+      profile: 'full',
+      sessionId: 'ses_full_nonchat',
+      env,
+    })
+    cleanups.push(() => service.lifecycle.stop())
+
+    await service.lifecycle.start()
+    const rt = service.runtime()!
+
+    // Plain text settles in 1 request without any chat-post nudge.
+    expect(await rt.admit({ text: 'Hello', files: [] }).done).toBe('completed')
+    expect(model.bodies).toHaveLength(1)
+
+    // Empty reply triggers reply-guard once, and the hidden note is omitted from session log.
+    expect(await rt.admit({ text: 'Report status', files: [] }).done).toBe('completed')
+    expect(model.bodies).toHaveLength(3)
+    expect(JSON.stringify(model.bodies[2]!.messages)).toContain('[reply] Your turn ended with no reply')
+
+    const { log } = piSessionLog(rt.sessionLogSnapshot()!)
+    const exported = JSON.stringify(log.threads[0]!.messages.filter((m) => m.kind !== 'context'))
+    expect(exported).toContain('Recovered reply.')
+    expect(exported).not.toContain('[reply]')
+    expect(exported).not.toContain('[chat-post]')
+  })
+
+  test('pi-minimal stays isolated without settle or follow-through guards even with chat_note and reminders', async () => {
+    const model = startFakeModel('test-model', { 'test-model': { name: 'Test Model', limit: { context: 128_000, output: 4_096 } } })
+    cleanups.push(() => model.stop())
+    model.script([{ text: 'Done. Want me to check tomorrow?' }])
+
+    const workspace = makeTempDir('kortix-pi-min-chat-ws-')
+    const stateDir = makeTempDir('kortix-pi-min-chat-state-')
+    const agentDir = makeTempDir('kortix-pi-min-chat-agent-')
+    const packagesDir = makeTempDir('kortix-pi-min-chat-pkgs-')
+
+    const env: NodeJS.ProcessEnv = {
+      KORTIX_HARNESS: 'pi-minimal',
+      KORTIX_WORKSPACE: workspace,
+      KORTIX_PROJECT_TARGET: workspace,
+      KORTIX_PI_STATE_DIR: stateDir,
+      KORTIX_PI_AGENT_DIR: agentDir,
+      KORTIX_PI_PACKAGES_DIR: packagesDir,
+      KORTIX_LLM_BASE_URL: model.url,
+      KORTIX_TOKEN: 'test-token',
+      KORTIX_MODEL: 'kortix/test-model',
+      KORTIX_SESSION_ID: 'ses_min_chat',
+      KORTIX_FEATURE_FLAGS: 'reminders',
+      KORTIX_SESSION_CONTEXT: JSON.stringify({ [AGENT_CHAT_NOTE_CONTEXT_KEY]: 'Reply via kortix board post.' }),
+    }
+
+    const cfg = loadConfig(env)
+    const service = createPiHarnessService(requirePiConfig(cfg), undefined, {
+      profile: 'minimal',
+      sessionId: 'ses_min_chat',
+      env,
+    })
+    cleanups.push(() => service.lifecycle.stop())
+
+    await service.lifecycle.start()
+    const rt = service.runtime()!
+    expect(rt.extensionStatus().loaded).toEqual([])
+    expect(rt.extensionStatus().failed).toEqual([])
+
+    expect(await rt.admit({ text: 'Handle this', files: [] }).done).toBe('completed')
+    expect(model.bodies).toHaveLength(1)
   })
 })

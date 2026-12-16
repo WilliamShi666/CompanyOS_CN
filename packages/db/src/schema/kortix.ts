@@ -12333,8 +12333,8 @@ export const agentChatTasks = kortixSchema.table(
  * Bots v1: the stored DM of one person's chat with a Bot, apart from the
  * sessions that do the work. A `person` row is written when a prompt reaches
  * the chat's session (idempotent on the prompt's own message id). An `agent`
- * row is a post from `kortix board post` (`cli`) or the turn's last visible
- * text the platform posts at turn end (`auto`). `seq` orders the chat, from 1,
+ * row is a post from `kortix board post` (`cli`), or the last text of a turn
+ * that posted nothing (`auto`). `seq` orders the chat, from 1,
  * taken from `agent_chats.last_message_seq` in the insert's transaction.
  */
 export const agentChatMessages = kortixSchema.table(

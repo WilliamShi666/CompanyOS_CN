@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { followThrough, followThroughNote, openWait, outwardActions, runMessages } from '@/harness/pi/extensions/follow-through'
+import { CHAT_POST_NOTE_TYPE, followThrough, followThroughNote, isHiddenNote, openWait, outwardActions, runMessages } from '@/harness/pi/extensions/follow-through'
 
 const user = (text: string) => ({ role: 'user', content: text })
 const reply = (text: string) => ({ role: 'assistant', content: [{ type: 'text', text }] })
@@ -144,15 +144,22 @@ describe('followThroughNote', () => {
     const note = followThroughNote({ kind: 'offer', offer: 'Want me to check later?' })
     expect(note).toContain('"Want me to check later?"')
     expect(note).toContain('kortix_schedules')
+    expect(note).not.toContain('kortix board post')
+  })
+
+  test('adds explicit board post instruction only in chat mode', () => {
+    const chatNote = followThroughNote({ kind: 'offer', offer: 'Want me to check later?' }, true)
+    expect(chatNote).toContain(', with `kortix board post`')
+    expect(followThroughNote({ kind: 'offer', offer: 'Want me to check later?' }, false)).not.toContain('kortix board post')
   })
 })
 
 describe('followThrough extension', () => {
   type Handler = (event: unknown) => unknown
-  function load(applies = true) {
+  function load(applies = true, chat = false) {
     const handlers = new Map<string, Handler>()
     const nudges: unknown[] = []
-    const extension = followThrough({ applies: () => applies, hasWakeUp: noWakeUp, onNudge: (wait) => nudges.push(wait) })
+    const extension = followThrough({ applies: () => applies, hasWakeUp: noWakeUp, chat, onNudge: (wait) => nudges.push(wait) })
     const factory = typeof extension === 'function' ? extension : extension.factory
     void factory({ on: (name: string, handler: Handler) => handlers.set(name, handler) } as never)
     const settle = (messages: unknown[]) =>
@@ -162,13 +169,25 @@ describe('followThrough extension', () => {
 
   test('continues once with a hidden note, then lets the run settle', async () => {
     const { handlers, nudges, settle } = load()
-    const first = (await settle(invoiceRun)) as { continue: boolean; entries: { display: boolean; customType: string }[] }
+    const first = (await settle(invoiceRun)) as { continue: boolean; entries: { type: string; display: boolean; customType: string; content: string }[] }
     expect(first.continue).toBe(true)
     expect(first.entries[0]).toMatchObject({ type: 'custom_message', customType: 'kortix-follow-through', display: false })
+    expect(first.entries[0]!.content).not.toContain('kortix board post')
+    expect(isHiddenNote(first.entries[0]!)).toBe(true)
+    expect(isHiddenNote({ type: 'custom_message', customType: CHAT_POST_NOTE_TYPE })).toBe(true)
     expect(await settle(invoiceRun)).toBeUndefined()
     expect(nudges).toHaveLength(1)
     handlers.get('agent_settled')!({ type: 'agent_settled', aborted: false })
     expect(((await settle(invoiceRun)) as { continue: boolean }).continue).toBe(true)
+  })
+
+  test('chat mode includes kortix board post in the hidden follow-through note', async () => {
+    const { settle } = load(true, true)
+    const first = (await settle(invoiceRun)) as { continue: boolean; entries: { type: string; display: boolean; customType: string; content: string }[] }
+    expect(first.continue).toBe(true)
+    expect(first.entries[0]).toMatchObject({ type: 'custom_message', customType: 'kortix-follow-through', display: false })
+    expect(first.entries[0]!.content).toContain(', with `kortix board post`')
+    expect(isHiddenNote(first.entries[0]!)).toBe(true)
   })
 
   test('leaves a turn it does not apply to alone', async () => {

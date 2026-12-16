@@ -224,7 +224,7 @@ export function MfaChallengeDialog({
                 }}
               />
               {verify.isError ? (
-                <p role="alert" className="text-destructive mt-2 text-sm">
+                <p id="mfa-code-error" role="alert" className="text-destructive mt-2 text-sm">
                   {t('invalidCode')}
                 </p>
               ) : null}
@@ -295,8 +295,11 @@ function CodeCells({
       id="mfa-code"
       maxLength={6}
       pattern={REGEXP_ONLY_DIGITS}
+      pasteTransformer={(pasted) => pasted.replace(/[\s-]/g, '')}
       value={code}
       onChange={onChange}
+      aria-invalid={invalid || undefined}
+      aria-describedby={invalid ? 'mfa-code-error' : undefined}
       autoFocus
       containerClassName="mt-2 gap-2 self-start"
     >

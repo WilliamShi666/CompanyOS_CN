@@ -11,7 +11,6 @@ import {
   HardDrivesIcon,
   KeyIcon,
   PlugsConnectedIcon,
-  RobotIcon,
   TimerIcon,
   type Icon,
 } from '@phosphor-icons/react';
@@ -27,6 +26,7 @@ import type { AccountSection } from '../../internal/account-hub/sections';
 import type { CapabilityTab } from '../../internal/lib/capability-tab-routes';
 import { adminPath } from '../../lib/routes';
 import { type ProjectSettingsSectionKey } from './project-settings-sections';
+import { AgentIcon } from '../../icons';
 
 /**
  * The sections of Workspace settings (`/workspaces/<id>/admin/<section>`), the
@@ -182,7 +182,7 @@ export interface ProjectAdminResource {
 
 /** Rail order. Icons match the agent editor's tabs (`agent-page.tsx`). */
 export const PROJECT_ADMIN_RESOURCES: readonly ProjectAdminResource[] = [
-  { key: 'agents', icon: RobotIcon, capability: 'agent', host: false, memberOpen: true },
+  { key: 'agents', icon: AgentIcon, capability: 'agent', host: false, memberOpen: true },
   { key: 'connectors', icon: PlugsConnectedIcon, capability: 'connectors', host: false },
   { key: 'secrets', icon: KeyIcon, capability: 'secrets', host: false },
   { key: 'skills', icon: LightningIcon, capability: 'skills', host: false },

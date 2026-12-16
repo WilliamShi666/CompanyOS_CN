@@ -28,7 +28,8 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { cn } from '@kortix/ui';
 import { errorToast, successToast } from '@kortix/ui/toast';
-import { CaretDownIcon, CheckIcon, CodeIcon, CopyIcon } from '@phosphor-icons/react';
+import { CaretDownIcon, CheckIcon, CodeIcon } from '@phosphor-icons/react';
+import { Copy as CopyIcon } from '@kortix/ui/icons';
 
 export function CallSnippetPanel({
   snippet,

@@ -17,12 +17,12 @@ import {
   CheckIcon,
   FileTextIcon,
   GitBranchIcon,
-  RobotIcon,
   TerminalIcon,
 } from '@phosphor-icons/react/dist/ssr';
 import type { ReactNode } from 'react';
 
 import { localizeMarketingContent as localizeModel, type Excerpt, type WalkStep } from './model';
+import { AgentIcon } from '@kortix/ui/icons';
 
 /*
  * The /framework hero, in the home page's SandBandHero layout: the two-tone
@@ -134,7 +134,7 @@ function AgentCard() {
     <div className="flex flex-col gap-5 p-5">
       <div className="flex items-center gap-3">
         <span className="bg-muted flex size-9 items-center justify-center rounded-lg">
-          <RobotIcon className="size-5" aria-hidden />
+          <AgentIcon className="size-5" aria-hidden />
         </span>
         <div className="min-w-0">
           <p className="text-foreground font-mono text-sm font-medium">

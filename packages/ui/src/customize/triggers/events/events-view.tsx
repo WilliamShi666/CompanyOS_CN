@@ -37,7 +37,7 @@ import { EmptyState } from '../../../primitives/empty-state';
 import { ErrorState } from '../../../primitives/error-state';
 import { Input } from '../../../primitives/input';
 import Loading from '../../../primitives/loading';
-import { Skeleton } from '../../../primitives/skeleton';
+import { ListRowsSkeleton, useLoadReveal } from '../../shared/capability-skeleton';
 import { Tabs, TabsList, TabsTrigger } from '../../../primitives/tabs';
 import { useUiViewerId } from '../../../providers/ui-provider';
 import {
@@ -186,14 +186,12 @@ export function EventsList({
     () => new Map((triggersQuery.data?.triggers ?? []).map((trigger) => [trigger.id, trigger.name] as const)),
     [triggersQuery.data],
   );
+  const reveal = useLoadReveal(query.isLoading);
 
   if (query.isLoading) {
     return (
-      <div className="space-y-1" aria-busy>
-        {Array.from({ length: 6 }).map((_, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: fixed-length placeholder
-          <Skeleton key={i} className="h-11 rounded-lg" />
-        ))}
+      <div aria-busy>
+        <ListRowsSkeleton />
       </div>
     );
   }
@@ -216,7 +214,7 @@ export function EventsList({
   }
 
   return (
-    <div className="space-y-3">
+    <div className={cn('space-y-3', reveal)}>
       {shown.length === 0 ? (
         <EmptyState size="sm" title={t('noMatchTitle')} description={t('noMatchBody')} />
       ) : (

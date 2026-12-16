@@ -48,6 +48,7 @@ import { cn } from '../../internal/lib/utils';
 import { BuiltinSkillModal } from '../skills/builtin-skill-modal';
 import { CatalogCard } from './catalog/catalog-card';
 import { CatalogGridSkeleton } from './catalog/catalog-grid';
+import { useLoadReveal } from './capability-skeleton';
 import { GRID_CLASSNAME } from './catalog/catalog-grid-tokens';
 import { AccessGroup, type AccessItem, AccessList, BuiltinGroup } from './access-list';
 import type { AgentDraft } from '../sections/view/agent-editor';
@@ -225,6 +226,7 @@ export function CapabilityLibrary({
   const tTabs = useI18nTranslations('agentEditor.tabs');
   const embed = useCapabilityShellEmbed();
   const query = useProjectCapabilities(projectId);
+  const reveal = useLoadReveal(query.isLoading);
   const catalog = query.data;
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
@@ -367,7 +369,7 @@ export function CapabilityLibrary({
       )}
     </div>
   ) : catalog ? (
-    <div className="space-y-6" data-testid={`capability-library-${view}`} data-grant={agent ? JSON.stringify(agent.editor.draft[view] ?? null) : undefined}>
+    <div className={cn('space-y-6', !agent && reveal)} data-testid={`capability-library-${view}`} data-grant={agent ? JSON.stringify(agent.editor.draft[view] ?? null) : undefined}>
       {agent ? agentSections : projectSections}
     </div>
   ) : query.isError ? (

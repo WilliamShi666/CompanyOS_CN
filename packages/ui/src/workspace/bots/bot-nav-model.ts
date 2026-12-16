@@ -51,15 +51,22 @@ export function tasksNavCount(counts: Pick<BotTaskCounts, 'needs_you' | 'ready'>
   return Math.max(0, counts.needs_you) + Math.max(0, counts.ready);
 }
 
+/** What a Bot row reports in its trailing lane, most urgent first. */
+export const BOT_ROW_SIGNALS = ['needs_you', 'unread', 'working'] as const;
+export type BotRowSignal = (typeof BOT_ROW_SIGNALS)[number];
+
 /**
- * A Bot row's one signal in its trailing lane: `unread` (the Bot wrote since
- * the caller last read the chat), else `working` (one of its tasks works),
- * else none. Never a count: the Tasks row counts task work. Pure.
+ * A Bot row's one signal in its trailing lane: `needs_you` (a question, an
+ * approval or a permission waits for the caller), else `unread` (the Bot wrote
+ * since the caller last read the chat: a result is ready), else `working` (one
+ * of its tasks works), else none. Never a count: the Tasks row counts task
+ * work. Pure.
  */
 export function botRowSignal(
-  bot: Pick<Bot, 'status'> & { archived_at?: string | null; unread?: boolean; working_count?: number },
-): 'unread' | 'working' | null {
+  bot: Pick<Bot, 'status'> & { archived_at?: string | null; unread?: boolean; working_count?: number; needs_you_count?: number },
+): BotRowSignal | null {
   if (bot.archived_at) return null;
+  if ((bot.needs_you_count ?? 0) > 0 || bot.status === 'waiting') return 'needs_you';
   if (bot.unread) return 'unread';
   if ((bot.working_count ?? 0) > 0 || bot.status === 'working') return 'working';
   return null;

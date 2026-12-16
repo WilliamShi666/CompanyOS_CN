@@ -55,6 +55,7 @@ import { taskPlan } from './extensions/task-plan'
 import { TEAM_TASK_TOOLS, teamTasks } from './extensions/team-tasks'
 import { VOICE_CALL_FLAG, voice } from './extensions/voice'
 import { LOOPS_FLAG, followThrough } from './extensions/follow-through'
+import { chatPostGuard } from './extensions/chat-post'
 import { replyGuard } from './extensions/reply-guard'
 import { browserWarm } from './extensions/browser-warm'
 import { spawn } from 'node:child_process'
@@ -1120,7 +1121,7 @@ export class PiRuntime {
               ...this.multiAgentExtensions(),
               ...this.goalModeExtensions(),
               ...this.followThroughExtensions(),
-              this.replyGuardExtension(),
+              ...this.settleGuardExtensions(),
               ...this.browserWarmExtensions(),
               ...codemodeExtensions(this.codemodeMode, coding.createCodemodeExtension),
               ...local,
@@ -2409,6 +2410,7 @@ export class PiRuntime {
     if (!plane || (this.subagentContext.depth !== 0 && !this.subagentContext.botTask) || !enabledFeatureFlags(this.env).has(LOOPS_FLAG)) return []
     return [
       followThrough({
+        chat: Boolean(this.subagentContext.chatNote),
         applies: () => {
           const text = this.active?.input.text ?? ''
           return promptOrigin(text) !== 'peer' && !text.includes(TRIGGER_EVENT_TAG)
@@ -2451,14 +2453,28 @@ export class PiRuntime {
   }
 
   /**
-   * Reply guard (`extensions/reply-guard.ts`): a run that settles with no text for the person goes
-   * back to the model once. Not for a peer message: an agent answers a peer with a tool, not text.
+   * The last guard before a run settles. Where the person reads the session, the reply guard
+   * (`extensions/reply-guard.ts`): a run with no text for them goes back to the model once. In a
+   * person's chat, the chat post guard (`extensions/chat-post.ts`) instead: they read only what the
+   * agent posts, so a run that posted nothing goes back. Not for a peer message: an agent answers a
+   * peer with a tool, not text.
    */
-  private replyGuardExtension(): InlineExtension {
-    return replyGuard({
-      applies: () => promptOrigin(this.active?.input.text ?? '') !== 'peer',
-      onNudge: () => logger.info('[pi] reply-guard nudge', { rootId: this.rootId }),
-    })
+  private settleGuardExtensions(): InlineExtension[] {
+    const applies = () => promptOrigin(this.active?.input.text ?? '') !== 'peer'
+    if (this.subagentContext.chatNote && this.subagentContext.depth === 0) {
+      return [
+        chatPostGuard({
+          applies,
+          onNudge: (missing) => logger.info('[pi] chat-post nudge', { rootId: this.rootId, missing }),
+        }),
+      ]
+    }
+    return [
+      replyGuard({
+        applies,
+        onNudge: () => logger.info('[pi] reply-guard nudge', { rootId: this.rootId }),
+      }),
+    ]
   }
 
   /** The lead whose task list this session uses: itself at depth 0, its lead as a teammate; null without agent teams. */

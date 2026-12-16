@@ -12,12 +12,13 @@ import {
 } from '@kortix/ui/artifacts';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@kortix/ui/dropdown-menu';
 import Hint from '@kortix/ui/hint';
-import { DownloadSimpleIcon, PlayIcon } from '@phosphor-icons/react';
+import { PlayIcon } from '@phosphor-icons/react';
 import { createContext, useContext, useRef, type ReactNode, type RefObject } from 'react';
 
 import { relativeTime } from '@/features/artifacts/artifact-meta';
 import { DOWNLOAD_FORMAT_ICON } from '@/features/artifacts/download-format';
 import { useLocale, useTranslations } from '@/i18n/use-translations';
+import { DownloadIcon } from '@kortix/ui/icons';
 
 /** "Updated 3 hours ago": the header's one line of meta. Read where it renders, so a cached page never lies. */
 export function PublicArtifactUpdated({ at }: { at: string }) {
@@ -89,7 +90,7 @@ export function PublicArtifactDownload({
   const downloads = artifactDownloads({ entry, files: (files ?? [entry]).map((path) => ({ path })) });
   const button = (onClick?: () => void) => (
     <Button variant="secondary" onClick={onClick}>
-      <DownloadSimpleIcon className="size-3.5" aria-hidden />
+      <DownloadIcon className="size-3.5" aria-hidden />
       {/* A phone keeps the title room: the glyph alone, the name for screen readers. */}
       <span className="max-sm:sr-only">{t('download')}</span>
     </Button>

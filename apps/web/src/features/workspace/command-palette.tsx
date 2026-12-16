@@ -169,7 +169,6 @@ import { InlineCodeText } from '@kortix/ui/markdown';
 import {
   ArrowDownIcon as ArrowDown,
   ArrowUpIcon as ArrowUp,
-  RobotIcon as Bot,
   CheckIcon as Check,
   CaretLeftIcon as ChevronLeft,
   CaretRightIcon as ChevronRight,
@@ -201,11 +200,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import {
-  Copy,
-  SidebarGlyph as PanelLeftClose,
-  SidebarGlyph as PanelLeftIcon,
-} from '@kortix/ui/icons';
+import { Copy, SidebarGlyph as PanelLeftClose, SidebarGlyph as PanelLeftIcon, AgentIcon as Bot } from '@kortix/ui/icons';
 
 /**
  * The palette's pages. Every page except `root` is a **sub-command palette**:

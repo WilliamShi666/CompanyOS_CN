@@ -2,7 +2,7 @@
 
 import { useMountAfterOpen } from '../../../hooks/use-lazy-dialog';
 import { useBots, useFeatureFlag } from '@kortix/sdk/react';
-import { PlusIcon, RobotIcon, SquaresFourIcon } from '@phosphor-icons/react';
+import { PlusIcon, SquaresFourIcon } from '@phosphor-icons/react';
 import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { CaretRightSolidIcon } from '../../../icons/caret-right-solid';
@@ -18,6 +18,7 @@ import { SidebarMenuButton, SidebarMenuItem } from '../../../primitives/sidebar'
 import { UiLink as Link, useUiPathname, useUiRouter } from '../../../providers/ui-provider';
 import { sidebarBotRows } from '../../bots/bot-nav-model';
 import { BotSidebarRow, botIdFromPath } from '../../bots/bot-sidebar-list';
+import { AgentIcon } from '../../../icons';
 
 const CreateBotDialog = lazy(() =>
   import('../../bots/create-bot-dialog').then((m) => ({ default: m.CreateBotDialog })),
@@ -176,7 +177,7 @@ export function ProjectBotsNavItem({ projectId }: { projectId: string }) {
         }
       >
         <span className="shrink-0 group-focus-within/nav-row:invisible group-hover/nav-row:invisible">
-          <RobotIcon />
+          <AgentIcon />
         </span>
         <span className="truncate">{t('bot')}</span>
       </ProjectNavRow>
