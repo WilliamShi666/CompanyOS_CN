@@ -1,7 +1,8 @@
 /**
  * A change request's outputs, as the review sheet lists and previews them
  * (web parity: `packages/ui/src/workspace/review/review-detail.tsx`
- * `parseOutcomeLine` / `WhatChanged`, `change-output-preview.tsx`).
+ * `WhatChanged`, `change-output-preview.tsx`). Both read a line with
+ * `parseOutcomeLine` from `@kortix/shared/outcome-line`.
  *
  * - "What changed" reads each outcome line `path: description` as a file
  *   row. A line that names no file stays plain text. A change whose agent
@@ -13,6 +14,7 @@
  *
  * Pure: unit-tested in `change-outputs.test.ts`.
  */
+import { parseOutcomeLine, type OutcomeFileLine } from '@kortix/shared/outcome-line';
 import type { ReviewChangeDetail } from '@kortix/sdk';
 
 /** A diff file, as the sheet reads it: the live diff's list, else the item's own. */
@@ -21,11 +23,7 @@ export interface OutputDiffFile {
   status: string;
 }
 
-/** The file an outcome line names, and what the agent says about it. */
-export interface OutcomeFileLine {
-  path: string;
-  description?: string;
-}
+export { parseOutcomeLine, type OutcomeFileLine };
 
 /** One "What changed" file row. */
 export interface ChangeOutputRow extends OutcomeFileLine {
@@ -33,25 +31,6 @@ export interface ChangeOutputRow extends OutcomeFileLine {
   target: string | null;
   /** The change deletes the file: there is nothing at the head to open. */
   deleted: boolean;
-}
-
-// A path is one token with a folder or an extension, optionally in backticks:
-// `reports/q3.pdf`, `index.html`. A short lead-in may come first ("New page
-// community/board.md: …"). A sentence with a word and a colon ("Note: …")
-// names no file. The same expression as web's `parseOutcomeLine`.
-const OUTCOME_FILE_LINE =
-  /^(?:[-*•]\s*)?(?:([^:`]{1,40}?)\s+)?`?([^\s:`]*\/[^\s:`]+|[^\s:/`]+\.[A-Za-z][A-Za-z0-9]{0,7})`?\s*(?::\s+(.+))?$/;
-
-/** Reads one "What changed" line as `path: description`; null when it names no file. */
-export function parseOutcomeLine(line: string): OutcomeFileLine | null {
-  const match = OUTCOME_FILE_LINE.exec(line.trim());
-  if (!match) return null;
-  const [, lead, path, note] = match;
-  // "Format script in package.json": with no note, the whole line says what
-  // happened to the file.
-  if (lead && !note) return { path, description: line.trim().replace(/^[-*•]\s*/, '') };
-  const description = [lead?.trim(), note?.trim()].filter(Boolean).join(' · ');
-  return description ? { path, description } : { path };
 }
 
 /** The diff file an outcome path names: the same path, or the one it is a tail of. */
