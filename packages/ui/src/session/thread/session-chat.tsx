@@ -10,6 +10,7 @@ import { SessionApprovalPrompt } from '../prompts/session-approval-prompt';
 import { SessionConnectRequestsProvider } from '../prompts/session-connect-card';
 import { childSessionHref } from '../tool/tools/session-spawn-urls';
 import { SessionPermissionPrompt } from '../prompts/session-permission-prompt';
+import { mergePendingPermissions } from '../prompts/pending-permissions';
 import { NeedsInputStatus } from '../prompts/needs-input-status';
 import { ScrollToLatestButton, type ScrollToLatestStatus } from './scroll-to-latest-button';
 import { useSessionWallpaperLayer } from '../panel/session-wallpaper-layer';
@@ -38,6 +39,7 @@ import {
   sessionLogWithFullTexts,
 } from '@kortix/sdk';
 import {
+  qk,
   useProjectSession,
   useSessionLogOlder,
   useSessionLogRecord,
@@ -51,6 +53,7 @@ import {
   StackIcon as Layers,
 } from '@phosphor-icons/react';
 import { m } from 'motion/react';
+import { useQueryClient } from '@tanstack/react-query';
 import { jumpToOutcome } from '../outcomes/jump-to-outcome';
 import { useIsMobile, useIsPhone } from '../../hooks/use-mobile';
 import {
@@ -2287,6 +2290,8 @@ export function SessionChat({
   // ---- Pending permissions & questions ----
   const allPermissions = useRuntimePendingStore((s) => s.permissions);
   const allQuestions = useRuntimePendingStore((s) => s.questions);
+  const resolvedPermissionIds = useRuntimePendingStore((s) => s.resolvedPermissionIds);
+  const queryClient = useQueryClient();
   const livePermissions = useMemo(
     () =>
       sessionState?.permissions ??
@@ -2313,20 +2318,16 @@ export function SessionChat({
     [parkedAsks],
   );
   const accessAsks = useMemo(() => parkedAsks.filter((ask) => ask.kind === 'access'), [parkedAsks]);
-  const pendingPermissions = useMemo(() => {
-    const live = new Set(livePermissions.map((p) => p.id));
-    const parked = parkedAsks
-      .filter((ask) => ask.kind === 'permission' && ask.permission && !live.has(ask.request_id))
-      .map((ask): PermissionRequest => ({
-        id: ask.request_id,
-        sessionID: sessionId,
-        permission: ask.permission!.permission,
-        patterns: ask.permission!.patterns,
-        metadata: ask.permission!.args && typeof ask.permission!.args === 'object' ? (ask.permission!.args as Record<string, unknown>) : {},
-        always: ['*'],
-      }));
-    return parked.length ? [...livePermissions, ...parked] : livePermissions;
-  }, [livePermissions, parkedAsks, sessionId]);
+  const pendingPermissions = useMemo(
+    () =>
+      mergePendingPermissions({
+        livePermissions,
+        parkedAsks,
+        resolvedPermissionIds,
+        sessionId,
+      }),
+    [livePermissions, parkedAsks, resolvedPermissionIds, sessionId],
+  );
   // A question the person answered or dismissed stays hidden for this mount,
   // even while a source still lists it: the live list can keep a replied
   // question for minutes (until the turn moves on), and the parked-asks poll
@@ -3296,8 +3297,15 @@ export function SessionChat({
         await replyToPermission(requestId, reply);
         removePermission(requestId);
       }
+      // External harnesses have no runtime `permission.replied` frame to
+      // invalidate the stored asks list; the name would otherwise stay in
+      // Review / Needs you until its next 30 s poll.
+      if (projectId) {
+        void queryClient.invalidateQueries({ queryKey: qk.project.asks(projectId) });
+        void queryClient.invalidateQueries({ queryKey: qk.project.needsInput(projectId) });
+      }
     },
-    [sessionState, removePermission, livePermissions, parkedAskIdByRequest, answerParkedAsk],
+    [sessionState, removePermission, livePermissions, parkedAskIdByRequest, answerParkedAsk, projectId, queryClient],
   );
 
   const handleQuestionReply = useCallback(
