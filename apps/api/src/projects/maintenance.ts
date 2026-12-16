@@ -67,6 +67,9 @@ function positiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+/** A change request the review rule dismissed keeps its head branch this long after it closed, so Reopen works. */
+export const AUTO_DISMISSED_HEAD_RETENTION_DAYS = 90;
+
 function branchRetentionDays(): number {
   return positiveInt(process.env.KORTIX_BRANCH_RETENTION_DAYS, DEFAULT_BRANCH_RETENTION_DAYS);
 }
@@ -217,6 +220,12 @@ export async function selectExpiredSessionBranches(now: Date) {
         // (3) the head of an open change request: deleting it would end the request.
         sql`NOT EXISTS (select 1 from ${changeRequests} where ${changeRequests.projectId} = ${qualifiedColumn(projectSessions.projectId)}
           and ${changeRequests.headRef} = ${qualifiedColumn(projectSessions.branchName)} and ${changeRequests.status} = 'open')`,
+        // (4) the head of a change request the review rule dismissed (`metadata.auto_dismissed`,
+        // projects/review-waiting.ts), for 90 days after it closed: Reopen needs the branch.
+        sql`NOT EXISTS (select 1 from ${changeRequests} where ${changeRequests.projectId} = ${qualifiedColumn(projectSessions.projectId)}
+          and ${changeRequests.headRef} = ${qualifiedColumn(projectSessions.branchName)} and ${changeRequests.status} = 'closed'
+          and (${changeRequests.metadata} -> 'auto_dismissed') IS NOT NULL
+          and ${changeRequests.closedAt} > ${new Date(now.getTime() - AUTO_DISMISSED_HEAD_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()}::timestamptz)`,
       ),
     )
     // Oldest deletable rows first — deterministic drain so the planner's scan

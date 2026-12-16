@@ -40,7 +40,7 @@ const { world, s, until, quiet, running, descriptorOf, agentGrantId, unshare, bo
 const { workspaceAt, configRows } = world;
 
 describe('a config grant removed in Files reaches the running boxes (A5.2)', () => {
-  test("an agent's read on /Skills removed: 204, the desired release drops, every running session converges, and its descriptor has a new view without the skill", async () => {
+  test("an agent's read on /Config/skills removed: 204, the desired release drops, every running session converges, and its descriptor has a new view without the skill", async () => {
     const w = await viewMode();
     const drafter = await running(w, 'drafter');
     const second = await running(w, 'drafter');
@@ -54,7 +54,7 @@ describe('a config grant removed in Files reaches the running boxes (A5.2)', () 
     expect(before.view?.key).toMatch(/^[0-9a-f]{64}$/);
     expect(before.paths).toContain(SKILL_FILE);
 
-    expect(await unshare(w, await agentGrantId(w, '/Skills', 'drafter'))).toBe(204);
+    expect(await unshare(w, await agentGrantId(w, '/Config/skills', 'drafter'))).toBe(204);
     await until('the fan-out converged the 3 running sessions', () => s.converge.mock.calls.length >= 3);
     await quiet();
 
@@ -67,7 +67,7 @@ describe('a config grant removed in Files reaches the running boxes (A5.2)', () 
     expect(after.view?.key).not.toBe(before.view?.key);
     expect(after.releaseId).not.toBe(before.releaseId);
     expect(after.paths).not.toContain(SKILL_FILE);
-    expect((await configRows(w)).some((r) => r.who === 'agent:drafter' && r.path === '/Skills')).toBe(false);
+    expect((await configRows(w)).some((r) => r.who === 'agent:drafter' && r.path === '/Config/skills')).toBe(false);
   });
 
   test("a person's config grant shared and removed: no notice, no fan-out (AD12: a person's grant moves no view)", async () => {
@@ -76,7 +76,7 @@ describe('a config grant removed in Files reaches the running boxes (A5.2)', () 
     const drive = await ensureProjectDrive(w.accountId, w.projectId);
     const access = `/v1/drives/${drive.driveId}/access`;
     // The owner is a person of the workspace: a share with them is a person's config grant.
-    const shared = await call(w, 'PUT', access, { path: '/Skills/triage', principalType: 'user', principalId: w.owner, level: 'write' });
+    const shared = await call(w, 'PUT', access, { path: '/Config/skills/triage', principalType: 'user', principalId: w.owner, level: 'write' });
     expect(shared.status).toBe(200);
     expect((await call(w, 'DELETE', `${access}/${(shared.body as { grantId: string }).grantId}`)).status).toBe(204);
     await quiet();
@@ -85,12 +85,18 @@ describe('a config grant removed in Files reaches the running boxes (A5.2)', () 
 
   test('an agent shared a path: the same fan-out (a grant that widens a view moves it too)', async () => {
     const w = await viewMode();
-    const reader = await running(w, 'reader');
+    // drafter reads files (AD77: an agent without project.file.read is refused the share); its seeded /Config/skills goes first.
+    expect(await unshare(w, await agentGrantId(w, '/Config/skills', 'drafter'))).toBe(204);
+    await quiet();
+    (await import('../projects/lib/config-convergence-triggers')).__resetConvergenceTriggersForTests();
+    s.notices = [];
+    s.converge.mockClear();
+    const drafter = await running(w, 'drafter');
     const drive = await ensureProjectDrive(w.accountId, w.projectId);
-    const shared = await call(w, 'PUT', `/v1/drives/${drive.driveId}/access`, { path: '/Skills/triage', principalType: 'agent', principalId: 'reader', level: 'read' });
+    const shared = await call(w, 'PUT', `/v1/drives/${drive.driveId}/access`, { path: '/Config/skills/triage', principalType: 'agent', principalId: 'drafter', level: 'read' });
     expect(shared.status).toBe(200);
-    await until('the fan-out converged the reader session', () => s.converge.mock.calls.length >= 1);
-    expect([s.notices, convergedSessions()]).toEqual([[{ projectId: w.projectId, notice: 'view-mode' }], [reader.sessionId]]);
+    await until('the fan-out converged the drafter session', () => s.converge.mock.calls.length >= 1);
+    expect([s.notices, convergedSessions()]).toEqual([[{ projectId: w.projectId, notice: 'view-mode' }], [drafter.sessionId]]);
   });
 });
 
@@ -99,7 +105,7 @@ describe('a config grant that lapses moves an agent view too (T26)', () => {
     const w = await viewMode();
     const drafter = await running(w, 'drafter');
     const before = await descriptorOf(w, drafter, NEW_DAEMON);
-    const grantId = await agentGrantId(w, '/Skills', 'drafter');
+    const grantId = await agentGrantId(w, '/Config/skills', 'drafter');
     await db
       .update(roleAssignments)
       .set({ expiresAt: sql`now() - interval '1 minute'`, updatedAt: sql`now() - interval '2 minutes'` })

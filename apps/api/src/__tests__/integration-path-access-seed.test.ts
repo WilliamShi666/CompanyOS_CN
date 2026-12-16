@@ -6,10 +6,15 @@
  * live config rule as config grants (`source = 'seed'`) and marks the
  * workspace seeded (`path_access_seed = { version, at }`):
  * - the rows equal the live rule, the automerge term included (T3), but for
- *   the other agents' files (AD56): `/Agents` manage with
- *   `project.agent.write` and automerge, else no row without it; `/Skills` and
- *   `/Config` write only with the action and automerge, read with
- *   `project.file.read`, else none; every agent reads its own file (AD19);
+ *   the other agents' files (AD56): `/Config/agents` manage with
+ *   `project.agent.write` and automerge, else no row without it; the skills
+ *   area and the rest of the config write only with the action and
+ *   automerge, read with `project.file.read`, else none; every agent reads
+ *   its own file (AD19). The rows nest below one `/Config` (AD81): `/Config`
+ *   at the lowest area level, an area above it on `/Config/agents` or
+ *   `/Config/skills`, and the rest's level on each rest tree (the root
+ *   manifest, the fixed folders, every other top-level entry) where `/Config`
+ *   gives less;
  * - the rows name the agent's service account, the one its session token
  *   carries (open check 11);
  * - a second run changes nothing; a switch off and on again keeps the rows a
@@ -41,6 +46,21 @@ const { createServiceAccount, ensureAgentServiceAccount } = await import('../rep
 const { ensureProjectDrive, setFolderGrant } = await import('../drives/service');
 
 const world = pathAccessSeedWorld('kortix-path-seed-');
+/** The rest of the config beside `kortix.yaml`, `agents/` and `skills/` (AD81): the root manifest and the fixed folders. */
+const REST = [
+  '/Config/kortix.yaml',
+  '/Config/workflows',
+  '/Config/tools',
+  '/Config/evals',
+  '/Config/prompts',
+  '/Config/commands',
+  '/Config/connectors',
+  '/Config/triggers',
+  '/Config/harnesses/opencode',
+  '/Config/.kortix/opencode',
+];
+/** `[path, level]` rows sorted as `rowsOf` sorts them. */
+const sorted = (rows: string[][]) => [...rows].sort((a, b) => a[0]!.localeCompare(b[0]!));
 const { fake, fx, operatorPut, workspaceAt, metadataOf, configRows, rowsOf, send } = world;
 const { insertIntoView } = await import('./helpers/compat-views');
 const { accountGroups, accountMembers, projectMembers } = await import('@kortix/db');
@@ -53,21 +73,19 @@ describe('the switch seeds each agent its live rule', () => {
     const w = await workspaceAt('seeded');
     const rows = await configRows(w);
     expect(rows.every((r) => r.source === 'seed')).toBe(true);
+    // Write on every area, manage on the agents: `/Config` at write covers the skills and the rest; its own file keeps
+    // its read row (AD56), so lowering a folder row never takes its own definition.
     expect(rowsOf(rows, 'writer')).toEqual([
-      ['/Agents', 'manage'],
-      ['/Agents/writer.yaml', 'read'],
       ['/Config', 'write'],
-      ['/Skills', 'write'],
+      ['/Config/agents', 'manage'],
+      ['/Config/agents/writer.yaml', 'read'],
     ]);
-    // Without automerge its changes are held today: read everywhere, so they stay held (T3).
-    expect(rowsOf(rows, 'drafter')).toEqual([
-      ['/Agents/drafter.yaml', 'read'],
-      ['/Config', 'read'],
-      ['/Skills', 'read'],
-    ]);
-    // No project.file.read: no /Skills or /Config row. No project.agent.write: its own file only (AD56).
-    expect(rowsOf(rows, 'reader')).toEqual([['/Agents/reader.yaml', 'read']]);
-    expect(rowsOf(rows, 'writer-edit')).toEqual([['/Agents/writer-edit.yaml', 'read']]);
+    // Without automerge its changes are held today: read everywhere, so they stay held (T3). No project.agent.write:
+    // no `/Config` row (it would reach every agent's file, AD56), so the skills and each rest tree get their own.
+    expect(rowsOf(rows, 'drafter')).toEqual(sorted([['/Config/agents/drafter.yaml', 'read'], ['/Config/skills', 'read'], ...REST.map((path) => [path, 'read'])]));
+    // No project.file.read: no /Config/skills or /Config row. No project.agent.write: its own file only (AD56).
+    expect(rowsOf(rows, 'reader')).toEqual([['/Config/agents/reader.yaml', 'read']]);
+    expect(rowsOf(rows, 'writer-edit')).toEqual([['/Config/agents/writer-edit.yaml', 'read']]);
     expect(new Set(rows.map((r) => r.who)).size).toBe(9);
 
     const marker = (await metadataOf(w)).path_access_seed as { version: string; at: string };
@@ -83,7 +101,7 @@ describe('the switch seeds each agent its live rule', () => {
     const [stored] = await db.execute<{ n: number }>(sql`
       select count(*)::int as n from kortix.role_assignments
        where object_type = 'config' and scope_id::text = ${w.projectId} and principal_type = 'service_account' and principal_id::text = ${sa}`);
-    expect(stored!.n).toBe(3);
+    expect(stored!.n).toBe(2 + REST.length);
   });
 
   test('flag on without the switch (no marker): no row, every agent keeps its live rule (T12)', async () => {
@@ -102,7 +120,7 @@ describe('the seed is idempotent and keeps what a person set (T20)', () => {
     expect(again).toMatchObject({ agents: 9, inserted: 0, updated: 0, deleted: 0, kept: 0, applied: true });
     expect(await configRows(w)).toEqual(first);
 
-    // A person lowers writer's /Config to read and raises drafter's /Skills to write.
+    // A person lowers writer's /Config to read and raises drafter's /Config/skills to write.
     const writer = (await agentServiceAccountId(w.accountId, w.projectId, 'writer'))!;
     const drafter = (await agentServiceAccountId(w.accountId, w.projectId, 'drafter'))!;
     const manual = (path: string, id: string, level: 'read' | 'write') =>
@@ -110,19 +128,19 @@ describe('the seed is idempotent and keeps what a person set (T20)', () => {
         setConfigGrant({ accountId: w.accountId, projectId: w.projectId, path, principal: { type: 'agent', id }, level, source: 'manual', grantedBy: w.owner }),
       );
     await manual('/Config', writer, 'read');
-    await manual('/Skills', drafter, 'write');
+    await manual('/Config/skills', drafter, 'write');
 
     expect(await operatorPut(w.projectId, 'path_access', null)).toMatchObject({ status: 200 });
     expect(await operatorPut(w.projectId, 'path_access', true)).toMatchObject({ status: 200 });
     const rows = await configRows(w);
     expect(rows.filter((r) => r.source === 'manual').map((r) => [r.who, r.path, r.level])).toEqual([
-      ['agent:drafter', '/Skills', 'write'],
+      ['agent:drafter', '/Config/skills', 'write'],
       ['agent:writer', '/Config', 'read'],
     ]);
-    expect(rows.filter((r) => (r.who === 'agent:writer' && r.path === '/Config') || (r.who === 'agent:drafter' && r.path === '/Skills'))).toHaveLength(2);
+    expect(rows.filter((r) => (r.who === 'agent:writer' && r.path === '/Config') || (r.who === 'agent:drafter' && r.path === '/Config/skills'))).toHaveLength(2);
     // Every other row is the first run's.
     const key = (r: { who: string; path: string }) => `${r.who} ${r.path}`;
-    const touched = new Set(['agent:writer /Config', 'agent:drafter /Skills']);
+    const touched = new Set(['agent:writer /Config', 'agent:drafter /Config/skills']);
     expect(rows.filter((r) => !touched.has(key(r)))).toEqual(first.filter((r) => !touched.has(key(r))));
     const counts = await seedPathAccess((await loadProjectRow(w.projectId))!, { apply: false });
     expect(counts).toMatchObject({ inserted: 0, updated: 0, deleted: 0, kept: 2, applied: false });
@@ -173,12 +191,12 @@ describe('the switch deletes what would start to count only because the flag is 
     const ghost = await ensureAgentServiceAccount(ids('ghost'));
     const writer = await ensureAgentServiceAccount(ids('writer'));
     // Removed while the flag was off: a skill folder, and the agent `ghost`.
-    await configGrant(w, '/Skills/gone', { type: 'user', id: w.owner }, 'write', 'manual');
-    await configGrant(w, '/Agents/writer.yaml', { type: 'agent', id: ghost }, 'manage', 'system');
-    await configGrant(w, '/Skills', { type: 'agent', id: ghost }, 'write', 'seed');
+    await configGrant(w, '/Config/skills/gone', { type: 'user', id: w.owner }, 'write', 'manual');
+    await configGrant(w, '/Config/agents/writer.yaml', { type: 'agent', id: ghost }, 'manage', 'system');
+    await configGrant(w, '/Config/skills', { type: 'agent', id: ghost }, 'write', 'seed');
     // Held by the config: they stay.
-    await configGrant(w, '/Skills/triage', { type: 'user', id: w.owner }, 'read', 'manual');
-    await configGrant(w, '/Skills/triage', { type: 'agent', id: writer }, 'write', 'manual');
+    await configGrant(w, '/Config/skills/triage', { type: 'user', id: w.owner }, 'read', 'manual');
+    await configGrant(w, '/Config/skills/triage', { type: 'agent', id: writer }, 'write', 'manual');
 
     const dry = await seedPathAccess((await loadProjectRow(w.projectId))!, { apply: false });
     expect(dry).toMatchObject({ pruned: 3, applied: false });
@@ -186,19 +204,18 @@ describe('the switch deletes what would start to count only because the flag is 
 
     expect(await operatorPut(w.projectId, 'path_access', true)).toMatchObject({ status: 200, body: { enabled: true } });
     const rows = await configRows(w);
-    expect(rows.some((r) => r.path === '/Skills/gone')).toBe(false);
+    expect(rows.some((r) => r.path === '/Config/skills/gone')).toBe(false);
     expect(rows.some((r) => r.who.includes(ghost) || r.who === 'agent:ghost')).toBe(false);
     expect(rows.filter((r) => r.source === 'manual').map((r) => [r.who, r.path, r.level])).toEqual([
-      ['agent:writer', '/Skills/triage', 'write'],
-      [`user:${w.owner}`, '/Skills/triage', 'read'],
+      ['agent:writer', '/Config/skills/triage', 'write'],
+      [`user:${w.owner}`, '/Config/skills/triage', 'read'],
     ]);
     // The seed itself is the first test's.
     expect(rowsOf(rows, 'writer')).toEqual([
-      ['/Agents', 'manage'],
-      ['/Agents/writer.yaml', 'read'],
       ['/Config', 'write'],
-      ['/Skills', 'write'],
-      ['/Skills/triage', 'write'],
+      ['/Config/agents', 'manage'],
+      ['/Config/agents/writer.yaml', 'read'],
+      ['/Config/skills/triage', 'write'],
     ]);
   });
 
@@ -278,17 +295,17 @@ describe('the switch prunes what holds nothing any more, and refuses when it can
     const left = await person(false);
     const [team] = await db.insert(accountGroups).values({ accountId: w.accountId, name: 'Synthetic team' }).returning({ groupId: accountGroups.groupId });
     const [gone] = await db.insert(accountGroups).values({ accountId: w.accountId, name: 'Synthetic gone team' }).returning({ groupId: accountGroups.groupId });
-    await configGrant(w, '/Skills/triage', { type: 'user', id: member });
-    await configGrant(w, '/Skills/triage', { type: 'user', id: left });
-    await configGrant(w, '/Skills/triage', { type: 'user', id: accountOnly });
-    await configGrant(w, '/Skills/triage', { type: 'user', id: custom });
-    await configGrant(w, '/Skills/triage', { type: 'group', id: team!.groupId });
-    await configGrant(w, '/Skills/triage', { type: 'group', id: gone!.groupId });
+    await configGrant(w, '/Config/skills/triage', { type: 'user', id: member });
+    await configGrant(w, '/Config/skills/triage', { type: 'user', id: left });
+    await configGrant(w, '/Config/skills/triage', { type: 'user', id: accountOnly });
+    await configGrant(w, '/Config/skills/triage', { type: 'user', id: custom });
+    await configGrant(w, '/Config/skills/triage', { type: 'group', id: team!.groupId });
+    await configGrant(w, '/Config/skills/triage', { type: 'group', id: gone!.groupId });
     const orphan = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'orphan' });
-    await configGrant(w, '/Skills/triage', { type: 'agent', id: orphan });
+    await configGrant(w, '/Config/skills/triage', { type: 'agent', id: orphan });
     // A bot: a service account of no agent (it may have created an agent file).
     const bot = await createServiceAccount({ accountId: w.accountId, name: 'synthetic-seed-bot', createdBy: w.owner, issueBearer: false });
-    await configGrant(w, '/Skills/triage', { type: 'agent', id: bot.serviceAccountId });
+    await configGrant(w, '/Config/skills/triage', { type: 'agent', id: bot.serviceAccountId });
     // The person left the account, the team is deleted, and the service account row is gone.
     await db.execute(sql`delete from kortix.account_memberships where account_id = ${w.accountId}::uuid and user_id = ${left}::uuid`);
     await db.delete(accountGroups).where(eq(accountGroups.groupId, gone!.groupId));
@@ -301,17 +318,17 @@ describe('the switch prunes what holds nothing any more, and refuses when it can
 
   test('the config volume does not answer a stat: the switch answers 503 path_access_prune_unavailable; no flag, no marker, no seed row, the stale grant stays', async () => {
     const w = await workspaceAt('off');
-    await configGrant(w, '/Skills/gone', { type: 'user', id: w.owner });
+    await configGrant(w, '/Config/skills/gone', { type: 'user', id: w.owner });
     fake.inject(/^stat \/skills\/gone$/, 503, 'storage_unavailable', 50);
     const refused = await operatorPut(w.projectId, 'path_access', true);
     expect(refused).toMatchObject({ status: 503, body: { code: 'path_access_prune_unavailable' } });
     const metadata = await metadataOf(w);
     expect(metadata.path_access_seed).toBeUndefined();
     expect((metadata.experimental as Record<string, unknown> | undefined)?.path_access).toBeUndefined();
-    expect((await configRows(w)).map((r) => [r.who, r.path, r.source])).toEqual([[`user:${w.owner}`, '/Skills/gone', 'manual']]);
+    expect((await configRows(w)).map((r) => [r.who, r.path, r.source])).toEqual([[`user:${w.owner}`, '/Config/skills/gone', 'manual']]);
     // Once the volume answers, the switch prunes it.
     fake.clearFaults();
     expect(await operatorPut(w.projectId, 'path_access', true)).toMatchObject({ status: 200, body: { enabled: true } });
-    expect((await configRows(w)).some((r) => r.path === '/Skills/gone')).toBe(false);
+    expect((await configRows(w)).some((r) => r.path === '/Config/skills/gone')).toBe(false);
   });
 });

@@ -466,7 +466,7 @@ export async function moveOwnedRows(
   );
   if (split) {
     // A stored general access row of a role (`principal_type = 'role'` on
-    // `/Agents`, `/Skills`, `/Config`; Drive-style Access Plan AD40) names a
+    // `/Config/agents`, `/Config/skills`, `/Config`; Drive-style Access Plan AD40) names a
     // custom role as its principal: it points at the copy, or the next switch
     // prunes it as a role of another account (path-access-seed.ts
     // `staleGeneralRows`). A split that copied no custom role sends nothing.

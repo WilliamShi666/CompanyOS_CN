@@ -344,10 +344,8 @@ describe('queries return the rows they name', () => {
     // page and an unrelated settings row answering it is the ambiguity
     // KRTX-2475 flags. The description now reads "applications" — same
     // sentence, the plural stops matching, and the singular "app" still
-    // reaches the row (kept by the next test). `nav:proj-library` (flag
-    // `library` on) and `nav:proj-apps` (flag off) are the same page under two
-    // flag states, and a person sees exactly one of them (#13776).
-    expect(hits('apps')).toEqual(['nav:proj-library', 'nav:proj-apps']);
+    // reaches the row (kept by the next test).
+    expect(hits('apps')).toEqual(['nav:proj-apps']);
   });
 
   test('"goals" and "goal" reach the Goals page', () => {

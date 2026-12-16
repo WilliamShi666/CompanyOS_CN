@@ -60,7 +60,7 @@ import { needsYouHref } from './bot-needs-you-section';
  * the chat's own width (`@container/botchat`), not the window: the column
  * narrows when the right panel opens.
  */
-const COLUMN = 'mx-auto w-full max-w-3xl min-w-0 px-4 @xl/botchat:px-7';
+export const COLUMN = 'mx-auto w-full max-w-3xl min-w-0 px-4 @xl/botchat:px-7';
 /** How close to the end counts as "at the end" (px): a pixel of drift does not stop the follow. */
 const END_SLACK_PX = 64;
 /** The paced read of the live thread, as the session transcript paces it. */
@@ -164,11 +164,11 @@ function ConversationBody({ bot, session, previousSessionIds, memberCount, confi
     seenMark.current = threadMark;
     void refetchRuns();
   }, [threadMark, refetchRuns]);
-  // The stored DM (`kortix_bot`): every prompt and every post of the chat, across its sessions.
+  // The stored DM (`kortix_v2_ux`): every prompt and every post of the chat, across its sessions.
   // With no stored message yet (a chat from before the DM, or the flag off), the chat draws the
   // session log exactly as before. The DM re-reads when the chat session's log says it may hold
   // something new, and every 5 s while the chat or one of its tasks works.
-  const dmFlag = useFeatureFlag(session.projectId, 'kortix_bot').enabled === true;
+  const dmFlag = useFeatureFlag(session.projectId, 'kortix_v2_ux').enabled === true;
   const taskRunning = useMemo(() => (runList ?? []).some((run) => run.trigger === 'child' && run.status === 'running'), [runList]);
   const dm = useBotMessages(session.projectId, bot.bot_id, { enabled: dmFlag, sessionId: session.sessionId, live: busy || taskRunning });
   // A failed re-read keeps the last good pages (react-query holds `data` on error): the stored chat stays on screen.
@@ -570,20 +570,21 @@ function ConversationBody({ bot, session, previousSessionIds, memberCount, confi
  * the background, or a reader scrolled up, marks nothing. `useMarkBotRead`
  * clears the unread dot at once and puts it back if the server refuses.
  */
-function useMarkReadWhenSeen(
+export function useMarkReadWhenSeen(
   projectId: string,
-  bot: Pick<Bot, 'bot_id' | 'unread'>,
+  /** Null: nothing to mark (a channel has no read state). */
+  bot: Pick<Bot, 'bot_id' | 'unread'> | null,
   lastReplyKey: string | null,
   loaded: boolean,
   atEnd: { readonly current: boolean },
 ): () => void {
   const { mutate } = useMarkBotRead(projectId);
-  const botId = bot.bot_id;
-  const unread = bot.unread === true;
+  const botId = bot?.bot_id ?? '';
+  const unread = bot?.unread === true;
   // The last reply this view marked read through, and whether the Bot read as unread then; a Bot switch starts over.
   const marked = useRef<{ botId: string; key: string | null; unread: boolean } | null>(null);
   const mark = useCallback(() => {
-    if (!loaded || !atEnd.current) return;
+    if (!botId || !loaded || !atEnd.current) return;
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     const fresh = marked.current?.botId !== botId || marked.current.key !== lastReplyKey;
     // Unread again with no new reply drawn: one more mark, never a loop on a refusal.
@@ -611,7 +612,7 @@ function useMarkReadWhenSeen(
  * by its execution id (`call:<execution_id>`) and does not count. Open goes to
  * the newest one. Nothing when there is none.
  */
-function ElsewhereAsks({ projectId, sessionId, botId }: { projectId: string; sessionId: string | null; botId: string }) {
+export function ElsewhereAsks({ projectId, sessionId, botId }: { projectId: string; sessionId: string | null; botId: string }) {
   const t = useTranslations('botPage');
   const items = useNeedsYou(projectId, { bot: botId }).data?.items;
   // The approvals the chat's approval card draws: the same audit read as `BotAsks`. No session: no card here.
@@ -641,7 +642,7 @@ function ElsewhereAsks({ projectId, sessionId, botId }: { projectId: string; ses
 }
 
 /** The composer slot of a chat the viewer can no longer write to. */
-function ClosedComposer() {
+export function ClosedComposer() {
   const t = useTranslations('botPage');
   return (
     <div className="bg-background text-muted-foreground flex min-h-11 items-center justify-center gap-3 rounded-2xl border px-3.5 text-sm">
@@ -651,7 +652,7 @@ function ClosedComposer() {
 }
 
 /** "New messages" after one arrived while the reader was away from the end; "Jump to latest" a screen or more up. */
-function ScrollButton({ unseen, far, onClick }: { unseen: boolean; far: boolean; onClick: () => void }) {
+export function ScrollButton({ unseen, far, onClick }: { unseen: boolean; far: boolean; onClick: () => void }) {
   const t = useTranslations('botPage');
   if (!unseen && !far) return null;
   return (
@@ -672,7 +673,7 @@ function ScrollButton({ unseen, far, onClick }: { unseen: boolean; far: boolean;
 }
 
 /** "Earlier": the next older page (the session log's, or the DM's), with the messages on screen kept in place. */
-function EarlierButton({ loading, load, keepPlace }: { loading: boolean; load: () => Promise<void>; keepPlace: ConversationScroll['keepPlace'] }) {
+export function EarlierButton({ loading, load, keepPlace }: { loading: boolean; load: () => Promise<void>; keepPlace: ConversationScroll['keepPlace'] }) {
   const t = useTranslations('botPage');
   return (
     <div className="flex justify-center">
@@ -683,7 +684,7 @@ function EarlierButton({ loading, load, keepPlace }: { loading: boolean; load: (
   );
 }
 
-interface ConversationScroll {
+export interface ConversationScroll {
   scrollRef: (node: HTMLDivElement | null) => void;
   contentRef: (node: HTMLDivElement | null) => void;
   onScroll: () => void;
@@ -698,6 +699,12 @@ interface ConversationScroll {
   jump: () => void;
   /** Run a load that adds messages above, and keep the ones on screen where they are. */
   keepPlace: (load: () => Promise<void>) => Promise<void>;
+  /**
+   * Stop following the end and scroll `node` into view, again on each resize
+   * while the layout settles (a panel opening beside the list). Returns the
+   * stop, for an effect's cleanup.
+   */
+  reveal: (node: HTMLElement) => () => void;
 }
 
 /**
@@ -705,7 +712,10 @@ interface ConversationScroll {
  * list stays put and "New messages" offers the way back once a message
  * arrives after the reader left the end.
  */
-function useConversationScroll(items: ConversationItem[], working: boolean): ConversationScroll {
+/** How long `reveal` keeps a node in view while the list resizes (ms): a panel's open settles well inside it. */
+const REVEAL_SETTLE_MS = 1_000;
+
+export function useConversationScroll(items: ConversationItem[], working: boolean): ConversationScroll {
   const scroller = useRef<HTMLDivElement | null>(null);
   const atEnd = useRef(true);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
@@ -772,6 +782,38 @@ function useConversationScroll(items: ConversationItem[], working: boolean): Con
   const scrollRef = useCallback((node: HTMLDivElement | null) => {
     scroller.current = node;
   }, []);
+  const reveal = useCallback(
+    (node: HTMLElement) => {
+      const el = scroller.current;
+      if (!el) return () => {};
+      // At once, so a resize in the meantime does not pull the list back to the end.
+      atEnd.current = false;
+      // A panel that opens beside the list resizes it over several frames: place the node again on each
+      // resize for `REVEAL_SETTLE_MS`, or until the reader scrolls by hand.
+      const place = () => {
+        atEnd.current = false;
+        node.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      };
+      const observer = new ResizeObserver(place);
+      observer.observe(el);
+      let done = false;
+      const stop = () => {
+        if (done) return;
+        done = true;
+        observer.disconnect();
+        clearTimeout(timer);
+        el.removeEventListener('wheel', stop);
+        el.removeEventListener('touchstart', stop);
+        // Where it stopped decides: at the end it follows again, above it stays put.
+        onScroll();
+      };
+      const timer = setTimeout(stop, REVEAL_SETTLE_MS);
+      el.addEventListener('wheel', stop, { passive: true });
+      el.addEventListener('touchstart', stop, { passive: true });
+      return stop;
+    },
+    [onScroll],
+  );
 
   const unseen = leftAt !== undefined && lastKey !== leftAt;
   return {
@@ -784,6 +826,7 @@ function useConversationScroll(items: ConversationItem[], working: boolean): Con
     follow,
     jump,
     keepPlace,
+    reveal,
   };
 }
 
@@ -793,7 +836,7 @@ function useConversationScroll(items: ConversationItem[], working: boolean): Con
  * clears 2 s after it is on screen with the tab visible. Client only: a
  * reload forgets it.
  */
-function useUnreadMarker(items: ConversationItem[], loaded: boolean, atEnd: { readonly current: boolean }) {
+export function useUnreadMarker(items: ConversationItem[], loaded: boolean, atEnd: { readonly current: boolean }) {
   const [key, setKey] = useState<string | null>(null);
   const known = useRef<Set<string> | null>(null);
   useEffect(() => {
@@ -851,7 +894,7 @@ function useUnreadMarker(items: ConversationItem[], loaded: boolean, atEnd: { re
  * second time: each person message that leaves lets the next new one in
  * without the animation.
  */
-function useEnteringKeys(items: ConversationItem[], loaded: boolean): ReadonlySet<string> {
+export function useEnteringKeys(items: ConversationItem[], loaded: boolean): ReadonlySet<string> {
   const signature = loaded ? items.map((item) => item.key).join('\n') : null;
   const [state, setState] = useState<{
     signature: string | null;

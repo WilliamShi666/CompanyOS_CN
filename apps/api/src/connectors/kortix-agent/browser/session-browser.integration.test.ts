@@ -5,7 +5,7 @@
  * wallet and the sweep are real.
  *
  * Proves: the flag off answers `local` and asks Platinum nothing; with
- * `kortix_bot` on, an agent whose capability list leaves out `browser` answers
+ * `kortix_v2_ux` on, an agent whose capability list leaves out `browser` answers
  * `local` (`agent_off`) and asks Platinum nothing; the first
  * launch creates one restricted-CDP browser with no profile, the workspace
  * defaults (the datacenter network, headless, idle and longest-run timeouts)
@@ -180,9 +180,9 @@ setPlatinumBrowsersFetchForTests(async (url, init) => {
 });
 
 let project: import('../../../__tests__/helpers/integration-fixtures').SeededProject;
-/** A workspace with `kortix_bot` on: per-agent capability lists apply. Same account as `project`. */
+/** A workspace with `kortix_v2_ux` on: per-agent capability lists apply. Same account as `project`. */
 let botProject: import('../../../__tests__/helpers/integration-fixtures').SeededProject;
-const BOT_ON = { experimental: { platinum_browser: true, kortix_bot: true } };
+const BOT_ON = { experimental: { platinum_browser: true, kortix_v2_ux: true } };
 let attended: string;
 let unattended: string;
 
@@ -236,7 +236,7 @@ test('flag off: the in-sandbox Chromium, and Platinum is never asked', async () 
   expect(await openRun(attended)).toBeNull();
 });
 
-test('kortix_bot on: an agent whose capability list leaves out browser gets the in-sandbox Chromium, and Platinum is never asked', async () => {
+test('kortix_v2_ux on: an agent whose capability list leaves out browser gets the in-sandbox Chromium, and Platinum is never asked', async () => {
   const sessionId = await fixtures.seedSession(botProject, USER);
   const [session] = await db.select({ agentName: projectSessions.agentName }).from(projectSessions).where(eq(projectSessions.sessionId, sessionId));
   await db.insert(agentProfiles).values({ projectId: botProject.project_id, agentName: session!.agentName, capabilities: ['vault'] });

@@ -34,6 +34,8 @@ export const KIND_LABEL: Record<InboxNotificationKind, string> = {
   capture_device_recovered: 'Capture computer recording again',
   channel_failed: 'Channel failing',
   channel_recovered: 'Channel working again',
+  // Proposed changes waiting for review (flag `review_automation`).
+  review_waiting: 'Changes waiting for review',
   // Retired with Rooms (2026-11) and the calendar (2026-12-04); the SDK type still carries the kinds.
   message: 'Message',
   mention: 'Mentions',

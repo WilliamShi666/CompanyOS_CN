@@ -9,7 +9,7 @@ import { TaskRowSkeleton } from './task-row';
 import { TasksView } from './tasks-view';
 
 /**
- * `/workspaces/<id>/tasks` (flag `kortix_bot`): the caller's tasks with all
+ * `/workspaces/<id>/tasks` (flag `kortix_v2_ux`): the caller's tasks with all
  * their Bots. The page header, then the Tasks view: list and detail side by
  * side from 1024px of width, the list alone below (a task replaces it). With
  * the flag off it is the feature gate, as the Bots pages are.
@@ -17,9 +17,9 @@ import { TasksView } from './tasks-view';
 export function TasksPage({ projectId }: { projectId: string }) {
   const t = useTranslations('botTasks');
   const tBots = useTranslations('botPage');
-  const flag = useFeatureFlag(projectId, 'kortix_bot');
+  const flag = useFeatureFlag(projectId, 'kortix_v2_ux');
   if (!flag.isLoading && !flag.enabled) {
-    return <FeatureGateScreen featureKey="kortix_bot" featureName={tBots('title')} description={tBots('description')} />;
+    return <FeatureGateScreen featureKey="kortix_v2_ux" featureName={tBots('title')} description={tBots('description')} />;
   }
   return (
     <div className="bg-background flex h-svh max-h-svh min-h-0 flex-1 flex-col overflow-clip">

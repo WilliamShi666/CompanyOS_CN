@@ -24,13 +24,22 @@
  *                          access rows, how many the switch would move into
  *                          the agents' files, and what it would refuse, by
  *                          reason. Writes nothing; counts only.
+ *   ... --switch [--apply] the fold (A8.5): switch each workspace on the config
+ *                          volume whose path_access is off and not stored off
+ *                          by an operator (registry `pathAccessFoldsIn`), as a
+ *                          write of `config_volume` on switches one now: the
+ *                          split, the seed, the flag (feature-flags/write.ts).
+ *                          A dry run lists them with the access move plan. A
+ *                          refusal keeps that workspace on today's rules and is
+ *                          printed with its code; the others go on. Idempotent:
+ *                          a switched workspace is no candidate.
  * General access (Drive-style Access Plan A2.12): a workspace whose marker has
  * no `general` qualifies too (seeded before general access); the seed writes
  * its general access rows once and sets `general`. A dry run also prints, per
  * workspace, each person (by user id) whose stored general access would
  * differ from their live rule at a top folder: `live -> stored`.
  */
-import { resolveFeatureFlag } from '../src/feature-flags/registry';
+import { pathAccessFoldsIn, resolveFeatureFlag } from '../src/feature-flags/registry';
 import { pathAccessGeneralOf, pathAccessSeedOf } from '../src/iam/path-access';
 import { loadAgentSplit, loadProjectRow, seedPathAccess, servedConfigVolumeHead } from '../src/projects/surface';
 import { db } from '../src/shared/db';
@@ -38,10 +47,11 @@ import { projectsView } from '../src/workspaces/rows';
 
 const args = process.argv.slice(2);
 for (const [i, a] of args.entries()) {
-  if (a === '--apply' || a === '--all' || a === '--access-move' || a === '--project' || args[i - 1] === '--project') continue;
+  if (a === '--apply' || a === '--all' || a === '--access-move' || a === '--switch' || a === '--project' || args[i - 1] === '--project') continue;
   throw new Error(`unknown arg ${a}`);
 }
 if (args.includes('--access-move') && args.includes('--apply')) throw new Error('--access-move is a dry run: it takes no --apply');
+if (args.includes('--switch') && (args.includes('--access-move') || args.includes('--all'))) throw new Error('--switch takes --apply and --project only');
 const apply = args.includes('--apply');
 const reseed = args.includes('--all');
 const projectIndex = args.indexOf('--project');
@@ -51,6 +61,41 @@ if (projectIndex >= 0 && !/^[0-9a-f-]{36}$/i.test(only ?? '')) throw new Error('
 const started = Date.now();
 const rows = await db.select({ projectId: projectsView.projectId, metadata: projectsView.metadata }).from(projectsView);
 
+if (args.includes('--switch')) {
+  const { planAccessMoveDryRun } = await loadAgentSplit();
+  const { writeProjectFeatureFlag } = await import('../src/feature-flags/write');
+  const offs = rows.filter(
+    (r) => (!only || r.projectId === only) && resolveFeatureFlag(r.metadata, 'config_volume') && !resolveFeatureFlag(r.metadata, 'path_access') && pathAccessFoldsIn(r.metadata),
+  );
+  const total = { switched: 0, refused: 0, noHead: 0 };
+  for (const candidate of offs) {
+    const project = await loadProjectRow(candidate.projectId);
+    if (!project || !(await servedConfigVolumeHead(project))) {
+      total.noHead++;
+      process.stdout.write(`  ${candidate.projectId}: skipped, the config volume serves no head\n`);
+      continue;
+    }
+    try {
+      if (!apply) {
+        const plan = await planAccessMoveDryRun(project);
+        process.stdout.write(`  ${candidate.projectId}: would switch; ${plan ? `${plan.rows} access row(s), ${plan.refused ? `would refuse ${plan.refused}` : `would move ${plan.moved}`}` : 'no access rows'}\n`);
+        continue;
+      }
+      await writeProjectFeatureFlag(candidate.projectId, 'path_access', true, { operatorChecked: true });
+      total.switched++;
+      process.stdout.write(`  ${candidate.projectId}: switched\n`);
+    } catch (err) {
+      total.refused++;
+      // A refusal of the switch names its code (agent_split_*, a reserved folder name); anything else is a failure.
+      const code = err && typeof err === 'object' && 'code' in err && typeof (err as { code: unknown }).code === 'string' ? (err as { code: string }).code : null;
+      process.stdout.write(`  ${candidate.projectId}: ${code ? `refused, ${code}` : `failed, ${err instanceof Error ? err.name : 'error'}`}; it keeps today's rules\n`);
+    }
+  }
+  process.stdout.write(
+    `\n${apply ? 'SWITCHED' : 'SWITCH DRY RUN (no writes; pass --apply)'} in ${((Date.now() - started) / 1000).toFixed(1)} s: ${offs.length} workspace(s) on the config volume with path_access off; ${apply ? `${total.switched} switched, ` : ''}${total.refused} refused or failed, ${total.noHead} with no head\n`,
+  );
+  process.exit(total.refused ? 1 : 0);
+}
 if (args.includes('--access-move')) {
   const { planAccessMoveDryRun } = await loadAgentSplit();
   const offs = rows.filter((r) => (!only || r.projectId === only) && resolveFeatureFlag(r.metadata, 'config_volume') && !resolveFeatureFlag(r.metadata, 'path_access'));

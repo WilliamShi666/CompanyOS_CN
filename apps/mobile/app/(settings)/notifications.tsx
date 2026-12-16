@@ -9,6 +9,7 @@ import {
   ChatCircleIcon,
   CheckCircleIcon,
   QuestionIcon,
+  GitPullRequestIcon,
   ShareNetworkIcon,
   ShieldCheckIcon,
   SlidersHorizontalIcon,
@@ -44,6 +45,8 @@ const KIND_ICON: Record<InboxNotificationKind, AppIcon> = {
   capture_device_recovered: ArrowCounterClockwiseIcon,
   channel_failed: XCircleIcon,
   channel_recovered: ArrowCounterClockwiseIcon,
+  // Proposed changes waiting for review (flag `review_automation`).
+  review_waiting: GitPullRequestIcon,
   // Retired with Rooms (2026-11) and the calendar (2026-12-04); the SDK type still carries the kinds.
   message: ChatCircleIcon,
   mention: CalendarIcon,

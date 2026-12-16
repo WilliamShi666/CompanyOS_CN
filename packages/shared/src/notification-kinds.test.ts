@@ -45,7 +45,7 @@ describe('effectiveNotificationPreferences', () => {
   test('email is opt-in for the kinds only the notification center ever mailed', () => {
     // The inbox and push are on for everyone; these emails reach a person only
     // when they turn them on, so graduating the center mails nobody new.
-    for (const kind of ['turn_done', 'turn_error', 'question', 'permission', 'shared', 'automation_recovered', 'capture_device_recovered', 'channel_recovered'] as const) {
+    for (const kind of ['turn_done', 'turn_error', 'question', 'permission', 'shared', 'automation_recovered', 'capture_device_recovered', 'channel_recovered', 'review_waiting'] as const) {
       expect(DEFAULT_NOTIFICATION_PREFERENCES[kind]).toEqual({ push: true, email: false });
     }
     // Mailed before the center was on by default (health and auto-pause alerts,

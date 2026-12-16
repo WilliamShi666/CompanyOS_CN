@@ -81,8 +81,8 @@ function AppsControls({
 }
 
 /**
- * `/workspaces/<id>/artifacts` with the `library` flag off: the project's artifacts on a page of
- * their own, with their folders and a tab per kind. Apps stay on `/apps`.
+ * `/workspaces/<id>/artifacts`: the project's artifacts on a page of their own, with their folders
+ * and a tab per kind. Apps stay on `/apps`.
  */
 export function ArtifactsView({ projectId }: { projectId: string }) {
   const apps = useProjectApps(projectId);
@@ -156,8 +156,8 @@ export function AppsView({
   // opens one on arrival: the links the CLI prints and the retired
   // `/backends/<id>` routes land here.
   const [openAppId, setOpenAppId] = useState<string | null>(() => searchParams.get('app'));
-  // An App opens in its tab only where there are tabs (desktop, flag on).
-  const inlineApp = useDesktopTabsEnabled(projectId);
+  // An App opens in its tab only where there are tabs (desktop, Tabs preference on).
+  const inlineApp = useDesktopTabsEnabled();
   // A link to `?app=<id>` followed while this page is open (the sidebar Apps
   // card) does not remount it, so the initializer above never sees it. Only a
   // new id opens: the mirror below writes the same key back, and removing it

@@ -330,6 +330,11 @@ export interface SessionChatInputProps {
   autoFocus?: boolean;
   placeholder?: string;
   /**
+   * The editor's accessible name, when a screen has more than one composer
+   * (an Agent thread's "Reply in thread" beside its chat's). Default "Message input".
+   */
+  inputLabel?: string;
+  /**
    * A functional hint that replaces the rotating placeholder while it is set —
    * the session passes "Press ↑ to edit queued messages" while entries are
    * queued. Lock copy (a pending question or approval) still wins.
@@ -436,6 +441,14 @@ export interface SessionChatInputProps {
    * composer that starts or continues a turn keeps it (see `ComposerUnderbar`).
    */
   hideAgentPicker?: boolean;
+  /**
+   * The host takes no device files (an Agent chat sends Drive files only):
+   * no Upload row in the `+` menu, no ⌘U, no `/attach-file`, and a dropped or
+   * pasted file attaches nothing. Drive files picked with `@` still attach. A
+   * paste too long for the message stays a tile instead of a `.txt` upload.
+   * Default false.
+   */
+  hideUpload?: boolean;
   /**
    * The host owns the model (a Bot): the `/` menu drops its Switch model and
    * Set reasoning effort rows. Pass no `onModelChange` either, so the toolbar
@@ -799,6 +812,8 @@ function ComposerImpl(props: SessionChatInputProps) {
   useMenuRevalidation(menuOpen, projectId);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // The host takes no device files (`hideUpload`): every way in but the `@` Drive pick is off.
+  const hideUpload = props.hideUpload ?? false;
   const { takeFiles, modelPickerEnabled, contextMeterEnabled, runtimeSlashEnabled, useSlashActions, agentLabels } =
     useUiHostConfig();
   // The host's own `/` rows. The config is fixed for the app's life, so the hook is the same one every render.
@@ -1064,9 +1079,9 @@ function ComposerImpl(props: SessionChatInputProps) {
   // command — see `session-composer-prefill-store.ts` for the held/id-keyed
   // handoff this consumes.
   useEffect(() => {
-    if (attachRequestId == null) return;
+    if (attachRequestId == null || hideUpload) return;
     handleAttachClick();
-  }, [attachRequestId, handleAttachClick]);
+  }, [attachRequestId, handleAttachClick, hideUpload]);
 
   const dragHasFiles = useCallback((e: React.DragEvent<HTMLElement>) => {
     return Array.from(e.dataTransfer?.types ?? []).includes('Files');
@@ -1074,21 +1089,22 @@ function ComposerImpl(props: SessionChatInputProps) {
 
   const handleDragEnter = useCallback(
     (e: React.DragEvent<HTMLElement>) => {
-      if (disabled || lockForQuestion || !dragHasFiles(e)) return;
+      if (disabled || lockForQuestion || hideUpload || !dragHasFiles(e)) return;
       e.preventDefault();
       dragDepthRef.current += 1;
       setIsDragOver(true);
     },
-    [disabled, lockForQuestion, dragHasFiles],
+    [disabled, lockForQuestion, hideUpload, dragHasFiles],
   );
 
   const handleDragOver = useCallback(
     (e: React.DragEvent<HTMLElement>) => {
       if (disabled || lockForQuestion || !dragHasFiles(e)) return;
       e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
+      // No device files here: the cursor says so, and the browser does not open the file in the tab.
+      e.dataTransfer.dropEffect = hideUpload ? 'none' : 'copy';
     },
-    [disabled, lockForQuestion, dragHasFiles],
+    [disabled, lockForQuestion, hideUpload, dragHasFiles],
   );
 
   const handleDragLeave = useCallback(
@@ -1107,13 +1123,14 @@ function ComposerImpl(props: SessionChatInputProps) {
     (e: React.DragEvent<HTMLElement>) => {
       if (disabled || lockForQuestion || !dragHasFiles(e)) return;
       e.preventDefault();
+      if (hideUpload) return;
       dragDepthRef.current = 0;
       setIsDragOver(false);
       const dropped = e.dataTransfer.files;
       if (!dropped || dropped.length === 0) return;
       appendAttachedFiles(Array.from(dropped));
     },
-    [appendAttachedFiles, disabled, lockForQuestion, dragHasFiles],
+    [appendAttachedFiles, disabled, lockForQuestion, hideUpload, dragHasFiles],
   );
 
   // On the session page a file dropped anywhere in the column lands here
@@ -1125,7 +1142,7 @@ function ComposerImpl(props: SessionChatInputProps) {
     },
     [appendAttachedFiles],
   );
-  const inDropZone = useComposerDropZone(disabled || lockForQuestion ? null : acceptZoneDrop);
+  const inDropZone = useComposerDropZone(disabled || lockForQuestion || hideUpload ? null : acceptZoneDrop);
 
   const removeAttachedFile = useCallback(
     (index: number) => {
@@ -1259,7 +1276,7 @@ function ComposerImpl(props: SessionChatInputProps) {
       const files = extractClipboardFiles(e.clipboardData);
       if (files.length > 0) {
         e.preventDefault();
-        appendAttachedFiles(files);
+        if (!hideUpload) appendAttachedFiles(files);
         return;
       }
       // A long paste becomes a tile instead of flooding the editor; one too
@@ -1268,7 +1285,7 @@ function ComposerImpl(props: SessionChatInputProps) {
       const kind = classifyPaste(text, editorRef.current?.getContent().text ?? '', pastesRef.current);
       if (kind === 'inline') return;
       e.preventDefault();
-      if (kind === 'tile') {
+      if (kind === 'tile' || hideUpload) {
         const id = newPastedContentId();
         pasteUndoRef.current.push(id);
         setPasteList((current) => [...current, { id, text: trimPastedText(text) }]);
@@ -1296,7 +1313,7 @@ function ComposerImpl(props: SessionChatInputProps) {
       editorElement.removeEventListener('paste', onPasteCapture, true);
       editorElement.removeEventListener('keydown', onKeyDownCapture, true);
     };
-  }, [editorElement, disabled, lockForQuestion, appendAttachedFiles, setPasteList]);
+  }, [editorElement, disabled, lockForQuestion, hideUpload, appendAttachedFiles, setPasteList]);
 
   /**
    * Whether the draft carries a `/` command chip — the other half of the
@@ -1766,6 +1783,7 @@ function ComposerImpl(props: SessionChatInputProps) {
       if (action.id === 'switch-agent') return canSwitchAgent;
       if (action.id === 'compact-session') return Boolean(onCompactClick);
       if (action.id === 'show-context') return Boolean(onContextClick);
+      if (action.id === 'attach-file') return !hideUpload;
       return true;
     });
     return available.map((action) => {
@@ -1782,7 +1800,7 @@ function ComposerImpl(props: SessionChatInputProps) {
     }).concat(hostSlashActions(hostSlashRows));
   }, [
     selectedAgent, agents, agentLabels, canSwitchAgent, onCompactClick, onContextClick, contextUsage, tI18nComplete,
-    modelPickerEnabled, hideModelPicker, contextMeterEnabled, runtimeSlashEnabled, hostSlashRows,
+    modelPickerEnabled, hideModelPicker, contextMeterEnabled, runtimeSlashEnabled, hostSlashRows, hideUpload,
   ]);
 
   const handleSelectAction = useCallback(
@@ -2416,7 +2434,7 @@ function ComposerImpl(props: SessionChatInputProps) {
     setMenuOpen,
     fileInputRef,
     handleFileSelect,
-    handleAttachClick,
+    handleAttachClick: hideUpload ? undefined : handleAttachClick,
     primaryAgents,
     availableSelectedModel,
     agentMenuOpen,

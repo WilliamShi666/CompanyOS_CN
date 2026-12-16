@@ -110,8 +110,8 @@ async function readsEveryTarget(actor: Actor, row: ProjectRow, targets: readonly
 
 /**
  * Assert route gate `gate` of a config write in `loaded`'s workspace (see the
- * header). `targets`: the tree paths the write changes (`/Agents/<n>.yaml`,
- * `/Skills/<slug>`, `/Config/<path>`); empty or null: no level opens the
+ * header). `targets`: the tree paths the write changes (`/Config/agents/<n>.yaml`,
+ * `/Config/skills/<slug>`, `/Config/<path>`); empty or null: no level opens the
  * gate. With `path_access` off, or while git serves the workspace: each
  * action asserted in order, today's queries and answers. Throws the first
  * refused action's 403 unless the level reads every target.

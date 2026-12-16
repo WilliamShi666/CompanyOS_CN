@@ -43,8 +43,11 @@ const EMPTY_AGENTS: Agent[] = [];
  * the matrix-row-18 regression test — the ring must never be hidden at a
  * breakpoint — would have had nothing to render. See `composer-underbar.test.tsx`.
  */
+const NO_UPLOAD = () => {};
+
 export interface ComposerUnderbarProps {
-  onAttachClick: () => void;
+  /** Unset: the host takes no device files (`SessionChatInputProps.hideUpload`): no upload control, no ⌘U. */
+  onAttachClick?: () => void;
   /** Categories the `+` menu offers; empty keeps the plain attach button. */
   mentionCategories?: readonly MentionCategoryId[];
   /** Types `@files:` into the editor so the scoped `@` list opens. */
@@ -161,7 +164,7 @@ export function ComposerUnderbar({
   const inline = variant === 'inline';
   // ⌘U / Ctrl+U opens this composer's file picker (`use-upload-shortcut.ts`).
   const rowRef = useRef<HTMLDivElement>(null);
-  useUploadShortcut(rowRef, onAttachClick, !hidden);
+  useUploadShortcut(rowRef, onAttachClick ?? NO_UPLOAD, !hidden && !!onAttachClick);
 
   return (
     // `kortix-composer-underbar` is not decoration — `styles/components.css` hangs the
@@ -188,7 +191,7 @@ export function ComposerUnderbar({
             onAttachClick={onAttachClick}
             onPickCategory={onMentionCategory}
           />
-        ) : (
+        ) : onAttachClick ? (
         <Hint side="top" label={t('attachFiles')}>
           <Button
             type="button"
@@ -200,7 +203,7 @@ export function ComposerUnderbar({
             <Paperclip className="size-4 shrink-0" />
           </Button>
         </Hint>
-        )}
+        ) : null}
 
         {hideAgentPicker ? null : chatInput ? (
           <ChatInputControl

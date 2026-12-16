@@ -413,6 +413,7 @@ export async function executeQueuedCreate(
     parentActor: payload.parentActor,
     botChatId: payload.botChatId,
     botTaskId: payload.botTaskId,
+    agentChatThreadRootId: payload.agentChatThreadRootId,
   });
 }
 
@@ -473,6 +474,7 @@ async function executeCreateSession(
     analyticsSource: command.analyticsSource,
     botChatId: command.botChatId,
     botTaskId: command.botTaskId,
+    agentChatThreadRootId: command.agentChatThreadRootId,
   });
 
   if (result.error) {

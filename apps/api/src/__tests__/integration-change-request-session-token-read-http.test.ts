@@ -47,7 +47,7 @@ describe("a session token reads a request only through the request's session", (
     for (const [method, path, body] of [
       ['GET', `${open.number}`, undefined],
       ['PATCH', `${open.number}`, { title: 'Renamed by a sibling token' }],
-      ['POST', `${open.number}/close`, undefined],
+      ['POST', `${open.number}/close`, {}],
       ['POST', `${open.number}/merge`, {}],
       ['POST', `${merged.number}/revert`, {}],
       ['GET', `${merged.number}`, undefined],

@@ -17,7 +17,7 @@ import { renderDriveNotes, type SessionDriveView } from './service';
 const PRIMARY = new Set(['sales', 'research', 'mykortix']);
 const NONE: ReadonlySet<string> = new Set();
 
-describe('agentFolderOwner: which agent folder a session mounts (kortix_bot on)', () => {
+describe('agentFolderOwner: which agent folder a session mounts (kortix_v2_ux on)', () => {
   test('a session of a primary agent mounts that agent’s folder', () => {
     expect(agentFolderOwner({ lineAgents: ['sales'], chatAgent: null, primary: PRIMARY, driveOff: NONE })).toBe('sales');
   });
@@ -132,7 +132,7 @@ describe('the agent folder in the mount plan', () => {
   });
 });
 
-describe('agentFolderGrants: a person’s computed reach (kortix_bot on)', () => {
+describe('agentFolderGrants: a person’s computed reach (kortix_v2_ux on)', () => {
   const base = { userId: 'ana', primary: new Set(['sales', 'research', 'mykortix']), usable: new Set<string>(), mayWriteAgents: false, owners: new Map<string, string | null>() };
 
   test('read for each primary agent the person may run, nothing for the others', () => {

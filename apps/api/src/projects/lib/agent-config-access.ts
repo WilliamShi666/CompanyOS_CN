@@ -1,7 +1,7 @@
 /**
  * What the agent page reads about the caller (Drive-style Access Plan A7.2,
  * A7.7), with `path_access` on and the config volume serving the workspace:
- * their level on the agent's file `/Agents/<name>.yaml`, the keys a save at
+ * their level on the agent's file `/Config/agents/<name>.yaml`, the keys a save at
  * `write` applies, and their own open suggestion that holds the file.
  *
  * Flag off, or the volume does not serve the workspace: nothing is read and
@@ -44,13 +44,13 @@ export function agentPageReadsLevel(project: { metadata: unknown }, store: strin
  */
 export function agentConfigNotShared(agentName: string): { error: string; code: 'agent_config_not_shared' } {
   return {
-    error: `You can use the agent "${agentName}", but its configuration is not shared with you. A workspace admin shares it in Files: /Agents/${agentName}.yaml.`,
+    error: `You can use the agent "${agentName}", but its configuration is not shared with you. A workspace admin shares it in Files: /Config/agents/${agentName}.yaml.`,
     code: 'agent_config_not_shared',
   };
 }
 
 /**
- * The person's level on `/Agents/<agentName>.yaml`, as their save takes it.
+ * The person's level on `/Config/agents/<agentName>.yaml`, as their save takes it.
  * With stored general access (A2.12) their general rows and grants decide,
  * whatever their role may write. Before it, the role rule: manage with
  * `project.agent.write`, else their grants (`personAgentFileLevel`). Null for

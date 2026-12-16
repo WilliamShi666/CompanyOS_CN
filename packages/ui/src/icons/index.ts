@@ -5,3 +5,4 @@ export { Close } from './close';
 export { Copy } from './copy';
 export { SidebarGlyph } from './sidebar-toggle';
 export { SolidRightArrow } from './solid-right-arrow';
+export { FileTypeIcon, fileTypeKind, FILE_TYPE_TONE, type FileTypeKind } from './file-type-icon';

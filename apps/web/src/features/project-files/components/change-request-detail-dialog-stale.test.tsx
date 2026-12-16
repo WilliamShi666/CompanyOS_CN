@@ -3,7 +3,8 @@
  * suggestion is not the one the person reviewed (409 `suggestion_changed`,
  * 400 `expected_revision_required`) merged nothing. The dialog stays open and
  * says so in one sentence above the diff, which the merge hook reads again;
- * no toast repeats the server's text. Any other refusal is a toast, as before.
+ * no toast repeats the server's text. Any other refusal is a toast in plain
+ * words, mapped from its status and code (`merge-failure.ts`).
  *
  * Runs the real dialog against `happy-dom`; the data hooks are stubs.
  */
@@ -36,7 +37,7 @@ for (const key of ['Event', 'CustomEvent', 'FocusEvent', 'KeyboardEvent', 'Mouse
 const SENTENCE = 'This suggestion changed: review it again before you accept it.';
 const PERSON = '33333333-2222-4333-8444-555555555555';
 
-/** The refusal the next Apply changes answers, and the merge state the dialog reads. */
+/** The refusal the next Merge answers, and the merge state the dialog reads. */
 let refusal: Error & { status?: number; code?: string } = new Error('unset');
 let mergeState: { error: unknown; variables: string | undefined } = { error: null, variables: undefined };
 const toasts: string[] = [];
@@ -128,12 +129,12 @@ function mount() {
   render();
 }
 
-/** Clicks Apply changes, then renders again: the stub's merge state now holds the refusal. */
+/** Clicks Merge (the accept), then renders again: the stub's merge state now holds the refusal. */
 function apply() {
   const button = [...document.querySelectorAll('[role="dialog"] button')].find(
-    (b) => b.textContent?.trim() === 'Apply changes',
+    (b) => b.textContent?.trim() === 'Merge',
   ) as HTMLButtonElement | undefined;
-  if (!button) throw new Error('no Apply changes button');
+  if (!button) throw new Error('no Merge button');
   act(() => button.click());
   render();
 }
@@ -169,14 +170,15 @@ describe('an accept the API refuses', () => {
     });
   }
 
-  test('any other refusal is a toast with the server sentence, and no stale sentence', () => {
-    refusal = new ApiError('Accepting this suggestion needs write on /Agents/scout.yaml; the merging person has read there.', {
+  test('any other refusal is a toast in plain words, and no stale sentence', () => {
+    refusal = new ApiError('Accepting this suggestion needs write on /Config/agents/scout.yaml; the merging person has read there.', {
       status: 403,
       code: 'config_level_insufficient',
     });
     mount();
     apply();
     expect(dialogText()).not.toContain(SENTENCE);
-    expect(toasts).toEqual(['Accepting this suggestion needs write on /Agents/scout.yaml; the merging person has read there.']);
+    // A 403 with no mapped code reads as the merge refusal, not the server text.
+    expect(toasts).toEqual(['You do not have permission to merge here.']);
   });
 });

@@ -224,3 +224,6 @@ e22365a0b44a9acc7efbbfa7757fe70893b6d35f:apps/api/src/connectors/kortix-agent/ko
 
 # #14573: the LinkedIn logo icon export in the mobile icon list, no secret.
 63eb30621719b0d69e3151d76570ed515d8e28e9:apps/mobile/lib/icons/index.ts:linkedin-client-secret:334
+
+# #14621: the prod API load balancer's name in the outage alarms, no secret.
+6028e2e1e1ca1a945f12fe8c218e0b9a919a629d:infra/terraform/compliance-monitoring/prod-outage-alarms.tf:generic-api-key:39

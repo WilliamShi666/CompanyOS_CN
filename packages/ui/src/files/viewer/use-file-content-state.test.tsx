@@ -162,8 +162,8 @@ test('a save the source sent as a suggestion: the action reads Suggest, nothing 
   };
   let state: ReturnType<typeof useFileContentState> | undefined;
   function Probe() {
-    state = useFileContentState({ filePath: '/Agents/foo.yaml', readOnly: false, markdownPreview: false, onSaved: () => { saved++; } });
-    return <FileHeader {...state} showHeader filePath="/Agents/foo.yaml" readOnly={false} discardLabel="Discard" headerActions={null} />;
+    state = useFileContentState({ filePath: '/Config/agents/foo.yaml', readOnly: false, markdownPreview: false, onSaved: () => { saved++; } });
+    return <FileHeader {...state} showHeader filePath="/Config/agents/foo.yaml" readOnly={false} discardLabel="Discard" headerActions={null} />;
   }
   let root: ReturnType<typeof create> | undefined;
   Object.defineProperty(globalThis, 'window', { configurable: true, value: Object.assign(new EventTarget(), { clearTimeout, setTimeout, ...NO_DOM_CLASSES }) });

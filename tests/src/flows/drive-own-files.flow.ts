@@ -57,6 +57,8 @@ async function ownFilesWorld(ctx: FlowContext) {
   await team.grantProjectRole(project.id, member.userId!, 'member');
   await world.commitToMain(SPLIT, 'ke2e: a split config for own files');
   (await asPlatformAdmin(ctx).post(IMPORT, undefined, { params: { id: project.id } })).status(200).body().has('$.status', 'imported');
+  // Drive-style access held back (an operator's rollback): config_volume on alone would switch it too (the fold, A8.5).
+  await setFeatureAsOperator(ctx, project.id, 'path_access', false);
   await setFeatureAsOperator(ctx, project.id, 'config_volume', true);
   await world.grantRun(AGENT, member);
   // Each API process caches membership and IAM policies for up to 15 s.

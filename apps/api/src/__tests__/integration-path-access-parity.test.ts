@@ -238,8 +238,8 @@ const ALL_CHANGES = ['new-agent', 'edit-agent', 'remove-agent', 'skill', 'workfl
  * - My Kortix: capped at read, always a suggestion (AD26);
  * - a service account below write: still 403, with the level's code;
  * - a member (no `project.file.read`): an agent file is a suggestion (202)
- *   instead of the read gate's 403, as the role rule reads `/Agents` (A2.11:
- *   the gate takes the level, the rule and the config grants). `/Skills` and
+ *   instead of the read gate's 403, as the role rule reads `/Config/agents` (A2.11:
+ *   the gate takes the level, the rule and the config grants). `/Config/skills` and
  *   `/Config` keep the 403: the rule gives the member none there.
  */
 const PR4_CHANGES = [
@@ -388,9 +388,9 @@ describe('config grants: read only with path_access on, never a Files grant', ()
       await storeGrant(w, 'config', '/Config/workflows', { type: 'user', id: granted.userId }, 'write');
       await storeGrant(w, 'config', '/Config/workflows', { type: 'group', id: team!.groupId }, 'write');
       await storeGrant(w, 'folder', '/Config/workflows', { type: 'user', id: filesOnly.userId }, 'write');
-      await storeGrant(w, 'config', '/Skills/triage', { type: 'service_account', id: worker }, 'write');
+      await storeGrant(w, 'config', '/Config/skills/triage', { type: 'service_account', id: worker }, 'write');
       // A read grant does not raise a rule that reads.
-      await storeGrant(w, 'config', '/Skills', { type: 'user', id: granted.userId }, 'read');
+      await storeGrant(w, 'config', '/Config/skills', { type: 'user', id: granted.userId }, 'read');
       clearAuthorizeCaches();
       const write = async (label: string, token: string, path: string) => {
         const r = await call({ ...w, token }, 'POST', `/v1/projects/${w.projectId}/config/changes`, {

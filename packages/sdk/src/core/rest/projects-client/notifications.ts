@@ -98,6 +98,7 @@ export const INBOX_NOTIFICATION_KINDS = [
   'capture_device_recovered',
   'channel_failed',
   'channel_recovered',
+  'review_waiting',
 ] as const;
 
 /** The kinds the API sends today: every entry of {@link INBOX_NOTIFICATION_KINDS}. */
@@ -109,7 +110,9 @@ type LiveInboxNotificationKind = (typeof INBOX_NOTIFICATION_KINDS)[number];
  * (`shared`), an automation fails or works again, or a Capture computer stops
  * recording or records again (`capture_device_down`, `capture_device_recovered`),
  * or a channel (an email inbox, a Slack team…) stops turning its messages into
- * sessions or works again (`channel_failed`, `channel_recovered`).
+ * sessions or works again (`channel_failed`, `channel_recovered`),
+ * or proposed changes wait for your review for 2 or 5 working days (`review_waiting`, flag
+ * `review_automation`: one row a day at most, it links to the workspace's Review page).
  * `message` is deprecated: a room message. Rooms were removed (2026-11); the API no longer serves these routes. Removed in the next major.
  * `mention` is deprecated: someone @mentioned you or added you to a calendar item. The calendar was removed (2026-12-04); the API no longer sends these rows. Removed in the next major.
  */
@@ -210,15 +213,24 @@ export interface NotificationPreferences {
   hidden_kinds?: InboxNotificationKind[];
 }
 
+/** The feature flag each flagged kind exists behind: off in every project of the caller, the kind cannot reach them. */
+const NOTIFICATION_KIND_FLAGS: ReadonlyArray<readonly [InboxNotificationKind, string]> = [['review_waiting', 'review_automation']];
+
 /**
  * The kinds a notification settings screen leaves out: the API's
- * `hidden_kinds`. The caller's projects parameter is retained for compatibility.
+ * `hidden_kinds`, then each kind whose feature flag is off in every project
+ * the caller is in (`review_waiting`: flag `review_automation`). Pass the caller's projects
+ * across accounts (`useWorkspaces`), which the app has already loaded; while
+ * they are not loaded (`undefined`), a flagged kind stays hidden.
  */
 export function hiddenNotificationKinds(
   preferences: Pick<NotificationPreferences, 'hidden_kinds'> | undefined,
-  _projects: ReadonlyArray<{ experimental?: Partial<Record<string, boolean>> | null }> | undefined,
+  projects: ReadonlyArray<{ experimental?: Partial<Record<string, boolean>> | null }> | undefined,
 ): InboxNotificationKind[] {
   const hidden = new Set<InboxNotificationKind>(preferences?.hidden_kinds ?? []);
+  for (const [kind, flag] of NOTIFICATION_KIND_FLAGS) {
+    if (!(projects ?? []).some((project) => project.experimental?.[flag] === true)) hidden.add(kind);
+  }
   return [...hidden];
 }
 
@@ -240,6 +252,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences['kinds'] 
   capture_device_recovered: { push: true, email: false },
   channel_failed: { push: true, email: true },
   channel_recovered: { push: true, email: false },
+  review_waiting: { push: true, email: false },
 };
 
 /** The caller's effective preferences (the defaults with their saved choices applied). */

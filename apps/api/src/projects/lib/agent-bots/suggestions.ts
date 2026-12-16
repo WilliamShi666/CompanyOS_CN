@@ -1,5 +1,5 @@
 /**
- * Bot task suggestions (flag `kortix_bot`): work a Bot proposes from what is
+ * Bot task suggestions (flag `kortix_v2_ux`): work a Bot proposes from what is
  * open in the person's connected tools (issues, pull requests, mail, calendar,
  * tickets). A suggestion is an `agent_chat_tasks` row with `state: suggested`,
  * `origin: suggestion` and no session (tasks.ts starts and dismisses it).

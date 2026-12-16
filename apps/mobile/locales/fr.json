@@ -1464,6 +1464,153 @@
     "openAppError": "Impossible d’ouvrir cette app",
     "clearFilter": "Tout afficher à nouveau"
   },
+  "review": {
+    "risk": {
+      "level": {
+        "none": "Aucun risque",
+        "low": "Risque faible",
+        "medium": "Risque moyen",
+        "high": "Risque élevé"
+      },
+      "reason": {
+        "governed_manifest": "Modifie ce qu'un agent peut faire ou lancer seul",
+        "grant_change": "Modifie ce qu'un agent a le droit de faire",
+        "secret_found": "Contient un mot de passe ou une clé",
+        "scan_incomplete": "Kortix n'a pas pu terminer son contrôle de sécurité",
+        "steers_agent": "Modifie les instructions d'un agent",
+        "runs_code": "Modifie du code exécuté",
+        "config": "Modifie la configuration",
+        "special_file": "Ajoute un lien ou un fichier exécutable",
+        "deletes_files_one": "Supprime {{count}} fichier",
+        "deletes_files_other": "Supprime {{count}} fichiers",
+        "large_one": "Changement important : {{count}} fichier",
+        "large_other": "Changement important : {{count}} fichiers",
+        "unknown_type": "Contient un type de fichier que Kortix n'évalue pas"
+      },
+      "blocked": {
+        "conflict_one": "Modifie le même fichier qu'un changement plus récent",
+        "conflict_other": "Modifie les mêmes {{count}} fichiers qu'un changement plus récent",
+        "nothing_to_merge": "Déjà dans l'espace de travail",
+        "conflictNoCount": "Modifie les mêmes fichiers qu'un changement plus récent"
+      }
+    },
+    "undo": "Annuler",
+    "reopenFailed": "Kortix n'a pas pu rouvrir ce changement. Il reste écarté.",
+    "actionFailed": "L'action n'a pas abouti. Rien n'a changé.",
+    "mergeError": {
+      "conflict_one": "Ce changement et un plus récent modifient le même fichier. Rien n'a été fusionné.",
+      "conflict_other": "Ce changement et un plus récent modifient les mêmes {{count}} fichiers. Rien n'a été fusionné.",
+      "conflictNoCount": "Ce changement et un plus récent modifient les mêmes fichiers. Rien n'a été fusionné.",
+      "headMoved": "L'espace de travail a changé pendant la fusion. Rien n'a été fusionné. Réessayez.",
+      "alreadyMerged": "Ce changement est déjà fusionné. Rien n'a changé.",
+      "alreadyDismissed": "Ce changement a été écarté. Rien n'a été fusionné.",
+      "notOpen": "Ce changement n'est plus ouvert. Rien n'a été fusionné.",
+      "nothingToMerge": "Ce changement est déjà dans l'espace de travail. Rien n'a changé.",
+      "headGone": "La copie de ce changement chez l'agent n'existe plus. Rien n'a été fusionné.",
+      "secret": "Ce changement contient un mot de passe ou une clé. Rien n'a été fusionné.",
+      "manifestInvalid": "Ce changement rend kortix.yaml invalide. Rien n'a été fusionné.",
+      "governanceUnverified": "Kortix n'a pas pu vérifier ce que ce changement permet aux agents. Rien n'a été fusionné.",
+      "selfMerge": "Un agent ne peut pas fusionner son propre changement. Rien n'a été fusionné.",
+      "repoDisconnected": "Le dépôt de l'espace de travail est déconnecté. Rien n'a été fusionné.",
+      "pushRejected": "L'hébergeur du dépôt a refusé le changement. Rien n'a été fusionné.",
+      "gitUnavailable": "Kortix n'a pas pu joindre le dépôt. Rien n'a été fusionné. Réessayez.",
+      "failed": "La fusion a échoué. Rien n'a été fusionné.",
+      "riskNotLow": "Ce changement n'est plus à risque faible. Rien n'a été fusionné.",
+      "forbidden": "Vous n'avez pas le droit de fusionner ici. Rien n'a été fusionné.",
+      "unknown": "La fusion n'a pas abouti. Actualisez pour voir si elle a été appliquée."
+    },
+    "dismissed": "Demande de modification #{{number}} écartée",
+    "dismissedNoNumber": "Demande de modification écartée",
+    "outputs": {
+      "whatChanged": "Ce qui a changé",
+      "checked": "Ce qui a été vérifié",
+      "openPreview": "Ouvrir l’aperçu",
+      "moreFiles_one": "{{count}} fichier de plus",
+      "moreFiles_other": "{{count}} fichiers de plus",
+      "previewFile": "Aperçu de {{name}}",
+      "position": "{{index}} sur {{total}}",
+      "previous": "Fichier précédent",
+      "next": "Fichier suivant",
+      "share": "Partager",
+      "download": "Télécharger",
+      "saved": "Enregistré dans {{folder}}",
+      "saveFailed": "Le fichier n’a pas été enregistré. Réessaie.",
+      "noPreview": "Pas d’aperçu pour ce type de fichier",
+      "tooLarge": "Ce fichier est trop volumineux pour l’aperçu",
+      "loadFailed": "Le fichier ne s’est pas chargé",
+      "notFound": "Ce fichier n’est pas dans la modification",
+      "tryAgain": "Réessayer",
+      "emptyCsv": "Ce fichier n’a aucune ligne",
+      "csvTruncated_one": "Affichage de la première ligne ({{count}})",
+      "csvTruncated_other": "Affichage des {{count}} premières lignes"
+    },
+    "v2": {
+      "composer": {
+        "label": "Répondre à l’agent",
+        "placeholder": "Que doit faire l’agent ensuite ?",
+        "ask": "Demander",
+        "changes": "Demander des modifications",
+        "sent": "Envoyé à la session",
+        "openSession": "Ouvrir la session",
+        "noSession": "Cette modification n’a pas de session à laquelle répondre.",
+        "notOpen": "Cette modification n’est plus ouverte.",
+        "failed": "Impossible d’envoyer la réponse. Réessayez."
+      },
+      "choices": {
+        "title": "Choisir",
+        "recommended": "Recommandé",
+        "cannotMerge": "Vous ne pouvez pas fusionner cette modification.",
+        "sentFallback": "Votre choix a été envoyé à l’agent."
+      },
+      "risk": {
+        "title": "Niveau de risque",
+        "setBy": "Défini par {{name}}",
+        "setByPerson": "Défini par une personne"
+      },
+      "riskRefused": {
+        "notRated": "Kortix n’a pas encore évalué cette modification. Réessayez dans un instant.",
+        "highReason": "Cette modification touche des secrets, des autorisations ou la configuration. Son risque ne peut pas être abaissé.",
+        "notContent": "Seule une modification de documents, de tableaux ou d’images peut être abaissée.",
+        "headMoved": "L’agent a mis à jour cette modification. Ouvrez-la de nouveau.",
+        "generic": "Impossible de changer le niveau de risque."
+      },
+      "dismiss": {
+        "title": "Pourquoi cela ne nécessitait-il pas votre intervention ?",
+        "reason": {
+          "agent_could_merge": "L’agent aurait pu la fusionner",
+          "not_my_area": "Pas mon domaine",
+          "duplicate": "Doublon",
+          "not_wanted": "Pas voulue"
+        },
+        "note": "Ajouter une note (facultatif)",
+        "confirm": "Rejeter"
+      },
+      "mergeConfirm": {
+        "title": "Fusionner #{{number}} ?",
+        "titleNoNumber": "Fusionner ce changement ?",
+        "high": "Il est classé en risque élevé : {{reason}}.",
+        "highNoReason": "Il est classé en risque élevé.",
+        "merge": "Fusionner",
+        "cancel": "Annuler",
+        "notRated": "Elle n’est pas encore évaluée, son risque est donc inconnu."
+      },
+      "undoMerge": {
+        "action": "Annuler la fusion",
+        "confirmTitle": "Annuler la fusion de #{{number}} ?",
+        "confirmTitleNoNumber": "Annuler cette fusion ?",
+        "confirmDescription": "L’annulation restaure les fichiers. Elle ne revient pas sur un déclencheur déjà exécuté.",
+        "undone": "Fusion de #{{number}} annulée",
+        "undoneNoNumber": "Fusion annulée",
+        "alsoReverted": "Également annulé : {{numbers}}",
+        "failed": "La fusion n’a pas été annulée."
+      },
+      "askedAnchor": {
+        "page": "page {{n}}",
+        "slide": "diapositive {{n}}",
+        "line": "ligne {{n}}"
+      }
+    }
+  },
   "versions": {
     "title": "Versions",
     "heldTitle": "En attente d'une personne",
@@ -1498,7 +1645,7 @@
     "openReviewHint": "Ouvre Review"
   },
   "bots": {
-    "section": "Bots",
+    "section": "Agents",
     "needsYouLabel_one": "{{name}}, {{count}} élément vous attend",
     "needsYouLabel_other": "{{name}}, {{count}} éléments vous attendent",
     "workingLabel": "{{name}}, en cours",
@@ -1523,6 +1670,32 @@
         "change_request": "Demande de modification",
         "goal": "Objectif"
       }
+    },
+    "chat": {
+      "placeholder": "Message à {{name}}",
+      "empty": "Chaque message ouvre un fil. {{name}} y répond.",
+      "reply": "Répondre",
+      "replies_one": "{{count}} réponse",
+      "replies_other": "{{count}} réponses",
+      "replyLabel": "Répondre dans le fil, {{replies}}",
+      "earlierReplies_one": "Afficher {{count}} réponse précédente",
+      "earlierReplies_other": "Afficher {{count}} réponses précédentes",
+      "working": "En cours",
+      "replyingTo": "Réponse à « {{excerpt}} »",
+      "replyingInThread": "Réponse dans le fil",
+      "cancelReply": "Annuler la réponse",
+      "threadLimit": "{{name}} travaille déjà sur 5 fils. Répondez dans l'un d'eux, ou réessayez quand l'un se termine.",
+      "sendFailed": "Envoi impossible. Réessayez.",
+      "loadFailed": "Impossible de charger ce chat.",
+      "tryAgain": "Réessayer",
+      "earlierConversation": "Conversation précédente",
+      "viewWork": "Voir le travail",
+      "notFoundTitle": "Cet agent n’existe plus",
+      "notFoundDescription": "Il a été supprimé, ou vous ne pouvez pas l’utiliser.",
+      "threadNeedsInput_one": "Un fil attend votre réponse",
+      "threadNeedsInput_other": "{{count}} fils attendent votre réponse",
+      "answerInThread": "Répondre",
+      "answerFailed": "Impossible d'envoyer la réponse. Réessayez."
     }
   }
 }

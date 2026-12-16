@@ -6,7 +6,7 @@
  * (iam/path-access.ts `levelTreePath`), so every path below is one.
  *
  * - A new agent file `agents/<Y>.yaml`: its creator gets manage on
- *   `/Agents/<Y>.yaml` (`source = 'system'`; for a merged suggestion the
+ *   `/Config/agents/<Y>.yaml` (`source = 'system'`; for a merged suggestion the
  *   merger, who saves it), and agent Y gets read on its own file (AD19). On
  *   a seeded workspace Y also gets the read-only seed rule once
  *   ({@link SEED_NEW_AGENTS_READ_ONLY}, AD27).
@@ -51,6 +51,7 @@
 import type { AgentGrantMap } from '../../iam/agent-grant-map';
 import {
   agentSeedGrants,
+  configRestTrees,
   CONFIG_TREE,
   type ConfigGeneralPrincipalType,
   type ConfigGrantRow,
@@ -74,7 +75,7 @@ import type { ProjectRow } from '../lib/serializers';
 /**
  * Decision AD27 (decided 2026-12-11: the recommended answer): a new agent on a seeded
  * workspace also gets the seed rule once, capped at read, so it reads what
- * the agents seeded at the switch read (`/Agents`, and `/Skills` and
+ * the agents seeded at the switch read (`/Config/agents`, and `/Config/skills` and
  * `/Config` when its list reads files). Off: it reads only its own file
  * (AD19) until someone shares more.
  */
@@ -92,6 +93,8 @@ export interface ConfigGrantUpkeepInput {
   removed: readonly string[];
   /** Whether the saved version holds a file or a folder at a config path. */
   exists: (path: string) => Promise<boolean>;
+  /** The names of the entries at the top of the saved version (config-volume `listConfigTopEntries`): a new agent's seed gives the rest of the config its level there (AD81). */
+  topEntries: () => Promise<string[]>;
   /** The agents declared at the base and in the saved version. */
   grantsBefore: AgentGrantMap;
   grantsAfter: AgentGrantMap;
@@ -183,6 +186,8 @@ export async function keepConfigGrantsInLine(input: ConfigGrantUpkeepInput): Pro
         )
       : fresh.map(() => null);
 
+  // The rest of the config, entry by entry, for a new agent's seed (AD81): listed only when one is seeded.
+  const restTrees = seedLevels.some((l) => l !== null) ? configRestTrees(root, await input.topEntries()) : [];
   await withConfigGrantLock(project.projectId, async () => {
     const set = (
       path: string,
@@ -198,7 +203,8 @@ export async function keepConfigGrantsInLine(input: ConfigGrantUpkeepInput): Pro
     const rows = await listConfigRows(project.projectId);
     for (const g of rows.grants.filter((g): g is ConfigGrantRow => !!g.grantId && !!g.source && leftovers.has(g.path))) await remove(g);
     // A general access row goes as a grant on its path goes (module doc): a leftover, or on a removed path with the flag on.
-    const tops = new Set<string>(Object.values(CONFIG_TREE));
+    // The area folders and the rest's fixed trees hold the seed's per-area levels (AD81): never stale.
+    const tops = new Set<string>([...Object.values(CONFIG_TREE), ...configRestTrees(root)]);
     const stale = (r: GeneralAccessRow) => !tops.has(r.path) && (leftovers.has(r.path) || (input.on && gone.some((p) => pathWithinFolder(r.path, p))));
     for (const r of rows.general.filter(stale)) await removeConfigGrant(project.accountId, r.grantId);
     const general = rows.general.filter((r) => !stale(r));
@@ -249,7 +255,7 @@ export async function keepConfigGrantsInLine(input: ConfigGrantUpkeepInput): Pro
       // AD27: the read-only seed rule, where no other row holds the (agent, path).
       const levels = seedLevels[i];
       if (!levels) continue;
-      for (const row of agentSeedGrants(levels, f.tree, true)) {
+      for (const row of agentSeedGrants(levels, f.tree, restTrees, true)) {
         if (row.path === f.tree) continue;
         if (held.some((g) => g.principalType === 'agent' && g.principalId === f.serviceAccountId && g.path === row.path)) continue;
         await set(row.path, { type: 'agent', id: f.serviceAccountId }, row.level, 'seed');
@@ -279,11 +285,11 @@ function isRename(from: string, to: string, input: Pick<ConfigGrantUpkeepInput, 
  * paths grants stand on ({@link ownLevelTreePath}): each removed path, and
  * each folder above one, once no config path of it holds a file
  * ({@link levelTreeSources}: beside a root in a folder the repository root's
- * `skills/<s>` and `config/skills/<s>` are both `/Skills/<s>`, so removing
+ * `skills/<s>` and `config/skills/<s>` are both `/Config/skills/<s>`, so removing
  * one of them clears nothing while the other stays). A path whose level is
  * another file's (an agent's prompt) clears nothing. The top folders
- * (`/Agents`, `/Skills`, `/Config`) stay: removing the last skill clears no
- * `/Skills` grant. `exists` answers for the version the change makes; a
+ * (`/Config/agents`, `/Config/skills`, `/Config`) stay: removing the last skill clears no
+ * `/Config/skills` grant. `exists` answers for the version the change makes; a
  * removed path is absent there and is never asked. `wanted`: only these tree
  * paths are asked (a folder another tree path is not wanted for is never
  * checked), for the write decision's AD37 check (apply-change.ts), which runs

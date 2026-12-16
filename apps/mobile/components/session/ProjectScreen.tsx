@@ -122,9 +122,9 @@ import { runtimeSessionsOf, sessionParentId } from '@kortix/sdk';
 import { ArtifactViewerSheet } from '@/components/artifacts/ArtifactViewerSheet';
 import { KortixProjectProvider, useBots, useFeatureFlag, useNotificationInbox, useSessionsNeedingInput } from '@kortix/sdk/react';
 import type { Bot } from '@kortix/sdk';
-import { useTranslation } from 'react-i18next';
-import { BotChatOpener, BotThreadMark, useMarkBotReadWhileVisible } from '@/components/bots/bot-chat';
-import { useToast } from '@/components/kortix/toast-provider';
+import { BotThreadMark, useMarkBotReadWhileVisible } from '@/components/bots/bot-chat';
+import { AgentChatPage } from '@/components/bots/AgentChatPage';
+import { agentChatBotId, agentChatPageId } from '@/lib/bots/agent-chat';
 import { botChatOpenMove, botIdForSession } from '@/lib/bots/bot-rows';
 import { NOTIFICATION_INBOX_LIMIT } from '@/lib/notifications/inbox';
 import { carryOverLegacyKinds } from '@/lib/notifications/registration';
@@ -366,18 +366,16 @@ export function ProjectScreen() {
     [reviewNeedsYou.items, needsInput.data]
   );
 
-  // Kortix Bots (`kortix_bot`): off, nothing below loads (a null project id)
-  // and the screen is unchanged. A Bot chat is a normal session: a drawer row
-  // asks the server for the viewer's current chat (`BotChatOpener`, one mount
-  // per tap) and opens it through the same open path as any session. Which
-  // Bot a thread belongs to comes from the Bot list (`chat_session_id`), so a
-  // relaunch or a notification shows the same header as a drawer tap.
-  const { t } = useTranslation();
-  const toast = useToast();
+  // Kortix Agents (`kortix_bot`): off, nothing below loads (a null project id)
+  // and the screen is unchanged. An Agent chat is the tab-store page
+  // `page:agent:<botId>` (`AgentChatPage`): its stored messages, no session.
+  // An older server's chat is a session: the page hands its id back and it
+  // opens as any session. Which Agent such a thread belongs to comes from the
+  // Agent list (`chat_session_id`), so a relaunch or a notification shows the
+  // same header as a drawer tap.
   const botsOn = useFeatureFlag(projectId, 'kortix_bot').enabled;
-  const botList = useBots(botsOn ? projectId : null).data;
-  // `swap`: a drawer row opened it, so the thread swaps in with no slide.
-  const [botOpen, setBotOpen] = useState<{ bot: Bot; nonce: number; swap: boolean } | null>(null);
+  const botsQuery = useBots(botsOn ? projectId : null);
+  const botList = botsQuery.data;
   // Project session id → Bot id, for the chats this screen opened: the header
   // until the Bot list names the chat (a first chat, an older server).
   const [botChatSessions, setBotChatSessions] = useState<Readonly<Record<string, string>>>({});
@@ -619,7 +617,13 @@ export function ProjectScreen() {
   // lists) falls back to the project session id it was opened with.
   const botLookupId =
     shownSessionId ?? (activeSessionId && !activePageId ? (openedProjectSessionIdsRef.current[activeSessionId] ?? null) : null);
-  const shownBotId = botsOn ? botIdForSession(botList, botLookupId, botChatSessions) : null;
+  // The Agent whose chat page is open (`page:agent:<botId>`).
+  const agentPageBotId = botsOn ? agentChatBotId(activePageId) : null;
+  const agentPageBot = useMemo(
+    () => (agentPageBotId ? (botList?.find((bot) => bot.bot_id === agentPageBotId) ?? null) : null),
+    [agentPageBotId, botList]
+  );
+  const shownBotId = botsOn ? (agentPageBotId ?? botIdForSession(botList, botLookupId, botChatSessions)) : null;
   const shownBot = useMemo(
     () => (shownBotId ? (botList?.find((bot) => bot.bot_id === shownBotId) ?? null) : null),
     [shownBotId, botList]
@@ -745,31 +749,27 @@ export function ProjectScreen() {
     returnHome();
   }, [projectId, returnHome]);
 
-  // A Bot row: the drawer has closed; ask for the chat's current session.
+  // An Agent row: the drawer has closed; its chat page swaps in with no slide.
   const openBotFromDrawer = useCallback((bot: Bot) => {
-    setBotOpen((prev) => ({ bot, nonce: (prev?.nonce ?? 0) + 1, swap: true }));
+    const pageId = agentChatPageId(bot.bot_id);
+    drawerSwapRef.current = drawerPageViewKey(pageId);
+    useTabStore.getState().navigateToPage(pageId);
   }, []);
-  // A Needs you row that its Bot's chat answers (`ProjectRouteValue.openBotChat`): the same open, with the push slide.
+  // A Needs you row that its Agent's chat answers (`ProjectRouteValue.openBotChat`): the same page, with the push slide.
   const openBotChat = useCallback((bot: Bot) => {
-    setBotOpen((prev) => ({ bot, nonce: (prev?.nonce ?? 0) + 1, swap: false }));
+    useTabStore.getState().navigateToPage(agentChatPageId(bot.bot_id));
   }, []);
+  // A session of an Agent chat (`AgentChatPage`'s `onOpenSession`: an older
+  // server's chat, an earlier conversation, a thread's View work): it replaces
+  // the chat page in place, as any session the drawer opens, under the Agent's header.
   const handleBotChatOpen = useCallback(
-    (bot: Bot, sessionId: string, swap: boolean) => {
-      setBotOpen(null);
+    (bot: Bot, sessionId: string) => {
       setBotChatSessions((prev) => (prev[sessionId] === bot.bot_id ? prev : { ...prev, [sessionId]: bot.bot_id }));
       if (botChatOpenMove(sessionId, shownSessionIdRef.current) === 'none') return;
-      haptics.tap();
-      if (swap) drawerSwapRef.current = drawerRowSwapKey('open', sessionId);
+      drawerSwapRef.current = drawerRowSwapKey('open', sessionId);
       handleOpenSessionById(sessionId);
     },
     [handleOpenSessionById]
-  );
-  const handleBotChatError = useCallback(
-    (bot: Bot) => {
-      setBotOpen(null);
-      toast.error(t('bots.openFailed', { name: bot.name }));
-    },
-    [toast, t]
   );
   // A Bot's ask in another session: open that session.
   const openSessionIdFromDrawer = useCallback(
@@ -974,6 +974,14 @@ export function ProjectScreen() {
             <Pages.BrowserPage page={PAGE_TABS[activePageId]} onBack={handlePageBack} {...pageChrome} />
           ) : activePageId === 'page:apps' && PAGE_TABS[activePageId] ? (
             <Pages.AppsPage page={PAGE_TABS[activePageId]} projectId={projectId} {...pageChrome} />
+          ) : agentPageBotId ? (
+            <AgentChatPage
+              projectId={projectId}
+              bot={agentPageBot}
+              botMissing={botsQuery.isSuccess && !agentPageBot}
+              onOpenDrawer={openDrawer}
+              onOpenSession={handleBotChatOpen}
+            />
           ) : null
         ) : activeSessionId && threadReady ? (
           /* Thread — the existing SessionPage, reused verbatim. Its own header
@@ -1068,6 +1076,9 @@ export function ProjectScreen() {
     savedCopyRootId,
     connectingEmpty,
     connectingViewProjectSessionId,
+    agentPageBotId,
+    agentPageBot,
+    handleBotChatOpen,
   ]);
 
   // A sub-page's content (the `page` route): Go back in place of the
@@ -1369,15 +1380,6 @@ export function ProjectScreen() {
         onOpenWorkspaceSettings={openWorkspaceSettings}
       />
 
-      {botOpen ? (
-        <BotChatOpener
-          key={botOpen.nonce}
-          projectId={projectId}
-          botId={botOpen.bot.bot_id}
-          onOpen={(sessionId) => handleBotChatOpen(botOpen.bot, sessionId, botOpen.swap)}
-          onError={() => handleBotChatError(botOpen.bot)}
-        />
-      ) : null}
     </SessionActionsProvider>
   );
 }

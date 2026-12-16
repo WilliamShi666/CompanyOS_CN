@@ -20,11 +20,18 @@ const { versionRecords } = await import('../projects/config-volume/paths');
 const { importConfigForSwitch, importWorkspaceConfigFromGit, settleConfigImportAfterSwitch } = await import('../projects/config-volume/import');
 const { cleanupFixtures, installFakePlatinum, platinum, refusalOf, removeFakePlatinum, workspace } = await import('./helpers/config-import');
 
+// The kill switch of Drive-style access: config_volume on would switch it too (the fold, A8.5), and this fake names
+// versions `vc_<n>`, which no switch serves. integration-path-access-fold.test.ts runs the switch after the import.
+const savedPathAccess = config.KORTIX_PATH_ACCESS;
 beforeAll(() => {
   if (!process.env.TEST_DATABASE_URL) throw new Error('Run through pnpm test -- --db-only config-volume-switch-import');
+  config.KORTIX_PATH_ACCESS = 'off';
   installFakePlatinum();
 });
-afterAll(removeFakePlatinum);
+afterAll(() => {
+  config.KORTIX_PATH_ACCESS = savedPathAccess;
+  removeFakePlatinum();
+});
 afterEach(cleanupFixtures);
 
 const CONFIG_FILES: Record<string, string> = {

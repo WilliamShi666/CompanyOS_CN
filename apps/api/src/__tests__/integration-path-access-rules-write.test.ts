@@ -102,7 +102,7 @@ const CONNECTOR_PERSON = ['project.read', 'project.file.read', 'project.connecto
 /**
  * A workspace served from its volume with `path_access` as given, its CRM
  * synced, a shared account, and `writer`: a person with write on
- * `/Agents/alpha.yaml` who owns the private account. The account ids.
+ * `/Config/agents/alpha.yaml` who owns the private account. The account ids.
  */
 async function world(pathAccess = true, files: Record<string, string> = CONFIG) {
   const w = await fx.workspace('on', { main: files, volume: files });
@@ -113,7 +113,7 @@ async function world(pathAccess = true, files: Record<string, string> = CONFIG) 
   await sync.syncProjectConnectors(w.projectId, w.accountId);
   const [crm] = await db.select({ id: connectors.connectorId }).from(connectors).where(and(eq(connectors.projectId, w.projectId), eq(connectors.slug, CRM)));
   const writer = await personWithId(w, { actions: CONNECTOR_PERSON }, 'rules-writer');
-  await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: writer.userId }, 'write');
+  await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: writer.userId }, 'write');
   const account = async (label: string, ownerId: string | null) => {
     const [row] = await db
       .insert(connectorConnections)
@@ -296,7 +296,7 @@ describe('AD53: a save keeps the account entries the saver cannot see', () => {
   test("a member's save keeps the owner's private account; removing a visible account still removes it; a second default while the owner's account is the default: 409", async () => {
     const { w, shared, account } = await world();
     const manager = await personWithId(w, { actions: CONNECTOR_PERSON }, 'rules-manager');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: manager.userId }, 'manage');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: manager.userId }, 'manage');
     const ownerPrivate = await account('Owner inbox', w.owner);
     const team = await account('Team inbox', null);
     const given = await putAccess(w, w.token, [{ connection_id: shared, policy_set: null, default: true }, { connection_id: team, policy_set: null }, { connection_id: ownerPrivate, policy_set: 'read-only' }]);

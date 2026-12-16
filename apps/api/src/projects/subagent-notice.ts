@@ -142,7 +142,7 @@ export async function notifyParentOfSubagentTurn(input: {
     const aborted = !!input.errorInfo && (ABORT_END_ERROR_NAMES.includes(input.errorInfo.name ?? '') || input.errorInfo.code === 'aborted');
     const status: SubagentNoticeStatus = input.status === 'idle' ? 'completed' : aborted ? 'stopped' : 'error';
     const read = await readReport(child);
-    // A Bot's child run settles with its turn (`kortix_bot`, lib/bots/runs.ts). A no-op for any other session.
+    // A Bot's child run settles with its turn (`kortix_v2_ux`, lib/bots/runs.ts). A no-op for any other session.
     await finishBotRun(child.sessionId, status === 'completed' && !read.error ? 'done' : 'failed');
     // The same for a v1 Bot chat's child run (lib/agent-bots/runs.ts), with its report and the files it names.
     const ready = await finishAgentChatRun(child.sessionId, status === 'completed' && !read.error ? 'done' : 'failed', {
@@ -307,7 +307,7 @@ async function deliver(
  * notification body. A task session is a child session, so the turn end itself sends no push.
  * One notification per settle. Never throws.
  */
-async function notifyTaskReady(task: ReadyAgentChatTask, report: string): Promise<void> {
+export async function notifyTaskReady(task: ReadyAgentChatTask, report: string): Promise<void> {
   await notifySessionEvent({
     type: 'completion',
     sessionId: task.sessionId,

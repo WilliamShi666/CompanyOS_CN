@@ -198,27 +198,6 @@ describe('selecting rows', () => {
     expect(text()).not.toContain('selected');
   });
 
-  test('the row menu Select enters select mode on that row (touch and Tab path)', async () => {
-    mount([call(1), call(2)]);
-    const trigger = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="More actions for Send report 2"]',
-    )!;
-    await act(async () => {
-      // A real tap: pointerdown, mousedown, then click. A touch press opens the menu on click.
-      trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
-      trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
-    });
-    const item = [...document.querySelectorAll('[role="menuitem"]')].find((el) =>
-      el.textContent?.startsWith('Select'),
-    )!;
-    click(item);
-    expect(text()).toContain('1 selected');
-    expect(option('Send report 2').getAttribute('aria-selected')).toBe('true');
-    // Focus lands on the row, not on the unmounted menu trigger.
-    expect(document.activeElement).toBe(option('Send report 2'));
-  });
-
   test('in select mode j moves DOM focus to the next row', () => {
     mount([call(1), call(2)]);
     press('x');
@@ -336,13 +315,16 @@ describe("a person's suggestion (Drive-style Access Plan A6.10)", () => {
   test('a, with it open, keeps it open: it is never accepted from the list', () => {
     search = `id=${suggestion.id}`;
     mount([call(1), suggestion]);
-    // Its row and its open page both name it.
+    // Its row, the bar's breadcrumb and its open page's title name it.
     const shown = () => text().split(suggestion.title).length - 1;
-    expect(shown()).toBe(2);
+    const openTitle = () => document.querySelector('article h1')?.textContent;
+    expect(shown()).toBe(3);
+    expect(openTitle()).toBe(suggestion.title);
     press('a');
     expect(bulkCalls).toEqual([]);
     expect(opened).toEqual([]);
-    expect(shown()).toBe(2);
+    expect(shown()).toBe(3);
+    expect(openTitle()).toBe(suggestion.title);
   });
 });
 

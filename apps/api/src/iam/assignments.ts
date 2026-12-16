@@ -948,7 +948,7 @@ async function assertObjectAssignable(
  * workspace owner or admin (AD18, AD38), refuse a session and a key outside its
  * scope, and write under the config grant lock (`withConfigGrantLock`). The
  * generic assignment routes would ask `project.members.manage`, which a project
- * Manager holds with only write on `/Skills` and `/Config`. So
+ * Manager holds with only write on `/Config/skills` and `/Config`. So
  * {@link assertWriterMayAssign} refuses a config row to every writer, an owner
  * too (fail closed): grant, update and revoke. `SYSTEM_ACTOR` and the
  * `skipWriterAuthz` callers (the Drive routes' own writes, the seed, the

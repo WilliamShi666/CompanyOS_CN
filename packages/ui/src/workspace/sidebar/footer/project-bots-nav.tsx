@@ -73,7 +73,7 @@ function writeCollapsed(projectId: string, collapsed: boolean) {
 }
 
 /**
- * The Bots block of the sidebar (`kortix_bot`), after the nav rows and before
+ * The Bots block of the sidebar (`kortix_v2_ux`), after the nav rows and before
  * Pinned and Sessions: a "Bots" nav row to the Bots page (its glyph turns into
  * a caret on hover that folds the list; All Bots and New Bot (+) at its right
  * edge on hover), then one row per Bot (`BotSidebarRow compact`: the mark, the name, and only
@@ -90,7 +90,7 @@ export function ProjectBotsNavItem({ projectId }: { projectId: string }) {
   const tBot = useTranslations('botPage');
   const pathname = useUiPathname();
   const router = useUiRouter();
-  const flag = useFeatureFlag(projectId, 'kortix_bot');
+  const flag = useFeatureFlag(projectId, 'kortix_v2_ux');
   const base = uiRoutes().bots?.(projectId) ?? null;
   const templatesHref = uiRoutes().botTemplates?.(projectId) ?? null;
   // The Bots page's cache entry (archived included), as the rail reads it: no request of its own.

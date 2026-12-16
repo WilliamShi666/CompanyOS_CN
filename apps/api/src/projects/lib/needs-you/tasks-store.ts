@@ -1,5 +1,5 @@
 /**
- * Needs you: the caller's Bot tasks (flag `kortix_bot`, agent-bots/tasks.ts).
+ * Needs you: the caller's Bot tasks (flag `kortix_v2_ux`, agent-bots/tasks.ts).
  * A task that is ready for review waits on its person (`task_ready`); a task
  * with an open ask is listed through that ask by the asks store. Only the
  * person's own tasks, of the Bots they may use now (the task routes' scope):

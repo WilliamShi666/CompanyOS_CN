@@ -107,4 +107,4 @@ async function exercise(cell: AuthorizationMatrixCell, operation: string) {
 registerAuthorizationMatrix('sessions-chat-messages', {
   'sessions.chatMessages.create': cell => exercise(cell, 'sessions.chatMessages.create'),
   'sessions.chatMessages.list': cell => exercise(cell, 'sessions.chatMessages.list'),
-}, { metadata: { experimental: { kortix_bot: true } } });
+}, { metadata: { experimental: { kortix_v2_ux: true } } });

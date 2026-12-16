@@ -215,8 +215,8 @@ export function AgentPage({
     ),
   });
 
-  // Agents = Bots (`kortix_bot`): the one agent editor. Off: this page, unchanged.
-  const oneEditor = useFeatureFlag(projectId, 'kortix_bot');
+  // Agents = Bots (`kortix_v2_ux`): the one agent editor. Off: this page, unchanged.
+  const oneEditor = useFeatureFlag(projectId, 'kortix_v2_ux');
 
   if (detailQuery.isLoading || (agent && configQuery.isLoading) || oneEditor.isLoading) {
     return <AgentPageSkeleton />;

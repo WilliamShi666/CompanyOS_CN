@@ -110,7 +110,8 @@ export interface ComposerCardDerived {
   setMenuOpen: Dispatch<SetStateAction<boolean>>;
   fileInputRef: RefObject<HTMLInputElement | null>;
   handleFileSelect: ChangeEventHandler<HTMLInputElement>;
-  handleAttachClick: () => void;
+  /** Unset: the host takes no device files (`hideUpload`), so no upload control and no ⌘U. */
+  handleAttachClick?: () => void;
   primaryAgents: Agent[];
   availableSelectedModel: { providerID: string; modelID: string } | null;
   agentMenuOpen: boolean;
@@ -134,6 +135,7 @@ export type ComposerCardProps = SessionChatInputProps & ComposerCardDerived;
 
 export function ComposerCard({
   tHardcodedUi,
+  inputLabel,
   isDragOver,
   handleDragEnter,
   handleDragOver,
@@ -595,6 +597,7 @@ export function ComposerCard({
               <ComposerEditorLazy
                 ref={setEditorRef}
                 placeholder={animatePlaceholder && !recording ? '' : editorPlaceholder}
+                inputLabel={inputLabel}
                 disabled={editorDisabled}
                 // During a take Enter means Done (Escape means Discard); Send is not on screen.
                 onSubmit={recording && dictation ? dictation.finish : handleSubmit}

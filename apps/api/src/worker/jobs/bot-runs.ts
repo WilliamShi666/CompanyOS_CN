@@ -7,7 +7,7 @@ import { leaderTimer } from '../../shared/leader-timer';
  * Every 10 minutes: settle Bot runs whose session ended without a subagent
  * notice: the v0 runs (`projects/lib/bots/runs.ts`) and the v1 child runs of
  * Bot chats (`projects/lib/agent-bots/runs.ts`). One statement each, at most
- * 500 rows a tick each. Both tables stay empty while `kortix_bot` is off.
+ * 500 rows a tick each. Both tables stay empty while `kortix_v2_ux` is off.
  */
 const TICK_MS = 10 * 60_000;
 

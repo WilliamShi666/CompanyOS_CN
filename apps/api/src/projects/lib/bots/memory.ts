@@ -1,5 +1,5 @@
 /**
- * A Bot's two memory layers (flag `kortix_bot`), for the memory routes
+ * A Bot's two memory layers (flag `kortix_v2_ux`), for the memory routes
  * (memory/layers.ts reaches this file through projects/surface.ts):
  *
  * | Key               | Folder                                  | Reads                     | Writes |
@@ -57,7 +57,7 @@ export async function botMemoryLayer(
 ): Promise<BotMemoryLayer | null> {
   const parsed = parseBotMemoryLayerKey(key);
   if (!parsed) return null;
-  if (!(await projectFeatureFlagEnabled(projectId, 'kortix_bot'))) return null;
+  if (!(await projectFeatureFlagEnabled(projectId, 'kortix_v2_ux'))) return null;
   const [row] = await db
     .select()
     .from(bots)
@@ -168,10 +168,10 @@ export async function sessionBot(projectId: string, sessionId: string): Promise<
 
 /**
  * The Bot folder a session mounts (`/Bots/<bot_id>`, drives/service.ts
- * `planSessionDrives`), or null: flag `kortix_bot` off, or no Bot session.
+ * `planSessionDrives`), or null: flag `kortix_v2_ux` off, or no Bot session.
  */
 export async function botSessionFolder(projectId: string, sessionId: string): Promise<string | null> {
-  if (!(await projectFeatureFlagEnabled(projectId, 'kortix_bot'))) return null;
+  if (!(await projectFeatureFlagEnabled(projectId, 'kortix_v2_ux'))) return null;
   const bot = await sessionBot(projectId, sessionId);
   return bot ? botFolder(bot.botId) : null;
 }
@@ -179,7 +179,7 @@ export async function botSessionFolder(projectId: string, sessionId: string): Pr
 /**
  * The Bot layers of a Bot session's turn, with their Drive folders, or null
  * for a session that is no Bot session (`sessionBot`). The caller checks the
- * `kortix_bot` flag.
+ * `kortix_v2_ux` flag.
  */
 export async function botTurnMemory(projectId: string, sessionId: string, prompterUserId: string | null): Promise<BotTurnLayer[] | null> {
   const bot = await sessionBot(projectId, sessionId);
@@ -199,7 +199,7 @@ export async function botTurnMemory(projectId: string, sessionId: string, prompt
  * never stored, like a Space's folder, so sharing or unsharing a Bot takes
  * effect on the next request. Without it only admins could open the files a
  * Bot made, not even the person who made the Bot. Empty for an admin (who
- * manages every folder) and when the `kortix_bot` flag is off.
+ * manages every folder) and when the `kortix_v2_ux` flag is off.
  */
 export async function botFolderGrantsFor(
   projectId: string,
@@ -207,7 +207,7 @@ export async function botFolderGrantsFor(
   userId: string,
   isAdmin: boolean,
 ): Promise<Array<{ path: string; level: 'read' | 'write' }>> {
-  if (isAdmin || !(await projectFeatureFlagEnabled(projectId, 'kortix_bot'))) return [];
+  if (isAdmin || !(await projectFeatureFlagEnabled(projectId, 'kortix_v2_ux'))) return [];
   const rows = await db
     .select({ botId: bots.botId, ownerUserId: bots.ownerUserId, visibility: bots.visibility, archivedAt: bots.archivedAt })
     .from(bots)

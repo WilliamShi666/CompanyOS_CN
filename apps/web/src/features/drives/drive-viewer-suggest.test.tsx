@@ -37,7 +37,7 @@ const HELD = {
   status: 'held',
   held: true,
   change_request: { cr_id: 'cr-1', number: 7, url: 'http://127.0.0.1:3000/workspaces/proj-1/review?id=cr%3Acr-1' },
-  reason: { code: 'config_level_insufficient', text: 'Saving this change needs write on /Agents/foo.yaml. Its author has read there.' },
+  reason: { code: 'config_level_insufficient', text: 'Saving this change needs write on /Config/agents/foo.yaml. Its author has read there.' },
   message: 'Nothing was saved yet: a person must merge change request #7 to apply this change.',
 };
 const heldError = () => new ApiError(HELD.message, { status: 202, code: 'drive_write_held', details: HELD, data: HELD });
@@ -47,7 +47,7 @@ mock.module('@kortix/sdk', () => ({
   ...sdk,
   uploadDriveFile: async () => {
     if (uploadThrows) throw uploadThrows;
-    return { path: '/Agents/foo.yaml', size: 1, version: 'v2' };
+    return { path: '/Config/agents/foo.yaml', size: 1, version: 'v2' };
   },
 }));
 const sdkReact = await import('@kortix/sdk/react');
@@ -113,7 +113,7 @@ async function open(path: string) {
   return source!;
 }
 
-const save = (s: Source) => s.save!('/Agents/foo.yaml', new File(['agents: {}\n'], 'foo.yaml'));
+const save = (s: Source) => s.save!('/Config/agents/foo.yaml', new File(['agents: {}\n'], 'foo.yaml'));
 
 beforeEach(() => {
   for (const key of Object.keys(flags)) delete flags[key];
@@ -134,8 +134,8 @@ const configTreeOn = () => Object.assign(flags, { path_access: true, config_volu
 
 test('config tree on, a file the caller may only view: the editor offers Suggest, from the access read of that file', async () => {
   configTreeOn();
-  const s = await open('/Agents/foo.yaml');
-  expect(accessReads.at(-1)).toEqual(['/Agents/foo.yaml', true]);
+  const s = await open('/Config/agents/foo.yaml');
+  expect(accessReads.at(-1)).toEqual(['/Config/agents/foo.yaml', true]);
   expect(s.editablePreview).toBe(true);
   expect(s.suggests).toBe(true);
 });
@@ -143,7 +143,7 @@ test('config tree on, a file the caller may only view: the editor offers Suggest
 test('config tree on, a file the caller may edit: the editor offers Save', async () => {
   configTreeOn();
   level = 'write';
-  const s = await open('/Agents/foo.yaml');
+  const s = await open('/Config/agents/foo.yaml');
   expect(s.editablePreview).toBe(true);
   expect(s.suggests).toBeUndefined();
 });
@@ -151,7 +151,7 @@ test('config tree on, a file the caller may edit: the editor offers Save', async
 test('a held save is a suggestion: "Sent as a suggestion" names its change request and opens it, never "Failed to save"', async () => {
   configTreeOn();
   uploadThrows = heldError();
-  const s = await open('/Agents/foo.yaml');
+  const s = await open('/Config/agents/foo.yaml');
   let outcome: unknown;
   await act(async () => {
     outcome = await save(s);
@@ -167,14 +167,14 @@ test('a held save is a suggestion: "Sent as a suggestion" names its change reque
 test('a refusal that is not a hold still fails the save', async () => {
   configTreeOn();
   uploadThrows = new ApiError('Conflict', { status: 409, code: 'conflict' });
-  const s = await open('/Agents/foo.yaml');
+  const s = await open('/Config/agents/foo.yaml');
   await expect(save(s)).rejects.toThrow('Conflict');
   expect(toasts).toEqual([]);
 });
 
 test('flags off: no access read, no editor over a config path, and the save is the one dev has', async () => {
   uploadThrows = heldError();
-  const s = await open('/Agents/foo.yaml');
+  const s = await open('/Config/agents/foo.yaml');
   expect(accessReads.every(([, enabled]) => !enabled)).toBe(true);
   expect(s.editablePreview).toBeUndefined();
   expect(s.suggests).toBeUndefined();
@@ -184,7 +184,7 @@ test('flags off: no access read, no editor over a config path, and the save is t
 
 test('path_access on without the config volume: Files shows no config tree, and nothing changes', async () => {
   flags.path_access = true;
-  const s = await open('/Agents/foo.yaml');
+  const s = await open('/Config/agents/foo.yaml');
   expect(accessReads.every(([, enabled]) => !enabled)).toBe(true);
   expect(s.editablePreview).toBeUndefined();
   expect(s.suggests).toBeUndefined();

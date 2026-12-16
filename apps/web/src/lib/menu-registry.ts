@@ -45,7 +45,6 @@ import {
   FolderOpenIcon as FolderOpen,
   GitDiffIcon as GitCompareArrows,
   GlobeIcon as Globe,
-  BooksIcon as Books,
   CardsThreeIcon as GalleryVerticalEnd,
   HardDrivesIcon as HardDrives,
   KeyIcon as KeyRound,
@@ -221,9 +220,6 @@ export interface MenuItemDef {
    *  palette and the right sidebar both filter on it, fail-closed while the
    *  project detail is unresolved. */
   requiresFlag?: FeatureFlagKey;
-  /** If set, the item is hidden while the named per-project feature flag is
-   *  on: the surface it opens is replaced by the flag's own. */
-  hiddenByFlag?: FeatureFlagKey;
 }
 
 // ============================================================================
@@ -759,7 +755,7 @@ export const menuRegistry: MenuItemDef[] = [
     keywords: 'spaces space folders groups session groups organize',
   },
   {
-    // The workspace's Bots (flag `kortix_bot`), "All agents" in the UI: the sidebar Agents row
+    // The workspace's Bots (flag `kortix_v2_ux`), "All agents" in the UI: the sidebar Agents row
     // (`project-bots-nav.tsx`) and the rail's Agents button, same icon, same route, same gate.
     // Not "Agents": `proj-agents` (Workspace settings › Agents) holds that label.
     id: 'proj-bots',
@@ -770,11 +766,11 @@ export const menuRegistry: MenuItemDef[] = [
     kind: 'navigate',
     href: '/workspaces/{projectId}/bot',
     requiresProject: true,
-    requiresFlag: 'kortix_bot',
+    requiresFlag: 'kortix_v2_ux',
     keywords: 'agents agent all agents bots bot assistant teammate chat needs you sessions point of contact',
   },
   {
-    // The caller's Bot tasks (flag `kortix_bot`): the sidebar Tasks row, same
+    // The caller's Bot tasks (flag `kortix_v2_ux`): the sidebar Tasks row, same
     // icon, same route, same gate. `c` on the page adds a task.
     id: 'proj-tasks',
     label: 'Tasks',
@@ -784,7 +780,7 @@ export const menuRegistry: MenuItemDef[] = [
     kind: 'navigate',
     href: '/workspaces/{projectId}/tasks',
     requiresProject: true,
-    requiresFlag: 'kortix_bot',
+    requiresFlag: 'kortix_v2_ux',
     keywords: 'tasks task to do todo agents bots work ready for review needs you scheduled reminders done',
   },
   {
@@ -829,22 +825,7 @@ export const menuRegistry: MenuItemDef[] = [
     keywords: 'repo repository git files browser explorer code',
   },
   {
-    // The library (flag `library`): the Apps agents deploy and the docs,
-    // slides, sheets and pages they publish, named Library, at `/apps`.
-    id: 'proj-library',
-    label: 'Library',
-    icon: Books,
-    group: 'navigation',
-    showIn: ['commandPalette'],
-    kind: 'navigate',
-    href: '/workspaces/{projectId}/apps',
-    requiresProject: true,
-    requiresFlag: 'library',
-    keywords:
-      'apps deploy deployments serverless docker static hosting urls artifacts artefacts artefact docs doc slides deck presentation sheet board design dashboard page pdf published share folders library',
-  },
-  {
-    // `library` off: the Apps page lists the project's Apps only.
+    // The Apps page lists the project's Apps.
     id: 'proj-apps',
     label: 'Apps',
     icon: Globe,
@@ -853,12 +834,11 @@ export const menuRegistry: MenuItemDef[] = [
     kind: 'navigate',
     href: '/workspaces/{projectId}/apps',
     requiresProject: true,
-    hiddenByFlag: 'library',
     keywords: 'apps deploy deployments serverless docker static hosting urls',
   },
   {
-    // `library` off: the project's artifacts (flag `artifacts`), docs, slides
-    // and pages published as pages, on their own page.
+    // The project's artifacts (flag `artifacts`), docs, slides and pages
+    // published as pages, on their own page.
     id: 'proj-artifacts',
     label: 'Artifacts',
     icon: GalleryVerticalEnd,
@@ -868,7 +848,6 @@ export const menuRegistry: MenuItemDef[] = [
     href: '/workspaces/{projectId}/artifacts',
     requiresProject: true,
     requiresFlag: 'artifacts',
-    hiddenByFlag: 'library',
     keywords: 'artifacts artefacts artefact docs doc slides deck presentation board design dashboard page published share folders',
   },
   // `proj-config-general`, `proj-config-sandbox`, `proj-config-feature-flags`

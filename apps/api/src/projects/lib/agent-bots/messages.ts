@@ -1,5 +1,5 @@
 /**
- * The stored DM of a person's chat with a Bot (v1, flag `kortix_bot`):
+ * The stored DM of a person's chat with a Bot (v1, flag `kortix_v2_ux`):
  * `agent_chat_messages`, apart from the sessions that do the work.
  *
  * - A `person` row: a prompt reached the chat's own session (web, mobile and
@@ -27,15 +27,19 @@
 import type { BotMessage, BotMessageAuthor, BotMessageSource, BotMessagesQuery, BotMessagesResponse, PostChatMessageBody } from '@kortix/api-contract';
 import { BOT_LIMITS } from '@kortix/api-contract';
 import { sessionTurns } from '@kortix/db';
-import { agentChatMessages, agentChatRuns, agentChats, agentChatTasks, projectSessions } from '@kortix/db/schema';
+import { agentChatMessages, agentChatRuns, agentChats, agentChatTasks, artifacts, projectSessions } from '@kortix/db/schema';
+import { parseArtifactUrl } from '@kortix/sdk';
 import { genuiToMarkdown } from '@kortix/sdk/genui';
-import { and, desc, eq, gte, ilike, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, lt, or, sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
+import { getArtifact, mayView, type Viewer } from '../../../artifacts/service';
 import { resolveFeatureFlag } from '../../../feature-flags/registry';
 import { logger } from '../../../lib/logger';
 import { db } from '../../../shared/db';
 import { captureProductEvent } from '../../../shared/product-analytics';
+import { qualifiedColumn } from '../../../shared/sql-qualified-column';
+import { isUuid, UUID_IN_TEXT_PATTERN } from '../../../shared/validate';
 import { projectsView } from '../../../workspaces/rows';
 import type { ProjectRow } from '../serializers';
 import { readLastTurnAnswer } from '../session-last-answer';
@@ -45,6 +49,51 @@ import { AgentBotError, botForbidden, botInvalid, botNotFound, type BotActor, lo
 
 type MessageRow = typeof agentChatMessages.$inferSelect;
 type MessageFile = { path: string; kind: string };
+/** An artifact a message hands over, as stored: its id only; the URL is built on read. */
+type MessageArtifact = { artifact_id: string };
+
+/** Most artifacts one message carries (`PostChatMessageBody.artifacts` takes as many). */
+export const MESSAGE_ARTIFACTS_MAX = 10;
+
+const UUID_SRC = UUID_IN_TEXT_PATTERN;
+/** An artifact link anywhere in a text: `/workspaces|projects/<project>/artifacts/<artifact>` or `/share/artifact/<artifact>`. */
+const ARTIFACT_LINK_RE = new RegExp(`/(?:(?:workspaces|projects)/(${UUID_SRC})/artifacts|share/artifact)/(${UUID_SRC})(?![0-9a-f-])`, 'gi');
+
+/** The page that opens an artifact of a workspace: `/workspaces/<project_id>/artifacts/<artifact_id>`. Pure. */
+export function artifactPagePath(projectId: string, artifactId: string): string {
+  return `/workspaces/${projectId}/artifacts/${artifactId}`;
+}
+
+/**
+ * The artifact a post names (`--artifact`): a bare id, or an artifact URL as
+ * `parseArtifactUrl` reads it. `projectId`: the workspace the URL names, null
+ * for an id or a public link. Lower-case. Null for anything else. Pure.
+ */
+export function artifactRefOf(raw: string): { artifactId: string; projectId: string | null } | null {
+  const ref = raw.trim();
+  if (isUuid(ref)) return { artifactId: ref.toLowerCase(), projectId: null };
+  return parseArtifactUrl(ref);
+}
+
+/**
+ * The ids of the artifact links in `text` that name `projectId` or no
+ * workspace (a public link), in order of first appearance, deduplicated,
+ * lower-case. Pure.
+ */
+export function artifactIdsInText(text: string, projectId: string): string[] {
+  const ids: string[] = [];
+  for (const match of text.matchAll(ARTIFACT_LINK_RE)) {
+    if (match[1] && match[1].toLowerCase() !== projectId.toLowerCase()) continue;
+    const id = match[2]!.toLowerCase();
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/** The artifacts of a stored row. Pure. */
+function storedArtifacts(row: Pick<MessageRow, 'artifacts'>): MessageArtifact[] {
+  return Array.isArray(row.artifacts) ? row.artifacts.filter((item) => typeof item?.artifact_id === 'string') : [];
+}
 
 /** The longest file path a post may name. */
 const FILE_PATH_MAX = 1_024;
@@ -70,14 +119,22 @@ export interface ChatOfSession {
   chatId: string;
   projectId: string;
   accountId: string;
+  /** `channel`: a channel thread's worker (board-channels.ts). */
+  kind: 'dm' | 'channel';
+  /** The agent the session runs: the chat's, or a channel run's own. */
   agentName: string;
   /** The person the chat belongs to. */
   userId: string;
-  /** `chat`: the chat's own session (any generation). `child`: a run it started. */
-  trigger: 'chat' | 'child';
+  /**
+   * `thread`: the worker of one thread. `chat`: the chat's one session from
+   * before threads. `child`: background work one of them started.
+   */
+  trigger: 'chat' | 'child' | 'thread';
   runId: string | null;
+  /** The thread a `thread` run works on; a `child` run's is its parent's. Null otherwise. */
+  threadRootId: string | null;
   taskId: string | null;
-  /** `kortix_bot` is on in the chat's workspace. */
+  /** `kortix_v2_ux` is on in the chat's workspace. */
   flagOn: boolean;
 }
 
@@ -90,14 +147,22 @@ export async function agentChatOfSession(sessionId: string, projectId?: string):
   const columns = {
     chatId: agentChats.chatId,
     projectId: agentChats.projectId,
-    agentName: agentChats.agentName,
-    userId: agentChats.userId,
+    kind: agentChats.kind,
     accountId: projectsView.accountId,
     metadata: projectsView.metadata,
   };
   const inProject = projectId ? eq(agentChats.projectId, projectId) : undefined;
   const [run] = await db
-    .select({ ...columns, runId: agentChatRuns.runId, trigger: agentChatRuns.trigger, taskId: agentChatTasks.taskId })
+    .select({
+      ...columns,
+      // A channel's run names its agent and the person it runs for; a 1:1 run runs the chat's.
+      agentName: sql<string>`coalesce(${agentChats.agentName}, ${agentChatRuns.agentName}, '')`,
+      userId: sql<string>`coalesce(${agentChats.userId}, ${agentChatRuns.requestedByUserId})`,
+      runId: agentChatRuns.runId,
+      trigger: agentChatRuns.trigger,
+      threadRootId: agentChatRuns.threadRootId,
+      taskId: agentChatTasks.taskId,
+    })
     .from(agentChatRuns)
     .innerJoin(agentChats, eq(agentChats.chatId, agentChatRuns.chatId))
     .innerJoin(projectsView, eq(projectsView.projectId, agentChats.projectId))
@@ -105,23 +170,24 @@ export async function agentChatOfSession(sessionId: string, projectId?: string):
     .where(and(eq(agentChatRuns.sessionId, sessionId), inProject))
     .limit(1);
   if (run) {
-    const { metadata, trigger, ...rest } = run;
-    return { ...rest, trigger: trigger === 'child' ? 'child' : 'chat', flagOn: resolveFeatureFlag(metadata, 'kortix_bot') };
+    const { metadata, trigger, kind, ...rest } = run;
+    return { ...rest, kind: kind === 'channel' ? 'channel' : 'dm', trigger: trigger === 'child' || trigger === 'thread' ? trigger : 'chat', flagOn: resolveFeatureFlag(metadata, 'kortix_v2_ux') };
   }
   // The chat run is recorded at create, best effort: the current session still counts without it.
   const [chat] = await db
-    .select(columns)
+    .select({ ...columns, agentName: agentChats.agentName, userId: agentChats.userId })
     .from(agentChats)
     .innerJoin(projectsView, eq(projectsView.projectId, agentChats.projectId))
     .where(and(eq(agentChats.currentSessionId, sessionId), inProject))
     .limit(1);
-  if (!chat) return null;
-  const { metadata, ...rest } = chat;
-  return { ...rest, trigger: 'chat', runId: null, taskId: null, flagOn: resolveFeatureFlag(metadata, 'kortix_bot') };
+  // Only a 1:1 has a session of its own.
+  if (!chat || !chat.agentName || !chat.userId) return null;
+  const { metadata, kind: _kind, agentName, userId, ...rest } = chat;
+  return { ...rest, kind: 'dm', agentName, userId, trigger: 'chat', runId: null, threadRootId: null, taskId: null, flagOn: resolveFeatureFlag(metadata, 'kortix_v2_ux') };
 }
 
-/** A message on the wire. Pure. */
-export function serializeChatMessage(row: MessageRow): BotMessage {
+/** A message on the wire. `projectId`: the chat's workspace, which each artifact's URL names. Pure. */
+export function serializeChatMessage(row: MessageRow, projectId: string): BotMessage {
   return {
     message_id: row.messageId,
     chat_id: row.chatId,
@@ -131,9 +197,12 @@ export function serializeChatMessage(row: MessageRow): BotMessage {
     session_id: row.sessionId,
     run_id: row.runId,
     task_id: row.taskId,
+    thread_root_id: row.threadRootId ?? null,
+    agent_name: row.agentName ?? null,
     text: row.text,
     files: Array.isArray(row.files) ? row.files.map((file) => ({ path: String(file.path), kind: String(file.kind ?? '') })) : [],
-    source: row.source === 'cli' || row.source === 'auto' ? row.source : 'person',
+    artifacts: storedArtifacts(row).map(({ artifact_id }) => ({ artifact_id, url: artifactPagePath(projectId, artifact_id) })),
+    source: row.source === 'cli' || row.source === 'auto' || row.source === 'notice' ? row.source : 'person',
     created_at: row.createdAt.toISOString(),
   };
 }
@@ -173,8 +242,14 @@ interface NewMessage {
   sessionId: string | null;
   runId: string | null;
   taskId: string | null;
+  /** The thread's root message; null (or absent) for a top-level message. */
+  threadRootId?: string | null;
+  /** The agent that wrote it (`agent` rows), or the agent a person addressed in a channel. */
+  agentName?: string | null;
   text: string;
   files: MessageFile[];
+  /** Kortix artifacts it hands over; absent: none. */
+  artifacts?: MessageArtifact[];
 }
 
 /** Thrown inside the insert transaction to roll back its seq: the message id is stored already. */
@@ -190,7 +265,7 @@ async function messageById(messageId: string): Promise<MessageRow | null> {
  * share one transaction. Null when the chat is gone. A stored id answers that
  * row (`created: false`); the caller checks it is of the same chat.
  */
-async function insertChatMessage(input: NewMessage): Promise<{ row: MessageRow; created: boolean } | null> {
+export async function insertChatMessage(input: NewMessage): Promise<{ row: MessageRow; created: boolean } | null> {
   const stored = await messageById(input.messageId);
   if (stored) return { row: stored, created: false };
   try {
@@ -218,6 +293,41 @@ async function insertChatMessage(input: NewMessage): Promise<{ row: MessageRow; 
   }
 }
 
+/** An outcome a thread's worker cannot report itself, stored in the thread (`source: notice`). Never throws. */
+/** Posts a notice into a thread. True when it is stored; a failure is logged, never thrown. */
+export async function postThreadNotice(chatId: string, root: string, key: string, text: string): Promise<boolean> {
+  return insertChatMessage({
+    messageId: stableMessageId(`agent-chat-notice:${key}`),
+    chatId,
+    author: 'agent',
+    source: 'notice',
+    userId: null,
+    sessionId: null,
+    runId: null,
+    taskId: null,
+    threadRootId: root,
+    text,
+    files: [],
+  }).then(
+    () => true,
+    (error: unknown) => {
+      logger.warn('[agent-chat] notice not stored', { chat_id: chatId, error: loggedError(error) });
+      return false;
+    },
+  );
+}
+
+/** The thread `sessionId` works on as its worker (`trigger: thread`), or null. */
+export async function workerThreadOf(sessionId: string): Promise<{ chatId: string; threadRootId: string } | null> {
+  const [row] = await db
+    .select({ chatId: agentChatRuns.chatId, threadRootId: agentChatRuns.threadRootId })
+    .from(agentChatRuns)
+    .where(and(eq(agentChatRuns.sessionId, sessionId), eq(agentChatRuns.trigger, 'thread')))
+    .orderBy(desc(agentChatRuns.createdAt))
+    .limit(1);
+  return row?.threadRootId ? { chatId: row.chatId, threadRootId: row.threadRootId } : null;
+}
+
 /** The files of a prompt's parts, by name only: a part's URL (a data URL, a signed link) is never stored. Pure. */
 export function promptFiles(parts: ReadonlyArray<Record<string, unknown>>): MessageFile[] {
   const files: MessageFile[] = [];
@@ -231,7 +341,7 @@ export function promptFiles(parts: ReadonlyArray<Record<string, unknown>>): Mess
 
 /**
  * A person's prompt reached `sessionId` (`POST …/prompts`): store it in the
- * chat's DM when the session is a chat's own session and `kortix_bot` is on.
+ * chat's DM when the session is a chat's own session and `kortix_v2_ux` is on.
  * `promptId` (the prompt's command id) is the message id, so a retry stores it
  * once. Nothing for any other session. Never throws: returns null on a
  * failure, logged.
@@ -245,10 +355,10 @@ export async function insertPersonMessage(input: {
   text: string;
   parts: ReadonlyArray<Record<string, unknown>>;
 }): Promise<{ message: BotMessage; created: boolean; agentName: string } | null> {
-  if (!resolveFeatureFlag(input.projectMetadata, 'kortix_bot')) return null;
+  if (!resolveFeatureFlag(input.projectMetadata, 'kortix_v2_ux')) return null;
   try {
     const chat = await agentChatOfSession(input.sessionId, input.projectId);
-    if (!chat || chat.trigger !== 'chat') return null;
+    if (!chat || chat.trigger === 'child') return null;
     const stored = await insertChatMessage({
       messageId: input.promptId,
       chatId: chat.chatId,
@@ -258,11 +368,13 @@ export async function insertPersonMessage(input: {
       sessionId: input.sessionId,
       runId: chat.runId,
       taskId: null,
+      // A prompt sent to a thread's worker directly (an older client) is a reply in its thread.
+      threadRootId: chat.threadRootId,
       text: input.text.trim().slice(0, BOT_LIMITS.message_text_max),
       files: promptFiles(input.parts),
     });
     if (!stored || stored.row.chatId !== chat.chatId) return null;
-    return { message: serializeChatMessage(stored.row), created: stored.created, agentName: chat.agentName };
+    return { message: serializeChatMessage(stored.row, input.projectId), created: stored.created, agentName: chat.agentName };
   } catch (error) {
     warn('person message not stored', input.sessionId)(error);
     return null;
@@ -271,7 +383,7 @@ export async function insertPersonMessage(input: {
 
 /** A queued prompt's text changed (`PATCH …/prompts/:id`): its person row follows. Never throws. */
 export async function editPersonMessage(projectMetadata: unknown, promptId: string, text: string): Promise<void> {
-  if (!resolveFeatureFlag(projectMetadata, 'kortix_bot')) return;
+  if (!resolveFeatureFlag(projectMetadata, 'kortix_v2_ux')) return;
   await db
     .update(agentChatMessages)
     .set({ text: text.trim().slice(0, BOT_LIMITS.message_text_max) })
@@ -281,7 +393,7 @@ export async function editPersonMessage(projectMetadata: unknown, promptId: stri
 
 /** A queued prompt was cancelled (`DELETE …/prompts/:id`): its person row goes. Never throws. */
 export async function deletePersonMessage(projectMetadata: unknown, promptId: string): Promise<void> {
-  if (!resolveFeatureFlag(projectMetadata, 'kortix_bot')) return;
+  if (!resolveFeatureFlag(projectMetadata, 'kortix_v2_ux')) return;
   await db
     .delete(agentChatMessages)
     .where(and(eq(agentChatMessages.messageId, promptId), eq(agentChatMessages.author, 'person')))
@@ -298,7 +410,7 @@ function likeLiteral(text: string): string {
  * (exclusive), oldest first. `q`: only messages whose text contains it,
  * case-insensitive. `has_more`: an older matching message exists.
  */
-export async function listChatMessages(chatId: string, query: BotMessagesQuery): Promise<BotMessagesResponse> {
+export async function listChatMessages(chatId: string, projectId: string, query: BotMessagesQuery): Promise<BotMessagesResponse> {
   const limit = Math.min(Math.max(1, query.limit ?? 50), BOT_LIMITS.messages_page_max);
   const q = query.q?.trim();
   const rows = await db
@@ -309,17 +421,20 @@ export async function listChatMessages(chatId: string, query: BotMessagesQuery):
         eq(agentChatMessages.chatId, chatId),
         query.before !== undefined ? lt(agentChatMessages.seq, query.before) : undefined,
         q ? ilike(agentChatMessages.text, `%${likeLiteral(q)}%`) : undefined,
+        query.thread_root_id
+          ? or(eq(agentChatMessages.messageId, query.thread_root_id), eq(agentChatMessages.threadRootId, query.thread_root_id))
+          : undefined,
       ),
     )
     .orderBy(desc(agentChatMessages.seq))
     .limit(limit + 1);
-  return { messages: rows.slice(0, limit).reverse().map(serializeChatMessage), has_more: rows.length > limit };
+  return { messages: rows.slice(0, limit).reverse().map((row) => serializeChatMessage(row, projectId)), has_more: rows.length > limit };
 }
 
 /**
  * The chat of a session that calls with its own token. `403 bot_forbidden`
  * for any other caller; `404 bot_not_found` when the session is no chat
- * session or run of a Bot in this workspace, or `kortix_bot` is off there.
+ * session or run of a Bot in this workspace, or `kortix_v2_ux` is off there.
  */
 export async function ownSessionChat(project: ProjectRow, actor: BotActor, sessionId: string): Promise<ChatOfSession> {
   if (!actor.sessionId || actor.sessionId !== sessionId) throw botForbidden("Only the session's own token reads or posts its chat.");
@@ -341,19 +456,91 @@ async function sessionAgentName(sessionId: string): Promise<string | null> {
 /** The chat's whole DM, one page, read by one of its sessions (`GET …/sessions/:id/chat-messages`). */
 export async function listSessionChatMessages(project: ProjectRow, actor: BotActor, sessionId: string, query: BotMessagesQuery): Promise<BotMessagesResponse> {
   const chat = await ownSessionChat(project, actor, sessionId);
-  return listChatMessages(chat.chatId, query);
+  return listChatMessages(chat.chatId, chat.projectId, query);
+}
+
+/**
+ * The artifacts a post names (`body.artifacts`), as ids, deduplicated, in
+ * order. Each must be an artifact of the chat's workspace that the posting
+ * session may view (`mayView` with its own `viewer`, as the artifact routes
+ * ask). An unknown id, another workspace's, one the session may not view, and
+ * a session with no artifact access (`viewer` null) all answer the same `400
+ * bot_invalid`, so the answer never tells a hidden artifact from a missing one.
+ */
+export async function namedArtifacts(projectId: string, refs: readonly string[], viewer: Viewer | null): Promise<string[]> {
+  const ids: string[] = [];
+  for (const raw of refs) {
+    const unavailable = () => botInvalid(`No artifact ${raw.trim().slice(0, 200)} is available to this session in this workspace. Pass the id or URL of an artifact of this workspace.`);
+    const ref = artifactRefOf(raw);
+    if (!ref || (ref.projectId && ref.projectId !== projectId.toLowerCase()) || !viewer) throw unavailable();
+    if (ids.includes(ref.artifactId)) continue;
+    const row = await getArtifact(projectId, ref.artifactId);
+    if (!row || !(await mayView(row, viewer))) throw unavailable();
+    ids.push(ref.artifactId);
+  }
+  return ids;
+}
+
+/** No earlier message of `chatId` carries the outer `artifacts` row (one jsonb containment probe). */
+const notCarriedIn = (chatId: string) =>
+  sql`not exists (select 1 from ${agentChatMessages} m where m.chat_id = ${chatId}::uuid and m.artifacts @> jsonb_build_array(jsonb_build_object('artifact_id', ${qualifiedColumn(artifacts.artifactId)}::text)))`;
+
+/**
+ * The artifacts a reply of `sessionId` hands over by itself, after `named`
+ * (the ones it names), at most {@link MESSAGE_ARTIFACTS_MAX} in all: the
+ * workspace's artifacts whose link is in `text`, in text order, then the ones
+ * the session created, oldest first. Only those no earlier message of the
+ * chat carries, so each artifact is handed over once. A link in the text
+ * reveals nothing new (the reader already has it); the client loads each
+ * preview with the reader's own access. One query each.
+ */
+export async function replyArtifacts(
+  chat: { chatId: string; projectId: string },
+  sessionId: string,
+  text: string,
+  named: readonly string[] = [],
+): Promise<MessageArtifact[]> {
+  const ids = [...named];
+  const room = () => MESSAGE_ARTIFACTS_MAX - ids.length;
+  const linked = artifactIdsInText(text, chat.projectId).filter((id) => !ids.includes(id));
+  if (linked.length > 0 && room() > 0) {
+    const rows = await db
+      .select({ artifactId: artifacts.artifactId })
+      .from(artifacts)
+      .where(and(eq(artifacts.projectId, chat.projectId), inArray(artifacts.artifactId, linked), notCarriedIn(chat.chatId)));
+    const found = new Set(rows.map((row) => row.artifactId.toLowerCase()));
+    ids.push(...linked.filter((id) => found.has(id)).slice(0, room()));
+  }
+  if (room() > 0) {
+    const rows = await db
+      .select({ artifactId: artifacts.artifactId })
+      .from(artifacts)
+      .where(and(eq(artifacts.projectId, chat.projectId), eq(artifacts.createdBySessionId, sessionId), notCarriedIn(chat.chatId)))
+      .orderBy(asc(artifacts.createdAt))
+      .limit(MESSAGE_ARTIFACTS_MAX);
+    for (const row of rows) {
+      const id = row.artifactId.toLowerCase();
+      if (room() > 0 && !ids.includes(id)) ids.push(id);
+    }
+  }
+  return ids.map((artifact_id) => ({ artifact_id }));
 }
 
 /**
  * A post from the chat session or one of its runs (`kortix board post`,
  * `POST …/sessions/:id/chat-messages`). `message_id`, when given, makes a
  * retry return the same message. `created`: false for a retry.
+ *
+ * Artifacts: the ones `body.artifacts` names ({@link namedArtifacts}, read
+ * with `opts.artifactViewer`, the posting session's own artifact access),
+ * then the ones the reply hands over by itself ({@link replyArtifacts}).
  */
 export async function postAgentMessage(
   project: ProjectRow,
   actor: BotActor,
   sessionId: string,
   body: PostChatMessageBody,
+  opts: { artifactViewer?: Viewer | null } = {},
 ): Promise<{ message: BotMessage; created: boolean; agentName: string }> {
   const chat = await ownSessionChat(project, actor, sessionId);
   const text = body.text.trim();
@@ -365,6 +552,8 @@ export async function postAgentMessage(
     if (!path) throw botInvalid(`A posted file lies under ${FILE_ROOTS.join(' or ')}: ${file.path.slice(0, 200)}`);
     files.push({ path, kind: fileKindOf(path) });
   }
+  const named = await namedArtifacts(chat.projectId, body.artifacts ?? [], opts.artifactViewer ?? null);
+  const handedOver = await replyArtifacts(chat, sessionId, text, named);
   const stored = await insertChatMessage({
     messageId: body.message_id ?? randomUUID(),
     chatId: chat.chatId,
@@ -374,12 +563,16 @@ export async function postAgentMessage(
     sessionId,
     runId: chat.runId,
     taskId: chat.taskId,
+    // A thread's worker (or work it started) posts into that thread: the run decides, never the body.
+    threadRootId: chat.threadRootId,
+    agentName: chat.agentName || null,
     text,
     files,
+    artifacts: handedOver,
   });
   if (!stored) throw botNotFound();
   if (stored.row.chatId !== chat.chatId || stored.row.author !== 'agent') throw botInvalid('message_id names another message.');
-  return { message: serializeChatMessage(stored.row), created: stored.created, agentName: chat.agentName };
+  return { message: serializeChatMessage(stored.row, chat.projectId), created: stored.created, agentName: chat.agentName };
 }
 
 /** What a turn end tells the auto-post (`publishTurnEnd`). */
@@ -417,16 +610,19 @@ async function turnStartOf(chatId: string, sessionId: string, turnMessageId: str
  * visible text to the DM, unless it is empty or equals a message this session
  * already posted since the turn started. An aborted or failed turn that wrote
  * text posts it too: the person saw it stream. Only a chat's own session, only
- * an end with a turn id, only while `kortix_bot` is on. The text comes from
+ * an end with a turn id, only while `kortix_v2_ux` is on. The text comes from
  * the end frame, else (absent or blank) from the stored session log. When no
  * turn start is known, the already-posted check is skipped. One row per turn.
- * Never throws. Returns the stored message, or null when nothing was posted.
+ * The row carries the artifacts the turn hands over (`replyArtifacts`): the ones
+ * it made and the ones its text links, not handed over before. Never throws.
+ * Returns the stored message, or null when nothing was posted.
  */
 export async function autoPostTurnReply(input: TurnReplyInput): Promise<BotMessage | null> {
   if (!input.turnMessageId) return null;
   try {
     const chat = await agentChatOfSession(input.sessionId);
-    if (!chat || !chat.flagOn || chat.trigger !== 'chat') return null;
+    // A thread's worker or the chat's session from before threads; background work reports to its parent instead.
+    if (!chat || !chat.flagOn || chat.trigger === 'child') return null;
     const messageId = autoPostMessageId(input.sessionId, input.turnMessageId);
     if (await messageById(messageId)) return null;
     // The frame's text is relayed to markdown already; the stored log's is turned into markdown here, the same way.
@@ -463,8 +659,12 @@ export async function autoPostTurnReply(input: TurnReplyInput): Promise<BotMessa
       sessionId: input.sessionId,
       runId: chat.runId,
       taskId: null,
+      threadRootId: chat.threadRootId,
+      agentName: chat.agentName || null,
       text,
       files: [],
+      // The deck or page this turn made, even when the agent never named it.
+      artifacts: await replyArtifacts(chat, input.sessionId, text),
     });
     if (!stored?.created) return null;
     // Counts only, for the person whose chat it is (the bot_task_* precedent).
@@ -475,7 +675,7 @@ export async function autoPostTurnReply(input: TurnReplyInput): Promise<BotMessa
       dedupeKey: stored.row.messageId,
       properties: { project_id: chat.projectId, author: 'agent', via: 'auto', bot_kind: botKindOf(chat.agentName) },
     });
-    return serializeChatMessage(stored.row);
+    return serializeChatMessage(stored.row, chat.projectId);
   } catch (error) {
     warn('turn reply not posted', input.sessionId)(error);
     return null;

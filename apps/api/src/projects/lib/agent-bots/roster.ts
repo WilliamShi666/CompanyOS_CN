@@ -1,5 +1,5 @@
 /**
- * The Bots of a workspace (v1, flag `kortix_bot`): the primary agents of its
+ * The Bots of a workspace (v1, flag `kortix_v2_ux`): the primary agents of its
  * kortix.yaml, My Kortix first when `builtin_agents.my_kortix` is on. One rule
  * (D1): `agents.<slug>.primary: true`. A non-primary agent is never a Bot,
  * also when it is the `default_agent`.

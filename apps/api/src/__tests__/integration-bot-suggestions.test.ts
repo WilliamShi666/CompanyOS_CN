@@ -1,6 +1,6 @@
 /**
  * Integration test (real local DB, real routes, real git): Bot task
- * suggestions (flag `kortix_bot`, projects/lib/agent-bots/suggestions.ts and
+ * suggestions (flag `kortix_v2_ux`, projects/lib/agent-bots/suggestions.ts and
  * the suggestion rules of tasks.ts).
  *
  * People: OWNER (account owner), A (a member with a grant on `ledger`, a chat
@@ -65,7 +65,7 @@ agents:
     tools: "*"
 `;
 
-const FLAGS = { experimental: { kortix_bot: true } };
+const FLAGS = { experimental: { kortix_v2_ux: true } };
 const ACCOUNT = crypto.randomUUID();
 const PROJECT = crypto.randomUUID();
 const FLAG_OFF_PROJECT = crypto.randomUUID();

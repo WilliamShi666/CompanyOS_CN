@@ -103,7 +103,7 @@ const TOGGLE_EFFECTS: Partial<Record<FeatureFlagKey, ToggleEffect>> = {
   },
   // Bots v1: a primary agent's session mounts its own folder at /drives/agent only while the
   // flag is on (drives/agent-folder.ts). Running sessions gain or lose it now, not at next boot.
-  kortix_bot: async ({ projectId }) => {
+  kortix_v2_ux: async ({ projectId }) => {
     await enforceDriveMounts({ projectId });
   },
   // Off: drop every provider instance so no delivery outlives the switch.

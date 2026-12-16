@@ -96,7 +96,7 @@ const SESSION_GRANT = ['project.read', 'project.file.read', 'project.file.write'
 /**
  * A workspace served from its volume with `path_access` on, its CRM synced,
  * a shared account and a private account of `member` (a manager who manages
- * `/Agents/alpha.yaml`), and the bearer of each person.
+ * `/Config/agents/alpha.yaml`), and the bearer of each person.
  */
 async function world() {
   const w = await fx.workspace('on', { main: CONFIG, volume: CONFIG });
@@ -104,7 +104,7 @@ async function world() {
   await sync.syncProjectConnectors(w.projectId, w.accountId);
   const [crm] = await db.select({ id: connectors.connectorId }).from(connectors).where(and(eq(connectors.projectId, w.projectId), eq(connectors.slug, CRM)));
   const member = await personWithId(w, { projectRole: 'manager' }, 'account-owner');
-  await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: member.userId }, 'manage');
+  await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: member.userId }, 'manage');
   for (const [label, ownerType] of [['Shared inbox', 'project'], ['Private inbox', 'member']] as const) {
     await db.insert(connectorConnections).values({ accountId: w.accountId, projectId: w.projectId, connectorId: crm!.id, ownerType, ownerId: ownerType === 'member' ? member.userId : null, label, status: 'active' });
   }
@@ -190,7 +190,7 @@ describe("path_access on: only a private account's owner gives it to an agent in
     const { w, member, privateEntry } = await world();
     // alpha's own session, on its own file: no other agent's grants to hold (AD20), so the owner check is what holds it.
     const serviceAccountId = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'alpha' });
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'service_account', id: serviceAccountId }, 'manage');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'service_account', id: serviceAccountId }, 'manage');
     // Started by the account owner: an agent is never the person, so it gives no private account.
     const session = await fx.agentSession(w, member.userId, [...SESSION_GRANT, 'project.connector.write'], 'alpha');
 

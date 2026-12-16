@@ -158,8 +158,9 @@ export function FolderAccessPanel({
 
 /**
  * The title line of a config path that everyone in the workspace reaches at
- * `level`, never more than decision AD45 grants: on `/Agents` the agents each
- * person may use, on `/Agents/<n>.yaml` the people who may use `<n>`.
+ * `level`, never more than decision AD45 grants: on `/Config/agents` the
+ * agents each person may use, on `/Config/agents/<n>.yaml` the people who
+ * may use `<n>`.
  */
 export function generalAccessTitle(t: ReturnType<typeof useTranslations>, path: string, level: Exclude<FolderAccess, 'none'>): string {
   const audience = generalAudienceAt(path);
@@ -173,7 +174,7 @@ function ConfigAccessSummary({ view }: { view: FolderAccessView }) {
   const t = useTranslations('drives');
   const audience = useMemo(() => configAudience(view), [view]);
   const everyone = view.general ? workspaceLevel(audience) : (view.generalAccess?.others ?? 'none');
-  // Never more than decision AD45 grants: on /Agents the agents each person may use, on an agent's file the people who may use it.
+  // Never more than decision AD45 grants: on /Config/agents the agents each person may use, on an agent's file the people who may use it.
   const reach = generalAudienceAt(view.path);
   const everyoneLabel = reach.kind === 'agentUsers' ? t('folderInfo.audienceAgentUsers', { agent: reach.agent }) : t('folderShare.everyone');
   const everyoneMeta =

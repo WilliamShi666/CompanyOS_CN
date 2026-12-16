@@ -1,7 +1,7 @@
 /**
  * Sharing a path of the config tree (Drive-style Access Plan A2.5, decision
  * AD18), for the Drive access routes (drives/routes.ts) while `path_access`
- * is on: `/Agents`, `/Skills`, `/Config` and every path below them.
+ * is on: `/Config/agents`, `/Config/skills`, `/Config` and every path below them.
  *
  * - A share is a config grant (`object_type = 'config'`, iam/path-access.ts
  *   `setConfigGrant`), to a person, a team or an agent, at read, write or
@@ -12,18 +12,18 @@
  *   (a key never exceeds its scope; the owner's role does not widen it).
  * - A path takes the level of its level tree path (iam/path-access.ts
  *   `levelTreeOf`): `/Config/agents/<n>.md` is decided at
- *   `/Agents/<n>.yaml`, so it is shared there, never on its own path.
+ *   `/Config/agents/<n>.yaml`, so it is shared there, never on its own path.
  * - The agent and skill read scope applies: a path of an agent or a skill
  *   IAM closes to the caller, with no grant that opens it, is at none and
  *   answers 404, owner and admin aside (IAM closes nothing to them). A
- *   caller to whom IAM closes an agent never manages `/Agents` by its
+ *   caller to whom IAM closes an agent never manages `/Config/agents` by its
  *   role: a share of it would open that agent.
  * - The path must exist at the config head: a file or a folder the served
  *   version holds, or a top folder of the tree.
  * - The listing shows the grants on the path and on every folder above it,
  *   and the role rule as "general access", computed per request and never
  *   stored (like `/Project`): who holds the path's write action gets write
- *   (manage in `/Agents`), everyone else with project access reads it.
+ *   (manage in `/Config/agents`), everyone else with project access reads it.
  * - Stored general access (Drive-style Access Plan A2.12, decisions AD38,
  *   AD40, AD43; iam/path-access.ts `generalAccessOn`): the listing also
  *   shows the general access rows on the path and above it
@@ -92,7 +92,7 @@ export interface ConfigShareView {
   grants: ConfigGrantRow[];
   /**
    * The role rule at the path: who holds `action` has `level`; everyone else with project access (a plain member) has
-   * `others` (`configRoleRuleOthersLevel`: read in `/Agents`, none in `/Skills` and `/Config`). With stored general
+   * `others` (`configRoleRuleOthersLevel`: read in `/Config/agents`, none in `/Config/skills` and `/Config`). With stored general
    * access ({@link generalLegacyOf}): computed from `generalRows`.
    */
   general: { action: ConfigWriteAction; level: FolderLevel; others: 'read' | 'none' };
@@ -147,7 +147,7 @@ export async function configShareView(actor: Actor, projectId: string, tree: str
   const may = (a: string) => (a === action && writes.allowed) || (a === PROJECT_ACTIONS.PROJECT_FILE_READ && reads.allowed);
   // The read scope (projects/lib/project-resources.ts): the agent or the skill a path belongs to, by name.
   const closed = closedName(at, (name) => !agents.usable(name), (slug) => !skills.usable(slug));
-  const raw = configShareLevel(at, root, may, { ...principal, seeded }, { closed, holdsClosed: at === CONFIG_TREE.agents && !agents.everyUsable });
+  const raw = configShareLevel(at, root, may, { ...principal, seeded }, { closed, holdsClosed: holdsClosedAgents(at, agents.everyUsable) });
   // A session that acts as its person (My Kortix) reads at most (OQ1).
   const level: PathLevel = principal.kind === 'borrowed' && raw !== 'none' ? 'read' : raw;
   const ownerOrAdmin = role === 'owner' || role === 'admin';
@@ -200,7 +200,7 @@ export async function shareableTrees(actor: Actor, projectId: string, trees: rea
     if (!writes.has(action)) writes.set(action, (await authorize(actor, action, project)).allowed);
     const may = (a: string) => (a === action && writes.get(action) === true) || (a === PROJECT_ACTIONS.PROJECT_FILE_READ && reads.allowed);
     const closed = closedName(at, (name) => !agents.usable(name), (slug) => !skills.usable(slug));
-    const raw = configShareLevel(at, root, may, { ...principal, seeded }, { closed, holdsClosed: at === CONFIG_TREE.agents && !agents.everyUsable });
+    const raw = configShareLevel(at, root, may, { ...principal, seeded }, { closed, holdsClosed: holdsClosedAgents(at, agents.everyUsable) });
     const level: PathLevel = principal.kind === 'borrowed' && raw !== 'none' ? 'read' : raw;
     const inScope = !principal.keyScopes || keyScopeAllows(principal.keyScopes, action);
     if (inScope && (level === 'manage' || ownerOrAdmin)) out.add(tree);
@@ -221,9 +221,19 @@ export async function sharesAsOwner(actor: Actor, projectId: string): Promise<bo
 }
 
 /**
+ * Whether folder `at` holds the agent files while IAM closes an agent to the
+ * caller (`everyUsable` false): `/Config/agents`, and `/Config` above it
+ * (decision AD81). A share there would open what the caller cannot see, so
+ * the rule gives it write at most.
+ */
+function holdsClosedAgents(at: string, everyUsable: boolean): boolean {
+  return !everyUsable && pathWithinFolder(CONFIG_TREE.agents, at);
+}
+
+/**
  * Whether level tree path `at` belongs to an agent or a skill the read scope
- * closes: `/Agents/<name>.yaml` (or `.yml`) of a closed agent name, and
- * `/Skills/<slug>` or a path below it of a closed skill slug (`skillIdsOfTree`). A top folder
+ * closes: `/Config/agents/<name>.yaml` (or `.yml`) of a closed agent name, and
+ * `/Config/skills/<slug>` or a path below it of a closed skill slug (`skillIdsOfTree`). A top folder
  * belongs to none.
  */
 function closedName(at: string, closedAgent: (name: string) => boolean, closedSkill: (slug: string) => boolean): boolean {

@@ -289,7 +289,7 @@ export async function assertProjectUserWith(
 /**
  * The gate of a route that writes agent `agentName`'s permission lines outside
  * its file (Drive-style Access Plan AD13, M4): manage on the agent's file
- * `/Agents/<name>.yaml`. IAM's `project.agent.write` gives manage (the role
+ * `/Config/agents/<name>.yaml`. IAM's `project.agent.write` gives manage (the role
  * rule). With `path_access` on and the config volume serving the workspace,
  * after IAM refused for the role, the person's level on the file decides
  * (`personAgentFileLevel`, A2.11; PR4b, A7.4): any level the person reads

@@ -8,7 +8,7 @@
  * - `held=person`: the people's suggestions (`head_ref` `held:person`);
  *   `held=session`: the agent sessions' held changes (`held:<session_id>`);
  *   `held=any`: both. Any other value is a 400.
- * - `path=<tree path>` (`/Agents`, `/Skills`, `/Config` or a path below one):
+ * - `path=<tree path>` (`/Config/agents`, `/Config/skills`, `/Config` or a path below one):
  *   the held changes whose held files are at that Files tree path or below
  *   it (iam/path-access.ts `treePath`). A merged or closed one keeps no held
  *   files, so it never matches. Any other path is a 400.
@@ -92,22 +92,22 @@ describe('held: the suggestions, filtered before the page is cut', () => {
     expect((await list(w, suggester.bearer, '?held=person')).ids).toEqual([person]);
     const other = await personWithId(w, { actions: GIT_READ }, 'other');
     expect((await list(w, other.bearer, '?held=person')).ids).toEqual([]);
-    expect((await list(w, other.bearer, `?path=${encodeURIComponent('/Agents/writer-edit.yaml')}`)).ids).toEqual([]);
+    expect((await list(w, other.bearer, `?path=${encodeURIComponent('/Config/agents/writer-edit.yaml')}`)).ids).toEqual([]);
   });
 });
 
 describe('path: the held changes that change a Files tree path', () => {
-  test('a file, its folder and its top folder match; another path does not; a merged or closed one keeps no files', async () => {
+  test('a file, its folder and /Config, the root of every config path (AD81), match; another path does not; a merged or closed one keeps no files', async () => {
     const { w, person, session } = await suggestions();
     const at = async (path: string, extra = '') => (await list(w, w.token, `?path=${encodeURIComponent(path)}${extra}`)).ids;
-    expect(await at('/Agents/writer-edit.yaml')).toEqual([person]);
-    expect(await at('/Agents')).toEqual([person]);
+    expect(await at('/Config/agents/writer-edit.yaml')).toEqual([person]);
+    expect(await at('/Config/agents')).toEqual([person]);
     expect(await at('/Config/workflows/drafter.md')).toEqual([session]);
     expect(await at('/Config/workflows')).toEqual([session]);
-    expect(await at('/Config')).toEqual([session]);
-    expect(await at('/Skills')).toEqual([]);
-    expect(await at('/Agents/writer.yaml')).toEqual([]);
-    expect(await at('/Agents/writer-edit.yaml', '&held=session')).toEqual([]);
+    expect((await at('/Config')).sort()).toEqual([person, session].sort());
+    expect(await at('/Config/skills')).toEqual([]);
+    expect(await at('/Config/agents/writer.yaml')).toEqual([]);
+    expect(await at('/Config/agents/writer-edit.yaml', '&held=session')).toEqual([]);
 
     const closed = await call(w, 'POST', `/v1/projects/${w.projectId}/change-requests/${session}/close`, {});
     expect(closed.status).toBe(200);
@@ -116,9 +116,10 @@ describe('path: the held changes that change a Files tree path', () => {
 
   test('a path outside the config tree, or one that climbs: 400', async () => {
     const { w } = await suggestions();
-    for (const path of ['/team', 'Agents', '/Agents/../Users', '/Agents/', '/Config//x']) {
+    // `/Agents` is the Drive's (AD81): the old tree path of an agent file is no config path.
+    for (const path of ['/team', 'Agents', '/Agents/writer-edit.yaml', '/Skills', '/Config/agents/../Users', '/Config/agents/', '/Config//x']) {
       const r = await list(w, w.token, `?path=${encodeURIComponent(path)}`);
-      expect([path, r.status, r.body.error]).toEqual([path, 400, 'Invalid path: name a path in /Agents, /Skills or /Config']);
+      expect([path, r.status, r.body.error]).toEqual([path, 400, 'Invalid path: name a path in /Config']);
     }
   });
 });

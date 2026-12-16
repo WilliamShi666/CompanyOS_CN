@@ -1,5 +1,5 @@
 /**
- * Who may prompt a Bot's chat (flag `kortix_bot`). Agents are deny-by-default
+ * Who may prompt a Bot's chat (flag `kortix_v2_ux`). Agents are deny-by-default
  * for a project `member` (agent-access.ts), but a Bot's chat is shared with
  * every person who may use the Bot (`botAccess(...).use`). This file answers
  * one question for the agent gate: is `sessionId` a chat session of a Bot of

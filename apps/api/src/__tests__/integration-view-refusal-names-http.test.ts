@@ -94,8 +94,8 @@ describe('view mode: the hold sentence of a shared prompt file names the other a
 
   test.each([
     [[], false, false],
-    [['/Agents'], false, true],
-    [['/Agents'], true, true],
+    [['/Config/agents'], false, true],
+    [['/Config/agents'], true, true],
   ] as const)('worker (read grants %p; IAM closes agent secret to people: %p) writes the shared prompt: held; the sentence names agent "secret" exactly when the session reads its file: %p', async (reads, closed, named) => {
     const w = await workspace(true, { files, reads: [...reads] });
     // An agent's reads are its levels: IAM's agent grants close an agent to people, never to an agent principal.
@@ -127,17 +127,17 @@ describe('view mode: a trigger refusal names the trigger only to a reader of the
   const FIX = agentFile('b', 'run: ./synthetic.sh');
 
   /**
-   * A view-mode workspace with {@link files} (`worker` reads `workerReads` by grants and manages `/Agents`), and a
-   * person who may not run `b`: no `project.file.read`, manage on `/Agents` by a config grant, and with
+   * A view-mode workspace with {@link files} (`worker` reads `workerReads` by grants and manages `/Config/agents`), and a
+   * person who may not run `b`: no `project.file.read`, manage on `/Config/agents` by a config grant, and with
    * `personReadsConfig` read on `/Config` (the root manifest) too.
    */
   async function world(personReadsConfig: boolean, workerReads: string[] = []) {
     const w = await workspace(true, { files, reads: workerReads });
     await closeAgent(w, 'b');
     const worker = { type: 'service_account' as const, id: await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'worker' }) };
-    await storeGrant(w, 'config', '/Agents', worker, 'manage');
+    await storeGrant(w, 'config', '/Config/agents', worker, 'manage');
     const person = await fx.personWithout(w, ['project.file.read']);
-    await storeGrant(w, 'config', '/Agents', { type: 'user', id: person.userId }, 'manage');
+    await storeGrant(w, 'config', '/Config/agents', { type: 'user', id: person.userId }, 'manage');
     if (personReadsConfig) await storeGrant(w, 'config', '/Config', { type: 'user', id: person.userId }, 'read');
     return { w, person };
   }

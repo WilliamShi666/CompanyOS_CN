@@ -167,6 +167,7 @@ export {
   getChangeRequestMergePreview,
   openChangeRequest,
   closeChangeRequest,
+  reopenChangeRequest,
   revertChangeRequest,
   listProjectBranches,
 } from '@kortix/sdk';

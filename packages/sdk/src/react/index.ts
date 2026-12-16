@@ -232,6 +232,7 @@ export {
   useUnarchiveBot,
   useUpdateBot,
 } from './use-bots';
+export { useBotThreadLiveReply } from './use-bot-thread-live-reply';
 export {
   BOT_SUGGESTIONS_WAIT_MS,
   prefetchBotTask,
@@ -249,7 +250,17 @@ export {
   type BotTaskDraft,
   type BotTaskReplyBubble,
 } from './use-bot-tasks';
-export { useBotMessages, type BotMessagesView } from './use-bot-messages';
+export { useBotMessages, useSendBotMessage, type BotMessageDraft, type BotMessagesView } from './use-bot-messages';
+export {
+  useBoardChannel,
+  useBoardChannelMessages,
+  useBoardChannels,
+  useBoardChannelWorkers,
+  useCreateBoardChannel,
+  usePostBoardChannelMessage,
+  useUpdateBoardChannel,
+  type BoardChannelMessageDraft,
+} from './use-board-channels';
 export {
   useWorkspaceCalendarActions,
   useWorkspaceCalendarItem,

@@ -35,6 +35,7 @@ import {
   isReviewVerdict,
   isSubmittableKind,
   listInboxItems,
+  lowRiskReadyTotal,
   reviewSummary,
   serializeReviewItem,
 } from '../review-items';
@@ -66,8 +67,9 @@ export function registerReviewItemsRoutes(): void {
           z.object({
             needs_you_total: z.number().int(),
             needs_you_by_session: z.record(z.string(), z.number().int()),
+            segment_totals: z.object({ waiting: z.number().int(), done: z.number().int() }),
           }),
-          'Needs-you counts',
+          'Needs-you counts, and how many items Waiting and Done hold',
         ),
         ...errors(403, 404),
       },
@@ -105,7 +107,7 @@ export function registerReviewItemsRoutes(): void {
       tags: ['review'],
       summary: 'List review items (approvals and change requests)',
       description:
-        'One page of the inbox: Needs you, then Waiting, then Done, newest first within each. Pass `next_cursor` back as `cursor` for the next page; `null` means the last page. A walk is not a snapshot: an item whose status changes between two pages can come back on a later page or be missed.',
+        'One page of the inbox: Needs you, then Waiting, then Done. Needs you and Waiting are newest first by when they were raised; Done is newest first by when they were decided. `low_risk_ready_total` counts every open change the caller may read that is low risk and ready to merge, on every page. Pass `next_cursor` back as `cursor` for the next page; `null` means the last page. A walk is not a snapshot: an item whose status changes between two pages can come back on a later page or be missed.',
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string() }),
@@ -123,7 +125,7 @@ export function registerReviewItemsRoutes(): void {
       },
       responses: {
         200: json(
-          z.object({ review_items: z.array(AnyObject), next_cursor: z.string().nullable() }),
+          z.object({ review_items: z.array(AnyObject), next_cursor: z.string().nullable(), low_risk_ready_total: z.number().int().optional() }),
           'Review items',
         ),
         ...errors(400, 403, 404),
@@ -162,19 +164,28 @@ export function registerReviewItemsRoutes(): void {
       const after = rawCursor ? decodeInboxCursor(rawCursor) : null;
       if (rawCursor && !after) return c.json({ error: 'Invalid cursor' }, 400);
 
-      const page = await listInboxItems(
-        projectId,
-        {
-          segment: segment as ReviewSegment | undefined,
-          kind: kind as (typeof KINDS)[number] | undefined,
-          sessionId: sessionId ?? undefined,
-          limit,
-          after,
-        },
-        () => approvalCallerOf(c, loaded, projectId),
-        await projectReadView(c, loaded),
-      );
-      return c.json({ review_items: page.items, next_cursor: page.nextCursor });
+      const view = await projectReadView(c, loaded);
+      const [page, lowRiskReady] = await Promise.all([
+        listInboxItems(
+          projectId,
+          {
+            segment: segment as ReviewSegment | undefined,
+            kind: kind as (typeof KINDS)[number] | undefined,
+            sessionId: sessionId ?? undefined,
+            limit,
+            after,
+          },
+          () => approvalCallerOf(c, loaded, projectId),
+          view,
+        ),
+        // Every page, not only this one: "Low risk N" and Merge all count from it.
+        lowRiskReadyTotal(projectId, view).catch(() => null),
+      ]);
+      return c.json({
+        review_items: page.items,
+        next_cursor: page.nextCursor,
+        ...(lowRiskReady === null ? {} : { low_risk_ready_total: lowRiskReady }),
+      });
     },
   );
 

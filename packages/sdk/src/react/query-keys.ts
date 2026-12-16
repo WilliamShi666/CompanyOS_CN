@@ -295,6 +295,8 @@ export const qk = {
 
     /** `getReviewSummary` — the needs-you counts the always-mounted badges poll. */
     reviewSummary: (id: string) => [...qk.project.scope(id), 'review-summary'] as const,
+    /** `getReviewPolicy` — the workspace review policy (reminders and dismissal). */
+    reviewPolicy: (id: string) => [...qk.project.scope(id), 'review-policy'] as const,
     /** Invalidation prefix for every page set `useReviewItemPages` caches.
      *  Never pass this as a `queryKey`. */
     reviewItemsScope: (id: string) => [...qk.project.scope(id), 'review-items'] as const,
@@ -752,7 +754,7 @@ export const qk = {
     goal: (id: string, goalId: string) => [...qk.project.goals(id), 'goal', goalId] as const,
     /** `listProjectGoalEvents` — one goal's audit trail. */
     goalEvents: (id: string, goalId: string) => [...qk.project.goals(id), 'events', goalId] as const,
-    /** Every Bot read of a project (flag `kortix_bot`). Each key below starts with it. */
+    /** Every Bot read of a project (flag `kortix_v2_ux`). Each key below starts with it. */
     bots: (id: string) => [...qk.project.scope(id), 'bots'] as const,
     /** Both `listBots` lists (with and without archived). A Bot write invalidates it. */
     botLists: (id: string) => [...qk.project.bots(id), 'list'] as const,
@@ -766,6 +768,10 @@ export const qk = {
     botRuns: (id: string, botId: string) => [...qk.project.bots(id), 'runs', botId] as const,
     /** `listBotMessages` — the pages of the caller's DM with one Bot (`useBotMessages`). Not under `bot`: a Bot write leaves the DM alone. */
     botMessages: (id: string, botId: string) => [...qk.project.bots(id), 'messages', botId] as const,
+    /** `listBotMessages({ thread_root_id })` — the pages of one thread of that DM (`useBotMessages({ threadRootId })`). Under `botMessages`: a send refreshes both. */
+    botThreadMessages: (id: string, botId: string, threadRootId: string) => [...qk.project.botMessages(id, botId), 'thread', threadRootId] as const,
+    /** `getSessionLogPage({ live })` — the newest log page of one thread worker session (`useBotThreadLiveReply`). */
+    botThreadLiveLog: (id: string, sessionId: string) => [...qk.project.bots(id), 'thread-live-log', sessionId] as const,
     /** `listBotInbox` — one Bot's inbox; with a status, that filter of it (under the unfiltered key). */
     botInbox: (id: string, botId: string, status?: string) =>
       status
@@ -796,6 +802,19 @@ export const qk = {
     /** `getNeedsYou` — the workspace feed; with a Bot slug, that Bot's items (under the unfiltered key). */
     needsYou: (id: string, bot?: string) =>
       bot ? ([...qk.project.bots(id), 'needs-you', bot] as const) : ([...qk.project.bots(id), 'needs-you'] as const),
+    /** Every Board read of a project (flag `kortix_v2_ux`). Each key below starts with it. */
+    board: (id: string) => [...qk.project.scope(id), 'board'] as const,
+    /** `listBoardChannels` — the workspace's channels (`useBoardChannels`). */
+    boardChannels: (id: string) => [...qk.project.board(id), 'channels'] as const,
+    /** `getBoardChannel` — one channel (`useBoardChannel`). A leaf: invalidating it leaves its messages and workers alone. */
+    boardChannel: (id: string, channelId: string) => [...qk.project.board(id), 'channel', channelId] as const,
+    /** `listBoardChannelMessages` — the pages of one channel (`useBoardChannelMessages`). */
+    boardChannelMessages: (id: string, channelId: string) => [...qk.project.board(id), 'messages', channelId] as const,
+    /** `listBoardChannelMessages({ thread_root_id })` — the pages of one thread. Under `boardChannelMessages`: a post refreshes both. */
+    boardChannelThreadMessages: (id: string, channelId: string, threadRootId: string) =>
+      [...qk.project.boardChannelMessages(id, channelId), 'thread', threadRootId] as const,
+    /** `listBoardChannelWorkers` — the sessions working on one channel's threads (`useBoardChannelWorkers`). */
+    boardChannelWorkers: (id: string, channelId: string) => [...qk.project.board(id), 'workers', channelId] as const,
     /** `listWorkspaceEvalSuites` — the `evals:` suites of kortix.yaml. Every eval key starts with it. */
     evals: (id: string) => [...qk.project.scope(id), 'evals'] as const,
     /** `listWorkspaceEvalJobs`, filtered by suite (`''`: every suite). */

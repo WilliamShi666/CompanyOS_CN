@@ -38,8 +38,9 @@ const HELP = help`Usage: kortix drive <subcommand> [options]
 
 The workspace's Files: one drive of folders. You reach your own folder
 (/Users/<name>) and the Drive of each agent you may use (/Agents/<agent>).
-Where Drive-style access is on, Files also holds the workspace's config:
-/Agents/<name>.yaml (one file per agent), /Skills/<name> and /Config.
+Where Drive-style access is on, Files also holds the workspace's config in
+one folder, /Config, path for path as in the repository: /Config/kortix.yaml,
+/Config/agents/<name>.yaml (one file per agent), /Config/skills/<name>.
 Every command acts as you, with your access. Inside a session it acts as the
 person who started the session, and works only in their own private session.
 
@@ -66,8 +67,8 @@ Subcommands:
   share <path> --everyone | --role <key|id> [--level read|write|manage]
                                     Set a config path's general access: what
                                     everyone in the workspace gets there, or
-                                    what everyone with a role gets on /Agents,
-                                    /Skills or /Config.
+                                    what everyone with a role gets on /Config
+                                    or on a file or folder directly in it.
   unshare <path> <grantId>          Stop one share or general access row (the
                                     id from \`access\`).
 

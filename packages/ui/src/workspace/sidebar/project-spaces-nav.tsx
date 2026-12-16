@@ -83,7 +83,7 @@ export function ProjectSpacesNav({
       <SidebarMenu className="gap-px" onKeyDown={moveFocus}>
         {/* The Review page, the same row the default sidebar shows first.
             Spacing, not a rule, sets Review apart from the spaces. */}
-        {/* Bots (`kortix_bot`) lead: the Bots row and one row per Bot. The icon rail draws its own. */}
+        {/* Bots (`kortix_v2_ux`) lead: the Bots row and one row per Bot. The icon rail draws its own. */}
         {review ? <ProjectBotsNavItem projectId={projectId} /> : null}
         {review ? <ProjectReviewNavItem projectId={projectId} itemClassName="mb-2" /> : null}
         <SpaceRow

@@ -309,7 +309,7 @@ test('an unservable top-level create model refuses the create instead of pinning
   expect(((inserted as { metadata?: Record<string, unknown> } | undefined)?.metadata)?.model).toBeUndefined();
 });
 
-// Only the platform names a Bot chat (`kortix_bot`): `botChatId`, which only `ensureBotChat` passes.
+// Only the platform names a Bot chat (`kortix_v2_ux`): `botChatId`, which only `ensureBotChat` passes.
 const FORGED_BOT = '44444444-4444-4444-8444-444444444444';
 const CHAT_BOT = '33333333-3333-4333-8333-333333333333';
 

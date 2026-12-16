@@ -70,12 +70,12 @@ const PERSON_RECORD = {
   base: 'vc_base1',
   author: { kind: 'person', id: PERSON, label: 'ana@example.test' },
   reason: 'config_level_insufficient',
-  detail: 'Saving this change needs write on /Agents/writer.yaml. Its author has read there.',
+  detail: 'Saving this change needs write on /Config/agents/writer.yaml. Its author has read there.',
   revision: 2,
   requires: {
     paths: [
-      { tree: '/Agents/writer.yaml', need: 'write' },
-      { tree: '/Skills/triage', need: 'manage' },
+      { tree: '/Config/agents/writer.yaml', need: 'write' },
+      { tree: '/Config/skills/triage', need: 'manage' },
     ],
     actions: [],
     agents: ['writer'],
@@ -111,11 +111,11 @@ test('a git change request, a held ref with no record, and a record of another s
 });
 
 test('AD39: a suggestion that adds a skill to an agent reads with the skill folders its accepter must read', () => {
-  const requires = { ...PERSON_RECORD.requires, reads: ['/Skills', '/Skills/vault'] };
-  const record = { ...PERSON_RECORD, reason: 'skill_not_readable', detail: 'Saving this change needs read on /Skills/vault. Its author has no access there.', requires };
+  const requires = { ...PERSON_RECORD.requires, reads: ['/Config/skills', '/Config/skills/vault'] };
+  const record = { ...PERSON_RECORD, reason: 'skill_not_readable', detail: 'Saving this change needs read on /Config/skills/vault. Its author has no access there.', requires };
   const held = heldConfigChangeOf(cr({ head_ref: 'held:person', metadata: { held_change: record } }));
   const reads: string[] | undefined = held?.requires?.reads;
-  expect(reads).toEqual(['/Skills', '/Skills/vault']);
+  expect(reads).toEqual(['/Config/skills', '/Config/skills/vault']);
   expect(held?.reason).toBe('skill_not_readable');
   // A record from before 2026-12-11 has no reads.
   expect(heldConfigChangeOf(suggestion)?.requires).not.toHaveProperty('reads');
@@ -133,9 +133,9 @@ test('listConfigSuggestions asks the API for the open held changes (filtered bef
 
   // A person's suggestions on one Files tree path, another status, page size and cursor.
   next = { status: 200, body: { change_requests: [suggestion], next_cursor: null } };
-  await listConfigSuggestions(W, { status: 'all', from: 'person', path: '/Agents/writer.yaml', limit: 20, cursor: '9' });
+  await listConfigSuggestions(W, { status: 'all', from: 'person', path: '/Config/agents/writer.yaml', limit: 20, cursor: '9' });
   expect(calls.at(-1)!.url).toBe(
-    `http://test.local/workspaces/${W}/change-requests?status=all&held=person&path=%2FAgents%2Fwriter.yaml&limit=20&cursor=9`,
+    `http://test.local/workspaces/${W}/change-requests?status=all&held=person&path=%2FConfig%2Fagents%2Fwriter.yaml&limit=20&cursor=9`,
   );
   // An agent session's held changes only.
   await listConfigSuggestions(W, { from: 'session' });
@@ -172,7 +172,7 @@ test('every refusal of an accept or a reject reads as one typed value', async ()
       call: () => mergeChangeRequest(W, 'cr-person'),
       status: 403,
       body: {
-        error: 'Accepting this suggestion needs write on /Agents/writer.yaml; the merging person has read there.',
+        error: 'Accepting this suggestion needs write on /Config/agents/writer.yaml; the merging person has read there.',
         code: 'config_level_insufficient',
         action: 'project.agent.write',
       },
@@ -180,22 +180,22 @@ test('every refusal of an accept or a reject reads as one typed value', async ()
         code: 'config_level_insufficient',
         status: 403,
         action: 'project.agent.write',
-        message: 'Accepting this suggestion needs write on /Agents/writer.yaml; the merging person has read there.',
+        message: 'Accepting this suggestion needs write on /Config/agents/writer.yaml; the merging person has read there.',
       },
     },
     {
       // AD37 at the accept: the change removes what another principal holds a grant on, and the accepter lacks manage there.
       call: () => mergeChangeRequest(W, 'cr-person'),
       status: 403,
-      body: { error: 'Saving this change needs manage on /Skills/extra. Its author has write there.', code: 'removal_needs_manage', action: 'project.skill.write' },
-      expected: { code: 'removal_needs_manage', status: 403, action: 'project.skill.write', message: 'Saving this change needs manage on /Skills/extra. Its author has write there.' },
+      body: { error: 'Saving this change needs manage on /Config/skills/extra. Its author has write there.', code: 'removal_needs_manage', action: 'project.skill.write' },
+      expected: { code: 'removal_needs_manage', status: 403, action: 'project.skill.write', message: 'Saving this change needs manage on /Config/skills/extra. Its author has write there.' },
     },
     {
       // AD39 at the accept: the suggestion adds a skill to an agent, and the accepter does not read that skill.
       call: () => mergeChangeRequest(W, 'cr-person'),
       status: 403,
       body: {
-        error: 'Accepting this suggestion needs read on /Skills/vault. You have no access there. It adds that skill to an agent.',
+        error: 'Accepting this suggestion needs read on /Config/skills/vault. You have no access there. It adds that skill to an agent.',
         code: 'skill_not_readable',
         action: 'project.file.read',
       },
@@ -203,7 +203,7 @@ test('every refusal of an accept or a reject reads as one typed value', async ()
         code: 'skill_not_readable',
         status: 403,
         action: 'project.file.read',
-        message: 'Accepting this suggestion needs read on /Skills/vault. You have no access there. It adds that skill to an agent.',
+        message: 'Accepting this suggestion needs read on /Config/skills/vault. You have no access there. It adds that skill to an agent.',
       },
     },
     {

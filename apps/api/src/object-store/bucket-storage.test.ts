@@ -17,6 +17,7 @@ import {
   storageBackend,
 } from './bucket-storage';
 import { ObjectStore } from './s3';
+import { fakeFolderS3 } from '../__tests__/helpers/fake-folder-s3';
 import { storageBackendProblem, storagePublicBase } from '../shared/storage-public-base';
 
 const SETTINGS = [
@@ -468,3 +469,39 @@ function fakeS3() {
   });
   return { url: `http://127.0.0.1:${server.port}`, objects, stop: () => server.stop(true) };
 }
+
+describe('removeTree on a store whose folders are real (Platinum volume S3)', () => {
+  const s3Bucket = (url: string) => {
+    useS3({ KORTIX_STORAGE_S3_ENDPOINT: url });
+    return bucketStorage('session-attachments', () => {
+      throw new Error('Supabase must not be asked');
+    });
+  };
+
+  test('walks past a page that ends early with no keys, then removes the emptied folders and nothing beside them', async () => {
+    const server = fakeFolderS3();
+    try {
+      const bucket = s3Bucket(server.url);
+      for (const key of ['p1/s1/a', 'p1/s1/b', 'p1/s2/c', 'p10/s3/d'])
+        expect((await bucket.upload(key, new TextEncoder().encode('x'))).error).toBeNull();
+      server.emptyFirstPages(1);
+      expect(await bucket.removeTree!('p1')).toEqual({ data: null, error: null });
+      expect(server.files('session-attachments')).toEqual(['p10/s3/d']);
+      expect(server.folders('session-attachments')).toEqual(['p10/', 'p10/s3/']);
+    } finally {
+      server.stop();
+    }
+  });
+
+  test('refuses an empty prefix instead of emptying the bucket', async () => {
+    const server = fakeFolderS3();
+    try {
+      const bucket = s3Bucket(server.url);
+      await bucket.upload('p1/s1/a', new TextEncoder().encode('x'));
+      for (const prefix of ['', '/']) expect((await bucket.removeTree!(prefix)).error?.message).toBe('object key is empty');
+      expect(server.files('session-attachments')).toEqual(['p1/s1/a']);
+    } finally {
+      server.stop();
+    }
+  });
+});

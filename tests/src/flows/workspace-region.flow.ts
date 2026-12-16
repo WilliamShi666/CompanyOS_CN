@@ -64,7 +64,7 @@ flow(
 
     await ctx.step('a member with read access reads the region and may not change it; a nonmember gets 403', async () => {
       const member = await team.addMember('member');
-      await team.grantProjectRole(project.id, member.userId, 'viewer');
+      await team.grantProjectRole(project.id, member.userId!, 'viewer');
       const current = (await ctx.client.as(member).get(REGION, { params })).status(200).json<RegionView>().region;
       (await ctx.client.as(member).patch(REGION, { region: current }, { params })).status(403);
       (await ctx.client.as(ctx.P.NONMEMBER).get(REGION, { params })).status(403).body().has('$.code', 'workspace_access_denied');

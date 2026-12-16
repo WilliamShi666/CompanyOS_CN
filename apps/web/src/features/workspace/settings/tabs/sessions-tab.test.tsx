@@ -52,6 +52,7 @@ const SERBIAN_COPY: NonNullable<ComponentProps<typeof SessionsTabView>['copy']> 
     capture_device_recovered: { label: 'Рачунар поново снима', description: 'Рачунар снима.' },
     channel_failed: { label: 'Канал не ради', description: 'Канал не покреће сесије.' },
     channel_recovered: { label: 'Канал поново ради', description: 'Канал покреће сесије.' },
+    review_waiting: { label: 'Промене чекају преглед', description: 'Промене чекају ваш преглед.' },
     // The retired `message` (Rooms) and `mention` (the calendar) kinds are still keys of the SDK type; no row renders them.
     message: { label: 'Порука', description: 'Неко вам пише у разговору.' },
     mention: { label: 'Помињања', description: 'Неко вас помиње.' },
@@ -148,8 +149,8 @@ describe('SessionsTabView', () => {
     for (const retired of ['Task completions', 'Errors', 'Questions', 'Permission requests']) {
       expect(out).not.toContain(`>${retired}<`);
     }
-    // Enable, the two behaviour switches, and the record's 11 Push and 10 Email switches.
-    expect(switchCount(out)).toBe(1 + 2 + 11 + 10);
+    // Enable, the two behaviour switches, and the record's 12 Push and 11 Email switches.
+    expect(switchCount(out)).toBe(1 + 2 + 12 + 11);
   });
 
   test('an unsupported browser says so instead of rendering dead toggles', () => {
@@ -183,7 +184,7 @@ describe('SessionsTabView', () => {
 
   test('notification types: one Push switch per kind, and Email for every kind but permission', () => {
     const out = html();
-    expect(switchCount(out)).toBe(1 + 11 + 10);
+    expect(switchCount(out)).toBe(1 + 12 + 11);
     expect(out).toContain('>Push<');
     expect(out).toContain('>Email<');
     expect(switchState(out, 'Turn finished: Push')).toBe('true');
@@ -212,7 +213,7 @@ describe('SessionsTabView', () => {
     const out = html({ emailAvailable: false });
     expect(out).not.toContain('>Email<');
     expect(out).not.toContain(': Email"');
-    expect(switchCount(out)).toBe(1 + 11);
+    expect(switchCount(out)).toBe(1 + 12);
   });
 
   test('while the record loads the rows show, without switches', () => {

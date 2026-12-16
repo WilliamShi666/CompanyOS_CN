@@ -25,6 +25,7 @@ import {
 } from './composio-youtube-upload';
 import type { ComposioToolLike } from './types';
 import { logger } from '../lib/logger';
+import { ttlMemo } from '../shared/ttl-memo';
 
 // Re-exported so `db-deps` reaches it through the lazily imported adapter module.
 export { composioCatalogSections } from './composio-catalog-search';
@@ -836,18 +837,37 @@ export async function composioSessionTools(input: {
 /** Reason prefix of a call the Composio edge refused or could not serve (an HTML error page). */
 export const COMPOSIO_UPSTREAM_UNAVAILABLE = 'composio_upstream_unavailable';
 
+// Replica-local SDK handles only. sessions.use retrieves the session config, but
+// toolkits, execute and proxyExecute all address the live session by ID. Never
+// memoize the account state or execution, and never share across SDK clients.
+function executionSessions(runtime: ComposioRuntime) {
+  return ttlMemo({
+    ttlMs: 60_000,
+    maxEntries: 512,
+    enableInTests: true,
+    keyFn: (id: string, input: ComposioExecuteInput) =>
+      JSON.stringify([input.projectId, input.connectionId, id, input.toolkit, input.connectedAccountId]),
+    loader: (id: string) => runtime.sessions.use(id),
+  });
+}
+const sessionsByRuntime = new WeakMap<ComposioRuntime, ReturnType<typeof executionSessions>>();
+
+function resumeForExecution(runtime: ComposioRuntime, id: string, input: ComposioExecuteInput) {
+  let resume = sessionsByRuntime.get(runtime);
+  if (!resume) {
+    resume = executionSessions(runtime);
+    sessionsByRuntime.set(runtime, resume);
+  }
+  return resume(id, input);
+}
+
 export async function executeComposio(
   input: ComposioExecuteInput & { runtime?: ComposioRuntime; catalogClient?: ComposioCatalogClient },
 ): Promise<ExecResult> {
   const runtime = input.runtime ?? getComposioRuntime();
-  const session = await useOrCreateSession({
-    runtime,
-    connectionId: input.connectionId,
-    sessionId: input.sessionId,
-    toolkit: input.toolkit,
-    connectedAccountId: input.connectedAccountId,
-    catalogClient: input.catalogClient,
-  });
+  const session = input.sessionId
+    ? await resumeForExecution(runtime, input.sessionId, input)
+    : await useOrCreateSession({ ...input, runtime });
   const state = await loadToolkitState(session, input.toolkit);
   const activeAccountId = activeConnectedAccountId(state);
 

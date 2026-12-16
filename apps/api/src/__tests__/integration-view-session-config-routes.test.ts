@@ -14,7 +14,7 @@
  * today.
  *
  * The sessions' agent `worker` holds, by config grants: write on
- * `/Agents/b.yaml`, read on `/Skills`, nothing on `/Config`. Workspace
+ * `/Config/agents/b.yaml`, read on `/Config/skills`, nothing on `/Config`. Workspace
  * content on the config volume (`memory/`, `apps/<name>/`) is the
  * repository's: a session in view mode never gets its names, hashes or
  * patches from a config version, a `/Config` grant included, and a revert
@@ -86,8 +86,8 @@ async function workspace(view: boolean, opts: { reads?: string[] } = {}): Promis
   const seed = view ? { path_access_seed: { version: 'synthetic', at: new Date().toISOString() } } : {};
   await db.update(projects).set({ metadata: { experimental, ...seed } }).where(eq(projects.projectId, w.projectId));
   const worker = { type: 'service_account' as const, id: await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'worker' }) };
-  await storeGrant(w, 'config', '/Agents/b.yaml', worker, 'write');
-  await storeGrant(w, 'config', '/Skills', worker, 'read');
+  await storeGrant(w, 'config', '/Config/agents/b.yaml', worker, 'write');
+  await storeGrant(w, 'config', '/Config/skills', worker, 'read');
   for (const top of opts.reads ?? []) await storeGrant(w, 'config', top, worker, 'read');
   return w;
 }
@@ -147,7 +147,7 @@ const refusal = async (w: Workspace, token: string, path: string) => {
 const GIT_NEEDS_MANAGE = [403, 'session_repository_access_denied', 'git_needs_manage'];
 
 describe('view mode: a session keeps the config API at its level; git and workspace content stay refused (M1)', () => {
-  test('config push: write on /Agents/b.yaml saves (200), read on /Skills suggests (202 held), none on /Config saves nothing', async () => {
+  test('config push: write on /Config/agents/b.yaml saves (200), read on /Config/skills suggests (202 held), none on /Config saves nothing', async () => {
     const w = await workspace(true);
     const s = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
     const write = await push(w, s.bearer.token, 'agents/b.yaml', agentFile('b').replace('Synthetic.', 'Edited.'));
@@ -162,15 +162,15 @@ describe('view mode: a session keeps the config API at its level; git and worksp
     expect(fx.fileAtHead(w, 'workflows/daily.md')).toBe('# Daily\n');
   });
 
-  test('Files saves as the push does: write on /Agents/b.yaml saves (200), read on /Skills suggests (202 held), none on /Config answers 404; a move and a delete follow the level', async () => {
+  test('Files saves as the push does: write on /Config/agents/b.yaml saves (200), read on /Config/skills suggests (202 held), none on /Config answers 404; a move and a delete follow the level', async () => {
     const w = await workspace(true);
     const files = await filesOf(w);
     const { bearer } = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
     const edited = agentFile('b').replace('Synthetic.', 'Edited in Files.');
-    const write = await files(bearer.token, 'PUT', at('/Agents/b.yaml'), edited);
-    expect([write.status, write.body.path, fx.fileAtHead(w, 'agents/b.yaml')]).toEqual([200, '/Agents/b.yaml', edited]);
+    const write = await files(bearer.token, 'PUT', at('/Config/agents/b.yaml'), edited);
+    expect([write.status, write.body.path, fx.fileAtHead(w, 'agents/b.yaml')]).toEqual([200, '/Config/agents/b.yaml', edited]);
     const head = fx.headOf(w);
-    const read = await files(bearer.token, 'PUT', at('/Skills/triage/SKILL.md'), '---\nname: triage\ndescription: edited\n---\n');
+    const read = await files(bearer.token, 'PUT', at('/Config/skills/triage/SKILL.md'), '---\nname: triage\ndescription: edited\n---\n');
     expect([read.status, read.body.status]).toEqual([202, 'held']);
     const none = await files(bearer.token, 'PUT', at('/Config/workflows/daily.md'), '# Edited\n');
     const missing = await files(bearer.token, 'PUT', at('/Config/workflows/absent.md'), '# Edited\n');
@@ -178,7 +178,7 @@ describe('view mode: a session keeps the config API at its level; git and worksp
     expect((await files(bearer.token, 'DELETE', `files?path=${encodeURIComponent('/Config/workflows/daily.md')}`)).status).toBe(404);
     const moved = await files(bearer.token, 'POST', 'files/move', undefined, { from: '/Config/workflows/daily.md', to: '/Config/workflows/moved.md' });
     expect(moved.status).toBe(404);
-    expect((await files(bearer.token, 'DELETE', `files?path=${encodeURIComponent('/Skills/triage')}&recursive=true`)).status).not.toBe(204);
+    expect((await files(bearer.token, 'DELETE', `files?path=${encodeURIComponent('/Config/skills/triage')}&recursive=true`)).status).not.toBe(204);
     expect(fx.headOf(w)).toBe(head);
   });
 
@@ -209,12 +209,12 @@ describe('view mode: a session keeps the config API at its level; git and worksp
     const edited = agentFile('b').replace('Synthetic.', 'Edited.');
     const pushed = await push(w, bearer.token, 'agents/b.yaml', edited);
     expect([pushed.status, pushed.body.code, pushed.body.operation]).toEqual([403, 'agent_boundary', 'config.changes.create']);
-    const saved = await files(bearer.token, 'PUT', at('/Agents/b.yaml'), edited);
+    const saved = await files(bearer.token, 'PUT', at('/Config/agents/b.yaml'), edited);
     expect([saved.status, saved.body]).toEqual([403, pushed.body]);
-    expect((await files(bearer.token, 'DELETE', `files?path=${encodeURIComponent('/Agents/b.yaml')}`)).body.code).toBe('agent_boundary');
-    expect((await files(bearer.token, 'POST', 'files/move', undefined, { from: '/Agents/b.yaml', to: '/Agents/c.yaml' })).body.code).toBe('agent_boundary');
+    expect((await files(bearer.token, 'DELETE', `files?path=${encodeURIComponent('/Config/agents/b.yaml')}`)).body.code).toBe('agent_boundary');
+    expect((await files(bearer.token, 'POST', 'files/move', undefined, { from: '/Config/agents/b.yaml', to: '/Config/agents/c.yaml' })).body.code).toBe('agent_boundary');
     expect(fx.headOf(w)).toBe(head);
-    expect((await files(w.token, 'PUT', at('/Agents/b.yaml'), edited)).status).toBe(200);
+    expect((await files(w.token, 'PUT', at('/Config/agents/b.yaml'), edited)).status).toBe(200);
   });
 
   // AD12: the agent's view plus its person's own folder. The admin rule of Files is the person's, not the agent's.
@@ -247,7 +247,7 @@ describe('view mode: a session keeps the config API at its level; git and worksp
     expect((await files(agent.bearer.token, 'PUT', at('/Team/b.md'), 'synthetic')).status).toBe(200);
   });
 
-  test('a config file at the volume head reads at its level: /Agents/b.yaml and /Skills 200, /Config 404', async () => {
+  test('a config file at the volume head reads at its level: /Config/agents/b.yaml and /Config/skills 200, /Config 404', async () => {
     const w = await workspace(true);
     const s = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
     const status = async (path: string) => (await get(w, s.bearer.token, `files/content?path=${encodeURIComponent(path)}`)).status;
@@ -286,9 +286,9 @@ describe('view mode: a session keeps the config API at its level; git and worksp
     expect([detail.status, body.files.map((f) => f.path), body.diff.map((d) => d.path)]).toEqual([200, ['agents/b.yaml', 'skills/triage/SKILL.md'], []]);
   });
 
-  // More read grants: on every top folder no agent scope applies; on /Config the scope hides /Agents/worker.yaml alone;
+  // More read grants: on every top folder no agent scope applies; on /Config the scope hides /Config/agents/worker.yaml alone;
   // with none the scope hides /Config too. Workspace content stays hidden in all three.
-  test.each([[['/Agents', '/Config']], [['/Config']], [[]]])('a version that touches workspace content and /Agents/b.yaml: the session (read grants %p) sees b.yaml alone in the list and the detail; the owner sees all three', async (reads) => {
+  test.each([[['/Config/agents', '/Config']], [['/Config']], [[]]])('a version that touches workspace content and /Config/agents/b.yaml: the session (read grants %p) sees b.yaml alone in the list and the detail; the owner sees all three', async (reads) => {
     const w = await workspace(true, { reads });
     const mixed = await landed(w, MIXED);
     const s = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);
@@ -314,7 +314,7 @@ describe('view mode: a session keeps the config API at its level; git and worksp
   });
 
   test('a revert that would touch workspace content is refused with no name (404 config_file_not_found, as a hidden path); a restore or a write never touches content; the owner revert is refused as before', async () => {
-    const w = await workspace(true, { reads: ['/Agents', '/Config'] });
+    const w = await workspace(true, { reads: ['/Config/agents', '/Config'] });
     const parent = fx.headOf(w);
     const mixed = await landed(w, MIXED);
     const s = await fx.agentSession(w, w.owner, LIST, 'worker', VIEW_SESSION);

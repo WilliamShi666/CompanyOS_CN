@@ -11,8 +11,12 @@
  * write actions to the reads and the push the routes ask. Each change goes
  * through `POST /v1/projects/:id/config/changes`, and one edit through the
  * file editor (`PUT /v1/projects/:id/files/content`), which saves on the
- * volume through the same check. The answers are the same with `path_access`
- * off and on.
+ * volume through the same check, with `path_access` off.
+ *
+ * With `path_access` on, Files shows the config at `/Config` path for path
+ * (decision AD81), so the root manifest stays at the top of the repository:
+ * the switch refuses a root in a folder (409 `path_access_root_in_folder`)
+ * and the settings route refuses a new one (400 `manifest_path_invalid`).
  *
  * - `config/agents/<n>.md` (an agent's prompt) needs `project.agent.write`,
  *   as `agents/<n>.md` does beside a root at the top.
@@ -44,6 +48,7 @@ import { createHash } from 'node:crypto';
 import type { Workspace } from './helpers/config-volume-write-refusal';
 
 const { call } = await import('./helpers/config-volume-write-refusal');
+const { app } = await import('../index');
 const { fakePlatinum } = await import('./helpers/fake-config-volume');
 const { createLocalGitUpstream } = await import('./helpers/local-git-upstream');
 const { heldChangeFixtures } = await import('./helpers/held-change-fixtures');
@@ -59,6 +64,8 @@ const { upsertResourceGrant } = await import('../iam');
 const { createAccountToken } = await import('../repositories/account-tokens');
 const { setNoticeBatchHoldForTests } = await import('../projects/session-notice-batch');
 const { MANIFEST_WRITE_ACTIONS } = await import('../projects/change-request-policy');
+const { browserSession } = await import('./helpers/browser-session');
+const { platformUserRoles } = await import('@kortix/db');
 
 const fake = fakePlatinum();
 const cache = createLocalGitUpstream('path-access-nested-root');
@@ -66,20 +73,26 @@ const fx = heldChangeFixtures(fake, { prefix: 'kortix-path-nested-' });
 const saved = { localDev: process.env.KORTIX_LOCAL_DEV, configVolumes: config.KORTIX_CONFIG_VOLUMES, pathAccess: config.KORTIX_PATH_ACCESS };
 // The save retries wait 0.5 s and 1 s: a fake clock, no real sleep.
 const sleep = spyOn(Bun, 'sleep').mockImplementation(async () => undefined);
+const OPERATOR = crypto.randomUUID();
+let operator: Awaited<ReturnType<typeof browserSession>>;
 
-beforeAll(() => {
+beforeAll(async () => {
   if (!process.env.TEST_DATABASE_URL) throw new Error('Run through pnpm test -- --db-only integration-path-access-nested-root');
   fake.install();
   process.env.KORTIX_LOCAL_DEV = '1';
   config.KORTIX_CONFIG_VOLUMES = '';
   config.KORTIX_PATH_ACCESS = '';
   setNoticeBatchHoldForTests(60_000);
+  await db.insert(platformUserRoles).values({ accountId: OPERATOR, role: 'admin' });
+  operator = await browserSession(OPERATOR);
 });
-afterAll(() => {
+afterAll(async () => {
   if (saved.localDev === undefined) delete process.env.KORTIX_LOCAL_DEV;
   else process.env.KORTIX_LOCAL_DEV = saved.localDev;
   config.KORTIX_CONFIG_VOLUMES = saved.configVolumes;
   config.KORTIX_PATH_ACCESS = saved.pathAccess;
+  await db.delete(platformUserRoles).where(eq(platformUserRoles.accountId, OPERATOR));
+  await operator?.dispose();
   sleep.mockRestore();
   fake.uninstall();
   cache.remove();
@@ -142,18 +155,18 @@ async function member(w: Workspace, writes: string[]): Promise<string> {
   return (await createAccountToken({ accountId: w.accountId, userId, name: 'synthetic-nested-root' })).secretKey;
 }
 
-/** A workspace served from its volume with `CONFIG`, `path_access` as given, its root set to `config/kortix.yaml` through the workspace route. */
-async function nestedWorkspace(pathAccess: boolean) {
+/** A workspace served from its volume with `CONFIG`, `path_access` off, its root set to `config/kortix.yaml` through the workspace route. */
+async function nestedWorkspace() {
   const w = await fx.workspace('on', { main: CONFIG, volume: CONFIG });
   await db
     .update(projects)
-    .set({ metadata: { experimental: { config_volume: true, change_request_automerge: true, path_access: pathAccess } } })
+    .set({ metadata: { experimental: { config_volume: true, change_request_automerge: true, path_access: false } } })
     .where(eq(projects.projectId, w.projectId));
   const patched = await call(w, 'PATCH', `/v1/workspaces/${w.projectId}`, { manifest_path: ROOT_PATH });
   expect(patched.status).toBe(200);
   const [row] = await db.select({ metadata: projects.metadata, manifestPath: projects.manifestPath, defaultBranch: projects.defaultBranch }).from(projects).where(eq(projects.projectId, w.projectId));
   expect(row!.manifestPath).toBe(ROOT_PATH);
-  expect(resolveFeatureFlag(row!.metadata, 'path_access')).toBe(pathAccess);
+  expect(resolveFeatureFlag(row!.metadata, 'path_access')).toBe(false);
   const bearers = {
     file: await member(w, [FILE]),
     agent: await member(w, [AGENT]),
@@ -194,32 +207,20 @@ async function editorSave(w: Workspace, token: string, branch: string, label: st
 }
 
 describe('a root in a folder: its config folders take their own write right', () => {
-  test('agents, skills and workflows beside config/kortix.yaml need the actions they need beside a root at the top; path_access on holds what off refuses, and agrees on everything else', async () => {
-    const answers: Record<'off' | 'on', Answer[]> = { off: [], on: [] };
-    for (const flag of ['off', 'on'] as const) {
-      const { w, bearers, branch } = await nestedWorkspace(flag === 'on');
-      const as = (who: Who) => bearers[who];
-      const out = answers[flag];
-      out.push(await change(w, as('file'), 'file role edits an agent prompt', [PROMPT]));
-      out.push(await editorSave(w, as('file'), branch, 'file role edits an agent prompt in the editor', PROMPT));
-      out.push(await change(w, as('file'), 'file role edits a skill file', ['config/skills/triage/SKILL.md']));
-      out.push(await change(w, as('file'), 'file role edits a workflow', ['config/workflows/daily.md']));
-      out.push(await change(w, as('file'), 'file role writes the top agents folder', ['agents/stray.md']));
-      out.push(await change(w, as('agent'), 'agent role edits an agent prompt', [PROMPT]));
-      out.push(await change(w, as('skill'), 'skill role edits a skill file', ['config/skills/triage/SKILL.md']));
-      out.push(await change(w, as('skill'), 'skill role removes a skill file', [], ['config/skills/triage/notes.md']));
-      out.push(await change(w, as('skillAgent'), 'skill and agent role removes a skill file', [], ['config/skills/triage/notes.md']));
-    }
-    // path_access on (PR4, AD2): the same rights decide; a write the role lacks keeps its read level, so it becomes a
-    // suggestion (202 held) instead of a 403. The editor save overlaps the file role's suggestion on the same prompt
-    // (409 held_change_overlap). Every other answer equals path_access off: nothing is looser.
-    const editor = 'file role edits an agent prompt in the editor';
-    expect(answers.on).toEqual(
-      answers.off.map(([label, status, result]): Answer =>
-        status !== 403 ? [label, status, result] : label === editor ? [label, 409, 'held_change_overlap'] : [label, 202, 'held'],
-      ),
-    );
-    expect(answers.off).toEqual([
+  test('agents, skills and workflows beside config/kortix.yaml need the actions they need beside a root at the top', async () => {
+    const { w, bearers, branch } = await nestedWorkspace();
+    const as = (who: Who) => bearers[who];
+    const answers: Answer[] = [];
+    answers.push(await change(w, as('file'), 'file role edits an agent prompt', [PROMPT]));
+    answers.push(await editorSave(w, as('file'), branch, 'file role edits an agent prompt in the editor', PROMPT));
+    answers.push(await change(w, as('file'), 'file role edits a skill file', ['config/skills/triage/SKILL.md']));
+    answers.push(await change(w, as('file'), 'file role edits a workflow', ['config/workflows/daily.md']));
+    answers.push(await change(w, as('file'), 'file role writes the top agents folder', ['agents/stray.md']));
+    answers.push(await change(w, as('agent'), 'agent role edits an agent prompt', [PROMPT]));
+    answers.push(await change(w, as('skill'), 'skill role edits a skill file', ['config/skills/triage/SKILL.md']));
+    answers.push(await change(w, as('skill'), 'skill role removes a skill file', [], ['config/skills/triage/notes.md']));
+    answers.push(await change(w, as('skillAgent'), 'skill and agent role removes a skill file', [], ['config/skills/triage/notes.md']));
+    expect(answers).toEqual([
       ['file role edits an agent prompt', 403, AGENT],
       ['file role edits an agent prompt in the editor', 403, AGENT],
       ['file role edits a skill file', 403, SKILL],
@@ -326,7 +327,7 @@ describe('a change of manifest_path needs every manifest write permission: the n
   const DENIED = 'project_role_insufficient';
 
   test('settings and file write, no agent write: a new path answers 403 naming project.agent.write before any write; the stored path re-sent answers 200; every manifest action moves the root', async () => {
-    const { w } = await nestedWorkspace(false);
+    const { w } = await nestedWorkspace();
     const before = await row(w.projectId);
     const settingsFile = await member(w, [SETTINGS, FILE]);
     const allButSecret = await member(w, MANIFEST_WRITE_ACTIONS.filter((action) => action !== 'project.secret.write'));
@@ -363,7 +364,7 @@ describe('a change of manifest_path needs every manifest write permission: the n
   });
 
   test('a top-level kortix.yaml planted with file write alone never becomes the root through manifest_path', async () => {
-    const { w } = await nestedWorkspace(false);
+    const { w } = await nestedWorkspace();
     const settingsFile = await member(w, [SETTINGS, FILE]);
     // Check 2 asks file write for it: under config/kortix.yaml it is not the compiled manifest, so check 3 never reads it.
     const planted = await call({ ...w, token: settingsFile }, 'POST', `/v1/projects/${w.projectId}/config/changes`, {
@@ -379,24 +380,34 @@ describe('a change of manifest_path needs every manifest write permission: the n
   });
 });
 
-describe('a root in a folder with path_access on: /Skills is the skills folder beside it (PR6b with #14151)', () => {
-  test('removing the last skill beside config/kortix.yaml takes the skill\'s config grants and keeps the /Skills grant', async () => {
-    const { w } = await nestedWorkspace(true);
-    await db.execute(sql`
-      insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id, object_type, object_id, source)
-      select ${w.accountId}, 'user', ${w.owner}, r.role_id, 'project', ${w.projectId}, 'config', p.path, 'manual'
-        from kortix.roles r, (values ('/Skills'), ('/Skills/triage')) as p(path)
-       where r.account_id is null and r.key = 'folder-writer'`);
-    const r = await call(w, 'POST', `/v1/projects/${w.projectId}/config/changes`, {
-      base: fx.headOf(w),
-      message: 'synthetic: the last skill goes',
-      files: [{ path: ROOT_PATH, content: ROOT.replace('skills:\n  triage: config/skills/triage\n', '') }],
-      removes: ['config/skills/triage/SKILL.md', 'config/skills/triage/notes.md'],
+describe('path_access on keeps the root manifest at the top of the repository (AD81)', () => {
+  const stored = async (projectId: string) =>
+    (await db.select({ manifestPath: projects.manifestPath, metadata: projects.metadata }).from(projects).where(eq(projects.projectId, projectId)))[0]!;
+
+  test('the switch refuses a root in a folder: 409 path_access_root_in_folder, the flag stays off, the config unchanged', async () => {
+    const { w } = await nestedWorkspace();
+    const head = fx.headOf(w);
+    const res = await app.request(`/v1/admin/api/projects/${w.projectId}/features`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${operator.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ feature: 'path_access', enabled: true }),
     });
-    expect([r.status, r.body.status]).toEqual([200, 'applied']);
-    const rows = await db.execute<{ path: string }>(sql`
-      select object_id as path from kortix.role_assignments
-       where scope_id = ${w.projectId} and object_type = 'config' order by object_id`);
-    expect(rows.map((row) => row.path)).toEqual(['/Skills']);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect([res.status, body.code]).toEqual([409, 'path_access_root_in_folder']);
+    expect(String(body.error)).toContain(ROOT_PATH);
+    const row = await stored(w.projectId);
+    expect([row.manifestPath, resolveFeatureFlag(row.metadata, 'path_access'), fx.headOf(w)]).toEqual([ROOT_PATH, false, head]);
+  });
+
+  test('the settings route refuses a new root in a folder: 400 manifest_path_invalid, the row unchanged; the stored top path and another top file pass', async () => {
+    const w = await fx.workspace('on', { main: { 'kortix.yaml': ROOT }, volume: { 'kortix.yaml': ROOT } });
+    await db.update(projects).set({ metadata: { experimental: { config_volume: true, path_access: true } } }).where(eq(projects.projectId, w.projectId));
+    const refused = await call(w, 'PATCH', `/v1/workspaces/${w.projectId}`, { manifest_path: ROOT_PATH });
+    expect([refused.status, refused.body.code]).toEqual([400, 'manifest_path_invalid']);
+    expect(String(refused.body.error)).toContain('/Config/kortix.yaml');
+    expect((await stored(w.projectId)).manifestPath).toBe('kortix.yaml');
+    expect((await call(w, 'PATCH', `/v1/workspaces/${w.projectId}`, { manifest_path: 'kortix.yaml' })).status).toBe(200);
+    expect((await call(w, 'PATCH', `/v1/workspaces/${w.projectId}`, { manifest_path: 'team.kortix.yml' })).status).toBe(200);
+    expect((await stored(w.projectId)).manifestPath).toBe('team.kortix.yml');
   });
 });

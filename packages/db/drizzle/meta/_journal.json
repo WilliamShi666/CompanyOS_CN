@@ -2241,6 +2241,34 @@
       "when": 1797258557978,
       "tag": "20261214142935277_session_turns_ended_time",
       "breakpoints": true
+    },
+    {
+      "idx": 320,
+      "version": "7",
+      "when": 1797267980771,
+      "tag": "20261214170620_agent_chat_threads",
+      "breakpoints": true
+    },
+    {
+      "idx": 321,
+      "version": "7",
+      "when": 1797319484028,
+      "tag": "20261215072444_review_waiting_notification_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 322,
+      "version": "7",
+      "when": 1797341344320,
+      "tag": "20261215143100_board_channels",
+      "breakpoints": true
+    },
+    {
+      "idx": 323,
+      "version": "7",
+      "when": 1797345706424,
+      "tag": "20261215144146_agent_chat_message_artifacts",
+      "breakpoints": true
     }
   ]
 }

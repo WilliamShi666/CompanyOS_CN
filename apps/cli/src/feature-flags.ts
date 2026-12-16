@@ -77,8 +77,11 @@ export function featureShown(flag: string | null | undefined, flags: Set<string>
   return !flag || flags?.has(flag) === true || (flags !== null && (ALSO_SHOWN_BY[flag] ?? []).some((other) => flags.has(other)));
 }
 
-/** A box token that shows a flagged item too: `goal_mode` (a chat binds its own goal) needs `kortix goals` without the `goals` flag. */
-const ALSO_SHOWN_BY: Record<string, string[]> = { goals: ['goal_mode'] };
+/**
+ * A flag that shows a flagged item too: `goal_mode` (a chat binds its own goal) needs `kortix goals` without the `goals` flag.
+ * `kortix_bot` shows what `kortix_v2_ux` gates: an older or self-hosted API sends only `kortix_bot`.
+ */
+const ALSO_SHOWN_BY: Record<string, string[]> = { goals: ['goal_mode'], kortix_v2_ux: ['kortix_bot'] };
 
 
 /** The one line a hidden item prints instead of itself. */

@@ -15,7 +15,7 @@ import type { ReviewItem, ReviewKind } from './types';
 
 /** Plain-language primary action per kind (the row's CTA + the modal footer). */
 export const PRIMARY_ACTION: Record<ReviewKind, string> = {
-  change: 'Ship it',
+  change: 'Merge',
   approval: 'Review actions',
   output: 'Approve & publish',
   decision: 'Answer',

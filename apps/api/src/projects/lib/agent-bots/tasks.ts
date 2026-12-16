@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 /**
- * Bot tasks (v1, flag `kortix_bot`): one unit of Bot work a person sees,
+ * Bot tasks (v1, flag `kortix_v2_ux`): one unit of Bot work a person sees,
  * opens, replies to and closes. One `agent_chat_tasks` row per task, in one
  * person's chat with one Bot (`agent_chats`); private to that person, also on
  * a Team Bot. The row holds the intent and the person's decisions (`state`);
@@ -125,7 +125,7 @@ async function chatScopeOf(project: ProjectRow, actor: BotActor, bot: string | n
       ),
     usableAgentBotSlugs(project, actor),
   ]);
-  const kept = rows.filter((row) => usable.has(row.agentName));
+  const kept = rows.filter((row): row is { chatId: string; agentName: string } => row.agentName !== null && usable.has(row.agentName));
   return { chatIds: kept.map((row) => row.chatId), slugOf: new Map(kept.map((row) => [row.chatId, row.agentName])) };
 }
 
@@ -147,7 +147,8 @@ async function loadTasks(chatIds: readonly string[], where: ReturnType<typeof an
     .where(and(inArray(agentChatTasks.chatId, [...chatIds]), where))
     .orderBy(desc(agentChatTasks.updatedAt), desc(agentChatTasks.taskId))
     .limit(limit);
-  return rows;
+  // Tasks live in 1:1 chats, which always name their agent.
+  return rows.map((row) => ({ ...row, agentName: row.agentName ?? '' }));
 }
 
 /** The sessions of `tasks` the request's credential may open; every one when the actor has no check. */
@@ -264,13 +265,13 @@ function serializeChatReminder(row: ReminderRow, botId: string, firedAt: Date | 
   };
 }
 
-/** The chat sessions (current and earlier) of `chatIds`, for the reminders they hold themselves. */
+/** The chat sessions (current and earlier) and thread workers of `chatIds`, for the reminders they hold themselves. */
 async function chatSessionsOf(chatIds: readonly string[]): Promise<Map<string, string>> {
   if (chatIds.length === 0) return new Map();
   const rows = await db
     .select({ sessionId: agentChatRuns.sessionId, chatId: agentChatRuns.chatId })
     .from(agentChatRuns)
-    .where(and(inArray(agentChatRuns.chatId, [...chatIds]), eq(agentChatRuns.trigger, 'chat')));
+    .where(and(inArray(agentChatRuns.chatId, [...chatIds]), inArray(agentChatRuns.trigger, ['chat', 'thread'])));
   return new Map(rows.map((row) => [row.sessionId, row.chatId]));
 }
 

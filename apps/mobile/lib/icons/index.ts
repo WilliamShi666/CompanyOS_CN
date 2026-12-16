@@ -123,6 +123,7 @@ import { LinkSimpleIcon as LinkSimpleGlyph } from 'phosphor-react-native/src/ico
 import { LinkedinLogoIcon as LinkedinLogoGlyph } from 'phosphor-react-native/src/icons/LinkedinLogo';
 import { ListChecksIcon as ListChecksGlyph } from 'phosphor-react-native/src/icons/ListChecks';
 import { ListIcon as ListGlyph } from 'phosphor-react-native/src/icons/List';
+import { LinkIcon as LinkGlyph } from 'phosphor-react-native/src/icons/Link';
 import { LockIcon as LockGlyph } from 'phosphor-react-native/src/icons/Lock';
 import { MagnifyingGlassIcon as MagnifyingGlassGlyph } from 'phosphor-react-native/src/icons/MagnifyingGlass';
 import { MicrophoneIcon as MicrophoneGlyph } from 'phosphor-react-native/src/icons/Microphone';
@@ -315,6 +316,7 @@ export const LinkSimpleIcon = withAppWeight(LinkSimpleGlyph, 'LinkSimpleIcon');
 export const LinkedinLogoIcon = withAppWeight(LinkedinLogoGlyph, 'LinkedinLogoIcon');
 export const ListChecksIcon = withAppWeight(ListChecksGlyph, 'ListChecksIcon');
 export const ListIcon = withAppWeight(ListGlyph, 'ListIcon');
+export const LinkIcon = withAppWeight(LinkGlyph, 'LinkIcon');
 export const LockIcon = withAppWeight(LockGlyph, 'LockIcon');
 export const MagnifyingGlassIcon = withAppWeight(MagnifyingGlassGlyph, 'MagnifyingGlassIcon');
 export const MicrophoneIcon = withAppWeight(MicrophoneGlyph, 'MicrophoneIcon');

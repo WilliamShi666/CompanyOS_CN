@@ -16,14 +16,14 @@ import { AgentChatView } from '@kortix/ui/workspace';
  * person's one chat with that agent, its DM space. Every message is a thread;
  * the agent's newest reply shows under it. My Kortix always opens the person's
  * own chat (`/chat`). Without `channels` the page does not exist. With Bots on
- * (`kortix_bot`) it opens the agent's Bot instead: one 1:1 chat per agent.
+ * (`kortix_v2_ux`) it opens the agent's Bot instead: one 1:1 chat per agent.
  */
 export default function ProjectDmPage() {
   const { id, agent } = useParams<{ id: string; agent: string }>();
   const agentName = decodeURIComponent(agent);
   const router = useRouter();
   const channels = useFeatureFlag(id, 'channels');
-  const bots = useFeatureFlag(id, 'kortix_bot');
+  const bots = useFeatureFlag(id, 'kortix_v2_ux');
   // A Bot's id is its agent's name; My Kortix's legacy name maps to its current one.
   const botId = bots.enabled && agentName.trim() ? (isMyKortixAgentName(agentName) ? MY_KORTIX_AGENT_NAME : agentName) : null;
   const botHref = botId ? (uiRoutes().bots?.(id, botId) ?? null) : null;

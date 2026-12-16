@@ -168,15 +168,15 @@ async function editorWithoutConnectorWrite(w: Workspace): Promise<string> {
   return (await createAccountToken({ accountId: w.accountId, userId: editor.userId, name: 'synthetic-inline-editor' })).secretKey;
 }
 
-/** Workspaces whose `worker` already manages `/Agents/support.yaml`. */
+/** Workspaces whose `worker` already manages `/Config/agents/support.yaml`. */
 const managed = new Set<string>();
 
-/** A governed session of `worker` that may save agent files (and `extra`); with `path_access` on, its agent manages `/Agents/support.yaml`. */
+/** A governed session of `worker` that may save agent files (and `extra`); with `path_access` on, its agent manages `/Config/agents/support.yaml`. */
 async function workerSession(w: Workspace, pathAccess: boolean, extra: string[] = []): Promise<string> {
   if (pathAccess && !managed.has(w.projectId)) {
     managed.add(w.projectId);
     const serviceAccountId = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'worker' });
-    await storeGrant(w, 'config', '/Agents/support.yaml', { type: 'service_account', id: serviceAccountId }, 'manage');
+    await storeGrant(w, 'config', '/Config/agents/support.yaml', { type: 'service_account', id: serviceAccountId }, 'manage');
   }
   return (await fx.agentSession(w, w.owner, [...SESSION_GRANT, ...extra])).bearer.token;
 }
@@ -268,16 +268,16 @@ for (const pathAccess of [false, true]) {
 }
 
 describe('round 2 gap 4 (path_access on): a person without manage on the agent file', () => {
-  test('write on /Agents/support.yaml: a prompt edit lands; an inline rule loosened is a suggestion, as a set swap is', async () => {
+  test('write on /Config/agents/support.yaml: a prompt edit lands; an inline rule loosened is a suggestion, as a set swap is', async () => {
     const w = await workspace(true);
     const person = await personWithId(w, { actions: ['project.read', 'project.gitops.read'] }, 'inlinewriter');
-    await storeGrant(w, 'config', '/Agents/support.yaml', { type: 'user', id: person.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/support.yaml', { type: 'user', id: person.userId }, 'write');
     const prompt = await change(w, person.bearer, { 'agents/support.yaml': support().replace('description: Synthetic.', 'description: Synthetic, reworded.') });
     expect([prompt.status, prompt.body.status]).toEqual([200, 'applied']);
     const swap = await change(w, person.bearer, { 'agents/support.yaml': support('block', 'quiet').replace('description: Synthetic.', 'description: Synthetic, reworded.') });
     expect(outcome(swap)).toMatchObject({ status: 202, held: true });
     const other = await personWithId(w, { actions: ['project.read', 'project.gitops.read'] }, 'inlinewriter2');
-    await storeGrant(w, 'config', '/Agents/support.yaml', { type: 'user', id: other.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/support.yaml', { type: 'user', id: other.userId }, 'write');
     const loosen = await change(w, other.bearer, { 'agents/support.yaml': support('always_run').replace('description: Synthetic.', 'description: Synthetic, reworded.') });
     expect(outcome(loosen)).toEqual(outcome(swap));
     expect(blockAtHead(w, 'support').policy_sets).toEqual({ [MAIL]: 'read_only', kortix: INLINE_KORTIX });

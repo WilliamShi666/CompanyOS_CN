@@ -20,6 +20,7 @@ import { Switch } from '../../primitives/switch';
 import { errorToast } from '../../primitives/toast';
 import { UiLink as Link } from '../../providers/ui-provider';
 import { driveFolderHref } from '../../files/drives/drive-path-param';
+import { FLUSH_ROW_GROUP_CLASS, InlineLink } from '../sections/view/agent-editor-primitives';
 
 /**
  * The workspace flag each capability ships behind. The flag decides whether
@@ -81,7 +82,19 @@ export function identityOn(bot: Pick<Bot, 'capabilities' | 'drive_enabled'>, kin
  * in flight: each write is a full replacement list, so a second one built
  * before the first settles could erase it.
  */
-export function AgentIdentity({ projectId, bot, readOnly = false }: { projectId: string; bot: Bot; readOnly?: boolean }) {
+export function AgentIdentity({
+  projectId,
+  bot,
+  readOnly = false,
+  simple = false,
+}: {
+  projectId: string;
+  bot: Bot;
+  readOnly?: boolean;
+  /** The editor with `kortix_v2_ux` on: no card around the rows. */
+  simple?: boolean;
+}) {
+  const group = simple ? FLUSH_ROW_GROUP_CLASS : undefined;
   const t = useTranslations('agentSettings.identity');
   const update = useUpdateBot(projectId);
   const { available, loading } = useAvailableCapabilities(projectId);
@@ -97,7 +110,7 @@ export function AgentIdentity({ projectId, bot, readOnly = false }: { projectId:
 
   if (loading) {
     return (
-      <SettingsRowGroup>
+      <SettingsRowGroup className={group}>
         {[0, 1].map((i) => (
           <div key={i} className="flex min-h-14 items-center px-4">
             <Skeleton className="h-4 w-40 rounded-sm" />
@@ -110,7 +123,7 @@ export function AgentIdentity({ projectId, bot, readOnly = false }: { projectId:
   if (kinds.length === 0) return null;
   return (
     <div className="space-y-3">
-      <SettingsRowGroup>
+      <SettingsRowGroup className={group}>
         {kinds.map((kind) => (
           <SettingsRow key={kind} label={t(`${kind}.title`)} description={t(`${kind}.hint`)}>
             <Switch
@@ -136,23 +149,52 @@ export function AgentIdentity({ projectId, bot, readOnly = false }: { projectId:
 /**
  * The agent's own Drive folder (`drive_path`, `/Agents/<slug>`): one switch
  * (`drive_enabled`, saved at once, mounted at `/drives/agent` in every session
- * the agent runs), then the folder's path and "Open folder" (the Files page at
- * that folder). The folder and its files stay when the switch goes off; the
+ * the agent runs), the folder's path and "Open" (the Files page at that
+ * folder). The folder and its files stay when the switch goes off; the
  * agent's sessions only stop mounting it.
+ *
+ * `simple` (the editor with `kortix_v2_ux` on): the switch is alone in the
+ * control slot, "Open" is a text link in the description, and the row has no
+ * card. Off: the earlier row, "Open" a button beside the switch.
  */
-export function AgentFolderRows({ projectId, bot, readOnly = false }: { projectId: string; bot: Bot; readOnly?: boolean }) {
+export function AgentFolderRows({
+  projectId,
+  bot,
+  readOnly = false,
+  simple = false,
+}: {
+  projectId: string;
+  bot: Bot;
+  readOnly?: boolean;
+  simple?: boolean;
+}) {
   const t = useTranslations('agentSettings.folder');
   const update = useUpdateBot(projectId);
   const enabled = bot.drive_enabled !== false;
   const path = bot.drive_path ?? null;
   const href = path ? driveFolderHref(projectId, path) : null;
+  const pathLine = path ? <span className="font-mono">{path}</span> : null;
   return (
-    <SettingsRowGroup>
+    <SettingsRowGroup className={simple ? FLUSH_ROW_GROUP_CLASS : undefined}>
       <SettingsRow
         label={t('title')}
-        description={path ? <span className="font-mono">{path}</span> : t('hint')}
+        description={
+          !pathLine ? (
+            t('hint')
+          ) : simple && href ? (
+            <>
+              {pathLine}
+              {' · '}
+              <InlineLink href={href} data-testid="agent-folder-open">
+                {t('open')}
+              </InlineLink>
+            </>
+          ) : (
+            pathLine
+          )
+        }
       >
-        {href ? (
+        {href && !simple ? (
           <Button asChild variant="ghost">
             <Link href={href}>{t('open')}</Link>
           </Button>

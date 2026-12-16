@@ -48,7 +48,7 @@ function cr(crId: string, number: number, title: string, fields: Record<string, 
   };
 }
 
-/** A person's suggestion (`held:person`): read on /Agents/scout.yaml, at revision 2. */
+/** A person's suggestion (`held:person`): read on /Config/agents/scout.yaml, at revision 2. */
 const PERSON = cr(PERSON_CR, 12, "Edit scout's prompt", {
   head_ref: 'held:person',
   origin_session_id: null,
@@ -57,9 +57,9 @@ const PERSON = cr(PERSON_CR, 12, "Edit scout's prompt", {
       base: 'vc_00000000000000000000000001',
       author: { kind: 'person', id: 'user-2', label: 'ana@example.test' },
       reason: 'config_level_insufficient',
-      detail: 'You may read /Agents/scout.yaml, not write it: a person with write accepts this change.',
+      detail: 'You may read /Config/agents/scout.yaml, not write it: a person with write accepts this change.',
       revision: 2,
-      requires: { paths: [{ tree: '/Agents/scout.yaml', need: 'write' }, { tree: '/Agents/worker.yaml', need: 'manage' }], actions: [], agents: ['scout'], skills: [] },
+      requires: { paths: [{ tree: '/Config/agents/scout.yaml', need: 'write' }, { tree: '/Config/agents/worker.yaml', need: 'manage' }], actions: [], agents: ['scout'], skills: [] },
     },
   },
 });
@@ -73,7 +73,7 @@ const SESSION = cr(SESSION_CR, 11, 'Add a nightly trigger', {
 const SESSION_REV = cr(SESSION_REV_CR, 13, 'Widen the scout agent', {
   head_ref: `held:${SESSION_2}`,
   origin_session_id: SESSION_2,
-  metadata: { held_change: { base: 'vc_00000000000000000000000001', author: { kind: 'agent', id: 'sa-2', label: 'scout' }, reason: 'config_level_insufficient', detail: 'The agent may read /Agents/worker.yaml, not write it.', revision: 3 } },
+  metadata: { held_change: { base: 'vc_00000000000000000000000001', author: { kind: 'agent', id: 'sa-2', label: 'scout' }, reason: 'config_level_insufficient', detail: 'The agent may read /Config/agents/worker.yaml, not write it.', revision: 3 } },
 });
 /** A change request from a git branch: no suggestion. */
 const GIT = cr(GIT_CR, 10, 'Fix the README', { head_ref: 'session/abc', origin_session_id: SESSION_ID });
@@ -101,7 +101,7 @@ function startApi() {
         const held = url.searchParams.get('held');
         const from = held === 'person' ? [PERSON] : held === 'session' ? [SESSION, SESSION_REV] : held === 'any' ? [PERSON, SESSION] : [PERSON, SESSION, GIT, SESSION_REV];
         const path = url.searchParams.get('path');
-        const rows = path ? from.filter((row) => row === PERSON && path === '/Agents') : from;
+        const rows = path ? from.filter((row) => row === PERSON && path === '/Config/agents') : from;
         return Response.json({ change_requests: rows, next_cursor: null });
       }
       if (req.method === 'GET' && url.pathname === workspacePath) {
@@ -245,8 +245,8 @@ describe('kortix cr ls --suggestions', () => {
       '',
       "  #12  Edit scout's prompt",
       '       From ana@example.test (person)',
-      '       Why: You may read /Agents/scout.yaml, not write it: a person with write accepts this change.',
-      '       Needs: write on /Agents/scout.yaml, manage on /Agents/worker.yaml',
+      '       Why: You may read /Config/agents/scout.yaml, not write it: a person with write accepts this change.',
+      '       Needs: write on /Config/agents/scout.yaml, manage on /Config/agents/worker.yaml',
       '       Revision 2: review it with kortix cr diff 12, which prints the revision to merge',
       '',
       '  #11  Add a nightly trigger',
@@ -260,9 +260,9 @@ describe('kortix cr ls --suggestions', () => {
   });
 
   test('--from person and --path filter on the API; --json prints the suggestions and next_cursor', async () => {
-    const run = await runCli(['cr', 'ls', '--suggestions', '--from', 'person', '--path', 'Agents', '--json']);
+    const run = await runCli(['cr', 'ls', '--suggestions', '--from', 'person', '--path', 'Config/agents', '--json']);
     expect(run.code).toBe(0);
-    expect(lists.map((q) => [q.get('status'), q.get('held'), q.get('path')])).toEqual([['open', 'person', '/Agents']]);
+    expect(lists.map((q) => [q.get('status'), q.get('held'), q.get('path')])).toEqual([['open', 'person', '/Config/agents']]);
     const parsed = JSON.parse(run.stdout) as { suggestions: Array<{ change_request: { number: number }; held: { from: string; revision: number } }>; next_cursor: null };
     expect(parsed.suggestions.map((s) => [s.change_request.number, s.held.from, s.held.revision])).toEqual([[12, 'person', 2]]);
     expect(parsed.next_cursor).toBeNull();
@@ -286,7 +286,7 @@ describe('kortix cr ls --suggestions', () => {
     expect(lines.slice(at, at + 4)).toEqual([
       '  #13  Widen the scout agent',
       '       From scout (agent session)',
-      '       Why: The agent may read /Agents/worker.yaml, not write it.',
+      '       Why: The agent may read /Config/agents/worker.yaml, not write it.',
       '       Revision 3: review it with kortix cr diff 13, which prints the revision to merge',
     ]);
     expect(lines.filter((line) => line.includes('Revision'))).toHaveLength(1);
@@ -409,20 +409,20 @@ describe('kortix cr merge of a suggestion', () => {
     [
       'config_level_insufficient',
       403,
-      { action: 'project.agent.write', error: 'Accepting this suggestion needs write on /Agents/scout.yaml; the merging person has read there.' },
-      'You may not accept #12: it needs write on every path it changes. Accepting this suggestion needs write on /Agents/scout.yaml; the merging person has read there.',
+      { action: 'project.agent.write', error: 'Accepting this suggestion needs write on /Config/agents/scout.yaml; the merging person has read there.' },
+      'You may not accept #12: it needs write on every path it changes. Accepting this suggestion needs write on /Config/agents/scout.yaml; the merging person has read there.',
     ],
     [
       'removal_needs_manage',
       403,
-      { action: 'project.agent.write', error: 'Removing /Agents/scout.yaml needs manage: others are shared it.' },
-      'You may not accept #12: it removes what others are shared, which needs manage there. Removing /Agents/scout.yaml needs manage: others are shared it.',
+      { action: 'project.agent.write', error: 'Removing /Config/agents/scout.yaml needs manage: others are shared it.' },
+      'You may not accept #12: it removes what others are shared, which needs manage there. Removing /Config/agents/scout.yaml needs manage: others are shared it.',
     ],
     [
       'skill_not_readable',
       403,
-      { action: 'project.file.read', error: 'Accepting this suggestion needs read on /Skills/vault. You have no access there. It adds that skill to an agent.' },
-      'You may not accept #12: it gives an agent a skill or a file you do not read. Accepting this suggestion needs read on /Skills/vault. You have no access there. It adds that skill to an agent.',
+      { action: 'project.file.read', error: 'Accepting this suggestion needs read on /Config/skills/vault. You have no access there. It adds that skill to an agent.' },
+      'You may not accept #12: it gives an agent a skill or a file you do not read. Accepting this suggestion needs read on /Config/skills/vault. You have no access there. It adds that skill to an agent.',
     ],
     ['suggestion_changed', 409, { revision: 3, error: 'Change request #12 changed since revision 2.' }, '#12 changed since you read it (now revision 3): review it again with kortix cr diff 12, then merge it with the revision it prints.'],
     ['CR_HELD_NEEDS_PERSON', 403, { error: "Change request #12 holds a person's suggestion. A person accepts it." }, 'Only a person accepts #12: a session, a service account or a key never does.'],

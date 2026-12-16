@@ -4457,6 +4457,54 @@
   },
   {
     "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/board/channels",
+    "typed": true,
+    "operation_id": "board.channels.list",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "List the channels of a workspace",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/board/channels/:channelId",
+    "typed": true,
+    "operation_id": "board.channels.get",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "Read a channel",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages",
+    "typed": true,
+    "operation_id": "board.channels.messages.list",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "Read a channel's messages",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/workers",
+    "typed": true,
+    "operation_id": "board.channels.workers.list",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "List a channel's agent sessions",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/v1/workspaces/:workspaceId/bot-runs",
     "typed": true,
     "operation_id": "bots.runs.all",
@@ -6563,6 +6611,18 @@
   },
   {
     "method": "GET",
+    "path": "/v1/workspaces/:workspaceId/review-policy",
+    "typed": true,
+    "operation_id": "review.policy.get",
+    "action": "project.gitops.read",
+    "exposure": "agent",
+    "summary": "Read the review policy",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "GET",
     "path": "/v1/workspaces/:workspaceId/review/items",
     "typed": true,
     "operation_id": "review.items.list",
@@ -7779,6 +7839,18 @@
   },
   {
     "method": "PATCH",
+    "path": "/v1/workspaces/:workspaceId/board/channels/:channelId",
+    "typed": true,
+    "operation_id": "board.channels.update",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "Change a channel",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "PATCH",
     "path": "/v1/workspaces/:workspaceId/bot-tasks/:taskId",
     "typed": true,
     "operation_id": "bots.tasks.update",
@@ -7842,7 +7914,19 @@
     "operation_id": "change_requests.update",
     "action": "project.gitops.push",
     "exposure": "agent",
-    "summary": "Edit a change request title or description",
+    "summary": "Edit a change request title, description or outcome",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/workspaces/:workspaceId/change-requests/:crId/risk",
+    "typed": true,
+    "operation_id": "change_requests.risk.set",
+    "action": "project.gitops.merge",
+    "exposure": "human",
+    "summary": "Set the risk level of a change request",
     "tags": [
       "workspaces"
     ]
@@ -8119,6 +8203,18 @@
     "action": "project.settings.write",
     "exposure": "agent",
     "summary": "Set the workspace region",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "PATCH",
+    "path": "/v1/workspaces/:workspaceId/review-policy",
+    "typed": true,
+    "operation_id": "review.policy.update",
+    "action": "project.gitops.merge",
+    "exposure": "human",
+    "summary": "Change the review policy",
     "tags": [
       "workspaces"
     ]
@@ -11061,6 +11157,30 @@
   },
   {
     "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/board/channels",
+    "typed": true,
+    "operation_id": "board.channels.create",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "Create a channel",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages",
+    "typed": true,
+    "operation_id": "board.channels.messages.create",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "Post to a channel",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
     "path": "/v1/workspaces/:workspaceId/bots",
     "typed": true,
     "operation_id": "bots.create",
@@ -11090,7 +11210,7 @@
     "operation_id": "bots.chat.open",
     "action": "project.read",
     "exposure": "agent",
-    "summary": "Get or create the caller's chat with a Bot",
+    "summary": "Open the caller's chat with an agent",
     "tags": [
       "workspaces"
     ]
@@ -11127,6 +11247,18 @@
     "action": "project.read",
     "exposure": "human",
     "summary": "Answer an inbox item (retired)",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/bots/:botId/messages",
+    "typed": true,
+    "operation_id": "bots.messages.create",
+    "action": "project.read",
+    "exposure": "human",
+    "summary": "Send a message to an agent",
     "tags": [
       "workspaces"
     ]
@@ -11363,6 +11495,18 @@
     "action": "project.gitops.push",
     "exposure": "agent",
     "summary": "Reopen a change request",
+    "tags": [
+      "workspaces"
+    ]
+  },
+  {
+    "method": "POST",
+    "path": "/v1/workspaces/:workspaceId/change-requests/:crId/reply",
+    "typed": true,
+    "operation_id": "change_requests.reply",
+    "action": "project.gitops.read",
+    "exposure": "human",
+    "summary": "Reply to the agent of a change request",
     "tags": [
       "workspaces"
     ]

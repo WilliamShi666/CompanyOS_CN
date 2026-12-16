@@ -428,3 +428,8 @@ describe('waitsInTranscript', () => {
     expect(waitsInTranscript(prompt({ client_message_id: 'pending:ses_1', placement: 'composer' }))).toBe(true);
   });
 });
+
+test('cleanPromptText drops platform context: an Agent thread worker\'s session-context note is not the person\'s words', () => {
+  const text = 'Total the March invoices.\n\n<kortix_system type="session-context" source="kortix-agent-chat">\nPlatform note (the person does not see it):\nUse kortix board post.\n</kortix_system>';
+  expect(cleanPromptText(text).text).toBe('Total the March invoices.');
+});

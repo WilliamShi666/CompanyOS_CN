@@ -68,6 +68,7 @@ import {
   listProjectTriggers,
   openChangeRequest,
   readProjectFile,
+  reopenChangeRequest,
   revertChangeRequest,
   setPersonalProjectSecret,
   updateProject,
@@ -904,6 +905,18 @@ export function useRevertChangeRequest(projectId: string) {
       invalidateChangeWorld(queryClient, projectId);
       queryClient.invalidateQueries({ queryKey: projectKeys.changeRequest(projectId, crId) });
       invalidateReviewItems(queryClient, projectId);
+    },
+  });
+}
+
+/** Reopen a dismissed change request (Review's Undo on a dismiss toast). */
+export function useReopenChangeRequest(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (crId: string) => reopenChangeRequest(projectId, crId),
+    onSuccess: (_d, crId) => {
+      invalidateChangeWorld(queryClient, projectId);
+      queryClient.invalidateQueries({ queryKey: projectKeys.changeRequest(projectId, crId) });
     },
   });
 }

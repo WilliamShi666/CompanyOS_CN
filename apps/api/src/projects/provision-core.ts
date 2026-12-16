@@ -42,7 +42,7 @@ import { configVolumeUnavailableBody, volumeReadUnavailable } from './config-sou
 import { saveStarterConfigVersion } from './config-volume/starter';
 import { startPathAccess } from './path-access-seed';
 import { DriveStorageError } from '../drives/volumes';
-import { resolveFeatureFlag } from '../feature-flags/registry';
+import { pathAccessFoldsIn, resolveFeatureFlag } from '../feature-flags/registry';
 import { config } from '../config';
 import { logger as appLogger } from '../lib/logger';
 import { db } from '../shared/db';
@@ -600,15 +600,19 @@ async function provisionWithoutRepository(
   emit('seeding');
   try {
     await grantProjectRole({ accountId: scope.accountId, projectId: row.projectId, userId: scope.userId, role: 'manager', grantedBy: scope.userId });
+    // Created on the config volume, so with Drive-style access (the fold, A8.5): the starter is saved with each agent
+    // in its own file, and the workspace starts closed to everyone but its admins and its creator (AD55). Not under
+    // the kill switch, nor when an operator stored it off.
+    const switched = resolveFeatureFlag(row.metadata, 'config_volume') && pathAccessFoldsIn(row.metadata);
     const starter = await saveStarterConfigVersion({
       projectId: row.projectId,
       projectName: name,
       repoFullName: repoSlug,
       template: starterTemplate,
       manifestPath: row.manifestPath,
+      splitAgents: switched,
     });
-    // Created with `path_access` on: the workspace starts closed to everyone but its admins and its creator (AD55).
-    if (resolveFeatureFlag(row.metadata, 'path_access')) await startPathAccess(row, scope.userId);
+    if (switched) await startPathAccess(row, scope.userId);
     const seed = buildManagedRepoSeedState({ seeded: true, expected: true, reason: 'seeded', at: new Date().toISOString(), template: starterTemplate });
     const defaultAgent = starter.defaultAgent ? { default_agent: starter.defaultAgent } : {};
     await updateProjectRows(eq(projectsView.projectId, row.projectId), { metadata: metadataMergeGitSeed(seed, defaultAgent), updatedAt: new Date() });

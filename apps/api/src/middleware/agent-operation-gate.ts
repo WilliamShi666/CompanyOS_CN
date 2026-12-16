@@ -409,7 +409,7 @@ export async function gateAgentOperation(c: Context): Promise<Response | undefin
 
 /**
  * The gate of a config write that Files makes for an agent
- * (`drives.files.content.set`, `.move`, `.delete` in `/Agents`, `/Skills` and
+ * (`drives.files.content.set`, `.move`, `.delete` in `/Config/agents`, `/Config/skills` and
  * `/Config`): decided as the `config.changes.create` it is, so a save in
  * Files and `kortix config push` get one answer. The gate above decided the
  * Files operation, which names no agent: its path is in the query and its

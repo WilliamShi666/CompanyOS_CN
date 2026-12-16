@@ -19,6 +19,7 @@ import { SettingsRowGroup } from '../../../primitives/settings-row';
 import { SettingsSectionHeader } from '../../../primitives/settings-section-header';
 import { SettingsSubsectionHeader } from '../../../primitives/settings-subsection-header';
 import { cn } from '../../../internal/lib/utils';
+import { UiLink as Link } from '../../../providers/ui-provider';
 
 /**
  * How a section draws itself. `flat` is the original: a heading over
@@ -33,7 +34,14 @@ import { cn } from '../../../internal/lib/utils';
  * does not own their props — the shell sets the style once for everything
  * under it.
  */
-export type EditorSectionStyle = 'flat' | 'panel' | 'tab';
+export type EditorSectionStyle = 'flat' | 'panel' | 'tab' | 'flush';
+
+/**
+ * `flush`: the `panel` layout without the card. Rows keep their hairlines and
+ * the keyline hang, so labels start on the heading's text edge, but the group
+ * draws no fill and no outer border (the one agent editor, `kortix_v2_ux` on).
+ */
+export const FLUSH_ROW_GROUP_CLASS = 'border-0 bg-transparent';
 const EditorSectionStyleContext = createContext<EditorSectionStyle>('flat');
 export function EditorSectionStyleProvider({
   value,
@@ -45,6 +53,11 @@ export function EditorSectionStyleProvider({
   return (
     <EditorSectionStyleContext.Provider value={value}>{children}</EditorSectionStyleContext.Provider>
   );
+}
+
+/** The style the nearest `EditorSectionStyleProvider` set: a list that draws its own surface reads it. */
+export function useEditorSectionStyle(): EditorSectionStyle {
+  return useContext(EditorSectionStyleContext);
 }
 
 /**
@@ -78,7 +91,7 @@ export function EditorSection({
   children: ReactNode;
 }) {
   const style = useContext(EditorSectionStyleContext);
-  if (style === 'panel' || style === 'tab') {
+  if (style === 'panel' || style === 'tab' || style === 'flush') {
     return (
       <section className={lead ? (style === 'tab' ? 'space-y-5' : 'space-y-6') : 'space-y-3'}>
         {lead ? (
@@ -88,7 +101,11 @@ export function EditorSection({
         ) : (
           <SettingsSubsectionHeader title={title} action={trailing} />
         )}
-        {bare ? children : <SettingsRowGroup>{children}</SettingsRowGroup>}
+        {bare ? (
+          children
+        ) : (
+          <SettingsRowGroup className={style === 'flush' ? FLUSH_ROW_GROUP_CLASS : undefined}>{children}</SettingsRowGroup>
+        )}
       </section>
     );
   }
@@ -138,18 +155,23 @@ export function EditorList({ className, ...props }: React.ComponentProps<'ul'>) 
 export function SettingRow({
   label,
   help,
+  focus,
   children,
 }: {
   label: string;
   help?: ReactNode;
+  /** The word a deep link's `focus` names (`data-editor-focus`): the editor scrolls this row into view. */
+  focus?: string;
   children: ReactNode;
 }) {
   const style = useContext(EditorSectionStyleContext);
   return (
     <div
+      data-editor-focus={focus}
       className={cn(
         'flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-6',
         style === 'flat' ? 'py-3.5' : 'px-4 py-3',
+        focus && 'scroll-mt-6',
       )}
     >
       <SettingLabel label={label} help={help} />
@@ -203,14 +225,21 @@ function SettingLabel({ label, help }: { label: string; help?: ReactNode }) {
  * icon: at this size an icon is a guess, and the word is three characters
  * longer.
  */
+const INLINE_ACTION_CLASS = 'text-foreground underline decoration-dotted underline-offset-2 transition-opacity hover:opacity-70';
+
 export function InlineAction({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="text-foreground underline decoration-dotted underline-offset-2 transition-opacity hover:opacity-70"
-    >
+    <button type="button" onClick={onClick} className={INLINE_ACTION_CLASS}>
       {children}
     </button>
+  );
+}
+
+/** `InlineAction` as a link: "Open folder" in a row's help line, never a button beside its switch. */
+export function InlineLink({ href, children, ...props }: { href: string; children: ReactNode; 'data-testid'?: string }) {
+  return (
+    <Link href={href} className={INLINE_ACTION_CLASS} {...props}>
+      {children}
+    </Link>
   );
 }

@@ -618,11 +618,11 @@ const envSchema = z.object({
   // ── Channels — Telegram Bot API. Overridable for tests. ──
   TELEGRAM_API_URL: optUrl('https://api.telegram.org'),
 
-  // ── Channels — Bots over iMessage (flag kortix_bot + a provider) ─────────
+  // ── Channels — Bots over iMessage (flag kortix_v2_ux + a provider) ─────────
   // One hosted line (a phone number or Apple ID email) for every workspace.
   // `linq`: a hosted iMessage provider. `local`: a dev-only fake (never prod)
   // that signs webhooks with IMESSAGE_WEBHOOK_SECRET and records sends.
-  // Unset: iMessage is off for every workspace, kortix_bot or not.
+  // Unset: iMessage is off for every workspace, kortix_v2_ux or not.
   IMESSAGE_PROVIDER: z.enum(['', 'linq', 'local']).optional().default(''),
   // UNVERIFIED base URL: confirm in the provider trial.
   IMESSAGE_API_URL: optUrl('https://api.linqapp.com/api/partner/v3'),
@@ -780,8 +780,9 @@ const envSchema = z.object({
   // whatever it stored. Unset or anything else: each project's own choice,
   // default off (feature-flags/registry.ts configVolumesSwitch).
   KORTIX_CONFIG_VOLUMES: optStr,
-  // The `path_access` flag (Drive-style access on config and Files; it needs
-  // `config_volume`). Same values as KORTIX_CONFIG_VOLUMES
+  // The kill switch of the `path_access` flag (Drive-style access on config
+  // and Files, which comes with `config_volume`): `off` (or 0/false/no) keeps
+  // every workspace on today's rules. Any other value does nothing
   // (feature-flags/registry.ts pathAccessSwitch).
   KORTIX_PATH_ACCESS: optStr,
   // The `us_region` default for a project that has made no choice: true puts

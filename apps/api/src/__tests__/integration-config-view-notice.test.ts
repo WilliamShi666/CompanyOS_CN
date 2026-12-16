@@ -63,7 +63,7 @@ describe('a save that adds an agent writes its grants before the notice of the v
     try {
       const answer = await send(w, 'writer', 'new-agent');
       expect(answer.status).toBe(200);
-      expect(events.filter((e) => e.startsWith('grant /Agents/writer-new.yaml')).length).toBeGreaterThan(0);
+      expect(events.filter((e) => e.startsWith('grant /Config/agents/writer-new.yaml')).length).toBeGreaterThan(0);
       expect(events.at(-1)).toBe('notice');
       expect(events.filter((e) => e === 'notice')).toHaveLength(1);
       // The grants the save wrote are a view change of their own: one notice for the commit.
@@ -88,7 +88,7 @@ describe('the switch, on the workspace and on the platform', () => {
     triggers.__resetConvergenceTriggersForTests();
     const serviceAccountId = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'drafter' });
     await pathAccess.withConfigGrantLock(w.projectId, () =>
-      pathAccess.setConfigGrant({ accountId: w.accountId, projectId: w.projectId, path: '/Skills/triage', principal: { type: 'agent', id: serviceAccountId }, level: 'read', source: 'system', grantedBy: null }),
+      pathAccess.setConfigGrant({ accountId: w.accountId, projectId: w.projectId, path: '/Config/skills/triage', principal: { type: 'agent', id: serviceAccountId }, level: 'read', source: 'system', grantedBy: null }),
     );
     await until('the notice of the grant', () => s.notices.length >= 2);
     await quiet();

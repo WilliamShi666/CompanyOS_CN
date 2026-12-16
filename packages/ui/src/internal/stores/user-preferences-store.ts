@@ -101,6 +101,13 @@ export interface UserPreferences {
    * Off by default. Legacy persisted preferences predate this key: read sites use `=== true`.
    */
   foldFinishedWork?: boolean;
+  /**
+   * Desktop app only: browser-style tabs in the title bar
+   * (apps/web/src/features/desktop-tabs). On by default since the
+   * `desktop_tabs` flag graduated (2026-12-15). Legacy persisted preferences
+   * predate this key: read sites use `!== false`.
+   */
+  desktopTabs?: boolean;
 }
 
 // ============================================================================
@@ -156,6 +163,9 @@ interface UserPreferencesState {
   setReduceMotion: (reduce: boolean) => void;
   setFoldFinishedWork: (fold: boolean) => void;
 
+  /** Turn the desktop app's title-bar tabs on or off on this device */
+  setDesktopTabs: (enabled: boolean) => void;
+
   /** Get the label for the current tab switch modifier (e.g. "Cmd" or "Ctrl") */
   getModifierLabel: () => string;
 }
@@ -170,6 +180,7 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   genuiEnabled: true,
   reduceMotion: false,
   foldFinishedWork: false,
+  desktopTabs: true,
 };
 
 export const useUserPreferencesStore = create<UserPreferencesState>()(
@@ -214,6 +225,8 @@ export const useUserPreferencesStore = create<UserPreferencesState>()(
       setReduceMotion: (reduce) => get().patchPreferences({ reduceMotion: reduce }),
 
       setFoldFinishedWork: (fold) => get().patchPreferences({ foldFinishedWork: fold }),
+
+      setDesktopTabs: (enabled) => get().patchPreferences({ desktopTabs: enabled }),
 
       getModifierLabel: () => {
         const mod = get().preferences.keyboard.tabSwitchModifier;

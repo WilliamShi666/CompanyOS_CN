@@ -1,5 +1,5 @@
 /**
- * A Bot's apps switch (flag `kortix_bot`): the connectors its sessions may
+ * A Bot's apps switch (flag `kortix_v2_ux`): the connectors its sessions may
  * not use (`bots.blocked_connectors`). The limit rides on the per-session
  * connector bindings every session already has (session-connector-bindings.ts),
  * never on the agent's grant, so a switch changes this Bot only:

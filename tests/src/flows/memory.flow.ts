@@ -550,8 +550,13 @@ flow(
         (await world.owner.get(ONBOARDING, { params })).status(403).body().has('$.code', 'feature_disabled');
       });
 
+      await ctx.step('legacy channels: the owner turning it on → 403 feature_operator_only and the flag stays off; only the operator turns it on', async () => {
+        (await world.owner.patch(FEATURES_PATH, { feature: 'channels', enabled: true }, { params })).status(403).body().has('$.code', 'feature_operator_only').has('$.feature', 'channels');
+        (await world.owner.get(ONBOARDING, { params })).status(403).body().has('$.code', 'feature_disabled');
+      });
+
       const firstOff = await offSession();
-      await ctx.step('the first turn-on by the owner files the session started while off into #general, records no "turned on again" line and marks no intro', async () => {
+      await ctx.step('the first turn-on (by the operator) files the session started while off into #general, records no "turned on again" line and marks no intro', async () => {
         await world.setFeature('channels', true);
         await filedIntoGeneral(firstOff);
         (await world.owner.get(SPACES, { params })).status(200).body().schema(SpaceListSchema).has('$.general_notice', undefined);

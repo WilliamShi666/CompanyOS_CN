@@ -6,7 +6,7 @@
  * thread's mount paths. The agent reads and writes the files through its
  * mounts. A Bot session (its runtime context, or its root's, names the
  * Bot: `kortix.bot.id`) is in no space: it lists the Bot's memory instead,
- * under `kortix_bot` (`botTurnLayers`). With `config_volume` on, a thread
+ * under `kortix_v2_ux` (`botTurnLayers`). With `config_volume` on, a thread
  * that mounts the project folder also lists workspace memory, the folder's
  * `Memory/`, last (`workspaceTurnLayer`), in a space or not; a thread that
  * does not mount the live folder is told where workspace memory is, the line
@@ -116,7 +116,7 @@ const listed = ttlMemo({
 });
 
 /**
- * The Bot layers of a Bot session's turn (flag `kortix_bot`), as files at
+ * The Bot layers of a Bot session's turn (flag `kortix_v2_ux`), as files at
  * the session's mount paths: the shared layer at /drives/bot/Memory (every
  * Bot session mounts the Bot's folder, `planSessionDrives`). A layer the
  * session does not mount is "not mounted in this thread", as for a space.
@@ -286,7 +286,7 @@ export interface MemoryTurnContext {
 }
 
 /**
- * `chat` on and the thread in a space, `kortix_bot` on and a Bot session, or
+ * `chat` on and the thread in a space, `kortix_v2_ux` on and a Bot session, or
  * `config_volume` on and the project folder mounted: one thread query, one
  * grants query for a DM (a Bot session: one runtime context query, the Bot
  * and its grants), one mounts query for workspace memory, one listing per

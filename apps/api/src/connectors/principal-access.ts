@@ -12,7 +12,7 @@
  *      INC-2026-09-08-CONNECTOR-GATEWAY: a grant that collapsed to `[]` took
  *      the Slack connector down with everything else and left the agent mute.
  *   3. Kortix Vault, for every agent: the vault accounts' sharing decides
- *      which vault it reaches (`isPerCallerConnectorSlug`). With `kortix_bot`
+ *      which vault it reaches (`isPerCallerConnectorSlug`). With `kortix_v2_ux`
  *      on, an agent whose own capability list leaves one of these out
  *      (`withheldCapabilities`, kortix-agent/agent-capabilities.ts) never
  *      reaches it, whatever its grant, its channel or its spawn line say.

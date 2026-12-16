@@ -350,7 +350,7 @@ describe('a Space folder is reserved like a private channel folder', () => {
   });
 });
 
-describe('a Bot folder (kortix_bot)', () => {
+describe('a Bot folder (kortix_v2_ux)', () => {
   const BOT = '/Bots/3f2a0c1e-0000-4000-8000-000000000002';
   const grants: FolderGrant[] = [{ path: '/Users/ana', level: 'manage', principalType: 'user', principalId: 'ana', source: 'system' }];
   const plan = (botFolder: string | null, extra: FolderGrant[] = []) =>

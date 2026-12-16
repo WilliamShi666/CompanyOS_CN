@@ -15,22 +15,22 @@ const flags = (...on: string[]) => ({ experimental: Object.fromEntries(on.map((k
 const ALL_CAPABILITY_FLAGS = ['agent_vault', 'agent_payments', 'platinum_browser'];
 
 describe('resolveAgentCapabilities', () => {
-  test('kortix_bot off: a stored list still narrows; no list means every capability whose flag is on', () => {
+  test('kortix_v2_ux off: a stored list still narrows; no list means every capability whose flag is on', () => {
     const metadata = flags('agent_vault', 'agent_payments');
     expect(resolveAgentCapabilities(metadata, null)).toEqual(['vault', 'payments']);
     expect(resolveAgentCapabilities(metadata, [])).toEqual([]);
     expect(resolveAgentCapabilities(metadata, ['payments'])).toEqual(['payments']);
   });
 
-  test('kortix_bot on, no per-agent list (null or no row): today\'s behavior', () => {
-    const metadata = flags('kortix_bot', 'agent_vault', 'agent_payments');
+  test('kortix_v2_ux on, no per-agent list (null or no row): today\'s behavior', () => {
+    const metadata = flags('kortix_v2_ux', 'agent_vault', 'agent_payments');
     expect(resolveAgentCapabilities(metadata, null)).toEqual(['vault', 'payments']);
     expect(resolveAgentCapabilities(metadata, undefined)).toEqual(['vault', 'payments']);
   });
 
-  test('kortix_bot on with a list: the list, narrowed to what the workspace has on', () => {
+  test('kortix_v2_ux on with a list: the list, narrowed to what the workspace has on', () => {
     // `platinum_browser` is available only where Platinum is configured; the unit env has none.
-    const metadata = flags('kortix_bot', 'agent_vault', 'agent_payments');
+    const metadata = flags('kortix_v2_ux', 'agent_vault', 'agent_payments');
     expect(resolveAgentCapabilities(metadata, [])).toEqual([]);
     expect(resolveAgentCapabilities(metadata, ['payments', 'vault'])).toEqual(['vault', 'payments']);
     // browser is in the list but its workspace flag is off: the workspace flag still decides availability.
@@ -38,39 +38,39 @@ describe('resolveAgentCapabilities', () => {
   });
 
   test('an unknown stored value never names a capability', () => {
-    const metadata = flags('kortix_bot', ...ALL_CAPABILITY_FLAGS);
+    const metadata = flags('kortix_v2_ux', ...ALL_CAPABILITY_FLAGS);
     expect(resolveAgentCapabilities(metadata, ['imessage', 'root', 'vault'])).toEqual(['vault']);
     // email and phone are channel features, not capabilities: a stored list that names them names nothing.
-    expect(resolveAgentCapabilities(flags('kortix_bot', 'agent_vault', 'email_channel', 'phone_channel'), ['email', 'phone'])).toEqual([]);
+    expect(resolveAgentCapabilities(flags('kortix_v2_ux', 'agent_vault', 'email_channel', 'phone_channel'), ['email', 'phone'])).toEqual([]);
   });
 });
 
 describe('withheld capabilities and flags', () => {
   test('withheld = on in the workspace and left out of the agent list', () => {
-    const metadata = flags('kortix_bot', 'agent_vault', 'agent_payments', 'phone_channel', 'email_channel');
+    const metadata = flags('kortix_v2_ux', 'agent_vault', 'agent_payments', 'phone_channel', 'email_channel');
     expect(withheldAgentCapabilities(metadata, ['vault'])).toEqual(['payments']);
     // A channel flag is never withheld from the box.
     expect([...withheldCapabilityFlags(metadata, ['vault'])].sort()).toEqual(['agent_payments']);
   });
 
   test('nothing is withheld without a list', () => {
-    expect(withheldAgentCapabilities(flags('kortix_bot', ...ALL_CAPABILITY_FLAGS), null)).toEqual([]);
+    expect(withheldAgentCapabilities(flags('kortix_v2_ux', ...ALL_CAPABILITY_FLAGS), null)).toEqual([]);
     expect(withheldAgentCapabilities(flags(...ALL_CAPABILITY_FLAGS), null)).toEqual([]);
   });
 
-  test('kortix_bot off: a stored list is still enforced', () => {
+  test('kortix_v2_ux off: a stored list is still enforced', () => {
     expect(withheldAgentCapabilities(flags('agent_vault', 'agent_payments'), ['vault'])).toEqual(['payments']);
     expect([...withheldCapabilityFlags(flags('agent_vault', 'agent_payments'), [])].sort()).toEqual(['agent_payments', 'agent_vault']);
   });
 
   test('anyCapabilityFlagOn: false when no capability flag is on (the read can be skipped)', () => {
-    expect(anyCapabilityFlagOn(flags('kortix_bot', 'email_channel'))).toBe(false);
+    expect(anyCapabilityFlagOn(flags('kortix_v2_ux', 'email_channel'))).toBe(false);
     expect(anyCapabilityFlagOn(null)).toBe(false);
     expect(anyCapabilityFlagOn(flags('agent_payments'))).toBe(true);
   });
 
   test('a capability whose workspace flag is off is never listed as withheld', () => {
-    expect(withheldAgentCapabilities(flags('kortix_bot'), [])).toEqual([]);
+    expect(withheldAgentCapabilities(flags('kortix_v2_ux'), [])).toEqual([]);
   });
 });
 

@@ -123,7 +123,7 @@ export function registerResourceGrantsRoutes(): void {
             connectors: scopeByAgent.get(a.id)?.connectors ?? 'all',
           },
         }));
-        // A skill is shared in Files (`/Skills/<slug>`): one hidden from the caller is not listed, as in `GET detail`.
+        // A skill is shared in Files (`/Config/skills/<slug>`): one hidden from the caller is not listed, as in `GET detail`.
         const kortix = new Set(unread ? unregisteredKortixSkills(config) : []);
         const skillFiles = new Map((config.skills ?? []).map((s) => [skillId(s), s.path]));
         resources.skills = unread ? fromConfig.skills.filter((s) => kortix.has(s.name) || !unread.skill(s.id, skillFiles.get(s.id))) : fromConfig.skills;

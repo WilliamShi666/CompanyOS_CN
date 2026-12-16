@@ -1,5 +1,5 @@
 /**
- * Bot tasks (flag `kortix_bot`): the pure half. The status a person sees is
+ * Bot tasks (flag `kortix_v2_ux`): the pure half. The status a person sees is
  * derived on every read from the stored state and the facts of the task
  * session, never stored (`deriveBotTaskStatus`). Pure: no I/O.
  */

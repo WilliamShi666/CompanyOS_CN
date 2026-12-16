@@ -23,3 +23,25 @@ describe('identityKinds and identityOn', () => {
     expect(identityOn({ capabilities: undefined }, 'payments')).toBe(false);
   });
 });
+
+describe('the folder row: the switch alone in the control slot', () => {
+  test('"Open folder" is a text link in the description, not a button beside the switch', async () => {
+    const { createElement } = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+    const { AgentFolderRows } = await import('./agent-identity');
+    const bot = { bot_id: 'scout', drive_enabled: true, drive_path: '/Agents/scout' } as never;
+    const render = (simple: boolean) =>
+      renderToStaticMarkup(
+        createElement(QueryClientProvider, { client: new QueryClient() }, createElement(AgentFolderRows, { projectId: 'synthetic-project', bot, simple })),
+      );
+    // Flag off: the earlier row, "Open" a button beside the switch.
+    expect(render(false)).toContain('data-slot="button"');
+    const markup = render(true);
+    // One control in the row: the switch. The link sits in the description with the path.
+    expect(markup.match(/role="switch"/g)?.length).toBe(1);
+    expect(markup).not.toContain('data-slot="button"');
+    expect(markup).toMatch(/<a [^>]*data-testid="agent-folder-open"/);
+    expect(markup).toContain('/Agents/scout');
+  });
+});

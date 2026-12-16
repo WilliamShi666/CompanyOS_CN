@@ -1,6 +1,6 @@
 /**
  * The one rule for "the platform made this a Bot session" (flag
- * `kortix_bot`): a `bot_runs` row for the session (its chat, a child, a
+ * `kortix_v2_ux`): a `bot_runs` row for the session (its chat, a child, a
  * channel or schedule run) or the Bot's `current_session_id`. Both are
  * written only by the API (`ensureBotChat`, `recordBotChildRun`). Session
  * metadata, a runtime context key or a request body never count alone: a

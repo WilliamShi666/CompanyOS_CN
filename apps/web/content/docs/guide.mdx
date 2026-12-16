@@ -539,6 +539,35 @@ Drive holds files that outlive a session. Every person has their own folder, **M
 
 Every workspace has a Drive. Its files are stored on [Platinum](https://www.platinum.dev), where sessions run.
 
+### Share agents, skills and setup
+
+With Drive-style access on, the workspace setup is in Drive too, and you share it like files. Drive-style access comes with [config versions](/docs/developers#config-versions): a workspace whose config is served from its versions has it.
+
+The setup is one folder, `/Config`. It holds the workspace's setup with the same paths as its repository, so Drive, `kortix config pull` and git show the same files.
+
+| Path | What it holds |
+| --- | --- |
+| `/Config/kortix.yaml` | The workspace settings. |
+| `/Config/agents` | One file for each agent, such as `/Config/agents/support.yaml`. |
+| `/Config/skills` | One folder for each skill, such as `/Config/skills/triage`. |
+| `/Config/workflows` and the other folders | The rest of the setup. |
+
+Open a file or folder, then choose **Share**. Add people, teams or agents, and pick a level. Access to a folder covers everything in it, `/Config` included. Access only adds: a file inside a folder never has less access than the folder.
+
+| Level | What it allows |
+| --- | --- |
+| **Can view** | Open it. A change you save becomes a suggestion, and someone who can edit accepts it. |
+| **Can edit** | Save changes directly, and accept suggestions. |
+| **Can share** | Edit, and change who has access. On an agent's file, also change what the agent may use: its connectors, secrets, Apps, tools and Kortix permissions. |
+
+- **Access to `/Config` covers the whole setup.** To share only the workspace settings, share `/Config/kortix.yaml` or `/Config/workflows`, not `/Config`. A new file or folder directly in `/Config` starts with the access of `/Config`. Share it to open it wider.
+- **General access** sets one level for everyone in the workspace, or for everyone with a role. In `/Config/agents`, **Everyone in the workspace** applies only to the agents each person may use.
+- **Owners and admins** see, edit and share everything. Cloning, fetching and pushing the workspace repository needs **Can share** on `/Config`. Everyone else works in Drive, or with `kortix config pull` and `kortix config push`.
+- **Agents follow the same rules as people.** A session's computer holds only the setup files its agent may read. An agent whose **Kortix permissions** leave out reading files reads only `/Config/agents`, whatever is shared with it.
+- **Edit on an agent's file is powerful.** Whoever can edit `/Config/agents/<name>.yaml` can change what that agent does with its own access. Give edit only to people who may use all of that access.
+- **A new workspace starts closed.** Until someone shares the setup, only owners, admins and the workspace's creator see it. A new agent can view its own file, and the other agents' files only when it may edit agents. When its Kortix permissions include reading files, it can also view the rest of `/Config`.
+- **`/Config` is a reserved name.** With Drive-style access on, Drive does not take a top-level folder named `Config`, in any case or spelled with look-alike letters. `/Agents/<agent>` is each agent's own folder for its files, not setup.
+
 ### Memory
 
 Memory is Markdown files in Drive: facts about you, your work, your conventions and your decisions. A Memory folder has the same access as the folder it is in.

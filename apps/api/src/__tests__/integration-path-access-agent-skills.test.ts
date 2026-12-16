@@ -110,11 +110,11 @@ async function workspace(state: 'on' | 'off' | 'seeded' = 'on', files: Record<st
   return w;
 }
 
-/** A person with `project.read` (and the git read), write on `/Agents/alpha.yaml` and read on `/Skills/triage` and `/Skills/notes` by config grants. */
+/** A person with `project.read` (and the git read), write on `/Config/agents/alpha.yaml` and read on `/Config/skills/triage` and `/Config/skills/notes` by config grants. */
 async function alphaWriter(w: Workspace, label: string) {
   const p = await personWithId(w, { actions: GIT_READ }, label);
-  await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: p.userId }, 'write');
-  for (const skill of ['triage', 'notes']) await storeGrant(w, 'config', `/Skills/${skill}`, { type: 'user', id: p.userId }, 'read');
+  await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: p.userId }, 'write');
+  for (const skill of ['triage', 'notes']) await storeGrant(w, 'config', `/Config/skills/${skill}`, { type: 'user', id: p.userId }, 'read');
   return p;
 }
 
@@ -141,10 +141,10 @@ async function agentPage(w: Workspace, token: string, skills: string[]) {
   return call({ ...w, token }, 'PUT', `/v1/projects/${w.projectId}/agents/alpha/config`, { ...(read.body.block as Record<string, unknown>), skills });
 }
 
-/** A Files save of tree path `/Agents/<name>.yaml` as `token` (`PUT /drives/:id/files/content`): status and JSON body. */
+/** A Files save of tree path `/Config/agents/<name>.yaml` as `token` (`PUT /drives/:id/files/content`): status and JSON body. */
 async function filesPut(w: Workspace, token: string, name: string, text: string) {
   const drive = await ensureProjectDrive(w.accountId, w.projectId);
-  const res = await app.request(`/v1/drives/${drive.driveId}/files/content?path=${encodeURIComponent(`/Agents/${name}.yaml`)}`, {
+  const res = await app.request(`/v1/drives/${drive.driveId}/files/content?path=${encodeURIComponent(`/Config/agents/${name}.yaml`)}`, {
     method: 'PUT',
     headers: { Authorization: `Bearer ${token}` },
     body: text,
@@ -175,16 +175,16 @@ describe('A7.5 (M4 + AD39): write changes an agent\'s skills list; adding a skil
     expect(vault.status).toBe(202);
     expect(reasonOf(vault.body).code).toBe('skill_not_readable');
     expect(reasonOf(vault.body).text).toBe(
-      'Saving this change needs read on /Skills/vault. Its author has no access there. The change adds skill "vault" to agent "alpha".',
+      'Saving this change needs read on /Config/skills/vault. Its author has no access there. The change adds skill "vault" to agent "alpha".',
     );
     expect(fx.headOf(w)).toBe(head);
     const { cr, record } = await heldRecord(w, vault.body);
     expect([cr.headRef, cr.createdBy, record.reason]).toEqual(['held:person', writer.userId, 'skill_not_readable']);
-    expect(record.requires).toEqual({ paths: [{ tree: '/Agents/alpha.yaml', need: 'write' }], actions: [], agents: ['alpha'], skills: [], reads: ['/Skills/vault'] });
+    expect(record.requires).toEqual({ paths: [{ tree: '/Config/agents/alpha.yaml', need: 'write' }], actions: [], agents: ['alpha'], skills: [], reads: ['/Config/skills/vault'] });
 
     // Removing a skill needs write only: another writer of the file, who reads no skill at all.
     const remover = await personWithId(w, { actions: GIT_READ }, 'skillremover');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: remover.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: remover.userId }, 'write');
     const removed = await change(w, remover.bearer, { 'agents/alpha.yaml': agentFile('alpha', '[notes]') });
     expect([removed.status, removed.body.status]).toEqual([200, 'applied']);
     expect(fx.fileAtHead(w, 'agents/alpha.yaml')).toContain('skills: [notes]');
@@ -196,21 +196,21 @@ describe('A7.5 (M4 + AD39): write changes an agent\'s skills list; adding a skil
     const lines = await change(w, writer.bearer, { 'agents/alpha.yaml': agentFile('alpha', '[triage, notes]').replace('secrets: []', 'secrets: [ALPHA_KEY]') });
     expect(lines.status).toBe(202);
     expect(reasonOf(lines.body)).toMatchObject({ code: 'config_level_insufficient' });
-    expect(reasonOf(lines.body).text).toContain('needs manage on /Agents/alpha.yaml. Its author has write there.');
+    expect(reasonOf(lines.body).text).toContain('needs manage on /Config/agents/alpha.yaml. Its author has write there.');
 
     const every = await personWithId(w, { actions: GIT_READ }, 'everywriter');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: every.userId }, 'write');
-    for (const skill of ['triage', 'notes', 'vault']) await storeGrant(w, 'config', `/Skills/${skill}`, { type: 'user', id: every.userId }, 'read');
-    // Read on each registered skill is not read on /Skills: `*` gives the agent the skills registered later too.
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: every.userId }, 'write');
+    for (const skill of ['triage', 'notes', 'vault']) await storeGrant(w, 'config', `/Config/skills/${skill}`, { type: 'user', id: every.userId }, 'read');
+    // Read on each registered skill is not read on /Config/skills: `*` gives the agent the skills registered later too.
     const star = await change(w, every.bearer, { 'agents/alpha.yaml': agentFile('alpha', '"*"') });
     expect(star.status).toBe(202);
     expect(reasonOf(star.body)).toMatchObject({ code: 'skill_not_readable' });
-    expect(reasonOf(star.body).text).toContain('needs read on /Skills. Its author has no access there. The change gives agent "alpha" every skill');
-    expect((await heldRecord(w, star.body)).record.requires?.reads).toEqual(['/Skills', '/Skills/notes', '/Skills/vault']);
-    // Read on /Skills itself: saved.
+    expect(reasonOf(star.body).text).toContain('needs read on /Config/skills. Its author has no access there. The change gives agent "alpha" every skill');
+    expect((await heldRecord(w, star.body)).record.requires?.reads).toEqual(['/Config/skills', '/Config/skills/notes', '/Config/skills/vault']);
+    // Read on /Config/skills itself: saved.
     const reader = await personWithId(w, { actions: GIT_READ }, 'skillsreader');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: reader.userId }, 'write');
-    await storeGrant(w, 'config', '/Skills', { type: 'user', id: reader.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: reader.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/skills', { type: 'user', id: reader.userId }, 'read');
     const saved = await change(w, reader.bearer, { 'agents/alpha.yaml': agentFile('alpha', '"*"') });
     expect([saved.status, saved.body.status]).toEqual([200, 'applied']);
   });
@@ -237,10 +237,10 @@ describe('A7.5 (M4 + AD39): write changes an agent\'s skills list; adding a skil
 
   test("a file inside a skill folder the skill's own rule closes to them, as the agent's prompt, tool or command: 202 skill_not_readable; of an open skill, saved", async () => {
     const w = await workspace();
-    // Reads the config by role, with no share of `/Skills`.
+    // Reads the config by role, with no share of `/Config/skills`.
     const writer = await personWithId(w, { actions: [...GIT_READ, 'project.file.read'] }, 'insidewriter');
     const other = await personWithId(w, { actions: GIT_READ }, 'skillholder');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: writer.userId }, 'manage');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: writer.userId }, 'manage');
     // The skill is restricted to somebody else: its folder is closed to the writer.
     await upsertResourceGrant({ accountId: w.accountId, projectId: w.projectId, resourceType: 'skill', resourceId: 'vault', principalType: 'member', principalId: other.userId, grantedBy: w.owner });
     clearAuthorizeCaches();
@@ -264,7 +264,7 @@ describe('A7.5 (M4 + AD39): write changes an agent\'s skills list; adding a skil
     for (const [file, status] of [[agentFile('alpha', '[triage, plan]'), 200], [prompt('plan'), 200], [agentFile('alpha', '[triage, review]'), 202], [prompt('review'), 202]] as const) {
       // A person's next save joins their open suggestion: each case has its own person.
       const writer = await personWithId(w, { actions: [...GIT_READ, 'project.file.read'] }, 'nestedwriter');
-      await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: writer.userId }, 'manage');
+      await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: writer.userId }, 'manage');
       clearAuthorizeCaches();
       const r = await change(w, writer.bearer, { 'agents/alpha.yaml': file });
       expect([file, r.status, reasonOf(r.body)?.code ?? 'saved']).toEqual([file, status, status === 202 ? 'skill_not_readable' : 'saved']);
@@ -272,7 +272,7 @@ describe('A7.5 (M4 + AD39): write changes an agent\'s skills list; adding a skil
     expect(fx.fileAtHead(w, 'agents/alpha.yaml')).not.toContain('review');
   });
 
-  test('the Files tree (PUT /drives/:id/files/content of /Agents/alpha.yaml): the same decision', async () => {
+  test('the Files tree (PUT /drives/:id/files/content of /Config/agents/alpha.yaml): the same decision', async () => {
     const w = await workspace();
     const writer = await alphaWriter(w, 'fileswriter');
     expect((await filesPut(w, writer.bearer, 'alpha', agentFile('alpha', '[triage, notes]'))).status).toBe(200);
@@ -287,8 +287,8 @@ describe('A7.5 (M4 + AD39): write changes an agent\'s skills list; adding a skil
     const w = await workspace('seeded');
     // Seeded: the agent's config grants decide its paths, not its list (A2.3).
     const worker = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'worker' });
-    await storeGrant(w, 'config', '/Agents/beta.yaml', { type: 'service_account', id: worker }, 'write');
-    await storeGrant(w, 'config', '/Skills/triage', { type: 'service_account', id: worker }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/beta.yaml', { type: 'service_account', id: worker }, 'write');
+    await storeGrant(w, 'config', '/Config/skills/triage', { type: 'service_account', id: worker }, 'read');
     const session = async () => fx.agentSession(w, w.owner, [...AGENT_READS, AGENT, FILE, AUTOMERGE], 'worker', VIEW_SESSION);
     const saved = await change(w, (await session()).bearer.token, { 'agents/beta.yaml': agentFile('beta', '[triage]') });
     expect([saved.status, saved.body.status]).toEqual([200, 'applied']);
@@ -315,7 +315,7 @@ describe('A7.5 (M4 + AD39): write changes an agent\'s skills list; adding a skil
     const refused = await merge(manager.bearer);
     expect([refused.status, refused.body.code, refused.body.action]).toEqual([403, 'skill_not_readable', 'project.file.read']);
     expect(refused.body.message).toBe(
-      'Accepting this suggestion needs read on /Skills/vault. You have no access there. It adds that skill to an agent.',
+      'Accepting this suggestion needs read on /Config/skills/vault. You have no access there. It adds that skill to an agent.',
     );
     // A person who uses alpha and could accept its file, but does not read the skill, does not see the suggestion.
     const agentWriter = await personWithId(w, { actions: [...GIT_READ, AGENT] }, 'agentwriter');
@@ -409,7 +409,7 @@ describe('A8.3 (security review 9): a file belongs to the skill and the agent th
     /** A new person each time: a person's next save joins their open suggestion. */
     const aWriter = async (...actions: string[]) => {
       const writer = await personWithId(w, { actions: [...GIT_READ, 'project.file.read', ...actions] }, 'ownerwriter');
-      await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: writer.userId }, 'manage');
+      await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: writer.userId }, 'manage');
       await restrict('agent', 'reviewer', writer.userId);
       clearAuthorizeCaches();
       return writer;
@@ -421,9 +421,9 @@ describe('A8.3 (security review 9): a file belongs to the skill and the agent th
   test("a file of a closed skill registered outside `skills/`, and a closed agent's prompt, as another agent's prompt: 202 skill_not_readable, naming the file and not its owner; of an open one, saved", async () => {
     const { w, aWriter } = await closedWorld();
     for (const [file, tree, owner, reads] of [
-      ['vendor/pdf/SKILL.md', '/Config/vendor/pdf/SKILL.md', '/Skills/pdf', ['/Config/vendor/pdf/SKILL.md', '/Skills/pdf']],
-      ['vendor/pdf/guide.md', '/Config/vendor/pdf/guide.md', '/Skills/pdf', ['/Config/vendor/pdf/guide.md', '/Skills/pdf']],
-      ['agents/reviewer.v2.md', '/Agents/reviewer.yaml', 'reviewer_v2', ['/Agents/reviewer.yaml', '/Agents/reviewer_v2.yaml']],
+      ['vendor/pdf/SKILL.md', '/Config/vendor/pdf/SKILL.md', '/Config/skills/pdf', ['/Config/skills/pdf', '/Config/vendor/pdf/SKILL.md']],
+      ['vendor/pdf/guide.md', '/Config/vendor/pdf/guide.md', '/Config/skills/pdf', ['/Config/skills/pdf', '/Config/vendor/pdf/guide.md']],
+      ['agents/reviewer.v2.md', '/Config/agents/reviewer.yaml', 'reviewer_v2', ['/Config/agents/reviewer.yaml', '/Config/agents/reviewer_v2.yaml']],
     ] as const) {
       const held = await change(w, (await aWriter()).bearer, prompted(file));
       expect([file, held.status, reasonOf(held.body)?.code]).toEqual([file, 202, 'skill_not_readable']);

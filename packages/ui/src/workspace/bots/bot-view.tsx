@@ -25,10 +25,11 @@ import { UiLink as Link, useUiPathname, useUiSearchParams, useUiShallowNavigate 
 import { SessionPanelProvider, useOptionalSessionPanel } from '../../session/panel/session-panel-provider';
 import { useSessionPanelSessionSync } from '../../session/panel/use-session-panel-state';
 import { BotConversation } from './bot-conversation';
+import { BotThreadedChat } from './bot-threaded-chat';
 import type { BotPanelTab } from './bot-panel';
 import type { AgentEditorRow } from '../../customize/agents/agent-editor-dialog';
 import { BotMarkTile } from '../../internal/components/bot-mark';
-import { BotStatusDot, useBotStatusLabel } from './bot-status';
+import { BotStatusDot } from './bot-status';
 import { MOD_KEY } from './tasks/task-model';
 
 const AgentEditorDialog = lazy(() =>
@@ -146,6 +147,31 @@ function BotChat({
   const failed = chat.isError && !chat.isFetching;
   if (chat.data && !failed) {
     const confirmed = chat.isFetchedAfterMount && !chat.isFetching;
+    // A chat with threads (`workers`) is its stored messages: no session is mounted for it.
+    if (chat.data.workers)
+      return (
+        <BotThreadedChat
+          projectId={projectId}
+          bot={bot}
+          chat={chat.data}
+          // A latch: the chat polls while a thread works, and a refetch must not disable the composers. No session to replace here.
+          confirmed={chat.isFetchedAfterMount}
+          refetchChat={chat.refetch}
+          openThreadId={layout.threadId}
+          onOpenThread={layout.openThread}
+          layout={(main, thread) => (
+            <BotLayout
+              projectId={projectId}
+              bot={bot}
+              layout={layout}
+              thread={thread}
+              threadsWorking={(chat.data?.workers ?? []).some((worker) => worker.status === 'running')}
+            >
+              {main}
+            </BotLayout>
+          )}
+        />
+      );
     return <BotChatSession key={chat.data.session_id} projectId={projectId} bot={bot} chat={chat.data} confirmed={confirmed} layout={layout} />;
   }
 
@@ -261,7 +287,7 @@ function PanelSessionSync(props: { sessionId: string; projectSessionId: string; 
   return null;
 }
 
-type PanelMode = 'details' | 'file';
+type PanelMode = 'details' | 'file' | 'thread';
 
 function readPanelTab(): BotPanelTab | null {
   try {
@@ -294,6 +320,10 @@ interface BotLayoutState {
   setTabState: Dispatch<SetStateAction<BotPanelTab>>;
   settingsPane: AgentEditorRow | null;
   setSettingsPane: (pane: AgentEditorRow | null) => void;
+  /** The thread the right panel shows (a threaded chat); null: none. */
+  threadId: string | null;
+  /** Open a thread in the right panel (it takes the panel from the details), or close it (null). */
+  openThread: (rootId: string | null) => void;
 }
 
 function useBotLayoutState(botId: string): BotLayoutState {
@@ -302,7 +332,38 @@ function useBotLayoutState(botId: string): BotLayoutState {
   // The settings dialog belongs to one Bot: a switch to another closes it.
   const [settings, setSettings] = useState<{ botId: string; pane: AgentEditorRow | null }>({ botId, pane: null });
   const setSettingsPane = useCallback((pane: AgentEditorRow | null) => setSettings({ botId, pane }), [botId]);
-  return { detailsOpen, setDetailsOpen, tab, setTabState, settingsPane: settings.botId === botId ? settings.pane : null, setSettingsPane };
+  // The open thread lives in the URL (`?thread=<root>`): a reload keeps it, and a link or a notification opens it.
+  // Another Agent's page has its own URL, so a switch closes it.
+  const params = useUiSearchParams();
+  const pathname = useUiPathname();
+  const navigate = useUiShallowNavigate();
+  const threadId = params?.get('thread') || null;
+  const openThread = useCallback(
+    (rootId: string | null) => {
+      if (rootId) setDetailsOpen(false);
+      if ((params?.get('thread') || null) === rootId) return;
+      const next = new URLSearchParams(params?.toString() ?? '');
+      if (rootId) {
+        next.set('thread', rootId);
+        // The thread takes the panel from the details: their Tasks link goes with them.
+        next.delete('pane');
+        next.delete('task');
+      } else next.delete('thread');
+      const query = next.toString();
+      navigate(query ? `${pathname}?${query}` : pathname, { replace: true });
+    },
+    [params, pathname, navigate],
+  );
+  return {
+    detailsOpen,
+    setDetailsOpen,
+    tab,
+    setTabState,
+    settingsPane: settings.botId === botId ? settings.pane : null,
+    setSettingsPane,
+    threadId,
+    openThread,
+  };
 }
 
 /**
@@ -316,11 +377,17 @@ function BotLayout({
   projectId,
   bot,
   layout,
+  thread = null,
+  threadsWorking,
   children,
 }: {
   projectId: string;
   bot: Bot;
   layout: BotLayoutState;
+  /** The open thread's panel (a threaded chat); null: no thread is open. */
+  thread?: ReactNode;
+  /** Set on a threaded chat: the header then shows task runs only (`BotHeader`). Absent: a session chat. */
+  threadsWorking?: boolean;
   children: ReactNode;
 }) {
   const sessionPanel = useOptionalSessionPanel();
@@ -332,7 +399,9 @@ function BotLayout({
     closeDetail?.();
     closeTerminal?.();
   }, [closeDetail, closeTerminal]);
-  const { detailsOpen, setDetailsOpen, tab, setTabState, settingsPane, setSettingsPane } = layout;
+  const { detailsOpen, setDetailsOpen, tab, setTabState, settingsPane, setSettingsPane, openThread } = layout;
+  const threadOpen = thread !== null;
+  const closeThread = useCallback(() => openThread(null), [openThread]);
   // Matches `canOpenAgentEditorDialog(bot)` without eagerly pulling the editor module graph.
   const canConfigure = bot.access.configure;
   // The gear opens the agent editor on General; a viewer who may not configure the agent has no gear.
@@ -345,7 +414,7 @@ function BotLayout({
     },
     [setTabState],
   );
-  const mode: PanelMode | null = fileOpen ? 'file' : detailsOpen ? 'details' : null;
+  const mode: PanelMode | null = fileOpen ? 'file' : threadOpen ? 'thread' : detailsOpen ? 'details' : null;
   // Full screen (the viewer's expand button): the file panel covers the whole Bot page,
   // as on a session page. It is the same panel, restyled, so a live shell keeps its
   // connection. Closing the file, or leaving the page, ends full screen.
@@ -375,6 +444,7 @@ function BotLayout({
   useEffect(() => {
     openTasksPane.current = () => {
       closeFile();
+      closeThread();
       setTabState('tasks');
       setDetailsOpen(true);
     };
@@ -416,20 +486,24 @@ function BotLayout({
   const toggleTasks = useCallback(() => {
     if (tasksShown) return closeDetails();
     if (fileOpen) closeFile();
+    if (threadOpen) closeThread();
     setTab('tasks');
     setDetailsOpen(true);
-  }, [tasksShown, closeDetails, fileOpen, closeFile, setTab, setDetailsOpen]);
+  }, [tasksShown, closeDetails, fileOpen, closeFile, threadOpen, closeThread, setTab, setDetailsOpen]);
 
   const toggleDetails = useCallback(() => {
     if (fileOpen) {
       closeFile();
+      setDetailsOpen(true);
+    } else if (threadOpen) {
+      closeThread();
       setDetailsOpen(true);
     } else if (detailsOpen) {
       closeDetails();
     } else {
       setDetailsOpen(true);
     }
-  }, [fileOpen, closeFile, setDetailsOpen, detailsOpen, closeDetails]);
+  }, [fileOpen, closeFile, threadOpen, closeThread, setDetailsOpen, detailsOpen, closeDetails]);
 
   // ⌘I / Ctrl+I: the same rule as the panel button. The desktop shell sends it as a command from inside a preview frame.
   useEffect(() => {
@@ -494,6 +568,7 @@ function BotLayout({
           onToggleDetails={toggleDetails}
           onToggleTasks={toggleTasks}
           onOpenSettings={openSettings}
+          threadsWorking={threadsWorking}
         />
         {children}
       </ResizablePanel>
@@ -514,6 +589,8 @@ function BotLayout({
               <Suspense fallback={<ChatLoading />}>
                 <SessionDetailPanel />
               </Suspense>
+            ) : mode === 'thread' ? (
+              thread
             ) : (
               <Suspense fallback={<ChatLoading />}>
                 <BotPanel projectId={projectId} bot={bot} tab={tab} onTabChange={changeTab} onClose={closeDetails} onConnectApps={connectApps} />
@@ -552,9 +629,16 @@ function BotHeader({
   onToggleDetails,
   onToggleTasks,
   onOpenSettings,
+  threadsWorking,
 }: {
   projectId: string;
   bot: Bot;
+  /**
+   * Set on a threaded chat (a thread's worker runs). Each thread draws its own
+   * working line in the timeline and the panel, so the header then says only
+   * the task runs. Absent: `bot.status` says the chat works.
+   */
+  threadsWorking?: boolean;
   /** The right panel is open: it holds its own close, so the toggle hides. */
   panelOpen: boolean;
   /** The details panel shows Tasks: the Tasks button reads pressed. */
@@ -565,7 +649,6 @@ function BotHeader({
   onOpenSettings?: () => void;
 }) {
   const t = useTranslations('botPage');
-  const statusLabel = useBotStatusLabel(bot.status);
   // What it works on now: each task that runs (a chat's own run never settles, so it does not count). The chat's own read of the runs, shared.
   const botRuns = useBotRuns(projectId, bot.bot_id);
   const running = useMemo(
@@ -573,7 +656,9 @@ function BotHeader({
     [botRuns.data],
   );
   // Only "working": a Bot that waits shows one "Needs you", the button with the feed's count.
-  const liveStatus = running > 0 ? t('header.workingOn', { count: running }) : bot.status === 'working' ? statusLabel : null;
+  // A threaded chat shows a thread's work on the thread itself (`WorkingLine`): a second "Working" here repeats it.
+  const working = threadsWorking === undefined && bot.status === 'working';
+  const liveStatus = running > 0 ? t('header.workingOn', { count: running }) : working ? t('status.working') : null;
   const botsHref = uiRoutes().bots?.(projectId);
   const sidebar = useOptionalSidebar();
   return (
@@ -595,19 +680,21 @@ function BotHeader({
         {/* What it works on now, at the bar's leading edge: the centre holds who it is. */}
         {liveStatus ? (
           <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 truncate text-xs tabular-nums">
-            <BotStatusDot status={bot.status} className="flex items-center" />
+            <BotStatusDot status={working ? 'working' : bot.status} className="flex items-center" />
             {liveStatus}
           </span>
         ) : null}
       </div>
       {/* Who the chat is with, centred and hanging below the bar: the mark, then its name in a pill that opens
-          the details. The messages dissolve under both (the conversation's top fade). */}
+          the settings. The messages dissolve under both (the conversation's top fade). */}
       <div className="pointer-events-none absolute top-2 left-1/2 z-20 flex max-w-[50%] -translate-x-1/2 flex-col items-center gap-1">
         <BotMarkTile bot={bot} size={21} tile={40} />
+        {/* The name opens the Agent's settings; a person who cannot change them gets the details panel. */}
         <button
           type="button"
-          onClick={onToggleDetails}
-          aria-label={t('chatHeader.details')}
+          onClick={onOpenSettings ?? onToggleDetails}
+          aria-label={onOpenSettings ? t('header.settings') : t('chatHeader.details')}
+          aria-haspopup={onOpenSettings ? 'dialog' : undefined}
           className="bg-background text-foreground hover:bg-hover focus-visible:ring-ring pointer-events-auto flex h-7 max-w-full min-w-0 items-center gap-0.5 rounded-full border pr-2 pl-3 text-sm font-medium outline-none transition-colors duration-(--duration-fast) select-none focus-visible:ring-2"
         >
           <h1 className="min-w-0 truncate">{bot.name}</h1>

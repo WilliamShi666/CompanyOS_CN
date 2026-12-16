@@ -13,7 +13,7 @@ import { useTranslations } from '../../../i18n';
 import { useChangeRequest } from '../hooks/use-change-requests';
 
 
-/** Each level a suggestion's accept needs, with the paths that need it: `[['manage', ['/Agents/a.yaml']]]`. */
+/** Each level a suggestion's accept needs, with the paths that need it: `[['manage', ['/Config/agents/a.yaml']]]`. */
 export function suggestionNeeds(held: Pick<HeldConfigChange, 'requires'> | null): Array<['write' | 'manage', string[]]> {
   const paths = held?.requires?.paths ?? [];
   return (['manage', 'write'] as const)

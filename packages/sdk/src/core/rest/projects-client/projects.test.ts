@@ -1067,11 +1067,11 @@ test('FEATURE_FLAG_KEYS lists every flag key exactly once', () => {
     'spaces_proactive',
     'program_agents',
     'evals',
-    'desktop_tabs',
     'review_swipe',
     'platinum_cache',
     'managed_pi',
     'sidebar_rail',
+    'kortix_v2_ux',
     'kortix_bot',
     'agent_rail',
     'config_volume',
@@ -1081,10 +1081,10 @@ test('FEATURE_FLAG_KEYS lists every flag key exactly once', () => {
     'agent_vault',
     'agent_payments',
     'platinum_browser',
-    'library',
     'untrusted_sessions',
     'artifact_feature_flag',
     'canvas',
+    'review_automation',
   ];
   expect([...FEATURE_FLAG_KEYS].sort()).toEqual(expected.sort());
   expect(new Set(FEATURE_FLAG_KEYS).size).toBe(FEATURE_FLAG_KEYS.length);
@@ -1142,6 +1142,17 @@ test('secrets_egress graduated: enforced exposure needs no flag, the key still t
   expect(sent).toBeUndefined();
 });
 
+test('desktop_tabs graduated: the desktop tab strip needs no flag, the key still typechecks', () => {
+  // The desktop tab strip is on for every project since 2026-12-15; each person
+  // turns it off in Preferences. The API sends `experimental.desktop_tabs: true`
+  // for older clients, but it no longer lists, resolves, or accepts the key.
+  const graduated: FeatureFlagKey = 'desktop_tabs';
+  expect(FEATURE_FLAG_KEYS).not.toContain(graduated);
+  const project = { experimental: {} } as Pick<KortixProject, 'experimental'>;
+  const sent: boolean | undefined = project.experimental?.desktop_tabs;
+  expect(sent).toBeUndefined();
+});
+
 test('desktop_toolbar graduated: the desktop title-bar toolbar needs no flag, the key still typechecks', () => {
   // The desktop toolbar is on for every project since 2026-12-07. The API sends
   // `experimental.desktop_toolbar: true` for older clients, but it no longer
@@ -1150,6 +1161,17 @@ test('desktop_toolbar graduated: the desktop title-bar toolbar needs no flag, th
   expect(FEATURE_FLAG_KEYS).not.toContain(graduated);
   const project = { experimental: {} } as Pick<KortixProject, 'experimental'>;
   const sent: boolean | undefined = project.experimental?.desktop_toolbar;
+  expect(sent).toBeUndefined();
+});
+
+test('review_home graduated: Review is the workspace home with no flag, the key still typechecks', () => {
+  // Review is the workspace home for every project since 2026-12-15. The API
+  // sends `experimental.review_home: true` for older clients, but it no longer
+  // lists, resolves, or accepts the key.
+  const graduated: FeatureFlagKey = 'review_home';
+  expect(FEATURE_FLAG_KEYS).not.toContain(graduated);
+  const project = { experimental: {} } as Pick<KortixProject, 'experimental'>;
+  const sent: boolean | undefined = project.experimental?.review_home;
   expect(sent).toBeUndefined();
 });
 

@@ -117,7 +117,7 @@ function unique(items: readonly SourceItem[]): SourceItem[] {
  * first, capped at `NEEDS_YOU_LIMITS`. `by_bot` counts every open item of a
  * Bot, before the `bot` filter and the cap, so a sidebar can show each Bot's
  * count from one read. `bot` keeps one Bot's items in `items` and `resolved_today`.
- * A session ask that the caller's current DM session answers links to the
+ * A session ask that the caller's current DM session or thread worker answers links to the
  * Bot (`/bot/<slug>`). Every other item keeps its store's link: an ask of an
  * earlier DM generation, of a task or of another person's chat opens the
  * session that owns it. `failed` names the stores that did not read.

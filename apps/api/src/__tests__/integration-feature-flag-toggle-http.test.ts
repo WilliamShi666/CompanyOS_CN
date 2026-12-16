@@ -150,8 +150,15 @@ describe('PATCH /v1/projects/:projectId/features', () => {
     );
   });
 
-  test('the withdrawn chat and project_channels keys write channels, for released clients', async () => {
-    const on = await patch(`/v1/projects/${PROJECT}/features`, JSON.stringify({ feature: 'project_channels', enabled: true }));
+  test('the withdrawn chat and project_channels keys write channels, for released clients; only an operator turns it on, a manager may turn it off', async () => {
+    for (const feature of ['channels', 'chat', 'project_channels']) {
+      const refused = await patch(`/v1/projects/${PROJECT}/features`, JSON.stringify({ feature, enabled: true }));
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ code: 'feature_operator_only' });
+    }
+    expect(await storedOverrides(PROJECT)).toBeUndefined();
+
+    const on = await patch(`/v1/projects/${PROJECT}/features`, JSON.stringify({ feature: 'project_channels', enabled: true }), operatorSecret);
     expect(on.status).toBe(200);
     const body = await on.json();
     expect([body.experimental.channels, body.experimental.chat, body.experimental.project_channels]).toEqual([true, true, true]);
@@ -163,7 +170,27 @@ describe('PATCH /v1/projects/:projectId/features', () => {
     expect([offBody.experimental.channels, offBody.experimental.chat, offBody.experimental.project_channels]).toEqual([false, false, false]);
     expect(await storedOverrides(PROJECT)).toEqual({ channels: false });
 
-    await patch(`/v1/projects/${PROJECT}/features`, JSON.stringify({ feature: 'channels', enabled: null }));
+    const reset = await patch(`/v1/projects/${PROJECT}/features`, JSON.stringify({ feature: 'channels', enabled: null }));
+    expect(reset.status).toBe(200);
+    expect(await storedOverrides(PROJECT)).toBeUndefined();
+  });
+
+  test('kortix_v2_ux: a write stores kortix_bot with the same value (older replicas, rollback); a reset clears both', async () => {
+    const on = await patch(`/v1/projects/${PROJECT}/features`, JSON.stringify({ feature: 'kortix_v2_ux', enabled: true }));
+    expect(on.status).toBe(200);
+    const onBody = await on.json();
+    expect([onBody.experimental.kortix_v2_ux, onBody.experimental.kortix_bot]).toEqual([true, true]);
+    expect(await storedOverrides(PROJECT)).toEqual({ kortix_v2_ux: true, kortix_bot: true });
+
+    // A released client toggles by kortix_bot: it writes kortix_v2_ux, and kortix_bot stays stored with it.
+    const off = await patch(`/v1/projects/${PROJECT}/features`, JSON.stringify({ feature: 'kortix_bot', enabled: false }));
+    expect(off.status).toBe(200);
+    const offBody = await off.json();
+    expect([offBody.experimental.kortix_v2_ux, offBody.experimental.kortix_bot]).toEqual([false, false]);
+    expect(await storedOverrides(PROJECT)).toEqual({ kortix_v2_ux: false, kortix_bot: false });
+
+    const reset = await patch(`/v1/projects/${PROJECT}/features`, JSON.stringify({ feature: 'kortix_v2_ux', enabled: null }));
+    expect(reset.status).toBe(200);
     expect(await storedOverrides(PROJECT)).toBeUndefined();
   });
 
@@ -366,10 +393,12 @@ describe('operator-only flags: config_volume, change_request_automerge and chang
       expect(before.experimental[feature]).toBe(false);
       expect(before.experimental_features.map((f: { key: string }) => f.key)).not.toContain(feature);
 
+      // The fold (A8.5): config_volume on stores path_access on with it, and its switch runs (stubbed here).
+      const folded = feature === 'config_volume' ? { path_access: true } : {};
       const on = await put({ feature, enabled: true });
       expect(on.status).toBe(200);
       expect(await on.json()).toMatchObject({ project_id: PROJECT, feature, override: true, enabled: true });
-      expect(await storedOverrides(PROJECT)).toEqual({ [feature]: true });
+      expect(await storedOverrides(PROJECT)).toEqual({ [feature]: true, ...folded });
       const afterOn = await readProject();
       expect(afterOn.experimental[feature]).toBe(true);
       expect(afterOn.experimental_features.find((f: { key: string }) => f.key === feature)).toMatchObject({
@@ -381,6 +410,11 @@ describe('operator-only flags: config_volume, change_request_automerge and chang
       const off = await put({ feature, enabled: null });
       expect(off.status).toBe(200);
       expect(await off.json()).toMatchObject({ override: null, enabled: false });
+      // A clear of config_volume keeps the switched state: path_access stays stored, and resolves off with it.
+      if (feature === 'config_volume') {
+        expect(await storedOverrides(PROJECT)).toEqual(folded);
+        expect((await put({ feature: 'path_access', enabled: null })).status).toBe(200);
+      }
       expect(await storedOverrides(PROJECT)).toBeUndefined();
       const afterOff = await readProject();
       expect(afterOff.experimental[feature]).toBe(false);
@@ -405,7 +439,9 @@ describe('operator-only flags: config_volume, change_request_automerge and chang
     expect((await put({ feature: 'path_access', enabled: null })).status).toBe(200);
     expect(await storedOverrides(PROJECT)).toBeUndefined();
 
+    // The fold (A8.5): config_volume on stores path_access on with it; the operator's path_access on changes nothing.
     expect((await put({ feature: 'config_volume', enabled: true })).status).toBe(200);
+    expect(await storedOverrides(PROJECT)).toEqual({ config_volume: true, path_access: true });
     const on = await put({ feature: 'path_access', enabled: true });
     expect(on.status).toBe(200);
     expect(await on.json()).toMatchObject({ project_id: PROJECT, feature: 'path_access', override: true, enabled: true });

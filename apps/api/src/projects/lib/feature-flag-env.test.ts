@@ -119,7 +119,7 @@ describe('sessionBrowserSandboxEnv', () => {
   });
 });
 
-describe('per-agent capabilities (Bots, kortix_bot)', () => {
+describe('per-agent capabilities (Bots, kortix_v2_ux)', () => {
   const settings = config as { PLATINUM_API_URL?: string; PLATINUM_API_KEY?: string };
   const withPlatinum = (fn: () => void) => {
     const before = { url: settings.PLATINUM_API_URL, key: settings.PLATINUM_API_KEY };
@@ -136,7 +136,7 @@ describe('per-agent capabilities (Bots, kortix_bot)', () => {
 
   test('an agent with no capability list gets exactly the env it got before Bots', () => {
     withPlatinum(() => {
-      for (const metadata of [{ experimental: every }, { experimental: { ...every, kortix_bot: true } }]) {
+      for (const metadata of [{ experimental: every }, { experimental: { ...every, kortix_v2_ux: true } }]) {
         const withheld = withheldCapabilityFlags(metadata, null);
         expect(featureFlagsEnvValue(metadata, withheld)).toBe(featureFlagsEnvValue(metadata));
         expect(sessionBrowserSandboxEnv(metadata, withheld)).toEqual(sessionBrowserSandboxEnv(metadata));
@@ -144,7 +144,7 @@ describe('per-agent capabilities (Bots, kortix_bot)', () => {
     });
   });
 
-  test('kortix_bot off: a stored list still withholds (turning the Bots UI off lifts no restriction)', () => {
+  test('kortix_v2_ux off: a stored list still withholds (turning the Bots UI off lifts no restriction)', () => {
     withPlatinum(() => {
       const metadata = { experimental: every };
       const withheld = withheldCapabilityFlags(metadata, ['vault']);
@@ -153,13 +153,14 @@ describe('per-agent capabilities (Bots, kortix_bot)', () => {
     });
   });
 
-  test('kortix_bot on: each capability left out of the list is withheld from the box, with what it adds', () => {
+  test('kortix_v2_ux on: each capability left out of the list is withheld from the box, with what it adds', () => {
     withPlatinum(() => {
-      const metadata = { experimental: { ...every, kortix_bot: true } };
+      const metadata = { experimental: { ...every, kortix_v2_ux: true } };
       const withheld = withheldCapabilityFlags(metadata, ['vault']);
       const value = featureFlagsEnvValue(metadata, withheld).split(',');
       // email and phone are channel features, not capabilities: a Bot list never withholds them.
-      expect(value).toEqual(expect.arrayContaining(['agent_vault', 'email_channel', 'phone_channel', 'voice_call', 'kortix_bot']));
+      // `kortix_bot` (withdrawn into `kortix_v2_ux`) stays listed with it: released boxes and skills gate on it.
+      expect(value).toEqual(expect.arrayContaining(['agent_vault', 'email_channel', 'phone_channel', 'voice_call', 'kortix_v2_ux', 'kortix_bot']));
       for (const gone of ['agent_payments', 'platinum_browser', 'browser_accounts', 'session_browser']) {
         expect(value).not.toContain(gone);
       }
@@ -168,12 +169,12 @@ describe('per-agent capabilities (Bots, kortix_bot)', () => {
       // An empty list withholds every capability; non-capability flags stay.
       const none = featureFlagsEnvValue(metadata, withheldCapabilityFlags(metadata, [])).split(',');
       for (const gone of ['agent_vault', 'agent_payments', 'platinum_browser']) expect(none).not.toContain(gone);
-      expect(none).toEqual(expect.arrayContaining(['kortix_bot', 'email_channel', 'phone_channel']));
+      expect(none).toEqual(expect.arrayContaining(['kortix_v2_ux', 'email_channel', 'phone_channel']));
     });
   });
 
   test('an empty Bot list keeps the phone channel and its voice relay', () => {
-    const metadata = { experimental: { kortix_bot: true, phone_channel: true } };
+    const metadata = { experimental: { kortix_v2_ux: true, phone_channel: true } };
     expect(featureFlagsEnvValue(metadata, withheldCapabilityFlags(metadata, [])).split(',')).toEqual(expect.arrayContaining(['phone_channel', 'voice_call']));
   });
 });

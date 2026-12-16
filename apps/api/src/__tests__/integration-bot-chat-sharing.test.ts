@@ -1,6 +1,6 @@
 /**
  * Integration test (real local DB): the sharing of a Bot's chat (flag
- * `kortix_bot`) and what it allows.
+ * `kortix_v2_ux`) and what it allows.
  *
  * - A one-person chat stays `private`: the owner's personal (member-owned)
  *   connector account resolves in the chat and in a child it started.
@@ -89,7 +89,7 @@ beforeAll(async () => {
     accountId: ACCOUNT,
     name: 'Bots',
     repoUrl: 'https://example.test/s.git',
-    metadata: { experimental: { kortix_bot: true }, default_agent: 'kortix' },
+    metadata: { experimental: { kortix_v2_ux: true }, default_agent: 'kortix' },
   });
   await insertIntoView(db, accountMembers, [
     { userId: OWNER, accountId: ACCOUNT, accountRole: 'owner' as const, isSuperAdmin: false },

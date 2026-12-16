@@ -99,7 +99,7 @@ describe('after the seed, kortix_permissions move no level (T10)', () => {
     expect(await send(seeded, 'drafter', 'new-agent', wider)).toMatchObject({ status: 202, reason: 'config_level_insufficient' });
     expect(await send(live, 'drafter', 'skill', wider)).toMatchObject({ status: 200, outcome: 'applied' });
 
-    // writer without project.skill.write: its /Skills write grant still saves; the live rule holds it.
+    // writer without project.skill.write: its /Config/skills write grant still saves; the live rule holds it.
     const narrower = [...READS, AGENT, FILE, AUTOMERGE];
     expect(await send(seeded, 'writer', 'skill', narrower)).toMatchObject({ status: 200, outcome: 'applied' });
     expect(await send(live, 'writer', 'skill', narrower)).toMatchObject({ status: 202, reason: 'config_level_insufficient' });
@@ -109,22 +109,22 @@ describe('after the seed, kortix_permissions move no level (T10)', () => {
 });
 
 describe('after the seed, a config write grant opens only the config writes the gate names (T9)', () => {
-  test('drafter manages /Agents: secrets.grant and connectors.agent_access.set still answer 403 from the gate; the config change passes it', async () => {
+  test('drafter manages /Config/agents: secrets.grant and connectors.agent_access.set still answer 403 from the gate; the config change passes it', async () => {
     const seeded = await workspaceAt('seeded');
     const drafter = await ensureAgentServiceAccount({ accountId: seeded.accountId, projectId: seeded.projectId, agentName: 'drafter' });
     await withConfigGrantLock(seeded.projectId, () =>
       setConfigGrant({
         accountId: seeded.accountId,
         projectId: seeded.projectId,
-        path: '/Agents',
+        path: '/Config/agents',
         principal: { type: 'agent', id: drafter },
         level: 'manage',
         source: 'manual',
         grantedBy: seeded.owner,
       }),
     );
-    expect((await configRows(seeded)).filter((r) => r.who === 'agent:drafter' && r.path === '/Agents')).toEqual([
-      { who: 'agent:drafter', path: '/Agents', level: 'manage', source: 'manual' },
+    expect((await configRows(seeded)).filter((r) => r.who === 'agent:drafter' && r.path === '/Config/agents')).toEqual([
+      { who: 'agent:drafter', path: '/Config/agents', level: 'manage', source: 'manual' },
     ]);
     // drafter's list: project.skill.write and project.file.write, no project.agent.write.
     const { bearer } = await fx.agentSession(seeded, seeded.owner, LISTS.drafter!, 'drafter');

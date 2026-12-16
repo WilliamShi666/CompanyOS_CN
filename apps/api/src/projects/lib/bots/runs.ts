@@ -1,5 +1,5 @@
 /**
- * Bot runs (flag `kortix_bot`): one row per session a Bot owns. The chat
+ * Bot runs (flag `kortix_v2_ux`): one row per session a Bot owns. The chat
  * session is recorded by `ensureBotChat`; a child the Bot starts with the
  * `agent` tool is recorded here when session create sees that its parent is
  * a Bot session (`recordBotChildRun`), and settles when its turn ends
