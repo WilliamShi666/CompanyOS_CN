@@ -83,7 +83,7 @@ export function SessionTurnMeta({
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label={tI18nComplete.raw('text3fa5e03012d7')}
           data-testid="session-turn-meta-trigger"
           className={cn(className)}

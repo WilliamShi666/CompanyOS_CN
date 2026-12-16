@@ -41,7 +41,7 @@ export function ChannelsSwitchDialog({
           <ModalDescription>{turningOn ? t('onBody') : t('offBody')}</ModalDescription>
         </ModalHeader>
         <ModalFooter className="sm:justify-between">
-          <Button type="button" variant="outline-ghost" disabled={pending} onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>
             {t('cancel')}
           </Button>
           <Button

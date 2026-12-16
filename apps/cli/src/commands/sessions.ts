@@ -71,6 +71,7 @@ import {
 import { runSessionsQueue, wireMessageId } from './sessions-queue.ts';
 import { runSessionsUsage } from './sessions-usage.ts';
 import { runSessionsNetwork } from './sessions-network.ts';
+import { runSessionsResize } from './sessions-resize.ts';
 import { runSessionsAttachments } from './sessions-attachments.ts';
 import { sessionListQuery, startedByLabel, takeSessionListFlags, type SessionListFlags } from './sessions-list.ts';
 import { runSessionsListState } from './sessions-pin.ts';
@@ -167,6 +168,16 @@ Subcommands:
                                       characters, at most 20).
                                     --meta <key>=<value>     free-form
                                       metadata (repeatable; string values).
+                                    --files <path>[,<path>]  only these
+                                      paths of your own Files folder reach
+                                      the session (a folder mounts, a file
+                                      arrives as a copy; saves go back to
+                                      Files). Needs Drive-style access.
+                                    --no-files               none of your
+                                      own files reach the session.
+                                    --all-files              your whole
+                                      folder, over a saved default. Your
+                                      Memory folder reaches every session.
   chat [<session-id>]               Talk to a session's agent (REPL, or
                                     one-shot with --prompt). --new starts one.
                                     --queue stores the prompt in the session's
@@ -290,6 +301,11 @@ Subcommands:
                                     --status only reports whether the session
                                     is behind, changing nothing. --json.
   restart <session-id>              Restart (re-provision) a session.
+  resize [<session-id>]             Give a session's computer another size:
+                                    --cpu <n>, --memory <gb>, --disk <gb>.
+                                    A running computer restarts at it;
+                                    /workspace is kept. Without an id it
+                                    resizes $KORTIX_SESSION_ID. --json.
   stop <session-id>                 Pause a session — the sandbox stops in
                                     place, disk kept. --json.
   start <session-id>                Wake a session (provision or resume) and
@@ -435,6 +451,9 @@ export async function runSessions(argv: string[]): Promise<number> {
   if (sub === 'stop' || sub === 'pause') {
     return runSessionsStop(argv.slice(1));
   }
+  if (sub === 'resize') {
+    return runSessionsResize(argv.slice(1));
+  }
   if (sub === 'start' || sub === 'wake') {
     return runSessionsStart(argv.slice(1));
   }
@@ -552,8 +571,20 @@ export type SessionOverrides = {
   metadata?: Record<string, string>;
   /** The space (session group id) the new session is filed in. */
   space?: string;
+  /**
+   * Which of your own Files folder the session sees (`file_scope`): paths of
+   * your folder from `--files a.md,notes/`, `[]` with `--no-files`, or `null`
+   * (the whole folder, over a saved default) with `--all-files`.
+   */
+  fileScope?: string[] | null;
 };
 
+
+/** The paths of the person's own folder the session sees (metadata `file_scope`), or null: the whole folder. */
+function sessionFileScopeOf(session: ProjectSession): string[] | null {
+  const scope = (session.metadata as Record<string, unknown> | null | undefined)?.file_scope as { paths?: unknown } | undefined;
+  return Array.isArray(scope?.paths) ? scope.paths.filter((p): p is string => typeof p === 'string') : null;
+}
 
 /** Parse (and consume) the `sessions new` override flags from argv. Repeatable
  *  flags take `key=value` pairs: --connector gmail=<connection-id>, --context k=v. */
@@ -604,6 +635,17 @@ export function parseSessionOverrides(argv: string[]): SessionOverrides {
     const [key, value] = parseMetaPair(pair);
     (out.metadata ??= {})[key] = value;
   }
+  const filesFlags = takeFlagValues(argv, ['--files']);
+  const noFiles = takeFlagBool(argv, ['--no-files']);
+  const allFiles = takeFlagBool(argv, ['--all-files']);
+  if ([filesFlags.length > 0, noFiles, allFiles].filter(Boolean).length > 1) {
+    throw new Error('pass only one of --files <paths>, --no-files or --all-files');
+  }
+  const files = filesFlags.flatMap((value) => value.split(',')).map((path) => path.trim()).filter(Boolean);
+  if (filesFlags.length && !files.length) throw new Error('--files expects comma-separated paths in your folder, e.g. --files plan.md,notes/');
+  if (files.length) out.fileScope = files;
+  else if (noFiles) out.fileScope = [];
+  else if (allFiles) out.fileScope = null;
   return out;
 }
 
@@ -772,6 +814,7 @@ async function sessionsNew(
   if (overrides.labels) body.labels = overrides.labels;
   if (overrides.space) body.group_id = overrides.space;
   if (overrides.metadata) body.metadata = overrides.metadata;
+  if (overrides.fileScope !== undefined) body.file_scope = overrides.fileScope;
 
   const prepared = await prepareClientCreatedBranch(ctx, body);
   if (prepared === 'error') return 1;
@@ -907,6 +950,10 @@ async function sessionsNew(
   }
   process.stdout.write(`  ${C.dim}status     ${C.reset}${created.status}\n`);
   process.stdout.write(`  ${C.dim}branch     ${C.reset}${created.branch_name}\n`);
+  const fileScope = sessionFileScopeOf(created);
+  if (fileScope) {
+    process.stdout.write(`  ${C.dim}your files ${C.reset}${fileScope.length ? fileScope.join(', ') : 'none'}\n`);
+  }
   if (created.sandbox_url) {
     process.stdout.write(`  ${C.dim}sandbox    ${C.reset}${created.sandbox_url}\n`);
   }

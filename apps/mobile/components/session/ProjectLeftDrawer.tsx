@@ -23,6 +23,12 @@
  *   home (`NotificationsButton`), not a row here (Jay, 2026-10-16).
  *   Connectors moved to project Settings → Customize
  *   (KRTX-249): a "Customize in the web app" hand-off sheet, not a drawer row.
+ * - "Bots" (flag `kortix_bot` only; `DrawerBotsSection`): one row per Bot
+ *   (My Kortix first), its mark, name and one status (a waiting count or a
+ *   running dot). A tap opens the viewer's chat with it in the thread screen;
+ *   a nested row opens a session of it that waits on the viewer (the
+ *   drawer's Needs you group never holds one: the session lists leave out
+ *   Bot chats, and a Bot's task sessions are their children).
  * - "Pinned" first (KRTX-2418): the sessions the viewer pinned, any starter
  *   and any depth, open by default.
  *   A pinned session is not repeated below, also while Pinned is collapsed.
@@ -53,15 +59,19 @@
  *   chats. Pages load as the list nears its end; a pull refreshes it.
  *   Long press opens `SessionActionsSheet` (Rename, Share, Pin, Archive,
  *   Restart sandbox, Stop, Delete) over the drawer — the drawer stays open, the same
- *   exception the switcher row makes.
+ *   exception the switcher row makes. On iOS with the native module the row
+ *   lifts into the system context menu instead (`DrawerSessionRows`,
+ *   `useSessionContextMenu`), the same items.
  * - Pinned bottom bar (`PinnedBar`, a fade of the drawer surface): the user's
- *   profile photo in its plan's gradient ring (`PlanRingAvatar`; → the Account
- *   page at /projects/[id]/account) · New session (large pill). On iOS 26 both
+ *   profile photo in its plan's gradient ring (`PlanRingAvatar`; → the
+ *   Settings sheet at /projects/[id]/account) · New session (large pill). On iOS 26 both
  *   sit on native Liquid Glass (`GlassButtons`: the button inside the glass);
  *   elsewhere the avatar is bare and New session the primary pill.
  *
  * Every action closes the drawer first, except the switcher row: it opens a
- * sheet over the drawer, and only a pick inside that sheet closes the drawer.
+ * sheet over the drawer, and only a pick inside that sheet closes the drawer;
+ * and, on iOS, the avatar: the Settings sheet presents over the open drawer,
+ * which is still open when the sheet closes.
  * The navigation runs one frame after the close (`closeThen`): the close
  * then animates on the UI thread while the new page renders, instead of
  * waiting for that render. Search, Files, Artifacts and Account go through
@@ -77,7 +87,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, RefreshControl, StyleSheet, View, type FlatList, type LayoutChangeEvent, type ListViewToken } from 'react-native';
+import { Platform, Pressable, RefreshControl, StyleSheet, View, type FlatList, type LayoutChangeEvent, type ListViewToken } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useIsFocused } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -121,6 +131,8 @@ import { useProfileEditor } from '@/hooks/useProfileEditor';
 import { haptics } from '@/lib/haptics';
 import { useRefetchOnOpen } from '@/components/session/use-refetch-on-open';
 import { useCans, useFeatureFlag, useProjectApps } from '@kortix/sdk/react';
+import type { Bot } from '@kortix/sdk';
+import { DrawerBotsSection } from '@/components/bots/DrawerBotsSection';
 import { useProject, useProjectSessionsPaged } from '@/lib/projects/hooks';
 import { drawerRunningPollInterval } from '@/lib/projects/poll-policy';
 import { NAV_ACTIONS, REVIEW_ACCESS, appsRowVisible, artifactsRowVisible, navAccessAllowed } from '@/lib/session/nav-access';
@@ -212,6 +224,33 @@ function DrawerEmptyFlower({ color }: { color: string }) {
  */
 const DrawerOpenContext = React.createContext(false);
 
+/**
+ * `open`, turned on one frame later. The open's render only starts the slide
+ * (`toggleDrawer` runs on the UI thread from the Drawer's layout effect); the
+ * poll and the first Shared and Automated reads switch on in the next frame,
+ * a commit of their own, so the commit that starts the slide stays small.
+ * Turned off at once: a close stops the poll in the closing commit.
+ */
+export function useOpenAfterFrame(open: boolean): boolean {
+  const [deferred, setDeferred] = useState(open);
+  if (!open && deferred) setDeferred(false);
+  useEffect(() => {
+    if (!open) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      setDeferred(true);
+      return;
+    }
+    let live = true;
+    requestAnimationFrame(() => {
+      if (live) setDeferred(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [open]);
+  return open && deferred;
+}
+
 function DrawerSessionChildren(props: Omit<SessionChildrenProps, 'showLoader'>) {
   const open = React.useContext(DrawerOpenContext);
   return <SessionChildren {...props} showLoader={open} />;
@@ -261,6 +300,12 @@ export interface ProjectLeftDrawerProps {
    * same scroll (no count; Jay, 2026-09-27).
    */
   needsYouBySession?: ReadonlyMap<string, SessionNeedsYou>;
+  /** The Bot whose chat is on screen (`kortix_bot`): its row is highlighted. */
+  activeBotId?: string | null;
+  /** A Bot row (`kortix_bot`): open the viewer's chat with that Bot. */
+  onOpenBot?: (bot: Bot) => void;
+  /** A Bot's ask in another session (`kortix_bot`): open the session that answers it, by its id. */
+  onOpenSessionById?: (sessionId: string) => void;
   /** New session: open project home, whose composer starts the session. */
   onNewSession: () => void;
   onOpenProjectSession: (session: ProjectSession) => void;
@@ -277,7 +322,8 @@ export interface ProjectLeftDrawerProps {
   /**
    * Long press on a session row: opens `SessionActionsSheet` over the drawer
    * (COR-140 Task 5) — the drawer does not close for it, the same exception
-   * the switcher row makes.
+   * the switcher row makes. Unused where the row's native context menu
+   * owns the long press (iOS).
    */
   onSessionActions: (session: ProjectSession) => void;
   /**
@@ -319,6 +365,9 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
   activeParentSessionId = null,
   reviewNeedsYouCount = 0,
   needsYouBySession = EMPTY_NEEDS_YOU,
+  activeBotId = null,
+  onOpenBot,
+  onOpenSessionById,
   onNewSession,
   onOpenProjectSession,
   onOpenSubsession,
@@ -366,18 +415,21 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
   const sectionOpen = (id: DrawerSectionId) =>
     choices[sectionKey(projectId, id)] ?? (id === 'sessions' || id === 'pinned');
   const sharedOpen = sectionOpen('shared');
-  // Needs you is the list header, not a list section: its own key, open by default.
+  // Needs you is the list header, not a list section: its own key, collapsed by default.
   const needsYouKey = `${projectId}:section:needs-you`;
-  const needsYouOpen = choices[needsYouKey] ?? true;
+  const needsYouOpen = choices[needsYouKey] ?? false;
   const toggleNeedsYou = useCallback(() => {
     haptics.selection();
     setChoice(needsYouKey, !needsYouOpen);
   }, [setChoice, needsYouKey, needsYouOpen]);
   const automatedOpen = sectionOpen('automated');
+  // The queries' view of `open`: on one frame after the open starts the
+  // slide, off at once on close (`useOpenAfterFrame`).
+  const queriesOpen = useOpenAfterFrame(open);
   // Polls only while the drawer is open: its content stays mounted while
   // closed, every poll result re-rendered it (~2 renders per 3 s), and the
   // open refetch below already shows a fresh list.
-  const mine = useProjectSessionsPaged(projectId, { poll: isFocused && open, parent: 'root', startedBy: 'me' });
+  const mine = useProjectSessionsPaged(projectId, { poll: isFocused && queriesOpen, parent: 'root', startedBy: 'me' });
   // KRTX-2418: the viewer's pinned sessions, any starter and any depth (a pin
   // is the viewer's choice), above the three sections.
   const pinned = useProjectSessionsPaged(projectId, { poll: false, view: 'pinned', limit: SIDE_SECTION_PAGE_SIZE });
@@ -387,7 +439,7 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
   // opening a project does not wait on them. Pinned and the viewer's own list
   // load at once. The open drawer renders no section until all four answer.
   const [sidesWanted, setSidesWanted] = useState(open);
-  if (open && !sidesWanted) setSidesWanted(true);
+  if (queriesOpen && !sidesWanted) setSidesWanted(true);
   const shared = useProjectSessionsPaged(projectId, {
     poll: false,
     enabled: sidesWanted,
@@ -535,12 +587,33 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
     ] as const;
     for (const [section, query] of sides) {
       const key = `${projectId}:${section}`;
+      if (autoReadRef.current.has(key)) continue;
       if (!query.hasNextPage || query.isPending || query.isFetchingNextPage || query.isScanning) continue;
-      if (autoReadRef.current.has(key) || shownCountFor(section)(query.sessions) > 0) continue;
+      if (shownCountFor(section)(query.sessions) > 0) continue;
       autoReadRef.current.add(key);
       showMoreIn(section);
     }
-  });
+  }, [
+    sessionsLoading,
+    projectId,
+    pinned.hasNextPage,
+    pinned.isPending,
+    pinned.isFetchingNextPage,
+    pinned.isScanning,
+    pinned.sessions,
+    shared.hasNextPage,
+    shared.isPending,
+    shared.isFetchingNextPage,
+    shared.isScanning,
+    shared.sessions,
+    automated.hasNextPage,
+    automated.isPending,
+    automated.isFetchingNextPage,
+    automated.isScanning,
+    automated.sessions,
+    shownCountFor,
+    showMoreIn,
+  ]);
   const items = useMemo(
     () =>
       sessionsLoading
@@ -746,6 +819,17 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
     [navigateOnce, onOpenProjectSession]
   );
 
+  const handleOpenBot = useCallback(
+    (bot: Bot) => navigateOnce(() => onOpenBot?.(bot), false),
+    [navigateOnce, onOpenBot]
+  );
+  const handleOpenSessionById = useCallback(
+    (sessionId: string) => navigateOnce(() => onOpenSessionById?.(sessionId), false),
+    [navigateOnce, onOpenSessionById]
+  );
+  // Sessions already listed under Needs you: a Bot's ask row does not repeat them.
+  const needsYouIds = useMemo(() => new Set(needsYouSessions.map((session) => session.session_id)), [needsYouSessions]);
+
   const handleOpenSubsession = useCallback(
     (parent: ProjectSession, childId: string) => navigateOnce(() => onOpenSubsession(parent, childId), false),
     [navigateOnce, onOpenSubsession]
@@ -934,6 +1018,16 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
             />
           ) : null}
         </View>
+        {onOpenBot && onOpenSessionById ? (
+          <DrawerBotsSection
+            projectId={projectId}
+            activeBotId={activeBotId}
+            activeSessionId={activeProjectSessionId}
+            hideSessionIds={needsYouIds}
+            onOpenBot={handleOpenBot}
+            onOpenSession={handleOpenSessionById}
+          />
+        ) : null}
         {needsYouSessions.length > 0 ? (
           <View className={ROW_COLUMN} onLayout={onNeedsYouGroupLayout}>
             <Pressable
@@ -1001,6 +1095,12 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
       needsYouSessions,
       needsYouBySession,
       needsYouOpen,
+      needsYouIds,
+      activeBotId,
+      handleOpenBot,
+      handleOpenSessionById,
+      onOpenBot,
+      onOpenSessionById,
       toggleNeedsYou,
       sessionsListState,
       sidesSettled,
@@ -1160,12 +1260,19 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
     navigateOnce(onNewSession);
   }, [navigateOnce, onNewSession]);
 
-  // The app's one settings page (AccountPage), inside the project stack, so
-  // its hamburger opens this drawer.
-  const goToAccount = useCallback(
-    () => navigateOnce(() => onNavigateRoute(PROJECT_ACCOUNT_ROUTE)),
-    [navigateOnce, onNavigateRoute]
-  );
+  // Settings: a page sheet (SettingsSheet). On iOS it presents over the open
+  // drawer, which stays open under it: closing the sheet returns to the
+  // sidebar. A second tap finds the sheet on top and does nothing
+  // (`drawerRouteMove` → `none`). On Android the sheet renders inside the
+  // page card, which the open drawer pushes aside, so the drawer closes first.
+  const goToAccount = useCallback(() => {
+    if (Platform.OS === 'android') {
+      navigateOnce(() => onNavigateRoute(PROJECT_ACCOUNT_ROUTE));
+      return;
+    }
+    haptics.tap();
+    onNavigateRoute(PROJECT_ACCOUNT_ROUTE);
+  }, [navigateOnce, onNavigateRoute]);
 
   const showPageLoader = mineLoadingMore && open;
   const listFooter = useMemo(

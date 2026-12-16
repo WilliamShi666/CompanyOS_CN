@@ -103,7 +103,7 @@ function StopButton({ row, stopping, onStop }: { row: AgentRow; stopping: boolea
   const t = useTranslations('multiAgent.strip');
   if (stopping) {
     return (
-      <span className="flex size-6 shrink-0 items-center justify-center">
+      <span className="flex size-8 shrink-0 items-center justify-center">
         <Loading className="text-muted-foreground size-3" />
       </span>
     );
@@ -114,7 +114,7 @@ function StopButton({ row, stopping, onStop }: { row: AgentRow; stopping: boolea
       <Button
         type="button"
         variant="ghost"
-        size="icon-xs"
+        size="icon"
         aria-label={t('stopAgent', { name: row.handle })}
         onClick={(event) => {
           event.stopPropagation();
@@ -283,7 +283,7 @@ export function BackgroundTasksCard({
                   key={node.id}
                   data-testid="background-task-node"
                   data-liveness={node.liveness}
-                  className="mx-1 flex items-center rounded-md transition-colors duration-(--duration-fast) hover:bg-hover motion-reduce:transition-none"
+                  className="mx-1 flex items-center rounded-lg transition-colors duration-(--duration-fast) hover:bg-hover motion-reduce:transition-none"
                 >
                   <button
                     type="button"
@@ -323,7 +323,7 @@ export function BackgroundTasksCard({
               const elapsed = elapsedOf(row, now);
               const harnessLabel = harnessBadgeLabel(row.harness, row.handle);
               return (
-                <li key={row.sessionId} className="mx-1 flex items-center rounded-md transition-colors duration-(--duration-fast) hover:bg-hover">
+                <li key={row.sessionId} className="mx-1 flex items-center rounded-lg transition-colors duration-(--duration-fast) hover:bg-hover">
                   <button
                     type="button"
                     onClick={() => openAgent(row)}
@@ -601,7 +601,7 @@ function TaskCard({
 }) {
   const harnessLabel = harnessBadgeLabel(row.harness, row.handle);
   return (
-    <div className="bg-popover border-border hover:bg-hover flex items-start gap-2 rounded-md border pr-2 transition-colors duration-(--duration-fast)">
+    <div className="bg-popover border-border hover:bg-hover flex items-start gap-2 rounded-lg border pr-2 transition-colors duration-(--duration-fast)">
       <button type="button" onClick={() => onOpen(row)} className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-2.5 pl-3 text-left text-sm">
         <span className="flex h-[1lh] w-4 shrink-0 items-center justify-center">
           <Mark handle={row.handle} harness={row.harness} />

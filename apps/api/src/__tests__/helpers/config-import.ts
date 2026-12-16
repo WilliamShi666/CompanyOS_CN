@@ -150,6 +150,12 @@ function serve(method: string, url: URL, body: Uint8Array | string | undefined):
     vol.retention = (JSON.parse(String(body)) as { retention?: unknown }).retention ?? null;
     return answer({ id: vol.id, type: 'block', head_commit_id: headOf(vol).id, retention: vol.retention });
   }
+  // One commit, as Platinum answers it: who the write was for, and why.
+  if (method === 'GET' && parts.length === 3 && parts[1] === 'commits') {
+    const commit = vol.commits.find((c) => c.id === parts[2]);
+    if (!commit) return refuse(404, 'commit_not_found');
+    return answer({ id: commit.id, kind: 'commit', author: { kind: 'api_key', id: null }, on_behalf_of: commit.on_behalf_of, message: commit.message, created_at: new Date().toISOString() });
+  }
   if (method === 'POST' && rest === 'files/upload') {
     const plan = JSON.parse(String(body)) as FakePlan;
     platinum.plans.push(plan);

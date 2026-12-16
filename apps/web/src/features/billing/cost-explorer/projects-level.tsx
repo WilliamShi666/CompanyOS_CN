@@ -1,7 +1,7 @@
 'use client';
 
 import { useLocale, useTranslations } from '@/i18n/use-translations';
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 
 import type { CostSeriesPoint, CostSummary, ProjectCostPage, ProjectCostSort } from '@kortix/sdk';
 import { ReceiptIcon as ReceiptText } from '@phosphor-icons/react';
@@ -390,7 +390,7 @@ export function ProjectsLevelContent({
     tableSlot = (
       <div className="space-y-2" aria-label={tI18nComplete.raw('texta5986e5e04f8')}>
         {Array.from({ length: 5 }, (_, index) => (
-          <Skeleton key={index} className="h-12 w-full rounded-md" />
+          <Skeleton key={index} className="h-12 w-full rounded-lg" />
         ))}
       </div>
     );
@@ -403,7 +403,7 @@ export function ProjectsLevelContent({
         title={tI18nComplete.raw('text3b915cdff384')}
         description={tI18nComplete.raw('text4e29720c2372')}
         action={
-          <Button type="button" variant="outline" size="sm" onClick={onResetRange}>
+          <Button type="button" variant="outline" onClick={onResetRange}>
             {tI18nComplete.raw('texte25e80a85459')}
           </Button>
         }
@@ -474,7 +474,6 @@ export function ProjectsLevelContent({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
                       onClick={onToggleIdle}
                       aria-expanded={showIdle}
                       aria-label={`${showIdle ? tCredits('hideIdle') : tCredits('showIdle')}: ${tCredits('idleWorkspaces', { count: idleCount })}`}
@@ -544,7 +543,6 @@ export function ProjectsLevelContent({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 disabled={offset === 0}
                 onClick={onPreviousPage}
               >
@@ -553,7 +551,6 @@ export function ProjectsLevelContent({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 disabled={page?.next_offset == null}
                 onClick={onNextPage}
               >
@@ -576,7 +573,7 @@ interface StripContext {
   describe: (name: string, peak: { day: string; usd: number } | null) => string;
 }
 
-function ProjectRow({
+const ProjectRow = memo(function ProjectRow({
   row,
   onSelectProject,
   strip,
@@ -640,6 +637,7 @@ function ProjectRow({
             series={series}
             max={strip.max}
             locale={strip.locale}
+            workspaceName={row.project_name}
             describe={(peak) => strip.describe(row.project_name, peak)}
           />
         ) : null}
@@ -672,7 +670,7 @@ function ProjectRow({
       {cells}
     </TableRow>
   );
-}
+});
 
 export interface ProjectsLevelProps {
   range: CostRange;

@@ -5,6 +5,7 @@
 // register is never listed.
 
 import {
+  agentFileIssues,
   legacyFormatMessage,
   locateIssues,
   ManifestImportError,
@@ -278,8 +279,10 @@ function projectManifestHealth(
     const text = file.path === found.path ? found.content : file.text;
     return text ? deprecationIssues(text).map((issue) => (file.path === found.path ? issue : { ...issue, file: file.path })) : [];
   });
+  // One file per agent: `agents/<name>.yaml` holds agent `<name>` only (a warning).
+  const agentFiles = agentFileIssues(found.imports.files);
   const { issues } = validateManifest(found.imports.raw);
-  return manifestHealthOf(found.path, [...(read.importError ? [read.importError] : []), ...issues, ...deprecated, ...tomlNote]);
+  return manifestHealthOf(found.path, [...(read.importError ? [read.importError] : []), ...issues, ...deprecated, ...agentFiles, ...tomlNote]);
 }
 
 function manifestMap(value: unknown): Record<string, unknown> {
@@ -508,12 +511,17 @@ export async function loadRepoConfigSummary(
   );
 
   const manifestPath = found?.path ?? project.manifestPath ?? 'kortix.yaml';
+  const commandFiles = imports?.origins.commands;
   const commands = Object.entries(map(manifest.commands))
-    .map(([name, entry]) => ({
-      name,
-      path: text(map(entry).prompt_file) ?? `${manifestPath}#commands.${name}`,
-      description: text(map(entry).description),
-    }))
+    .map(([name, entry]) => {
+      const declaredIn = commandFiles && Object.hasOwn(commandFiles, name) ? commandFiles[name]! : manifestPath;
+      return {
+        name,
+        path: text(map(entry).prompt_file) ?? `${declaredIn}#commands.${name}`,
+        description: text(map(entry).description),
+        ...(commandFiles ? { declared_in: declaredIn } : {}),
+      };
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 
   return {

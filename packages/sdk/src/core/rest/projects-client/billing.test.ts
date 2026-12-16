@@ -21,6 +21,7 @@ import {
   getDefaultAccountState,
   setBillingPlan,
   startSignupTrial,
+  startTrialWorkspace,
   previewBillingPlan,
   type PlanChangePreview,
   acceptEnterpriseOffer,
@@ -199,6 +200,33 @@ test('startSignupTrial posts the return URLs to /billing/trial and returns check
 
   nextResponse = { status: 200, body: { status: 'unavailable' } };
   expect(await startSignupTrial({ accountId: 'acc-1', successUrl: 'https://e.test/s', cancelUrl: 'https://e.test/c' })).toEqual({
+    status: 'unavailable',
+  });
+});
+
+test('startTrialWorkspace posts the name and return URLs to /workspaces/trial and returns the new workspace or unavailable', async () => {
+  nextResponse = {
+    status: 200,
+    body: { status: 'checkout_created', checkout_url: 'https://checkout.stripe.test/t', workspace_id: 'ws-1', account_id: 'acc-1' },
+  };
+  const result = await startTrialWorkspace({
+    name: 'Rapid Lantern',
+    successUrl: 'https://example.com/workspaces/{WORKSPACE_ID}?signup_trial={ACCOUNT_ID}',
+    cancelUrl: 'https://example.com/workspaces/{WORKSPACE_ID}?signup_trial_canceled={ACCOUNT_ID}',
+    locale: 'de',
+  });
+  expect(last().url).toContain('/workspaces/trial');
+  expect(last().method).toBe('POST');
+  expect(last().body).toEqual({
+    name: 'Rapid Lantern',
+    success_url: 'https://example.com/workspaces/{WORKSPACE_ID}?signup_trial={ACCOUNT_ID}',
+    cancel_url: 'https://example.com/workspaces/{WORKSPACE_ID}?signup_trial_canceled={ACCOUNT_ID}',
+    locale: 'de',
+  });
+  expect(result).toEqual({ status: 'checkout_created', checkout_url: 'https://checkout.stripe.test/t', workspaceId: 'ws-1', accountId: 'acc-1' });
+
+  nextResponse = { status: 200, body: { status: 'unavailable' } };
+  expect(await startTrialWorkspace({ name: 'W', successUrl: 'https://e.test/s', cancelUrl: 'https://e.test/c' })).toEqual({
     status: 'unavailable',
   });
 });

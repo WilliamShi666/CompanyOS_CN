@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import {
   accountGroups,
   accounts,
+  agentConnectorAccess,
   connectorConnections,
   connectors,
   createDb,
@@ -459,6 +460,26 @@ describeWithDb('event subscriptions — real PostgreSQL, fake provider', () => {
       expect(row?.connectionId).toBe(SECOND_CONNECTION_ID);
       expect(row?.desiredHash).not.toBe(before);
       expect(calls).toEqual(['subscribe:EXAMPLE_NEW_MESSAGE']);
+    });
+
+    test("an agent given accounts on the connector runs its trigger only on one of them", async () => {
+      // The agent was given only acme-bot: a trigger on the default (ops-bot) never reads it.
+      await testDb().insert(agentConnectorAccess).values({
+        projectId: PROJECT_ID,
+        agentName: 'inbox-agent',
+        connectorId: CONNECTOR_ID,
+        connectionId: SECOND_CONNECTION_ID,
+        isDefault: true,
+      });
+      const agentSpec = (slug: string, account?: string) =>
+        spec(slug, { agent: 'inbox-agent', event: { connector: 'inbox', ...(account ? { account } : {}), type: 'EXAMPLE_NEW_MESSAGE', config: {} } });
+      await reconcileEventSubscriptions(PROJECT_ID, ACCOUNT_ID, [agentSpec('a'), agentSpec('b', 'acme-bot')]);
+      expect(await status('a')).toBe('error');
+      expect((await store.get(PROJECT_ID, 'a'))?.lastError).toBe(
+        'The agent "inbox-agent" was not given this Inbox account. Give it this account on its Connectors page, or name one of its accounts with `account`.',
+      );
+      expect(await status('b')).toBe('active');
+      expect((await store.get(PROJECT_ID, 'b'))?.connectionId).toBe(SECOND_CONNECTION_ID);
     });
 
     test('an unknown label is needs_connection with the label and connector in the text', async () => {

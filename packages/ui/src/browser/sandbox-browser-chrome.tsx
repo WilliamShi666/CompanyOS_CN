@@ -245,7 +245,7 @@ export function SandboxAddressBar({
               <Input
                 ref={inputRef}
                 type="text"
-                size="xs"
+                size="sm"
                 disabled={disabled}
                 value={urlParts ? displayValue : addressValue}
                 aria-label={ariaLabel}

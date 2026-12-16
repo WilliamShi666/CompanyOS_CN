@@ -11,7 +11,7 @@
  * receive-pack-gate.test.ts): a push that moves the default branch is refused,
  * any other push is forwarded.
  */
-import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -54,24 +54,29 @@ let stdinOf: Record<string, EventEmitter> = {};
 let onStdinWrite: (child: string) => void = () => {};
 /** A child that never answers until it is killed (its check's budget passes). */
 let hangs: (args: string[]) => boolean = () => false;
-/** Every child a check's abort killed, by its first argument. */
+/**
+ * Every child whose process group the check killed (an abort, or an output,
+ * record or pack bound), by its first argument. The check spawns each git
+ * child as a group leader and kills the group: `process.kill(-pid)`.
+ */
 let killed: string[] = [];
-/** Every child the check stopped itself (`child.kill`: its output passed a bound), by its first argument. */
-let stopped: string[] = [];
+/** The fake children by their pid, for `process.kill(-pid)`. */
+const children = new Map<number, () => void>();
+let nextPid = 70_000;
 
-function fakeSpawn(_cmd: string, args: string[], opts: { signal?: AbortSignal } = {}) {
+function fakeSpawn(_cmd: string, args: string[]) {
   spawned.push(args);
-  const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; stdin: EventEmitter; kill(signal?: string): boolean };
+  const child = new EventEmitter() as EventEmitter & { pid: number; stdout: EventEmitter; stderr: EventEmitter; stdin: EventEmitter };
+  child.pid = nextPid++;
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
-  // A killed child exits on the signal, then closes with no exit code.
-  child.kill = (signal) => {
-    if (closed) return false;
-    stopped.push(args[0]!);
-    child.emit('exit', null, signal);
+  // A killed group: the child exits on the signal, then closes with no exit code.
+  children.set(child.pid, () => {
+    if (closed) return;
+    killed.push(args[0]!);
+    child.emit('exit', null, 'SIGKILL');
     close(null);
-    return true;
-  };
+  });
   child.stdin = Object.assign(new EventEmitter(), {
     destroyed: false,
     write(chunk: Uint8Array) {
@@ -92,13 +97,8 @@ function fakeSpawn(_cmd: string, args: string[], opts: { signal?: AbortSignal } 
     closed = true;
     child.emit('close', code);
   };
-  // A killed child (SIGKILL) closes with no exit code.
-  opts.signal?.addEventListener('abort', () => {
-    if (!closed) killed.push(args[0]!);
-    close(null);
-  });
   queueMicrotask(() => {
-    if (opts.signal?.aborted) return close(null);
+    if (closed) return;
     if (hangs(args)) return;
     if (args[0] === 'diff-tree') child.stdout.emit('data', Buffer.from(diffTreePaths(args).map((path) => `${path}\0`).join('')));
     close(0);
@@ -108,6 +108,14 @@ function fakeSpawn(_cmd: string, args: string[], opts: { signal?: AbortSignal } 
 }
 
 const realChildProcess = await import('node:child_process');
+// `process.kill(-pid)` of a fake child kills it; any other pid is the real call.
+const realKill = process.kill.bind(process);
+const killSpy = spyOn(process, 'kill').mockImplementation(((pid: number, signal?: string | number) => {
+  const kill = pid < 0 ? children.get(-pid) : undefined;
+  if (!kill) return realKill(pid, signal);
+  kill();
+  return true;
+}) as typeof process.kill);
 mock.module('node:child_process', () => ({ ...realChildProcess, spawn: fakeSpawn }));
 mock.module('./mirror', () => ({
   refreshMirror: () => refreshMirror(),
@@ -126,6 +134,8 @@ mock.module('./mirror', () => ({
     onMirrorFetch('ensureCommitTrees', revs);
   },
   lsTreeBlobs: () => [],
+  // A store that is not partial: a thin pack's bases are all in it.
+  partialStoreUpstream: async () => null,
 }));
 const realReadCache = await import('./read-cache');
 mock.module('./read-cache', () => ({ ...realReadCache, resolveRefSha: async () => STALE_MAIN_TIP }));
@@ -208,11 +218,15 @@ beforeEach(() => {
   onStdinWrite = () => {};
   hangs = () => false;
   killed = [];
-  stopped = [];
+  children.clear();
 });
 
 afterEach(() => {
   jest.useRealTimers();
+});
+
+afterAll(() => {
+  killSpy.mockRestore();
 });
 
 describe('pushedChangedPathsByRef budgets', () => {
@@ -250,14 +264,6 @@ describe('pushedChangedPathsByRef budgets', () => {
     expect(answer).toBeNull();
     expect(spawned.map((args) => args[0])).toEqual(['init']);
     expect(mirrorFetches).toEqual([]);
-  });
-
-  test('a normal thin pack: its REF_DELTA base is pre-fetched into the mirror before index-pack', async () => {
-    const answer = await pushedChangedPathsByRef(project, LEAVES_MAIN, THIN_PACK);
-    await checkSettled();
-    expect(answer).not.toBeNull();
-    expect(storeFetches).toContainEqual([DELTA_BASE]);
-    expect(spawned.map((args) => args[0]).slice(0, 2)).toEqual(['init', 'index-pack']);
   });
 
   test('a zlib bomb pack: no base is pre-fetched, index-pack still runs in the child, and the gate decides by the paths it lists', async () => {
@@ -343,24 +349,6 @@ describe('pushedChangedPathsByRef budgets', () => {
       expect(spawned.map((args) => args[0])).toEqual(['init']);
     });
 
-    test('during the pre-fetch of the pack\'s bases: index-pack never starts, and no "did not index" warning is logged', async () => {
-      const warn = spyOn(logger, 'warn');
-      try {
-        onMirrorFetch = (name, ids) => {
-          if (name === 'ensureStoreObjects' && ids.includes(DELTA_BASE)) jest.advanceTimersByTime(15_000);
-        };
-        const answer = await pushedChangedPathsByRef(project, LEAVES_MAIN, THIN_PACK);
-        await checkSettled();
-        expect(answer).toBeNull();
-        // The old tips, their trees, the bases; nothing after the budget passed.
-        expect(mirrorFetches).toEqual(['ensureStoreObjects', 'ensureCommitTrees', 'ensureStoreObjects']);
-        expect(spawned.map((args) => args[0])).toEqual(['init']);
-        expect(warn.mock.calls.map(([message]) => message)).not.toContain('[git-proxy] push check skipped: the pack did not index');
-      } finally {
-        warn.mockRestore();
-      }
-    });
-
     test("during a new ref's merge-base: the merge base's trees are not fetched, and no diff-tree starts", async () => {
       afterAnswer = (args) => {
         if (args[0] === 'merge-base') jest.advanceTimersByTime(15_000);
@@ -416,14 +404,14 @@ describe('a ref that changes more paths than the check takes (MAX_CHANGED_PATHS_
     const atBound = await pushedChangedPathsByRef(project, [main], null);
     await checkSettled();
     expect(atBound?.get(main.ref)).toEqual(many(MAX_CHANGED_PATHS_PER_REF));
-    expect(stopped).toEqual([]);
+    expect(killed).toEqual([]);
 
     spawned = [];
     diffTreePaths = (args) => (args.at(-1) === main.newSha ? many(MAX_CHANGED_PATHS_PER_REF + 1) : ['kortix.yaml']);
     const answer = await pushedChangedPathsByRef(project, MOVES_MAIN, null);
     await checkSettled();
     expect(answer).toBeNull();
-    expect(stopped).toEqual(['diff-tree']);
+    expect(killed).toEqual(['diff-tree']);
     expect(diffs()).toEqual([[main.oldSha, main.newSha]]);
     expect(gateOnNull(MOVES_MAIN)[0]!.reason).toContain('could not check this push of main');
   });
@@ -433,7 +421,7 @@ describe('a ref that changes more paths than the check takes (MAX_CHANGED_PATHS_
     const answer = await pushedChangedPathsByRef(project, MOVES_MAIN, null);
     await checkSettled();
     expect(answer).toEqual(new Map([[main.ref, ['notes.md']], [feature.ref, null]]));
-    expect(stopped).toEqual(['diff-tree']);
+    expect(killed).toEqual(['diff-tree']);
     // No comparison with the default tip for a ref already undecided.
     expect(diffs()).toEqual([[main.oldSha, main.newSha], [feature.oldSha, feature.newSha]]);
   });
@@ -447,7 +435,7 @@ describe('a ref that changes more paths than the check takes (MAX_CHANGED_PATHS_
     const answer = await pushedChangedPathsByRef(project, MOVES_MAIN, null);
     await checkSettled();
     expect(answer).toEqual(new Map([[main.ref, ['notes.md']], [feature.ref, null]]));
-    expect(stopped).toEqual(['diff-tree']);
+    expect(killed).toEqual(['diff-tree']);
     expect(diffs()).toEqual([[main.oldSha, main.newSha], [feature.oldSha, feature.newSha], [MAIN_TIP, feature.newSha]]);
   });
 });
@@ -471,7 +459,6 @@ describe('the pack a check reads, held as chunks', () => {
     const answer = await pushedChangedPathsByRef(project, LEAVES_MAIN, THIN_CHUNKS);
     await checkSettled();
     expect(answer).not.toBeNull();
-    expect(storeFetches).toContainEqual([DELTA_BASE]);
     expect(stdinWrites.filter((w) => w.child === 'index-pack').map((w) => w.bytes)).toEqual(THIN_CHUNKS.chunks.map((c) => c.length));
   });
 

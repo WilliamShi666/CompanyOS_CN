@@ -69,6 +69,7 @@ import {
   AppWindowIcon,
   BooksIcon,
   BrowserIcon,
+  HashIcon,
   CaretDownIcon,
   DotsThreeIcon,
   FilePdfIcon,
@@ -104,6 +105,7 @@ const KIND_ICONS: Record<LibraryKind, IconType> = {
   slides: PresentationChartIcon,
   sheet: TableIcon,
   page: BrowserIcon,
+  canvas: HashIcon,
   app: AppWindowIcon,
 };
 
@@ -114,6 +116,7 @@ const KIND_SYMBOLS = {
   slides: 'rectangle.on.rectangle',
   sheet: 'tablecells',
   page: 'globe',
+  canvas: 'square.on.square',
   app: 'macwindow',
 } as const satisfies Record<LibraryKind, string>;
 
@@ -153,6 +156,8 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
   // Fails closed while the project row loads: no request before the answer.
   const availability = useFeatureFlag(projectId, 'artifacts');
   const available = availability.enabled;
+  // Canvases exist only where the `canvas` flag is on: no Canvases filter otherwise.
+  const canvasOn = useFeatureFlag(projectId, 'canvas').enabled === true;
   const folders = useArtifactFolders(available ? projectId : null);
   const allFolders = folders.data ?? [];
   const [folderId, setFolderId] = React.useState<string | null>(null);
@@ -317,7 +322,7 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
 
   // A project with no Drive has Apps only: All and Apps.
   const kindOptions: NativeSelectOption<LibraryKind>[] = LIBRARY_KINDS.filter(
-    (value) => available || value === 'all' || value === 'app',
+    (value) => (available || value === 'all' || value === 'app') && (value !== 'canvas' || canvasOn),
   ).map((value) => ({ value, label: t(`library.kind.${value}`), systemImage: KIND_SYMBOLS[value] }));
   const chooseKind = (value: LibraryKind) => {
     haptics.selection();
@@ -484,7 +489,12 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
                     }
                   />
                 ) : (
-                  <SettingsRow
+                  <LibraryArtifactRow
+                    artifact={item.artifact}
+                    onOpen={openArtifact}
+                    onActions={openActions}
+                    longPressLabel={t('artifacts.more')}
+                    accessibilityLabel={`${item.artifact.title}, ${t(`artifacts.type.${item.artifact.type}`)}`}
                     leading={
                       <ArtifactThumbnail
                         artifact={item.artifact}
@@ -495,12 +505,6 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
                         onFail={failPreview}
                       />
                     }
-                    label={item.artifact.title}
-                    value={formatRelativeTime(item.artifact.updated_at)}
-                    onPress={() => openArtifact(item.artifact)}
-                    onLongPress={() => openActions(item.artifact)}
-                    longPressLabel={t('artifacts.more')}
-                    accessibilityLabel={`${item.artifact.title}, ${t(`artifacts.type.${item.artifact.type}`)}`}
                   />
                 )}
               </SettingsGroupItem>
@@ -531,6 +535,36 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
   );
 }
 
+const LibraryArtifactRow = React.memo(function LibraryArtifactRow({
+  artifact,
+  leading,
+  onOpen,
+  onActions,
+  longPressLabel,
+  accessibilityLabel,
+}: {
+  artifact: Artifact;
+  leading: React.ReactNode;
+  onOpen: (artifact: Artifact) => void;
+  onActions: (artifact: Artifact) => void;
+  longPressLabel: string;
+  accessibilityLabel: string;
+}) {
+  const handlePress = React.useCallback(() => onOpen(artifact), [onOpen, artifact]);
+  const handleLongPress = React.useCallback(() => onActions(artifact), [onActions, artifact]);
+  return (
+    <SettingsRow
+      leading={leading}
+      label={artifact.title}
+      value={formatRelativeTime(artifact.updated_at)}
+      onPress={handlePress}
+      onLongPress={handleLongPress}
+      longPressLabel={longPressLabel}
+      accessibilityLabel={accessibilityLabel}
+    />
+  );
+});
+
 /**
  * One App row of the Library, the Apps page's row rules: an App the viewer may
  * not open reads "No access" and ignores taps; one that is not running says
@@ -543,7 +577,7 @@ const LIBRARY_APP_STATUS_KEY: Record<ReturnType<typeof appStatus>, string> = {
   Suspended: 'apps.status.suspended',
 };
 
-function LibraryAppRow({
+const LibraryAppRow = React.memo(function LibraryAppRow({
   app,
   leading,
   opening,
@@ -564,6 +598,7 @@ function LibraryAppRow({
     : status === 'Running' || app.external_url
       ? formatRelativeTime(app.updated_at)
       : t(LIBRARY_APP_STATUS_KEY[status], status);
+  const handlePress = React.useCallback(() => onOpen(app), [onOpen, app]);
   return (
     <SettingsRow
       leading={leading}
@@ -572,8 +607,8 @@ function LibraryAppRow({
       disabled={denied}
       external={!denied}
       right={opening ? <KortixLoader size="small" /> : undefined}
-      onPress={() => onOpen(app)}
+      onPress={handlePress}
       accessibilityLabel={`${accessibilityLabel}, ${value}`}
     />
   );
-}
+});

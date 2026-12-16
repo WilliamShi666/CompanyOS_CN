@@ -23,7 +23,7 @@ import { CHANNEL_PLATFORM_IDS, channelConnectorSlug } from '@kortix/shared/chann
 export const EVERY_GRANT = '*';
 
 /** The `agents.<name>` keys whose value may be "every name". */
-export const EVERY_GRANT_KEYS = ['tools', 'skills', 'subagents', 'commands', 'extensions', 'connectors', 'secrets', 'apps', 'kortix_permissions'] as const;
+export const EVERY_GRANT_KEYS = ['tools', 'skills', 'commands', 'extensions', 'connectors', 'secrets', 'apps', 'kortix_permissions'] as const;
 
 /**
  * True when a grant value means "every name": `"*"` (canonical), `all` in any
@@ -44,6 +44,21 @@ export const RESERVED_SANDBOX_SLUG = 'default';
 
 /** Regex matching every user-defined slug (triggers, sandboxes, apps, connectors). */
 export const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,127}$/;
+
+/**
+ * Agent names Kortix refuses (Drive-style Access Plan A7.8): every
+ * `Object.prototype` key, `prototype` and `__proto__`. Code that reads a map
+ * of agents by name (`agents[name]`) answers `constructor` with an inherited
+ * value, and an assignment to `__proto__` replaces the map's prototype. Of
+ * these, `constructor` and `prototype` match {@link SLUG_RE}; the name
+ * pattern refuses the others.
+ */
+export const RESERVED_AGENT_NAMES: readonly string[] = [...new Set([...Object.getOwnPropertyNames(Object.prototype), 'prototype', '__proto__'])].sort();
+
+/** True for an agent name Kortix refuses as a JavaScript object key (`constructor`, `prototype`, `__proto__`, `toString`, …). */
+export function isReservedAgentName(name: string): boolean {
+  return RESERVED_AGENT_NAMES.includes(name);
+}
 
 /** Regex matching a space slug (a `spaces.<slug>` key, an agent's `space`, a binding's `space`). Tighter than SLUG_RE: at most 63 characters. */
 export const SPACE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
@@ -499,7 +514,7 @@ export const RETIRED_KORTIX_TOOL_HINTS: Readonly<Record<string, string>> = {
   'kortix-connectors_call': 'Agents reach connectors with the `kortix connectors` CLI.',
   'kortix-connectors_describe': 'Agents reach connectors with the `kortix connectors` CLI.',
   memory:
-    'Agents read and write `memory/` with the file tools (the kortix-memory skill), and My Kortix remembers each person with `kortix_memory`. To keep the old tool, register a copy under `tools.memory`.',
+    'Agents read and write `memory/` with the file tools (the kortix-memory skill), and My Kortix remembers each person with `kortix memory.me.agent.*`. To keep the old tool, register a copy under `tools.memory`.',
 };
 
 /** A v2 `tools:` value that kept a Kortix tool: `kortix:<name>`. The current format rejects it. */
@@ -540,6 +555,7 @@ export const KORTIX_SKILL_NAMES = [
   'kortix-apps',
   'kortix-artifacts',
   'kortix-browser-accounts',
+  'kortix-canvas',
   'kortix-channel-memory',
   'kortix-chrome',
   'kortix-computer',
@@ -557,6 +573,7 @@ export const KORTIX_SKILL_NAMES = [
   'kortix-payments',
   'kortix-program-agents',
   'kortix-slack',
+  'kortix-slides',
   'kortix-system',
   'kortix-teams',
   'kortix-ui',

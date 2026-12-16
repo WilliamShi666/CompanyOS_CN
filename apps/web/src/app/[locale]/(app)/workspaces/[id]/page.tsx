@@ -10,6 +10,8 @@ import {
   resolveBillingState,
 } from '@kortix/ui/internal/lib/billing/billing-gate-state';
 import { useFreeGrantUnspent } from '@kortix/ui/internal/billing/index';
+import { openSignupTrialCheckout } from '@/features/billing/signup-trial';
+import { useAuth } from '@/features/providers/auth-provider';
 import { useProjectSendGate } from '@/hooks/projects/use-project-send-gate';
 import { isBillingEnabled } from '@/lib/config';
 import { useComposerPrefillStore } from '@kortix/ui/internal/stores/composer-prefill-store';
@@ -18,7 +20,7 @@ import { getProject } from '@kortix/sdk';
 import { contract, qk, useFeatureFlag } from '@kortix/sdk/react';
 import { useQuery } from '@tanstack/react-query';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { resolveHomeLanding } from './home-landing';
 import { promptFromSearchParams } from './prompt-from-search-params';
@@ -41,6 +43,21 @@ export default function ProjectIndexPage() {
   });
   const projectAccountId = projectRow?.account_id ?? undefined;
   const { data: accountState } = useAccountState({ accountId: projectAccountId });
+  const onboarded = Boolean(projectRow?.metadata?.onboarding_completed_at);
+  // A workspace that may still start the signup trial ends its setup on the
+  // trial Checkout; the return opens it (`SignupTrialReturnWatcher`). Offered
+  // while the account state is unknown too, so the steps hold still and a
+  // failed read never skips the card: the API has the last word, and with no
+  // trial the setup ends as usual.
+  const { signOut } = useAuth();
+  const trialOffered = isBillingEnabled() && (!accountState || Boolean(accountState.signup_trial));
+  const onboardingCheckout = useMemo(
+    () =>
+      trialOffered && projectAccountId
+        ? { open: () => openSignupTrialCheckout(projectId, projectAccountId), signOut: () => void signOut() }
+        : undefined,
+    [trialOffered, projectAccountId, projectId, signOut],
+  );
   const openUpgradeDialog = useUpgradeDialogStore((s) => s.openUpgradeDialog);
   // KRTX-4713: a further workspace on Free holds no free credits by design —
   // the person's grant sits unspent in their first workspace. Opening it must
@@ -51,15 +68,25 @@ export default function ProjectIndexPage() {
   // ProjectHome). This gate runs first and refuses a send the account cannot run.
   const beforeSend = useProjectSendGate(projectId);
 
-  // Spaces on: home is the person's own space (`resolveHomeLanding`), unless
-  // the person asked for a new session (`?new=1`, `newSessionHref`).
+  // Review is the workspace home (`resolveHomeLanding`), unless the person
+  // asked for a new session (`?new=1`, `newSessionHref`) or came with a prompt
+  // to send (`?q=`): then the composer, or the person's own space with Spaces
+  // on. Latched at mount: the strip below removes `q`, and the landing must
+  // not flip to Review then.
+  const [cameWithPrompt] = useState(() => promptFromSearchParams(searchParams) !== null);
   const channels = useFeatureFlag(projectId, 'chat');
   const landing = resolveHomeLanding({
     flagLoading: channels.isLoading,
     channelsOn: channels.enabled,
     newSessionRequested: isNewSessionRequested(searchParams),
+    promptPending: cameWithPrompt,
   });
-  const channelHref = landing.kind === 'space' ? `${uiRoutes().project(projectId)}/chat` : null;
+  const landingHref =
+    landing.kind === 'space'
+      ? `${uiRoutes().project(projectId)}/chat`
+      : landing.kind === 'review'
+        ? `${uiRoutes().project(projectId)}/review`
+        : null;
 
   // One-time "you're on Free" onboarding pitch. Keyed off the SAME resolved
   // billing state every other surface uses — the old `tier_key === 'free'`
@@ -67,6 +94,8 @@ export default function ProjectIndexPage() {
   // (the PR #5141 lesson).
   useEffect(() => {
     if (!isBillingEnabled() || !accountState || !projectAccountId) return;
+    // Not over the setup: it ends on the trial's own Checkout.
+    if (!onboarded) return;
     if (resolveBillingState(accountState) !== 'no_subscription') return;
     // The person's free credits are still unspent elsewhere (or the claimed
     // workspace's state has not loaded): no pitch on open.
@@ -80,7 +109,7 @@ export default function ProjectIndexPage() {
       ...billingDialogArgs('no_subscription', accountState, projectAccountId, tI18nComplete),
       trigger: 'free_pitch',
     });
-  }, [accountState, projectAccountId, openUpgradeDialog, tI18nComplete, freeGrantUnspent]);
+  }, [accountState, projectAccountId, openUpgradeDialog, tI18nComplete, freeGrantUnspent, onboarded]);
 
   // `/workspaces/start?q=<prompt>` forwards its query string onto this route
   // unchanged (see `withCurrentQuery` in `../start/page.tsx`), landing here as
@@ -100,8 +129,8 @@ export default function ProjectIndexPage() {
     }
     // Not under the setup modal (`setup/page.tsx` renders this page beneath
     // it): leaving for the space would close the modal it was opened for.
-    if (channelHref && !pathname.endsWith('/setup')) {
-      router.replace(channelHref);
+    if (landingHref && !pathname.endsWith('/setup')) {
+      router.replace(landingHref);
       return;
     }
     if (!prompt) return;
@@ -110,11 +139,11 @@ export default function ProjectIndexPage() {
     nextParams.delete('q');
     const query = nextParams.toString();
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
-  }, [searchParams, pathname, projectId, router, landing.kind, channelHref]);
+  }, [searchParams, pathname, projectId, router, landing.kind, landingHref]);
 
   // Until the flag and the redirect resolve, draw nothing: home would mount,
   // flash and consume the `?q=` prefill before the redirect. Accepted cost:
   // one blank frame for a flag-off project on a cold detail load.
   if (landing.kind !== 'home') return null;
-  return <ProjectHome projectId={projectId} beforeSend={beforeSend} onboarding />;
+  return <ProjectHome projectId={projectId} beforeSend={beforeSend} onboarding onboardingCheckout={onboardingCheckout} />;
 }

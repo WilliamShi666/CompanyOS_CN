@@ -10,6 +10,7 @@ import { actorOf } from '../../iam/actor';
 import { setContextField } from '../../lib/request-context';
 import { analyticsSource } from '../../middleware/analytics-source';
 import { supabaseAuth } from '../../middleware/auth';
+import { limitEventEmitBody } from './events';
 import { auth, errors, json, lenientBody } from '../../openapi';
 import { db } from '../../shared/db';
 import { kickProjectTemplatePrebuilds } from '../../snapshots/builder';
@@ -47,6 +48,7 @@ import {
   normalizeString,
   serializeProject,
 } from '../lib/serializers';
+import { manifestPathInput } from '../lib/manifest-path-input';
 import { readJsonObject } from '../../shared/http-body';
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { isNoWorkspaceError } from '../../shared/no-workspace';
@@ -199,6 +201,7 @@ async function listAccountProjects(c: Context, scope: AccountScope) {
 }
 
 export function registerProjectsRoutes(): void {
+  projectsApp.use('/*', limitEventEmitBody);
   projectsApp.use('/*', supabaseAuth);
 
   projectsApp.openapi(
@@ -278,7 +281,7 @@ export function registerProjectsRoutes(): void {
               repo_url: z.string().openapi({ description: 'https URL of an existing GitHub repository, e.g. https://github.com/org/repo. camelCase repoUrl is also accepted.' }),
               name: z.string().optional().openapi({ description: 'Project name. Defaults to the repository name.' }),
               default_branch: z.string().optional().openapi({ description: 'Branch to track. Defaults to the repository default branch.' }),
-              manifest_path: z.string().optional().openapi({ description: 'Manifest path in the repository. Default kortix.yaml.' }),
+              manifest_path: z.string().optional().openapi({ description: 'Manifest path in the repository. Default kortix.yaml. A path that starts with "/", holds "\\", NUL or "..", ends with "/", has an empty or "." segment, or is inside a config folder (agents/, skills/, …) answers 400 manifest_path_invalid.' }),
               installation_id: z.string().optional().openapi({ description: 'GitHub App installation id that can read the repository.' }),
               account_id: z.string().optional().openapi({ description: 'Account to create the project in. Defaults to the caller\'s account.' }),
             }) } } },
@@ -304,6 +307,8 @@ export function registerProjectsRoutes(): void {
     if (!repoUrl) {
       return c.json({ error: 'repo_url is required' }, 400);
     }
+    const manifest = manifestPathInput(body);
+    if ('error' in manifest) return c.json(manifest, 400);
 
     const placed = await resolveByoCreateTarget(c, byoScope, { tokenPath: false });
     if ('response' in placed) return placed.response as never;
@@ -313,7 +318,7 @@ export function registerProjectsRoutes(): void {
 
     const name = normalizeString(body.name) ?? deriveProjectName(repoUrl);
     const requestedBranch = normalizeString(body.default_branch ?? body.defaultBranch);
-    const manifestPath = normalizeString(body.manifest_path ?? body.manifestPath) ?? 'kortix.yaml';
+    const manifestPath = manifest.path ?? 'kortix.yaml';
 
     let imported: Awaited<ReturnType<typeof resolveGitHubImport>>;
     try {

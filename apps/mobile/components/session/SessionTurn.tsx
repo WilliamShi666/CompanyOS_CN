@@ -14,8 +14,9 @@
  *      sub-agents, calls with a pending permission), and the reply text — for
  *      the whole stream, so the first tool call never remounts it (KRTX-1678)
  *      Settled, the work folds behind one "Worked for" row (`WorkRow`,
- *      KRTX-2113) that opens the activity sheet; the deliverables and the
- *      final text stay below it.
+ *      KRTX-2113) that opens the activity sheet with the turn's steps and
+ *      interim text (`showWork`); the work never expands inline. The
+ *      deliverables and the final text stay below it.
  *   3. inline content (text + answered questions in natural order), or a
  *      slash-command reply in its card
  *   4. busy slot (`space-y-2`) — `SessionRetryDisplay` + `SessionBusyIndicator`
@@ -34,7 +35,7 @@
  * `sessionLogTurnSegments`. The rows live beside this file: turn/* and tool/*.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { LoopMotionContext } from '@/components/kortix/text-shimmer';
 import { useColorScheme } from 'nativewind';
@@ -50,6 +51,7 @@ import {
   type SessionLogTurn,
   type ToolCallBlock,
   type TurnSource,
+  workedForLabel,
 } from '@kortix/sdk';
 import { useSchedulingState } from '@kortix/sdk/react';
 import { hasHeldSchedule } from '@/lib/session/scheduling-pause';
@@ -108,6 +110,8 @@ import { SessionChangeRequests } from './SessionChangeRequests';
 import { UserMessage, type SessionSourceAuthor, type UserMessageUploadStatus } from './turn/user-message';
 import { WorkRow } from './turn/work-row';
 import { useWorkFoldOpen } from '@/lib/session/work-fold-open';
+import { workSheetSteps } from '@/lib/session/activity-sheet';
+import { useActivitySheetStore } from '@/lib/session/activity-sheet-store';
 
 /** Web turn root `space-y-2.5`. */
 const TURN_STACK_GAP = webSpace(2.5);
@@ -321,10 +325,20 @@ function SessionTurnImpl({
     [segments, working, foldStartedWork],
   );
   const durationMs = useMemo(() => (workSplit ? turnDurationMs(turn) : null), [workSplit, turn]);
-  // The opened "Worked for" row, kept outside the turn so a FlatList remount does not close it.
+  // An agent run's opened row (KRTX-4732), kept outside the turn so a FlatList remount does not close it.
+  // A turn's own "Worked for" row never opens inline: it opens the activity sheet.
   const [workOpen, toggleWork] = useWorkFoldOpen(turn.id);
   const workSegments = useMemo(() => new Set<TurnSegment>(workSplit?.work ?? []), [workSplit]);
-  // A turn that mounted settled renders its work on the first open; a turn seen live keeps it mounted.
+  const openWorkSheet = useCallback(() => {
+    if (!workSplit) return;
+    useActivitySheetStore.getState().showWork(
+      workSheetSteps(workSplit.work),
+      { sessionId, turnLive: false, onOpenFile: onFileMention, toDisplayPath: displayPath, onPermissionReply },
+      workedForLabel(durationMs),
+    );
+  }, [workSplit, sessionId, onFileMention, onPermissionReply, durationMs]);
+  // A turn seen live keeps its (now hidden) work mounted, so nothing remounts at settle.
+  // An agent run's fold renders its members' work on the first open.
   const [workMounted, setWorkMounted] = useState(working || workOpen);
   if (!workMounted && (working || workOpen)) setWorkMounted(true);
 
@@ -515,7 +529,7 @@ function SessionTurnImpl({
        <ImageGenDigestsContext.Provider value={imageGenDigests}>
        <ImageGenRunsContext.Provider value={imageGenRuns}>
         <View style={{ gap: SEGMENT_STACK_GAP }}>
-          {split && !runLabel && !runMember && <WorkRow key="work" durationMs={durationMs} open={workOpen} onToggle={toggleWork} />}
+          {split && !runLabel && !runMember && <WorkRow key="work" durationMs={durationMs} onPress={openWorkSheet} />}
           {segments.map((segment) => {
             const isWork = split !== null && workSegments.has(segment);
             if (runMember === 'answer' && isWork) return null;
@@ -525,8 +539,9 @@ function SessionTurnImpl({
             const node = renderSegment(segment, isWork);
             if (!React.isValidElement(node)) return null;
             // `display: none` takes no `gap`, so a folded turn has no blank rows.
+            // The work stays hidden: the "Worked for" row shows it in the activity sheet.
             return (
-              <View key={node.key} style={isWork && !workOpen && !runMember ? HIDDEN : undefined}>
+              <View key={node.key} style={isWork && !runMember ? HIDDEN : undefined}>
                 {node}
               </View>
             );
@@ -674,7 +689,7 @@ function SessionTurnImpl({
   const runFold = !!runLabel;
   const row = runFold ? (
     <View className="px-4">
-      <WorkRow label={runLabel} durationMs={null} open={workOpen} onToggle={toggleWork} />
+      <WorkRow label={runLabel} durationMs={null} open={workOpen} onPress={toggleWork} />
     </View>
   ) : null;
   const member = (part: 'work' | 'answer', turnOfRun: SessionLogTurn) => (

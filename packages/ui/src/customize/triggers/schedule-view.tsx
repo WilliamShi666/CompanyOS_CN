@@ -29,7 +29,6 @@ import { useTranslations } from '../../i18n';
 import { fireResultToast, triggerToastEntity } from './schedule/trigger-toast';
 import { Alert, AlertActions, AlertDescription, AlertTitle } from '../../primitives/alert';
 import { Button } from '../../primitives/button';
-import { ButtonGroup } from '../../primitives/button-group';
 import { ConfirmDialog } from '../../primitives/confirm-dialog';
 import {
   DropdownMenu,
@@ -182,9 +181,7 @@ export function TriggerToolbarMenu({
       <DropdownMenuTrigger asChild>
         <Button
           variant="secondary"
-          size="icon-base"
-          // `size-9`: the New trigger button and the search input beside it are `h-9`.
-          className="size-9"
+          size="icon"
           disabled={isPending}
           aria-label={tI18nComplete.raw('textd47d7cb0e4f8')}
         >
@@ -633,7 +630,7 @@ export function ScheduleView({
                   underlineSize="md"
                   size="sm"
                   aria-label={tI18nComplete.raw('text51035b5b67dc')}
-                  className={agentName ? 'h-8 justify-start gap-5' : 'justify-start'}
+                  className={agentName ? 'justify-start gap-5' : 'justify-start'}
                 >
                   {filters.map((value) => (
                     <TabsTrigger
@@ -688,7 +685,6 @@ export function ScheduleView({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   variant="popover"
-                  size="sm"
                 />
                 <InputGroupSearchClear onClick={() => setQuery('')} />
               </InputGroupSearch>
@@ -702,36 +698,35 @@ export function ScheduleView({
            Both are hidden until the list has loaded — neither means anything
            on an error or a 403. */
             showContent ? (
-              // Search, then Events (what happened and what reacted), then one group: ⋯ and New trigger.
+              // Search, then Events (what happened and what reacted), then ⋯ and New trigger:
+              // separate buttons 8px apart, as on every other admin page header.
               <>
                 {/* Beside an open trigger the header is one narrow row: the search keeps the room. */}
                 {eventsHref && !selected ? (
-                  // Default size (h-9): the same height as the search and the ⋯ / New trigger group.
+                  // Default size (h-9): the same height as the search, ⋯ and New trigger.
                   <Button asChild variant="secondary">
                     <UiLink href={eventsHref}>{tEvents('tabEvents')}</UiLink>
                   </Button>
                 ) : null}
-                <ButtonGroup>
-                  {triggers.length > 0 || (paused && !agentName) ? (
-                    <TriggerActivationMenu
-                      projectId={projectId}
-                      onSelectMode={triggers.length > 0 ? enterSelectMode : undefined}
-                      projectSwitch={!agentName}
+                {triggers.length > 0 || (paused && !agentName) ? (
+                  <TriggerActivationMenu
+                    projectId={projectId}
+                    onSelectMode={triggers.length > 0 ? enterSelectMode : undefined}
+                    projectSwitch={!agentName}
+                  />
+                ) : null}
+                {canWrite ? (
+                  <>
+                    <NewEntityMenu
+                      label={copy.createLabel}
+                      pending={configure.pending}
+                      onChat={() => configure.compose(triggerChatPrompt(agentName))}
+                      manual={{ onSelect: () => openCreate() }}
+                      caret={false}
                     />
-                  ) : null}
-                  {canWrite ? (
-                    <>
-                      <NewEntityMenu
-                        label={copy.createLabel}
-                        pending={configure.pending}
-                        onChat={() => configure.compose(triggerChatPrompt(agentName))}
-                        manual={{ onSelect: () => openCreate() }}
-                        caret={false}
-                      />
-                      {configure.composer}
-                    </>
-                  ) : null}
-                </ButtonGroup>
+                    {configure.composer}
+                  </>
+                ) : null}
               </>
             ) : undefined
           }
@@ -761,7 +756,6 @@ export function ScheduleView({
                   <AlertActions>
                     <Button
                       variant="outline"
-                      size="sm"
                       disabled={resumeAll.isPending}
                       onClick={() => resumeAll.mutate(false)}
                     >
@@ -777,7 +771,7 @@ export function ScheduleView({
               <div className="space-y-1">
                 {Array.from({ length: 5 }).map((_, i) => (
                   // biome-ignore lint/suspicious/noArrayIndexKey: fixed-length placeholder
-                  <Skeleton key={i} className="h-10 rounded-md" />
+                  <Skeleton key={i} className="h-10 rounded-lg" />
                 ))}
               </div>
             ) : isForbidden ? (
@@ -796,7 +790,7 @@ export function ScheduleView({
                   (triggersQuery.error as Error)?.message ?? tI18nComplete.raw('text0c953ab32c60')
                 }
                 action={
-                  <Button variant="outline" size="sm" onClick={() => triggersQuery.refetch()}>
+                  <Button variant="outline" onClick={() => triggersQuery.refetch()}>
                     {tI18nComplete.raw('textd8b8392e2c54')}
                   </Button>
                 }
@@ -817,7 +811,6 @@ export function ScheduleView({
                   canWrite ? (
                     <Button
                       variant="outline"
-                      size="sm"
                       className="gap-1.5"
                       onClick={() => openCreate()}
                     >

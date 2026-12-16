@@ -46,6 +46,7 @@ import {
 import { CopyButton } from '../../markdown/copy-button';
 import { HoverPrefetchLink } from '../../internal/components/hover-prefetch-link';
 import { Button } from '../../primitives/button';
+import { Callout } from '../../primitives/callout';
 import Hint from '../../primitives/hint';
 import { InlineMeta } from '../../primitives/inline-meta';
 import Loading from '../../primitives/loading';
@@ -144,7 +145,7 @@ function withContentKeys<T>(
  * Exported so `optimistic-turn.tsx` imports these instead of keeping its own
  * copy. It used to keep one, "matching this file" by comment only — the two
  * drifted on background shade once already (fixed), then drifted again on
- * padding/radius (`px-3 py-2.5 rounded-lg` vs `px-4.5 py-3.5 rounded-xl`),
+ * padding/radius (`px-3 py-2.5 rounded-xl` vs `px-4.5 py-3.5 rounded-2xl`),
  * which is a visible bubble-size jump the instant a sent message's optimistic
  * turn hands over to the real server turn. A shared constant makes that
  * handover a no-op instead of a maintenance promise.
@@ -158,7 +159,7 @@ export const BUBBLE_TEXT = cn(
 // `sidebar`, which most palettes set equal to the canvas (`pure-light` and
 // every generated light theme), so the bubble vanished into the page.
 export const BUBBLE_SURFACE = cn(
-  'bg-muted text-foreground flex max-w-full flex-col px-3.5 py-2.5 select-none rounded-lg',
+  'bg-muted text-foreground flex max-w-full flex-col px-3.5 py-2.5 select-none rounded-xl',
 );
 
 /**
@@ -791,11 +792,14 @@ function StoredAttachmentFile({ file }: { file: NormalizedAttachment }) {
   const download = async () => {
     if (downloading) return;
     setDownloading(true);
+    let objectUrl: string | null = null;
+    let revokeScheduled = false;
     try {
       const stored = isSessionAttachmentRef(file.src);
-      const url = stored
-        ? URL.createObjectURL(await fetchSessionAttachment(file.src!))
-        : sentAttachmentPreview(file.id);
+      if (stored) {
+        objectUrl = URL.createObjectURL(await fetchSessionAttachment(file.src!));
+      }
+      const url = objectUrl ?? sentAttachmentPreview(file.id);
       if (!url) return;
       const link = document.createElement('a');
       link.href = url;
@@ -803,8 +807,13 @@ function StoredAttachmentFile({ file }: { file: NormalizedAttachment }) {
       document.body.appendChild(link);
       link.click();
       link.remove();
-      if (stored) setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      if (objectUrl) {
+        const toRevoke = objectUrl;
+        revokeScheduled = true;
+        setTimeout(() => URL.revokeObjectURL(toRevoke), 30_000);
+      }
     } catch (error) {
+      if (objectUrl && !revokeScheduled) URL.revokeObjectURL(objectUrl);
       errorToast(error instanceof Error ? error.message : tI18nComplete('text7f755292bf51'));
     } finally {
       setDownloading(false);
@@ -944,7 +953,7 @@ export function MessageAttachments({
         </p>
       )}
       {failed?.onRetry && (
-        <Button type="button" variant="ghost" size="xs" onClick={failed.onRetry}>
+        <Button type="button" variant="ghost" onClick={failed.onRetry}>
           {tI18nComplete('text942087cc2d41')}
         </Button>
       )}
@@ -1005,9 +1014,9 @@ export function QuotedMessageBody({
       {pieces.map((piece, position) => {
         if (piece.kind === 'quote') {
           return (
-            <blockquote key={`quote-${piece.index}`} className="border-border border-l-2 pl-2.5">
-              <p className="text-muted-foreground line-clamp-2 text-sm leading-5">{piece.text}</p>
-            </blockquote>
+            <Callout key={`quote-${piece.index}`} variant="secondary" role={undefined} className="pl-2.5">
+              <blockquote className="text-muted-foreground line-clamp-2 text-sm leading-5">{piece.text}</blockquote>
+            </Callout>
           );
         }
         // Two text runs are never adjacent — a quote always separates them —
@@ -1154,7 +1163,7 @@ export function UserMessageBubble({
         BUBBLE_SURFACE,
         'relative overflow-hidden',
         // 4px: `--radius` (10) minus 6, the corner under the sender's avatar.
-        tail && 'rounded-tr-[calc(var(--radius)-6px)]',
+        tail && 'rounded-tr-sm',
         fullWidth ? 'w-full' : 'w-fit',
       )}
     >
@@ -1196,7 +1205,7 @@ export function UserMessageBubble({
           aria-expanded={expanded}
           aria-controls={textId}
           onClick={onToggle}
-          className="text-muted-foreground hover:text-foreground hit-area-x-2  hit-area-r-20 hit-area-y-2 focus-visible:ring-ring mt-1.5 self-start rounded-sm text-xs font-medium transition-colors duration-(--duration-normal) focus-visible:ring-2 focus-visible:outline-none print:hidden"
+          className="text-muted-foreground hover:text-foreground hit-area-x-2  hit-area-r-20 hit-area-y-2 focus-visible:ring-ring mt-1.5 self-start rounded-md text-xs font-medium transition-colors duration-(--duration-normal) focus-visible:ring-2 focus-visible:outline-none print:hidden"
         >
           {expanded ? tI18nComplete.raw('text94ea9b1d33a0') : tI18nComplete.raw('textf5c9bd131486')}
         </button>
@@ -1284,7 +1293,7 @@ export function UserMessageActions({
           <Button
             type="button"
             variant="ghost"
-            size={toolbar ? 'icon-sm' : 'icon-xs'}
+            size="icon"
             // 24px visible, 40px target — grown with a pseudo-element so the
             // dense action row keeps its rhythm.
             className={toolbar ? undefined : 'hit-area-2'}
@@ -1488,12 +1497,11 @@ export function UserMessageEditor({
         )}
       />
       <div className="flex items-center justify-end gap-2">
-        <Button type="button" variant="secondary" size="sm" disabled={pending} onClick={onCancel}>
+        <Button type="button" variant="secondary" disabled={pending} onClick={onCancel}>
           {tI18nComplete.raw('text19766ed6ccb2')}
         </Button>
         <Button
           type="button"
-          size="sm"
           disabled={!canSend}
           onClick={() => canSend && onSend(draft, kept)}
         >

@@ -37,7 +37,7 @@ export function SourcesCard({
         <button
           type="button"
           onClick={() => onOpenDetail(sourcesDetail('session-sources', title, sources))}
-          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded-sm text-xs transition-colors duration-fast outline-none focus-visible:ring-2"
+          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded-md text-xs transition-colors duration-fast outline-none focus-visible:ring-2"
         >
           {t('seeAllSources')}
         </button>

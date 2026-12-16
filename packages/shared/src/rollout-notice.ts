@@ -1,9 +1,9 @@
 /**
- * The CI rollout notice: the `critical` banner `scripts/ci-maintenance-banner.sh`
+ * The CI rollout notice: the `critical` banner `scripts/ci-rollout-notice.ts`
  * raises at the start of a Deploy Prod roll and lowers when the run ends. The
  * title marks it as CI's own, apart from a manual incident banner.
  */
-const ROLLOUT_NOTICE_TITLE = 'Release in progress';
+export const ROLLOUT_NOTICE_TITLE = 'Release in progress';
 
 /**
  * How long a rollout notice may show after the API stamped its `updatedAt`.

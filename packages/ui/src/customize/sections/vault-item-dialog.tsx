@@ -206,7 +206,7 @@ export function VaultItemDialog({
               <Tabs value={tab} onValueChange={setTab}>
                 {/* Outside the scrolling body, so the scroll area never clips the tab bar. */}
                 <div className="px-5 pb-4">
-                  <TabsList variant="segmented" className="w-full" aria-label={t('vaultTabsLabel')}>
+                  <TabsList size="sm" className="w-full" aria-label={t('vaultTabsLabel')}>
                     <TabsTrigger value="login">{t('vaultTabLogin')}</TabsTrigger>
                     <TabsTrigger value="twofa">{t('vaultTabTwoFactor')}</TabsTrigger>
                     <TabsTrigger value="more">{t('vaultTabNoteFields')}</TabsTrigger>
@@ -242,13 +242,13 @@ export function VaultItemDialog({
                   <TabsContent value="twofa">
                     <FieldGroup>
                       {item?.key ? (
-                        <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-2">
+                        <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
                           <span className="text-sm">
                             {draft.removeKey
                               ? t('vaultTwoFactorRemoving')
                               : t(item.key.type === 'hotp' ? 'vaultTwoFactorOnCounter' : 'vaultTwoFactorOnTime', { digits: item.key.digits })}
                           </span>
-                          <Button type="button" size="sm" variant="ghost" onClick={() => set({ removeKey: !draft.removeKey, keyText: '', qr: null })}>
+                          <Button type="button" variant="ghost" onClick={() => set({ removeKey: !draft.removeKey, keyText: '', qr: null })}>
                             {draft.removeKey ? t('vaultUndo') : t('vaultRemoveTwoFactor')}
                           </Button>
                         </div>
@@ -280,12 +280,12 @@ export function VaultItemDialog({
                             {draft.qr ? (
                               <>
                                 <span className="text-muted-foreground min-w-0 truncate text-sm">{draft.qr.fileName}</span>
-                                <Button type="button" size="icon-sm" variant="ghost" aria-label={t('vaultClearQr')} onClick={() => set({ qr: null })}>
+                                <Button type="button" size="icon" variant="ghost" aria-label={t('vaultClearQr')} onClick={() => set({ qr: null })}>
                                   <X className="size-4" />
                                 </Button>
                               </>
                             ) : (
-                              <Button type="button" size="sm" variant="outline" onClick={() => fileRef.current?.click()} disabled={draft.keyText.trim() !== ''}>
+                              <Button type="button" variant="outline" onClick={() => fileRef.current?.click()} disabled={draft.keyText.trim() !== ''}>
                                 <QrCode className="size-4" />
                                 {t('vaultUploadQr')}
                               </Button>
@@ -356,7 +356,7 @@ export function VaultItemDialog({
                               />
                               <Button
                                 type="button"
-                                size="icon-sm"
+                                size="icon"
                                 variant="ghost"
                                 aria-label={f.removed ? t('vaultUndo') : t('vaultRemoveField', { name: f.name || '…' })}
                                 onClick={() =>
@@ -373,7 +373,6 @@ export function VaultItemDialog({
                           ))}
                           <Button
                             type="button"
-                            size="sm"
                             variant="ghost"
                             onClick={() => set({ fields: [...draft.fields, { name: '', value: '', stored: false, removed: false }] })}
                           >
@@ -388,7 +387,7 @@ export function VaultItemDialog({
                 </ModalBody>
               </Tabs>
               <ModalFooter className="sm:justify-between">
-                <Button type="button" variant="outline-ghost" onClick={() => onOpenChange(false)} disabled={pending}>
+                <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
                   {t('vaultCancel')}
                 </Button>
                 <Button type="submit" disabled={!canSave}>
@@ -422,11 +421,11 @@ function SetupCodeStep({ code, onDone }: { code: { code: string; expiresAt: numb
         <ModalDescription>{t('vaultSetupCodeDescription')}</ModalDescription>
       </ModalHeader>
       <ModalBody>
-        <div className="flex items-center justify-between gap-3 rounded-md border px-4 py-3">
+        <div className="flex items-center justify-between gap-3 rounded-lg border px-4 py-3">
           <span className="font-mono text-2xl tracking-widest" data-testid="vault-setup-code">
             {groupCode(code.code)}
           </span>
-          <Button type="button" size="icon-sm" variant="ghost" aria-label={t('vaultCopyCode')} onClick={() => copy(code.code)}>
+          <Button type="button" size="icon" variant="ghost" aria-label={t('vaultCopyCode')} onClick={() => copy(code.code)}>
             {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
           </Button>
         </div>

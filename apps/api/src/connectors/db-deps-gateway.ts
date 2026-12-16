@@ -1,4 +1,5 @@
 /** DB-backed GatewayDeps for one principal (makeDbGatewayDeps) and the approval carry-over reads it uses. */
+import { callPolicySetOf } from './principal-access';
 import {
   accountTokens,
   connectionCredentials,
@@ -547,6 +548,18 @@ async function holdCallInput(
   }
 }
 
+/**
+ * Whether an agent's call has no person behind it: the request's on-behalf-of
+ * user (middleware/agent-operation-gate.ts reads the same), else the agent
+ * principal's. Neither known: unattended, the stricter default for `@call`.
+ */
+export function unattendedCaller(principal: Pick<ConnectorPrincipal, 'agentGrant' | 'agentPrincipal' | 'requestOnBehalfOfUserId'>): boolean {
+  if (!principal.agentGrant?.agent) return false;
+  if (principal.requestOnBehalfOfUserId !== undefined) return principal.requestOnBehalfOfUserId === null;
+  if (principal.agentPrincipal) return principal.agentPrincipal.onBehalfOfUserId === null;
+  return true;
+}
+
 export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
   return {
     attachmentStore: connectorAttachmentStore,
@@ -555,10 +568,19 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
     // An App connector's action, run by the App with the account's credential for this call.
     callAppAction: async (input) => {
       // Lazy: the App runtime loads only when an App connector's action runs.
-      const { callAppTarget } = await import('../apps/app-call');
+      const [{ callAppTarget }, { appActionCallerHeaders }] = await Promise.all([
+        import('../apps/app-call'),
+        import('../apps/action-caller'),
+      ]);
+      // The App learns who called: the person, the agent beside them, and the
+      // approval when this is the run of a held call (apps/action-caller.ts).
+      const headers = await appActionCallerHeaders({
+        projectId: input.projectId, app: input.app, userId: principal.userId, tokenId: principal.tokenId ?? null,
+        approval: input.approval ?? null,
+      });
       const answer = await callAppTarget({
         projectId: input.projectId, app: input.app, method: 'POST', path: appConnectorActionPath(input.action),
-        payload: { input: input.args, account: input.account }, headers: {}, readJson: true,
+        payload: { input: input.args, account: input.account }, headers, readJson: true,
       });
       return { status: answer.status ?? 502, ok: answer.ok, data: answer.json ?? (answer.ok ? {} : { error: answer.error }) };
     },
@@ -701,6 +723,7 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
             connectionId: connectorConnections.connectionId,
             label: connectorConnections.label,
             metadata: connectorConnections.metadata,
+            ownerType: connectorConnections.ownerType,
           })
           .from(connectorConnections)
           .where(
@@ -743,7 +766,10 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
             });
             const reachableIds = new Set(reachable.map((connection) => connection.connectionId));
             if (!signedIn.some((connection) => reachableIds.has(connection.connectionId))) {
-              return 'connector_not_shared';
+              // One shared account names the ask; several leave the caller to name one. A member's own account is
+              // never named: no request reaches it (`grantRequestTargetError`), and its id is that member's alone.
+              const only = signedIn.length === 1 ? signedIn[0]! : null;
+              return only?.ownerType === 'project' ? { reason: 'connector_not_shared' as const, connectionId: only.connectionId } : 'connector_not_shared';
             }
           }
         }
@@ -966,10 +992,16 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
     browserCallToken: (input) => mintBrowserCallToken({ ...input, actingAs: getImpersonationContext() !== null }),
     loadPolicies: loadConnectorPoliciesFor,
     loadPolicySet: loadConnectorPolicySetFor,
+    policySetForAccount: (slug, connectionId) => callPolicySetOf(principal, slug, connectionId),
     loadProjectPolicies: loadProjectPoliciesFor,
     loadDefaultMode: loadDefaultModeFor,
     // Untrusted rules apply only where the workspace turned `untrusted_sessions` on.
     sessionTrust: (sessionId) => enforcedSessionTrust(principal.projectId, sessionId),
+    callerAgent: principal.agentGrant?.agent ?? null,
+    // No person behind the call, as the HTTP gate reads it (the request's on-behalf-of user):
+    // a call it cannot place counts as unattended, the stricter default.
+    callerUnattended: unattendedCaller(principal),
+    boundaryTargets: async (operationId, args) => (await import('../projects/surface')).agentBoundaryTargets(operationId, args, principal.projectId, principal.userId),
     // The link expires with the approval it points at (`expires_at`). A failed
     // read still mints the link, with the default 24 h token.
     mintApprovalLink: async ({ projectId, executionId, sessionId }) => {

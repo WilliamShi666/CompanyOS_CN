@@ -5,7 +5,6 @@
  * and hands it to the in-memory browser session (`browser-session.ts`).
  */
 import { AUTH_UNEXPECTED_MESSAGE } from './submit-auth';
-import { normalizeLocale } from '@/i18n/locale';
 
 import {
   adoptBrowserSession,
@@ -46,30 +45,6 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
     throw new AuthRouteError(error?.message || `Request failed (${response.status})`, response.status, error?.code ?? null);
   }
   return payload as T;
-}
-
-/** Sign in with the six-digit email code. The session cookie is set on the response. */
-export async function verifyEmailCode(input: {
-  email: string;
-  token: string;
-  mobileCallbackState?: string | null;
-  locale?: string | null;
-}): Promise<{ session: BrowserSession; mobileHandoffUrl: string | null }> {
-  const activeLocale =
-    normalizeLocale(input.locale) ??
-    (typeof document !== 'undefined' ? normalizeLocale(document.documentElement?.lang) : null);
-  const result = await postJson<{ session: BrowserSession; mobileHandoffUrl: string | null }>(
-    '/api/auth/verify-otp',
-    {
-      type: 'email',
-      email: input.email,
-      token: input.token,
-      mobileCallbackState: input.mobileCallbackState ?? null,
-      ...(activeLocale ? { locale: activeLocale } : {}),
-    },
-  );
-  adoptBrowserSession(result.session);
-  return result;
 }
 
 /** Sign in with a one-time magic-link token hash (the Kortix in Chrome side panel). */
@@ -159,21 +134,6 @@ export function dropServerSessionCookie(): void {
     }).catch(() => {});
   } catch {
     // fetch itself threw (no network stack): nothing more this page can do.
-  }
-  clearBrowserSession();
-}
-
-/** Expire the cookie and wait for the answer: the next page load must not find the session. */
-export async function dropServerSessionCookieAndWait(): Promise<void> {
-  try {
-    await fetch('/api/auth/session?scope=none', {
-      method: 'DELETE',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      keepalive: true,
-    });
-  } catch {
-    // Best effort; the in-memory copy goes regardless.
   }
   clearBrowserSession();
 }

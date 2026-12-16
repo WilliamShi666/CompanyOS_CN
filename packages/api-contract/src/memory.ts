@@ -39,7 +39,7 @@ export const MemoryFiledPageTypeSchema = z.enum(MEMORY_FILED_PAGE_TYPES);
 export type MemoryFiledPageType = z.infer<typeof MemoryFiledPageTypeSchema>;
 
 /**
- * The 4 types of a page My Kortix keeps about one person (`kortix_memory`), from front-matter `type:`:
+ * The 4 types of a page My Kortix keeps about one person (`kortix memory.me.agent.*`), from front-matter `type:`:
  * `user` (who they are), `feedback` (how they want the work done), `project` (what they work on),
  * `reference` (where something is).
  */
@@ -310,7 +310,7 @@ export const MemoryUsageSchema = z
   .strict();
 export type MemoryUsage = z.infer<typeof MemoryUsageSchema>;
 
-// ─── My Kortix memory (`kortix_memory`) ─────────────────────────────────────
+// ─── My Kortix memory (`kortix memory.me.agent.*`) ─────────────────────────────────────
 
 /**
  * What My Kortix remembers about one person: one fact per page, in their own

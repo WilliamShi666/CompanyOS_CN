@@ -150,10 +150,10 @@ describe('ConnectedAccountsTabView', () => {
       const out = renderToStaticMarkup(
         <ConnectedAccountsTabView canManageAccount githubStatus="loading" />,
       );
-      // `Button size="sm"` is `h-8` and the base class is `rounded-md`
+      // `Button size="sm"` is `h-8` and the base class is `rounded-lg`
       // (`ui/button.tsx:8,60`) — the skeleton claims exactly that box.
-      expect(out).toMatch(/animate-pulse[^"]*"|"[^"]*h-8[^"]*rounded-md/);
-      expect(out).toContain('h-8 w-24 rounded-md');
+      expect(out).toMatch(/animate-pulse[^"]*"|"[^"]*h-8[^"]*rounded-lg/);
+      expect(out).toContain('h-8 w-24 rounded-lg');
     });
 
     test('does not assert a connection state it cannot know yet', () => {

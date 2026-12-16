@@ -239,7 +239,13 @@
       "connect": "接続",
       "switching": "切り替え中…",
       "useCloud": "Kortix Cloud を使う"
-    }
+    },
+    "couldNotSendLink": "リンクを送信できませんでした。",
+    "newLinkSent": "新しいリンクを送信しました。",
+    "sendingLink": "リンクを送信中…",
+    "openLinkSentTo": "送信したリンクを開いてください：",
+    "openOnPhoneToSignIn": "この端末で開くとアプリにサインインできます。",
+    "useEmailLink": "メールリンクを使う"
   },
   "onboarding": {
     "welcome": "Kortixができることを見る",
@@ -1061,7 +1067,7 @@
       "askManager": "このワークスペースを管理するメンバーなら誰でも再開できます。",
       "runningWhilePaused": "トリガーの一時停止中も実行されます",
       "confirmTitle": "すべてのトリガーを再開しますか？",
-      "confirmDescription": "このワークスペースで一時停止中のトリガーが再び実行されます。個別に一時停止したトリガーは停止したままです。一時停止中に逃したスケジュールは1回実行されます。",
+      "confirmDescription": "個別に一時停止したトリガーは停止したままです。一時停止中に逃したスケジュールは1回実行されます。",
       "resumeFailed": "トリガーを再開できませんでした。もう一度お試しください。",
       "exemptFailed": "これだけを実行できませんでした。もう一度お試しください。"
     }
@@ -1558,8 +1564,8 @@
     "delete": "ワークスペースを削除",
     "deleteBody": "「{{workspace}}」とその中のすべてを、全メンバーから削除します。元に戻すことはできません。確認のためワークスペース名を入力してください。",
     "deleteTypeName": "確認のためワークスペース名を入力してください",
-    "deleteConfirmTitle": "このワークスペースを削除しますか？",
-    "deleteConfirmBody": "「{{workspace}}」を全メンバーから削除します。元に戻すことはできません。",
+    "deleteConfirmTitle": "「{{workspace}}」を削除しますか？",
+    "deleteConfirmBody": "元に戻すことはできません。",
     "deleteFailed": "ワークスペースを削除できませんでした",
     "name": "ワークスペース名",
     "billing": "請求",
@@ -1591,7 +1597,16 @@
     "deletingOn": "{{date}} に削除予定",
     "setupRequired": "支払い済み、リポジトリ未設定",
     "restore": "復元",
-    "setUp": "設定"
+    "setUp": "設定",
+    "archiveAction": "アーカイブ",
+    "heardFrom": {
+      "title": "Kortix をどこで知りましたか？",
+      "google_search": "Google 検索",
+      "ai_assistant": "AIアシスタント",
+      "friend_or_colleague": "友人・同僚",
+      "other": "その他",
+      "skip": "スキップ"
+    }
   },
   "artifacts": {
     "title": "アーティファクト",
@@ -1619,7 +1634,7 @@
     "notFoundTitle": "このアーティファクトは利用できません",
     "notFoundHint": "削除されたか、所有者が共有を停止しました。",
     "remove": "共有を停止",
-    "removeTitle": "このアーティファクトの共有を停止しますか？",
+    "removeTitle": "「{{name}}」の共有を停止しますか？",
     "removeHint": "アーティファクトから外れ、リンクは使えなくなります。ファイルはファイルに残ります。",
     "removed": "共有を停止しました",
     "shareLink": "リンクを共有",
@@ -1659,7 +1674,8 @@
       "slides": "スライド",
       "sheet": "シート",
       "page": "ページ",
-      "app": "アプリ"
+      "app": "アプリ",
+      "canvas": "キャンバス"
     },
     "empty": "ライブラリはまだ空です",
     "emptyFiltered": "一致する項目はありません",
@@ -1687,10 +1703,10 @@
     "restoreVersion": "バージョンを復元",
     "revertVersion": "バージョンを元に戻す",
     "restoreTitle": "このバージョンを復元しますか？",
-    "restoreDescription": "設定がこのバージョンに戻り、新しいバージョンとして保存されます。すべてのバージョンは一覧に残ります。",
+    "restoreDescription": "設定がこのバージョンに戻り、新しいバージョンとして保存されます。",
     "restoreConfirm": "復元",
     "revertTitle": "このバージョンを元に戻しますか？",
-    "revertDescription": "その変更が現在の設定で取り消され、新しいバージョンとして保存されます。すべてのバージョンは一覧に残ります。",
+    "revertDescription": "その変更が現在の設定で取り消され、新しいバージョンとして保存されます。",
     "revertConfirm": "元に戻す",
     "restoredToast": "バージョンを復元しました",
     "revertedToast": "バージョンを元に戻しました",
@@ -1927,7 +1943,9 @@
       "unableToRemove": "スケジュールを削除できませんでした",
       "firingEllipsis": "実行中…",
       "pause": "一時停止",
-      "resume": "再開"
+      "resume": "再開",
+      "removeConfirmTitle": "「{{name}}」を削除しますか？",
+      "removeConfirmDescription": "今後の実行は停止されます。"
     }
   },
   "filesNav": {
@@ -2043,7 +2061,9 @@
     "revokeAccessDescription": "{{name}} はこのワークスペースへの直接アクセス権を失います。",
     "revokeConfirm": "取り消す",
     "unableToRevokeAccess": "アクセス権を取り消せませんでした",
-    "workspaceRoleTitle": "ワークスペースのロール"
+    "workspaceRoleTitle": "ワークスペースのロール",
+    "revokeAccessConfirmTitle": "「{{name}}」のアクセス権を取り消しますか？",
+    "revokeAccessConfirmDescription": "このワークスペースへの直接アクセスが失われます。"
   },
   "review": {
     "segments": {
@@ -2079,7 +2099,10 @@
       "crMergedUnnamed": "変更リクエストをマージしました",
       "crClosed": "変更リクエスト #{{number}} を閉じました",
       "crClosedUnnamed": "変更リクエストを閉じました",
-      "crChangesRequested": "#{{number}} に変更を依頼しました"
+      "crChangesRequested": "#{{number}} に変更を依頼しました",
+      "crDismissed": "変更リクエスト #{{number}} を却下しました",
+      "crDismissedUnnamed": "変更リクエストを却下しました",
+      "suggestionStale": "この提案は変更されました。承認する前にもう一度確認してください。"
     },
     "detail": {
       "changeRequest": "変更リクエスト",
@@ -2099,7 +2122,8 @@
       "riskLow": "低",
       "opened": "作成日時",
       "fileCount_one": "{{count}} 件のファイル",
-      "fileCount_other": "{{count}} 件のファイル"
+      "fileCount_other": "{{count}} 件のファイル",
+      "dismissed": "却下済み"
     },
     "page": {
       "openChangeRequest": "変更リクエストを作成",
@@ -2238,6 +2262,151 @@
       "noShort": "いいえ",
       "yesShort": "はい",
       "verdictToast": "{{verdict}}: {{title}}"
+    },
+    "risk": {
+      "level": {
+        "none": "リスクなし",
+        "low": "低リスク",
+        "medium": "中リスク",
+        "high": "高リスク"
+      },
+      "reason": {
+        "governed_manifest": "エージェントが自分で実行・開始できる内容を変更します",
+        "grant_change": "エージェントに許可された操作を変更します",
+        "secret_found": "パスワードまたはキーが含まれています",
+        "scan_incomplete": "Kortix は安全チェックを完了できませんでした",
+        "steers_agent": "エージェントの指示を変更します",
+        "runs_code": "実行されるコードを変更します",
+        "config": "設定を変更します",
+        "special_file": "リンクまたは実行可能なファイルを追加します",
+        "deletes_files_one": "{{count}} 個のファイルを削除します",
+        "deletes_files_other": "{{count}} 個のファイルを削除します",
+        "large_one": "大きな変更: {{count}} 個のファイル",
+        "large_other": "大きな変更: {{count}} 個のファイル",
+        "unknown_type": "Kortix が評価しないファイル形式が含まれています"
+      },
+      "blocked": {
+        "conflict_one": "新しい変更と同じファイルを編集しています",
+        "conflict_other": "新しい変更と同じ {{count}} 個のファイルを編集しています",
+        "nothing_to_merge": "すでにワークスペースにあります",
+        "conflictNoCount": "新しい変更と同じファイルを編集しています"
+      }
+    },
+    "undo": "元に戻す",
+    "reopenFailed": "Kortix はこの変更を再度開けませんでした。却下されたままです。",
+    "actionFailed": "操作は完了しませんでした。何も変更されていません。",
+    "mergeError": {
+      "conflict_one": "この変更と新しい変更が同じファイルを編集しています。何もマージされていません。",
+      "conflict_other": "この変更と新しい変更が同じ {{count}} 個のファイルを編集しています。何もマージされていません。",
+      "conflictNoCount": "この変更と新しい変更が同じファイルを編集しています。何もマージされていません。",
+      "headMoved": "マージ中にワークスペースが変更されました。何もマージされていません。もう一度お試しください。",
+      "alreadyMerged": "この変更はすでにマージされています。何も変更されていません。",
+      "alreadyDismissed": "この変更は却下されました。何もマージされていません。",
+      "notOpen": "この変更はもう開いていません。何もマージされていません。",
+      "nothingToMerge": "この変更はすでにワークスペースにあります。何も変更されていません。",
+      "headGone": "この変更のエージェント側のコピーはもう存在しません。何もマージされていません。",
+      "secret": "この変更にはパスワードまたはキーが含まれています。何もマージされていません。",
+      "manifestInvalid": "この変更は kortix.yaml を壊します。何もマージされていません。",
+      "governanceUnverified": "Kortix はこの変更がエージェントに許可する内容を確認できませんでした。何もマージされていません。",
+      "selfMerge": "エージェントは自分の変更をマージできません。何もマージされていません。",
+      "repoDisconnected": "ワークスペースのリポジトリが切断されています。何もマージされていません。",
+      "pushRejected": "リポジトリのホストが変更を拒否しました。何もマージされていません。",
+      "gitUnavailable": "Kortix はリポジトリに接続できませんでした。何もマージされていません。もう一度お試しください。",
+      "failed": "マージに失敗しました。何もマージされていません。",
+      "riskNotLow": "この変更はもう低リスクではありません。何もマージされていません。",
+      "forbidden": "ここでマージする権限がありません。何もマージされていません。",
+      "unknown": "マージは完了しませんでした。更新して反映されたか確認してください。"
+    },
+    "dismissed": "変更リクエスト #{{number}} を却下しました",
+    "dismissedNoNumber": "変更リクエストを却下しました",
+    "outputs": {
+      "whatChanged": "変更内容",
+      "checked": "確認した内容",
+      "openPreview": "プレビューを開く",
+      "moreFiles_one": "ほか {{count}} 個のファイル",
+      "moreFiles_other": "ほか {{count}} 個のファイル",
+      "previewFile": "{{name}} をプレビュー",
+      "position": "{{index}} / {{total}}",
+      "previous": "前のファイル",
+      "next": "次のファイル",
+      "share": "共有",
+      "download": "ダウンロード",
+      "saved": "{{folder}} に保存しました",
+      "saveFailed": "ファイルを保存できませんでした。もう一度お試しください。",
+      "noPreview": "このファイル形式はプレビューできません",
+      "tooLarge": "このファイルは大きすぎてプレビューできません",
+      "loadFailed": "ファイルを読み込めませんでした",
+      "notFound": "このファイルは変更に含まれていません",
+      "tryAgain": "再試行",
+      "emptyCsv": "このファイルには行がありません",
+      "csvTruncated_one": "最初の {{count}} 行を表示しています",
+      "csvTruncated_other": "最初の {{count}} 行を表示しています"
+    },
+    "v2": {
+      "composer": {
+        "label": "エージェントに返信",
+        "placeholder": "エージェントに次に何をしてもらいますか？",
+        "ask": "質問",
+        "changes": "変更を依頼",
+        "sent": "セッションに送信しました",
+        "openSession": "セッションを開く",
+        "noSession": "この変更には返信できるセッションがありません。",
+        "notOpen": "この変更はもうオープンではありません。",
+        "failed": "返信を送信できませんでした。もう一度お試しください。"
+      },
+      "choices": {
+        "title": "選択",
+        "recommended": "おすすめ",
+        "cannotMerge": "この変更をマージする権限がありません。",
+        "sentFallback": "選択をエージェントに送信しました。"
+      },
+      "risk": {
+        "title": "リスクレベル",
+        "setBy": "{{name}} が設定",
+        "setByPerson": "人が設定"
+      },
+      "riskRefused": {
+        "notRated": "Kortix はまだこの変更を評価していません。少し待ってからもう一度お試しください。",
+        "highReason": "この変更はシークレット、権限、または設定に関わります。リスクを下げることはできません。",
+        "notContent": "リスクを下げられるのは、ドキュメント、表、画像の変更だけです。",
+        "headMoved": "エージェントがこの変更を更新しました。もう一度開いてください。",
+        "generic": "リスクレベルを変更できませんでした。"
+      },
+      "dismiss": {
+        "title": "なぜあなたの確認が不要でしたか？",
+        "reason": {
+          "agent_could_merge": "エージェントがマージできた",
+          "not_my_area": "担当外",
+          "duplicate": "重複",
+          "not_wanted": "不要"
+        },
+        "note": "メモを追加（任意）",
+        "confirm": "却下"
+      },
+      "mergeConfirm": {
+        "title": "#{{number}} をマージしますか？",
+        "titleNoNumber": "この変更をマージしますか？",
+        "high": "高リスクと評価されています：{{reason}}。",
+        "highNoReason": "高リスクと評価されています。",
+        "merge": "マージ",
+        "cancel": "キャンセル",
+        "notRated": "まだ評価されていないため、リスクは不明です。"
+      },
+      "undoMerge": {
+        "action": "マージを元に戻す",
+        "confirmTitle": "#{{number}} のマージを元に戻しますか？",
+        "confirmTitleNoNumber": "このマージを元に戻しますか？",
+        "confirmDescription": "元に戻すとファイルが復元されます。すでに実行されたトリガーは取り消せません。",
+        "undone": "#{{number}} のマージを元に戻しました",
+        "undoneNoNumber": "マージを元に戻しました",
+        "alsoReverted": "次も取り消しました: {{numbers}}",
+        "failed": "マージは取り消されませんでした。"
+      },
+      "askedAnchor": {
+        "page": "{{n}} ページ",
+        "slide": "スライド {{n}}",
+        "line": "{{n}} 行目"
+      }
     }
   },
   "secrets": {
@@ -2317,7 +2486,10 @@
       "setMyValue": "自分の値を設定",
       "removeMyValue": "自分の値を削除",
       "sharedValueScoped": "共有値 · {{scope}}",
-      "cannotBeDecrypted": "復号できません"
+      "cannotBeDecrypted": "復号できません",
+      "removePersonalConfirmTitle": "「{{name}}」の自分の値を削除しますか？",
+      "deleteSharedConfirmTitle": "「{{name}}」の共有値を削除しますか？",
+      "deleteSharedConfirmDescription": "メンバー自身の値はそのまま残ります。"
     },
     "page": {
       "addSecret": "シークレットを追加",
@@ -2401,7 +2573,8 @@
           "label": "ペースト",
           "hint": "コピーした画像をメッセージに添付します"
         }
-      }
+      },
+      "turnOnCameraTitle": "カメラへのアクセスを許可しますか？"
     },
     "connectProvider": {
       "connectedToast": "プロバイダーを接続しました",
@@ -2649,7 +2822,10 @@
       "changedFiles_one": "{{count}} 件のファイル",
       "changedFiles_other": "{{count}} 件のファイル",
       "cancel": "キャンセル",
-      "deleting": "削除中…"
+      "deleting": "削除中…",
+      "subagents": "サブエージェント",
+      "deleteConfirmTitle": "「{{title}}」を削除しますか？",
+      "deleteConfirmMessage": "サンドボックスは削除されます。セッションは30日間復元できます。"
     },
     "cr": {
       "revertA11y": "変更リクエスト #{{number}} を取り消す"
@@ -3064,6 +3240,60 @@
       "image": "画像",
       "openVideoA11y": "動画 {{name}} を開く",
       "openWithState": "{{name}} を開く（{{state}}）"
+    }
+  },
+  "bots": {
+    "section": "エージェント",
+    "needsYouLabel_one": "{{name}}、対応が必要な項目 {{count}} 件",
+    "needsYouLabel_other": "{{name}}、対応が必要な項目 {{count}} 件",
+    "workingLabel": "{{name}}、作業中",
+    "askLabel": "{{title}}、対応が必要",
+    "openFailed": "{{name}} を開けませんでした。もう一度お試しください。",
+    "needsYou": {
+      "title": "対応待ち",
+      "buttonLabel_one": "対応待ち、{{count}} 件",
+      "buttonLabel_other": "対応待ち、{{count}} 件",
+      "empty": "対応待ちの項目はありません",
+      "partial": "一部の項目を読み込めませんでした",
+      "resolvedToday": "今日解決済み",
+      "loadFailed": "読み込めませんでした。",
+      "tryAgain": "再試行",
+      "rowLabel": "{{kind}}、{{title}}、{{time}}",
+      "kind": {
+        "question": "質問",
+        "permission": "権限",
+        "approval": "操作の承認",
+        "access": "アクセス",
+        "review": "レビュー",
+        "change_request": "変更リクエスト",
+        "goal": "目標"
+      }
+    },
+    "chat": {
+      "placeholder": "{{name}} にメッセージ",
+      "empty": "メッセージごとにスレッドが始まります。{{name}} はそこで返信します。",
+      "reply": "返信",
+      "replies_one": "{{count}} 件の返信",
+      "replies_other": "{{count}} 件の返信",
+      "replyLabel": "スレッドで返信、{{replies}}",
+      "earlierReplies_one": "以前の返信を {{count}} 件表示",
+      "earlierReplies_other": "以前の返信を {{count}} 件表示",
+      "working": "作業中",
+      "replyingTo": "「{{excerpt}}」に返信",
+      "replyingInThread": "スレッドで返信中",
+      "cancelReply": "返信をキャンセル",
+      "threadLimit": "{{name}} はすでに 5 つのスレッドで作業中です。どれかに返信するか、1 つ終わってから再度お試しください。",
+      "sendFailed": "送信できませんでした。もう一度お試しください。",
+      "loadFailed": "このチャットを読み込めませんでした。",
+      "tryAgain": "再試行",
+      "earlierConversation": "以前の会話",
+      "viewWork": "作業を見る",
+      "notFoundTitle": "このエージェントはありません",
+      "notFoundDescription": "削除されたか、使用する権限がありません。",
+      "threadNeedsInput_one": "スレッドが入力を待っています",
+      "threadNeedsInput_other": "{{count}} 件のスレッドが入力を待っています",
+      "answerInThread": "回答",
+      "answerFailed": "回答を送信できませんでした。もう一度お試しください。"
     }
   }
 }

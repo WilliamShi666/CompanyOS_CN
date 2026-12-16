@@ -156,11 +156,11 @@ export function CostSpendCard({
   if (isLoading || !summary) {
     return (
       <div
-        className="bg-popover space-y-5 rounded-lg border px-4 py-4 sm:-mx-4"
+        className="bg-popover space-y-5 rounded-xl border px-4 py-4 sm:-mx-4"
         aria-label={tI18nComplete.raw('textb400f4160d8e')}
       >
         <Skeleton className="h-7 w-56" />
-        {showChart ? <Skeleton className="h-[220px] w-full rounded-md" /> : null}
+        {showChart ? <Skeleton className="h-[220px] w-full rounded-lg" /> : null}
       </div>
     );
   }
@@ -193,7 +193,7 @@ export function CostSpendCard({
   const legend = stacked ? stacked.bars : typeBars.filter((bar) => typeTotals[bar.key]! > 0);
 
   return (
-    <div className="bg-popover space-y-4 rounded-lg border px-4 py-4 sm:-mx-4">
+    <div className="bg-popover space-y-4 rounded-xl border px-4 py-4 sm:-mx-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
           <span className="text-foreground text-2xl font-medium tracking-tight tabular-nums">
@@ -213,7 +213,7 @@ export function CostSpendCard({
         </p>
         {drawsChart && (hasModels || hasMembers) ? (
           <Tabs value={activeView} onValueChange={(next) => setView(next as ChartView)}>
-            <TabsList type="secondary" size="xs" aria-label={tCosts('chartView')}>
+            <TabsList type="secondary" size="sm" aria-label={tCosts('chartView')}>
               <TabsTrigger value="total">{tI18nComplete.raw('textc9b3c38247f7')}</TabsTrigger>
               {hasModels ? (
                 <TabsTrigger value="models">{tI18nComplete.raw('textd17d2d78d76e')}</TabsTrigger>

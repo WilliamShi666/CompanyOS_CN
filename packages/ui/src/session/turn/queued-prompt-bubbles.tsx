@@ -63,12 +63,12 @@ export function QueuedPromptFailure({
           {lastError ? ` — ${lastError}` : ''}
         </span>
         {onRetry && (
-          <Button type="button" variant="ghost" size="xs" onClick={onRetry}>
+          <Button type="button" variant="ghost" onClick={onRetry}>
             {copy.raw('text942087cc2d41')}
           </Button>
         )}
         {onRemove && (
-          <Button type="button" variant="ghost" size="xs" onClick={onRemove}>
+          <Button type="button" variant="ghost" onClick={onRemove}>
             {common('remove')}
           </Button>
         )}
@@ -94,12 +94,12 @@ export function QueuedPromptRecovery({ projectId, onRemove }: {
           {turn('computerDisconnected')}
         </span>
         {projectId && (
-          <Button variant="ghost" size="xs" asChild>
+          <Button variant="ghost" asChild>
             <UiLink href={newSessionHref(projectId)}>{sidebar('newSession')}</UiLink>
           </Button>
         )}
         {onRemove && (
-          <Button type="button" variant="ghost" size="xs" onClick={onRemove}>
+          <Button type="button" variant="ghost" onClick={onRemove}>
             {common('remove')}
           </Button>
         )}

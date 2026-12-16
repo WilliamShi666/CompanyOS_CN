@@ -46,7 +46,7 @@ import {
   sessionSandboxes,
   sessionTurns,
 } from '@kortix/db';
-import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { approvalNotExpired } from '../../connectors/approval-expiry';
 import { pendingAskNotExpired } from './session-asks';
 import { db } from '../../shared/db';
@@ -470,15 +470,24 @@ function endErrorExtras(endError: unknown): { errorCode: string | null; exitCode
 
 /** The newest ended turn of each session (`session_turns_session_idx`). */
 async function readLastEnded(sessionIds: string[]): Promise<Map<string, LastEnded>> {
-  const rows = await db.selectDistinctOn([sessionTurns.sessionId], {
+  const latest = db.select({
     sessionId: sessionTurns.sessionId,
     endReason: sessionTurns.endReason,
     endError: sessionTurns.endError,
     endedAt: sessionTurns.endedAt,
     harnessId: sessionTurns.harnessId,
   }).from(sessionTurns)
-    .where(and(inArray(sessionTurns.sessionId, sessionIds), eq(sessionTurns.state, 'ended')))
-    .orderBy(sessionTurns.sessionId, desc(sessionTurns.startedAt));
+    .where(and(eq(sessionTurns.sessionId, sql`scope.session_id`), eq(sessionTurns.state, 'ended')))
+    .orderBy(sql`${sessionTurns.startedAt} desc nulls last`)
+    .limit(1).as('latest');
+  const rows = await db.select({
+    sessionId: latest.sessionId,
+    endReason: latest.endReason,
+    endError: latest.endError,
+    endedAt: latest.endedAt,
+    harnessId: latest.harnessId,
+  }).from(sql`unnest(array[${sql.join(sessionIds.map((id) => sql`${id}`), sql`, `)}]::text[]) as scope(session_id)`)
+    .innerJoinLateral(latest, sql`true`);
   return new Map(rows.map((row) => {
     const extras = endErrorExtras(row.endError);
     return [row.sessionId, {

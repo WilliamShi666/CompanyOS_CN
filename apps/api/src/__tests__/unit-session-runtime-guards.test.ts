@@ -21,6 +21,7 @@ import {
   projectSpaces,
   projects,
   sessionLifecycleCommands,
+  sessionTurns,
   sessionSandboxes,
 } from '@kortix/db';
 import type { SQL } from 'drizzle-orm';
@@ -809,6 +810,8 @@ mock.module('../shared/db', () => ({
               : []
             : [];
         return {
+          // No ended turns in this fixture. The list reads the latest one per session.
+          innerJoinLateral: async () => [],
           leftJoin: (_joined: unknown) => ({
             where: (_predicate?: unknown) => ({
               then: (
@@ -837,6 +840,7 @@ mock.module('../shared/db', () => ({
             Promise.resolve(table === projectSecrets ? secretRows : table === sessionSandboxes ? sessionSandboxRows : []).then(resolve, reject);
           },
           orderBy: () => {
+            if (table === sessionTurns) return { limit: () => ({ as: () => fields }) };
             if (table === sessionLifecycleCommands) {
               lifecycleDrainClaimWhere = predicate ?? null;
               return { limit: async () => [] };

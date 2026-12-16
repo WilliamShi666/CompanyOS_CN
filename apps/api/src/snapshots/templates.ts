@@ -13,6 +13,7 @@
  */
 
 import { and, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
+import type { SandboxImageSpec } from './builder';
 import { sandboxTemplates } from '@kortix/db';
 type DbSandboxTemplate = typeof sandboxTemplates.$inferSelect;
 import { db } from '../shared/db';
@@ -437,6 +438,32 @@ export async function refreshTemplateState(
 export async function projectImageRegion(projectId: string): Promise<string | undefined> {
   if (!projectId) return undefined;
   return imageRegionOf(projectId, await projectMetadata(projectId));
+}
+
+/**
+ * The size the workspace's `default_environment` declares (its template row,
+ * from the last manifest sync; no git fetch). Null when the workspace names no
+ * default environment that builds an image, or the row declares no size.
+ * Pass `metadata` when the caller already holds the project row.
+ */
+export async function defaultEnvironmentSize(
+  projectId: string,
+  metadata?: unknown,
+): Promise<Partial<SandboxImageSpec> | null> {
+  const meta = (metadata === undefined ? await projectMetadata(projectId) : metadata) as Record<string, unknown> | null;
+  const slug = typeof meta?.default_sandbox_slug === 'string' ? meta.default_sandbox_slug.trim() : '';
+  if (!slug || slug === DEFAULT_SANDBOX_SLUG) return null;
+  const [row] = await db
+    .select({ cpu: sandboxTemplates.cpu, memoryGb: sandboxTemplates.memoryGb, diskGb: sandboxTemplates.diskGb })
+    .from(sandboxTemplates)
+    .where(and(eq(sandboxTemplates.projectId, projectId), eq(sandboxTemplates.slug, slug)))
+    .limit(1);
+  if (!row) return null;
+  const size: Partial<SandboxImageSpec> = {};
+  if (row.cpu) size.cpu = row.cpu;
+  if (row.memoryGb) size.memoryGb = row.memoryGb;
+  if (row.diskGb) size.diskGb = row.diskGb;
+  return Object.keys(size).length ? size : null;
 }
 
 async function imageRegionOf(projectId: string, metadata: unknown): Promise<string | undefined> {

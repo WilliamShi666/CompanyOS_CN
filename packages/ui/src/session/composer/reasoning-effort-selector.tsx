@@ -180,9 +180,8 @@ export function ReasoningEffortSelector({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
           aria-label={t('thinkingEffort')}
-          className="text-muted-foreground gap-1.5 rounded-lg hit-area-y-3"
+          className="text-muted-foreground gap-1.5 rounded-xl hit-area-y-3"
         >
           <EffortIcon value={current} className="size-4 shrink-0" />
           <span className="max-w-[7rem] truncate">{current ? effortLabel(current) : t('auto')}</span>
@@ -292,7 +291,7 @@ export function ReasoningEffortPane({
               tabIndex={checked ? 0 : -1}
               onClick={() => onVariantChange(value)}
               className={cn(
-                'text-foreground flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm outline-none',
+                'text-foreground flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-sm outline-none',
                 'hover:bg-hover focus-visible:bg-hover focus-visible:ring-kortix-base focus-visible:ring-2',
                 checked && 'bg-active hover:bg-active',
               )}

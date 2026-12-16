@@ -10,6 +10,201 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   accepts `platinum` or `cn-e2b`. Omit the flag to use the server's provider policy.
   `'daytona'` stays deprecated for historical rows and is rejected as a deploy input.
 
+### Changed (the config in Files is one folder, `/Config`; flag `path_access`; no type changes)
+- With `path_access` on, Files shows the workspace config in one folder, `/Config`, that mirrors the
+  repository path for path: `/Config/kortix.yaml`, `/Config/agents/<name>.yaml`,
+  `/Config/skills/<slug>/SKILL.md`, `/Config/workflows/...`. The tree paths `/Agents/<name>.yaml` and
+  `/Skills/<slug>` are gone: pass `/Config/agents/...` and `/Config/skills/...` to `getFolderAccess`,
+  `shareFolder`, `uploadDriveFile`, `listConfigSuggestions({ path })` and the other Files calls.
+  `HeldConfigChangeRequirements.paths[].tree` and `.reads` name the new paths.
+- `/Agents/<agent>` is only each agent's own Files folder. `Agents` and `Skills` are no reserved
+  Drive names: `files_reserved_name_taken` (409) names only a top-level folder that looks like
+  `Config`.
+- `general_role_top_folder_only` (400): a role's general access row stands on `/Config` or on a file
+  or folder directly in it (`/Config/agents`, `/Config/skills`, `/Config/workflows`).
+
+### Added (ask for access to one resource)
+- `requestAccess(workspaceId, { resourceType, resourceId, level?, reason? })`, `listGrantRequests`,
+  `decideGrantRequest` (`GrantRequest`, `GrantRequestDecision`, `GrantResourceType`, `GrantLevel`):
+  a person or an agent that lacks a resource asks for it; whoever could grant it decides, with their
+  own authority. `SessionAskKind` and `NeedsYouKind` gain `grant`; `SessionAsk.grant` carries the request.
+- `GrantResourceType` adds `skill`, `command`, `extension`, `tool` (an agent's lists) and `role` (a person
+  asks for the workspace role `manager`). A person also asks for a shared account (`connector`, its
+  connection id) and a shared `secret`.
+- `requestAccessOf(error)` (`RequestAccessInput`): the request a refused call names, ready for
+  `requestAccess`, or null when no grant fixes the refusal. Show "Request access" only when it is set.
+- React: `useGrantRequests(workspaceId)` (the open requests, plus `decide({ requestId, decision })`, which
+  refreshes the requests, the asks and Needs you) and `useRequestAccess(workspaceId)`. Query key
+  `qk.project.grantRequests(id)`.
+
+### Added (an agent calling an App is its own principal)
+- `KortixMember.agent` (`KortixMemberAgent`: `serviceAccountId`, `name`, `sessionId`, `onBehalfOf`,
+  `actsForPerson`): the agent behind a call, read from a sign-in token's `act` claim, the gate's
+  `/_kortix/viewer` answer or the signed viewer header. Absent on a person's own call. An agent's
+  `userId` is its service account; `onBehalfOf` records who asked. `actsForPerson` is true only for
+  My Kortix, a person's own assistant. A token from an older Kortix (`kind: "agent"`, no `act`)
+  reads as the agent.
+- `requireKortixMember(claims, { humanOnly: true })` refuses every agent call as `forbidden`.
+- `KortixAppViewer.agent` and `KortixGuardedViewer.agent` carry the same agent from the gate.
+- `KortixAppViewer.approval` and `KortixGuardedViewer.approval` (`KortixAppApproval`: `executionId`,
+  `approvedBy`): set on the run of an App connector action a person approved first.
+
+### Added (which of your own files a session sees; flag `path_access`)
+- `CreateProjectSessionInput.file_scope` (`string[] | null`): the paths of your own Files folder a
+  new session sees. A picked folder mounts, a picked file arrives as a copy whose saves go back to
+  Files. `[]`: none of your files; `null`: your whole folder; omitted: your saved default for the
+  agent, else your whole folder. Your `Memory` folder stays in every scope, `[]` included. The
+  session reads it back in `metadata.file_scope.paths`. With `path_access` off a list answers
+  400 `file_scope_unavailable` and `null` changes nothing.
+- `getAgentFileScope(projectId, agentName)` and `setAgentFileScope(projectId, agentName, paths)`
+  (`AgentFileScope`): your saved default per agent; `null` removes it. On the facade:
+  `kortix.project(id).agentFileScope.get(agent)` and `.set(agent, paths)`.
+- `useAgentFileScope(projectId, agentName, { enabled? })` and `useSetAgentFileScope(projectId,
+  agentName)` (`@kortix/sdk/react`): the read and the save of that default. The read sends no
+  request while `path_access` is off; a save answers the read at once
+  (`qk.project.agentFileScope`).
+
+### Added (the agent page with `path_access` on: Save or Suggest)
+- `isHeldWrite(error)`: true for a write the API held for a person (`status` 202, a suggestion,
+  nothing saved). A retry policy skips it (a second send joins the suggestion again), and an error
+  toast does not report it.
+- `agentConfigHeld(error)`: the suggestion an agent config save became (`ConfigChangeHeld`), or `null`.
+  `updateAgentConfig` now throws a held answer (HTTP 202, nothing saved) as an `ApiError` (`status`
+  202, `code` `agent_config_held`) instead of resolving it as saved. Before, a caller read it as a
+  saved block. With the flag off a held answer comes only from an agent session's save.
+- `AgentConfigResponse.access` (`AgentConfigAccess`): with `path_access` on, for a person, their level
+  on `/Config/agents/<name>.yaml` (`read`, `write`, `manage`) and the keys their save applies (`saves`).
+  A change of any other key at `write` is a suggestion a person with manage accepts. At `read`,
+  `saves` is empty: every change is a suggestion.
+- `AgentConfigResponse.suggestion` (`AgentConfigSuggestion`): the caller's own open suggestion that
+  holds the agent's file. `block` is then the suggestion's copy, and the next save joins it.
+- `setAgentConnectorAccess(..., { revoke: { allSlugs } })`: with `path_access` on, a save that leaves the
+  agent no account on the connector also drops the connector from its `connectors` list in the same
+  config version (`revoked: true` in the answer). Before, a removal took two saves and two versions.
+
+### Added (an agent's rules live in its file; flag `path_access`)
+- `connectorRulesHeld(error)`: the suggestion a connector rule change became (`ConfigChangeHeld`), or
+  `null`. With the config volume on, the API holds a rule change that needs a level the writer lacks
+  (HTTP 202, nothing saved). `setAgentConnectorAccess`, `setConnectorPolicies`,
+  `upsertConnectorPolicySet`, `renameConnectorPolicySet` and `deleteConnectorPolicySet` now throw that
+  answer as an `ApiError` (`status` 202, `code` `connector_rules_held`) instead of resolving it as
+  saved. The app-wide `onError` does not hear it. Before, a caller read a held answer as a saved one.
+- With `path_access` on, `setAgentConnectorAccess` writes the agent's file (`agents/<name>.yaml`)
+  and no longer answers 409 `agent_access_in_yaml` for every call: only when the account's name is
+  not unique on the connector. The policy set calls take the agent's own set, `@<agent>`, and write
+  it inline in the agent's file. The call keeps every account the caller does not see (another
+  member's private account the call does not name), with its rule set and default. When such an
+  account is the default and the call marks another, or the call would make it the default, the API
+  answers 409 `default_account_not_yours`. With `path_access` off the call keeps those accounts too,
+  with the same 409: before, it replaced every account of the agent on the connector.
+- `AgentConnectorAccessCell.has_hidden_default` (optional `boolean`): the cell's default account is one
+  the caller is not shown (another member's private account), so `accounts` lists no default. A
+  `setAgentConnectorAccess` call that marks a default then answers 409 `default_account_not_yours`:
+  send the shown accounts without a default mark. An API older than this field omits it.
+
+### Added (turn errors: a provider content filter)
+- `TURN_ERROR_CODES` and `TurnErrorCode` gain `content_filter`. The daemon writes it with a
+  `ContentFilterError` when the model provider's content filter stopped the reply. Such a turn is
+  never retried automatically. A `switch` over `TurnErrorCode` with an exhaustive check needs the
+  new case. A transcript served from the session log names it `ContentFilterError` too.
+
+### Added (stored general access of the config tree; flag `path_access`)
+- `FolderAccessView.general` (`FolderGeneralAccessRow[]`): a config path's stored general access,
+  one row for everyone in the workspace (`principalType: 'workspace'`) and one per role that gets
+  more (`principalType: 'role'`, `principalId` the role id), each with `grantId`, `path`, `level`,
+  `inherited` and `source` (`seed` | `manual`). `unshareFolder(driveId, grantId)` removes a row.
+- `shareFolder` takes `FolderShareInput`: `principalType` also `workspace` (no `principalId`) or
+  `role` (`principalId` a role id or key). New types `FolderGeneralAudience`,
+  `FolderGeneralAccessRow` and `FolderShareInput`.
+- `DRIVE_ACCESS_REFUSAL_CODES` gains `general_access_not_stored` (409) and
+  `general_role_top_folder_only` (400).
+- `FolderAccessView.generalAccess` is deprecated: with general access stored, the API derives it
+  from `general`. `useShareFolder` takes `FolderShareInput & { driveId }`.
+
+### Added (Drive-style access A6.9: accept the revision the reviewer read; flag `path_access`)
+- `getChangeRequestDiffWithRevision(workspaceId, crId, { change_request, head_ref })`, on the client
+  `kortix.workspace(id).changeRequests.diffWithRevision(crId)`, with the type
+  `ChangeRequestDiffWithRevision` (`{ diff, revision? }`): a change request's diff and the revision
+  to accept it at. It reads the change request before the diff (or takes the record the caller read
+  before), so the revision is never newer than the diff. Merge with `{ expected_revision: revision }`
+  only when `revision` is set: a git change request has none, and its merge body stays `{}`.
+- `isSuggestionReviewStale(err)`: true for a merge refused with 409 `suggestion_changed` or 400
+  `expected_revision_required`. Nothing merged: read the change request and its diff again.
+- React: `useChangeRequests(...).merge` reads the change requests again when a merge is refused that
+  way, so `useConfigSuggestions` serves the revision the suggestion is at now.
+
+### Changed (types widened: an agent's own rule set inline, and its accounts; flag `path_access`)
+- `AgentConfigBlock.policy_sets` values are a set name or the agent's own set written inline,
+  `AgentConfigInlinePolicySet` (`{ description?, policies }`; the server grants it as `@<agent>`).
+  Code that reads a value as a `string` stops compiling: check `typeof value === 'string'` first.
+- `AgentConfigBlock.accounts` (new, optional): connector slug → the accounts the agent runs as,
+  `AgentConfigAccount[]` (`{ account, owner?, policy_set?, default? }`; `policy_set: 'own'` names
+  the inline set). Send a read's `policy_sets` and `accounts` back unchanged to keep them; with
+  `path_access` on they are the agent's access, and a change needs `project.connector.write`.
+
+### Changed (breaking, types only: a derived Files grant has no id)
+- `FolderGrant.grantId` is `string | null`. `null` marks a grant Kortix derives on each request
+  and stores no row for: the caller's own level on `/Project` (it follows repository access), on
+  a Space's folder, a Bot's folder or an agent's own folder. It cannot be unshared, so do not pass
+  it to `unshareFolder`. The API omitted the key for such a grant before; it now sends `null`.
+  Code that passes `grant.grantId` to `unshareFolder` unchecked stops compiling: check it first.
+
+### Added (Bot task suggestions; flag `kortix_bot`)
+- `requestBotSuggestions(workspaceId, botId)`, on the client
+  `kortix.workspace(id).bots.tasks.requestSuggestions(botId)`, with the type
+  `BotSuggestionsRequestResponse` (`{ requested, apps }`): asks a Bot what it can do now from its
+  connected apps. `apps` names them; `requested: false` means the Bot holds none and nothing is
+  queued. `useRequestBotSuggestions` then takes its wait back.
+- `BotTaskView` gains `suggested` (`listBotTasks({ view: 'suggested' })`: the tasks a Bot
+  suggested that the caller has not started or dismissed). `BotTaskCounts` gains the optional
+  `suggested`. `updateBotTask` with `{ state: 'started' }` starts a suggestion and
+  `{ state: 'archived' }` dismisses it. `BotTaskUpdateInput.state` gains `suggested`: it undoes
+  a dismissal, and `useUpdateBotTask` puts the suggestion back in the suggested lists at once.
+- React: `useRequestBotSuggestions`, `useBotSuggestionsRequestedAt` and `BOT_SUGGESTIONS_WAIT_MS`.
+  `useBotTasks` takes `view: 'suggested'`; `useUpdateBotTask` moves a started suggestion to the
+  open lists at once.
+
+### Added (Bot tasks; flag `kortix_bot`)
+- `listBotTasks`, `getBotTask`, `createBotTask` and `updateBotTask`, on the client
+  `kortix.workspace(id).bots.tasks.{list, get, create, update}`, with the types `BotTask`,
+  `BotTaskDetail`, `BotTaskStatus`, `BotTaskState`, `BotTaskOrigin`, `BotTaskView`,
+  `BotTaskOutput`, `BotTaskReminder`, `BotTaskCounts`, `BotTaskListResponse`,
+  `BotTaskListOptions`, `BotTaskCreateInput` and `BotTaskUpdateInput`.
+- `NeedsYouKind` gains `task_ready`; `NeedsYouResponse.failed_sources` can name `tasks`.
+- React: `useBotTasks`, `useBotTaskCounts`, `useBotTask`, `prefetchBotTask`, `usePrefetchBotTask`,
+  `useCreateBotTask`, `useUpdateBotTask`, `useBotTaskReply`, `useBotTaskReplies` and
+  `useCreateSessionReminder`, with the types `BotTaskDraft` and `BotTaskReplyBubble`.
+
+### Added (Drive-style access A7.5: an agent's skills list at write; flag `path_access`)
+- `CONFIG_HOLD_REASON_CODES` and `CONFIG_SUGGESTION_REFUSAL_CODES` gain `skill_not_readable`: a
+  change that gives an agent a skill, a prompt file, a tool, an extension or a command is held when
+  the writer does not read its file, and an accept is refused (403, `action` `project.file.read`)
+  when the accepter does not.
+- `HeldConfigChangeRequirements.reads` (optional): the Files paths an accepter must read: a skill's
+  folder (`/Config/skills/<name>`, or `/Config/skills` for a list that gives an agent every skill), or
+  the file of a prompt, a tool, an extension or a command (`/Config/...`).
+
+### Added (Bots v1: Bots = Agents; flag `kortix_bot`)
+- `markBotRead`, `listAllBotRuns` and `getNeedsYou`, on the client
+  `kortix.workspace(id).bots.{read, allRuns}` and `kortix.workspace(id).needsYou({ bot })`, with the
+  types `NeedsYouItem`, `NeedsYouKind`, `NeedsYouResponse`, `NeedsYouOptions`, `BotCapability`,
+  `BotLastMessage` and the constant `BOT_CAPABILITIES`.
+- `Bot` gains the optional v1 fields (`color`, `builtin`, `personal`, `last_message`, `unread`,
+  `needs_you_count`, `working_count`, `sessions_count`, `drive_enabled`, `drive_path`,
+  `capabilities`, `capabilities_limited`, `model`). `BotCreateInput` takes `color` and `model`;
+  `BotUpdateInput` also takes `drive_enabled` and `capabilities`.
+- React: `useMarkBotRead(workspaceId)` (optimistic, rolls back on a refusal),
+  `useAllBotRuns(workspaceId)` (5 s while a run runs, else 60 s) and
+  `useNeedsYou(workspaceId, { bot })` (15 s).
+
+### Deprecated (Bots v1; non-breaking)
+- The v0 Bot routes with no v1 equivalent answer `410 bot_route_retired`: `archiveBot`,
+  `unarchiveBot`, `listBotInbox`, `resolveBotInboxItem`, `listBotChannels`, `addBotChannel`,
+  `removeBotChannel`, `listBotMembers`, `addBotMember`, `removeBotMember`,
+  `createBotImessagePairing`, `listBotImessageHandles`, `removeBotImessageHandle` and their hooks,
+  plus `useAddBotMemoryNote` (a v1 Bot keeps its memory in its Drive folder). Each stays exported,
+  unchanged, permanently.
+
 ### Added (the git export of the config, Config Volume Plan P7.2)
 - `getConfigExport`, `runConfigExport` and `setConfigExportPaused`, on the client
   `kortix.workspace(id).config.{export, exportNow, setExportPaused}`, and the hook

@@ -46,7 +46,8 @@ import type { SlackBlock } from '../channels/slack/answer-blocks';
 import { isSlackBlockRejection } from '../channels/slack/agent-blocks';
 import { configuredTimeoutMs, withTimeout } from '../shared/with-timeout';
 import { invalidArgsReason, undeclaredArgReason } from './args-validate';
-import { mayRunAccountless, runsAccountless, kortixAgentServiceForUrl } from './kortix-agent/host';
+import { mayRunAccountless, runsAccountless, kortixAgentServiceForUrl, TOOLBOX_CONNECTOR_SLUG } from './kortix-agent/host';
+import { TOOLBOX_RENAMED_TOOLS } from './kortix-agent/toolbox';
 import { markTiming } from '../lib/server-timing';
 /**
  * Connector gateway — the chokepoint every tool call goes through. Resolves the
@@ -196,6 +197,8 @@ export interface GatewayDeps {
     action: string;
     args: Record<string, unknown>;
     account: { label: string | null; credential: string | null };
+    /** Set on the run of an approved held call: the App learns who approved it. */
+    approval?: { executionId: string; approvedBy: string | null } | null;
   }): Promise<ExecResult>;
   /**
    * Spec 2026-09-22 §2.5: the `X-Kortix-App-Authorization` value for a call
@@ -228,6 +231,8 @@ export interface GatewayDeps {
     | 'connector_disabled'
     | 'account_required'
     | 'computer_unpaired'
+    /** `connector_not_shared` with the signed-in account the caller is not in the audience of. */
+    | { reason: 'connector_not_shared'; connectionId: string }
   >;
   /**
    * The EU data boundary (accounts/data-boundary.ts): the refusal sentence
@@ -368,12 +373,21 @@ export interface GatewayDeps {
    *  connector defines no such set: the call is blocked. A deps without this
    *  loader blocks every call that names a set. */
   loadPolicySet?(connectorId: string, name: string): Promise<Policy[] | null>;
+  /** The rule set a call runs under once its account is known: an agent given
+   *  accounts (`agent_connector_access`) runs each under its own set. */
+  policySetForAccount?(slug: string, connectionId: string | null): CallPolicySet | null;
   /** Project-scoped policies (fully-qualified patterns over <slug>.<path>). */
   loadProjectPolicies?(projectId: string): Promise<Policy[]>;
   /** Project's policy.default_mode setting (risk | allow_all). Defaults to allow_all. */
   loadDefaultMode?(projectId: string): Promise<DefaultMode>;
   /** The calling session's trust (shared/session-trust.ts). Absent: every caller is a principal. */
   sessionTrust?(sessionId: string): Promise<'principal' | 'untrusted'>;
+  /** The agent the caller acts as (its agent grant); none for a person. For the agent boundary. */
+  callerAgent?: string | null;
+  /** The agents a `kortix` operation configures or calls with these arguments (projects/lib/agent-boundary-targets.ts). */
+  boundaryTargets?(operationId: string, args: Record<string, unknown>): Promise<{ kind: 'configure' | 'call'; targets: string[] } | null>;
+  /** True for an agent session with no person behind it (a trigger run): calling another agent defaults to Block. */
+  callerUnattended?: boolean;
   /** Records the audit row; returns the new execution id used in the approval URL. */
   recordExecution(rec: ExecutionRecord): Promise<string | null>;
   /** Set (`true`) or clear (`false`) `metadata.credential_rejected_at` on a
@@ -598,6 +612,8 @@ export type CallResult =
       agent?: string;
       /** `action_not_found`: the connector's closest action paths, best first. */
       suggestions?: string[];
+      /** `connector_not_shared`: the account the caller may ask to be shared with. */
+      connectionId?: string;
     }
   | {
       status: 'pending_approval';
@@ -1053,24 +1069,30 @@ async function accountlessTarget(deps: GatewayDeps, input: CallInput): Promise<{
   return connector && runsAccountless(connector.baseUrl, input.actionPath, !!deps.requestedAccount) ? { slug: input.connectorSlug, connector } : null;
 }
 
+/** The other spelling of a renamed Toolbox tool: its new name for an old one, its old name for a new one. */
+function toolboxOtherName(name: string): string | null {
+  return TOOLBOX_RENAMED_TOOLS[name] ?? Object.keys(TOOLBOX_RENAMED_TOOLS).find((old) => TOOLBOX_RENAMED_TOOLS[old] === name) ?? null;
+}
+
 export async function handleCall(deps: GatewayDeps, input: CallInput): Promise<CallResult> {
   markTiming('gw');
   const accountless = await accountlessTarget(deps, input);
   const resolved = accountless ?? (await resolveConnectorForCall(deps, input));
-  const fullPath = `${resolved.slug}.${input.actionPath}`;
+  let fullPath = `${resolved.slug}.${input.actionPath}`;
 
   const selection = await selectComputerAccountForCall(deps, input, resolved.slug, resolved.connector);
   if ('status' in selection) return selection;
   input = selection.input;
   const connector = selection.connector;
   if (!connector || !connector.enabled) {
-    const reason = !connector
+    const explained = !connector
       ? deps.explainMissingConnector
         ? await deps.explainMissingConnector(input.projectId, resolved.slug)
         : 'connector_not_found'
       : 'connector_disabled';
+    const reason = typeof explained === 'string' ? explained : explained.reason;
     await audit(deps, input, null, 'denied', null, { reason });
-    return { status: 'denied', reason };
+    return { status: 'denied', reason, ...(typeof explained === 'string' ? {} : { connectionId: explained.connectionId }) };
   }
 
   if (connector.sourceTrust === 'managed_plaza') {
@@ -1088,7 +1110,24 @@ export async function handleCall(deps: GatewayDeps, input: CallInput): Promise<C
     }
   }
 
-  const loadedAction = await deps.loadAction(connector.connectorId, input.actionPath, connector.provider);
+  // The account is resolved now: its rule set decides (the caller's set for
+  // an agent with no access rows, so nothing changes for it).
+  if (deps.policySetForAccount) {
+    input = { ...input, policySet: deps.policySetForAccount(resolved.slug, connector.connectionId ?? null) };
+  }
+
+  let loadedAction = await deps.loadAction(connector.connectorId, input.actionPath, connector.provider);
+  // A renamed Kortix Toolbox tool runs under the name the workspace's catalog
+  // holds: a box built before the rename calls the old name, a catalog synced
+  // before it holds the old name (its rules are renamed in the same sync).
+  const otherName = !loadedAction && resolved.slug === TOOLBOX_CONNECTOR_SLUG ? toolboxOtherName(input.actionPath) : null;
+  if (otherName) {
+    loadedAction = await deps.loadAction(connector.connectorId, otherName, connector.provider);
+    if (loadedAction) {
+      input = { ...input, actionPath: otherName };
+      fullPath = `${resolved.slug}.${otherName}`;
+    }
+  }
   // A call that runs as no account reaches no person's identity: a read, so a workspace that asks before writes does not ask.
   const action = loadedAction && accountless ? { ...loadedAction, risk: 'read' as const } : loadedAction;
   if (!action) {
@@ -1309,6 +1348,17 @@ async function selectComputerAccountForCall(
 }
 
 /**
+ * What the handler reads, for the agent boundary: the JSON body's own keys and
+ * the path parameters, which win. Never a query parameter, which the handler
+ * may not read (middleware/agent-operation-gate.ts `boundaryArgs`).
+ */
+function kortixBoundaryArgs(op: { parameters?: readonly { name: string; in: string }[] }, args: Record<string, unknown>): Record<string, unknown> {
+  const { body, ...params } = args;
+  const path = Object.fromEntries((op.parameters ?? []).filter((p) => p.in === 'path' && params[p.name] !== undefined).map((p) => [p.name, params[p.name]]));
+  return { ...(body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {}), ...path };
+}
+
+/**
  * A `kortix` call's arguments as a rule reads them: the JSON body's own keys,
  * then the parameters, which win: a body key never stands in for the
  * parameter the request runs with. The agent rule gate builds the same view
@@ -1409,6 +1459,13 @@ async function enforceCallPolicies(
     // both paths agree. The in-process request skips the gate, so this is the
     // decision its operation gets.
     const op = operationById(input.actionPath);
+    // Whose config this write changes, or which agents it calls (iam/kortix-rules.ts decideAgentBoundary).
+    const boundaryTargets = op && deps.callerAgent && deps.boundaryTargets
+      ? await deps.boundaryTargets(op.operation.id, kortixBoundaryArgs(op, executionArgs))
+      : null;
+    const boundary = boundaryTargets && deps.callerAgent
+      ? { caller: deps.callerAgent, ...boundaryTargets, ...(boundaryTargets.kind === 'call' && deps.callerUnattended ? { unattended: true } : {}) }
+      : null;
     decision = !op
       ? { action: 'block', source: 'exposure' }
       : config.KORTIX_AGENT_RULES === false
@@ -1424,6 +1481,7 @@ async function enforceCallPolicies(
           // A rule names the request's fields: parameters, and the body's own keys.
           args: kortixRuleArgs(executionArgs),
           argsAvailable: true,
+          ...(boundary ? { boundary } : {}),
         });
   } else {
     decision = resolveEffectiveRule({
@@ -1493,6 +1551,20 @@ async function enforceCallPolicies(
     };
   }
   if (decision.action === 'require_approval') {
+    // The Kortix connector carries JSON only. These upload bytes are never
+    // held, so their parameters alone cannot produce a runnable call.
+    if (isKortix && ['dictation.transcribe', 'sessions.attachments.create', 'drives.files.content.set', 'attachments.chunks.upload'].includes(input.actionPath)) {
+      const reason = 'approval_replay_unsupported';
+      const message = input.actionPath === 'dictation.transcribe'
+        ? 'Dictation cannot run after approval: the recording is not stored for replay. A person can transcribe it directly, or allow the operation before sending a new clip.'
+        : input.actionPath === 'drives.files.content.set'
+          ? 'Drive file uploads cannot run after approval: the file is not stored for replay. A person can upload it directly, or allow the operation before sending a new file.'
+          : input.actionPath === 'attachments.chunks.upload'
+            ? 'Attachment chunks cannot run after approval: the bytes are not stored for replay. A person can upload them directly, or allow the operation before sending a new chunk.'
+            : 'Session attachment uploads cannot run after approval: the file is not stored for replay. A person can upload it directly, or allow the operation before sending a new file.';
+      await audit(deps, input, connector, 'denied', action.risk, { reason }, requestDigest);
+      return { status: 'denied', reason, message };
+    }
     // SESSION-WIDE GRANTS ARE NO LONGER HONOURED.
     //
     // "Allow for this session" / "Allow everything" used to let one click
@@ -1741,6 +1813,7 @@ async function runConnectorAction(
         action: action.binding.action,
         args: executionArgs,
         account: { label: connector.connectionLabel ?? null, credential: executionSecret },
+        approval: input.heldApproval ?? null,
       }));
     } else if (connector.provider === 'composio') {
       result = await withDeadline(runComposioAction(deps, input, connector, action.binding, executionArgs, action.inputSchema, signal));

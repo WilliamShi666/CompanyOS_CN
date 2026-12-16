@@ -21,6 +21,9 @@ import { loadProjectDetailConfig } from '../lib/project-detail-config';
 import { agentHasGoalShell } from '../goals/rules';
 import { ProjectSchema, projectsApp } from '../lib/app';
 import { normalizeString, serializeProject, serializeProjectGitConnection } from '../lib/serializers';
+import { manifestPathInput, manifestPathOutsideTopRefusal } from '../lib/manifest-path-input';
+import { resolveFeatureFlag } from '../../feature-flags/registry';
+import { MANIFEST_WRITE_ACTIONS } from '../change-request-policy';
 import { MANIFEST_PROJECT_NAME_KEY, commitProjectName } from '../lib/manifest-project-name';
 import { renameAccountOfSoleProject } from '../lib/workspace-name';
 import { normalizeProjectIcon } from '../lib/project-icon';
@@ -60,7 +63,7 @@ const ProjectDetailSchema = z
 export async function readProjectRecord(c: Context<AppEnv>, projectId: string) {
   const loaded = await loadProjectForUser(c, projectId, 'read');
   if (!loaded) return null;
-  const repositoryVisible = await agentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+  const repositoryVisible = await agentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
 
   // The open stamp is a page-view counter: the project selector and the
   // command palette sort by it, and nothing in this request reads it back.
@@ -155,7 +158,7 @@ export function registerProjectDetailRoutes(): void {
       const projectId = workspaceIdParam(c);
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
       // A page view: serve the warm git mirror, refresh it behind the response.
       allowStaleMirrorReads();
 
@@ -203,7 +206,7 @@ export function registerProjectDetailRoutes(): void {
         body: { content: { 'application/json': { schema: lenientBody({
             name: z.string().optional().openapi({ description: 'New project name.' }),
             default_branch: z.string().optional().openapi({ description: 'New default branch: a branch name. A session branch or a commit id answers 400 DEFAULT_BRANCH_INVALID.' }),
-            manifest_path: z.string().optional().openapi({ description: 'New manifest path.' }),
+            manifest_path: z.string().optional().openapi({ description: 'New manifest path. A path that starts with "/", holds "\\", a control character or "..", ends with "/", has an empty or "." segment, or is inside a config folder (agents/, skills/, …) answers 400 manifest_path_invalid. With path_access on, a path in any folder (one with "/") answers the same 400: the root manifest stays at the top of the repository, where Files shows it at /Config/<file>. Changing it needs every manifest write permission: the first one missing answers 403 with that action.' }),
             icon: z.string().optional().openapi({ description: 'Project icon name. null clears it.' }),
             icon_glyph: z.string().optional().openapi({ description: 'Project icon glyph. null clears it.' }),
             secret_default_strategy: z.enum(SECRET_STRATEGIES).optional().openapi({ description: 'How a secret with no strategy of its own is delivered to sessions.' }),
@@ -246,7 +249,18 @@ export async function patchProjectRecord(c: Context<AppEnv>): Promise<Response> 
   const updates: ProjectRowSet = { updatedAt: new Date() };
   const name = normalizeString(body.name);
   const defaultBranch = normalizeString(body.default_branch ?? body.defaultBranch);
-  const manifestPath = normalizeString(body.manifest_path ?? body.manifestPath);
+  // Checked before any write: the rename below commits to the config first.
+  const manifest = manifestPathInput(body);
+  if ('error' in manifest) return c.json(manifest, 400);
+  // A new path makes another file the root: a manifest no review saw. So a
+  // change asks every manifest write permission, in the list's order, as a
+  // session's push to the default branch does (git-proxy/ref-policy.ts). The
+  // stored path sent again asks nothing more.
+  if (manifest.path && manifest.path !== loaded.row.manifestPath) {
+    const outsideTop = manifestPathOutsideTopRefusal(manifest.path, resolveFeatureFlag(loaded.row.metadata, 'path_access'));
+    if (outsideTop) return c.json(outsideTop, 400);
+    for (const action of MANIFEST_WRITE_ACTIONS) await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, action);
+  }
 
   if (name) updates.name = name;
   if (defaultBranch) {
@@ -259,7 +273,7 @@ export async function patchProjectRecord(c: Context<AppEnv>): Promise<Response> 
       return c.json({ error: DEFAULT_BRANCH_REFUSAL, code: 'DEFAULT_BRANCH_INVALID' }, 400);
     }
   }
-  if (manifestPath) updates.manifestPath = manifestPath;
+  if (manifest.path) updates.manifestPath = manifest.path;
   if ('secret_default_strategy' in body) {
     const strategy = body.secret_default_strategy;
     if (typeof strategy !== 'string' || !(SECRET_STRATEGIES as readonly string[]).includes(strategy)) {

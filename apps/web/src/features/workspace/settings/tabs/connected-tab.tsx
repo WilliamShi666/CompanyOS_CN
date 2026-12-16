@@ -69,7 +69,7 @@ const DEFAULT_CONNECTED_ACCOUNTS_COPY: ConnectedAccountsTabCopy = {
 };
 
 function ActionSkeleton() {
-  return <Skeleton className="h-8 w-24 rounded-md" />;
+  return <Skeleton className="h-8 w-24 rounded-lg" />;
 }
 
 export function ConnectedAccountsTabView({
@@ -105,7 +105,6 @@ export function ConnectedAccountsTabView({
       <Button
         type="button"
         variant="secondary"
-        size="sm"
         onClick={onDisconnectGitHub}
         disabled={isGitHubActionPending}
       >
@@ -113,7 +112,7 @@ export function ConnectedAccountsTabView({
         {copy.disconnect}
       </Button>
     ) : (
-      <Button type="button" variant="secondary" size="sm" onClick={onConnectGitHub}>
+      <Button type="button" variant="secondary" onClick={onConnectGitHub}>
         <Github /> {copy.connect}
       </Button>
     );

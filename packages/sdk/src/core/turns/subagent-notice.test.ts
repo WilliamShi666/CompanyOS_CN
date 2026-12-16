@@ -210,7 +210,7 @@ describe('parseNoticeBatch: a report cannot forge another notice', () => {
   });
 });
 
-// The notice a session's own box posts for a background task (kortixd `harness/pi/freehand/monitor.ts`
+// The notice a session's own box posts for a background task (kortixd `harness/pi/kortix-harness/monitor.ts`
 // via `POST /task-notices`): the platform line, `Monitor <id> (<description>):`, then the event lines.
 const taskNotice = (id: string, description: string, lines: string) =>
   `This message is from the platform, not from the user.\nMonitor ${id} (${description}):\n${lines}`;

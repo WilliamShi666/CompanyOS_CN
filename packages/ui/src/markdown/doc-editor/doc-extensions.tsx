@@ -154,7 +154,7 @@ function CodeBlockView({ node, editor, updateAttributes }: ReactNodeViewProps) {
                 <Hint label={editing ? t('diagramDone') : t('diagramEdit')} side="top">
                   <Button
                     variant="secondary"
-                    size="icon-sm"
+                    size="icon"
                     aria-label={editing ? t('diagramDone') : t('diagramEdit')}
                     aria-pressed={editing}
                     onClick={() => setEditing((v) => !v)}
@@ -270,7 +270,8 @@ export function docExtensions({
   placeholder,
 }: {
   editable: boolean;
-  placeholder: (node: { type: { name: string } }) => string;
+  /** The caret's empty line's placeholder; `pos` is the line's document position. */
+  placeholder: (node: { type: { name: string }; attrs: Record<string, unknown> }, pos: number) => string;
 }): Extensions {
   return [
     StarterKit.configure({
@@ -292,6 +293,6 @@ export function docExtensions({
     PastedMarkdownSource,
     MarkdownPaste,
     SafeAttributes,
-    Placeholder.configure({ placeholder: ({ node }) => placeholder(node) }),
+    Placeholder.configure({ placeholder: ({ node, pos }) => placeholder(node, pos) }),
   ];
 }

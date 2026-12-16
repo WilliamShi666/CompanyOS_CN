@@ -469,7 +469,7 @@ describe('house dialect', () => {
     for (const banned of [
       'WallpaperBackground',
       'backdrop-blur',
-      'rounded-2xl',
+      'rounded-3xl',
       'fixed inset-0',
       'KortixHyperLogo',
       'Alert',

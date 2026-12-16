@@ -318,12 +318,16 @@ flow("PROJ-8", {
       );
     r.status(400).body().has("$.error", '"kortix_telegram" is reserved for a built-in channel connection. Pick a different slug.');
   });
-  await ctx.step("the project lists exactly its one connector", async () => {
+  await ctx.step("the project lists its one connector and the built-in kortix connector, nothing else", async () => {
     const r = await ctx.client
       .as(ctx.P.OWNER)
       .get("/v1/connectors/workspaces/:projectId/connectors", { params: { projectId: id } });
-    const rows = r.status(200).json<{ connectors: unknown[] }>().connectors;
-    if (rows.length !== 1) throw new Error(`expected the project to list 1 connector, listed ${rows.length}`);
+    const slugs = r.status(200).json<{ connectors: Array<{ slug: string }> }>().connectors.map((c) => c.slug);
+    // The list makes the built-in `kortix` connector when it is missing.
+    const own = slugs.filter((slug) => slug !== "kortix" && slug !== "kortix_toolbox");
+    if (!slugs.includes("kortix") || own.length !== 1 || !own[0]!.startsWith("ke2e-proj8-")) {
+      throw new Error(`expected the HTTP connector and kortix, listed ${JSON.stringify(slugs)}`);
+    }
   });
   await ctx.step("OWNER deletes the workspace → 200 deleted: true, archived: true (kept for older clients), repo_deleted: false, a deletion date 14 days out", async () => {
     const r = await ctx.client.as(ctx.P.OWNER).del("/v1/workspaces/:projectId", { params: { projectId: id } });

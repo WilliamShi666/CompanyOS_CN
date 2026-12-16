@@ -104,7 +104,7 @@ const TASK_KEY: Record<Exclude<SessionTaskStatus, 'failed'>, string> = {
   completed: 'completed',
 };
 
-const ROW_CLASS = 'flex min-w-0 items-center gap-2 rounded-sm px-2 py-1.5 text-xs';
+const ROW_CLASS = 'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs';
 
 /** An agent's face as a tool row's 16px icon: its pixel mark on its own tile. */
 export const AgentAvatarIcon = AgentFace;
@@ -226,7 +226,7 @@ function PeerSendTimeline({ send, working }: { send: PeerSendSummary; working: b
           {clock && <span className="text-muted-foreground ml-auto shrink-0 pl-2 text-xs tabular-nums">{clock}</span>}
         </div>
         {(title || text) && (
-          <div className="bg-popover border-border mt-2 rounded-md border px-3 py-2.5 text-sm">
+          <div className="bg-popover border-border mt-2 rounded-lg border px-3 py-2.5 text-sm">
             {title && <p className="text-foreground font-medium">{title}</p>}
             {text && (
               <p className={cn('whitespace-pre-wrap wrap-break-word', title ? 'text-muted-foreground mt-1' : 'text-foreground')}>{text}</p>
@@ -323,7 +323,7 @@ function AgentLine({ agent }: { agent: ReachableAgentRow }) {
   // The agent's mark and name, its state on the right edge, and what it works
   // on below, on the name's edge. No tinted pill: the mark is the agent's face.
   return (
-    <li className="group/row hover:bg-hover focus-within:bg-hover flex min-w-0 items-start rounded-md" data-agent-row={agent.sessionId}>
+    <li className="group/row hover:bg-hover focus-within:bg-hover flex min-w-0 items-start rounded-lg" data-agent-row={agent.sessionId}>
       <button
         type="button"
         onClick={() => setViewing(true)}
@@ -349,7 +349,7 @@ function AgentLine({ agent }: { agent: ReachableAgentRow }) {
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="icon"
             aria-label={tStrip('openAgent', { name })}
             onClick={() => setViewing(true)}
             className="text-muted-foreground hover:text-foreground"
@@ -415,7 +415,7 @@ function StoppedChildBody({ child }: { child: StoppedChild }) {
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="icon"
             aria-label={t('openSession')}
             onClick={() => setViewing(true)}
             className="text-muted-foreground hover:text-foreground shrink-0"

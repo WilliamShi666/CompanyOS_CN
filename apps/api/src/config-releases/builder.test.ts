@@ -24,6 +24,7 @@ import {
   listConfigFiles,
   storeConfigArchive,
   toDescriptor,
+  volumeArchiveRoute,
 } from './builder';
 import { serveConfigArchive } from './serve-archive';
 import { configArchiveKey } from './store';
@@ -680,7 +681,7 @@ describe('buildConfigRelease', () => {
   });
 
   // The per-agent release of a session WITH repository access: whole folders
-  // around the agent's tools, the module-resolution config above them, the
+  // around the agent's own tools (never another agent's), the module-resolution config above them, the
   // root manifest, and every path a skill links to. #9197 replaced a release
   // that dropped such files.
   test('the repo-agent variant ships what its agents use with whole tool folders, and nothing the agents do not name', async () => {
@@ -706,7 +707,6 @@ describe('buildConfigRelease', () => {
           '    prompt: Operate.',
           '    tools: [report, root_tool]',
           '    skills: [writing]',
-          '    subagents: [researcher]',
           '  researcher:',
           '    description: researches',
           '    mode: subagent',
@@ -753,8 +753,6 @@ describe('buildConfigRelease', () => {
       'ops/tools/report.ts',
       'ops/tools/template.md',
       'package.json',
-      'research/notes.txt',
-      'research/scan.ts',
       'root-tool.ts',
       'shared/assets/logo.svg',
       'shared/style.md',
@@ -770,7 +768,8 @@ describe('buildConfigRelease', () => {
     expect(run('find', ['.', '-type', 'f'], dir).split('\n').map((path) => path.slice(2)).sort()).toEqual(release.files!.map(([path]) => path));
     for (const [path, , blob] of release.files!) expect(blobOf(join(dir, path))).toBe(blob);
     const agents = Object.entries(JSON.parse(release.compiled_governance!).agent).filter(([, agent]) => !(agent as { disable?: boolean }).disable).map(([name]) => name);
-    expect(agents.sort()).toEqual(['ops', 'researcher']);
+    // Only the session's agent: another agent it calls runs in its own session with its own release.
+    expect(agents.sort()).toEqual(['ops']);
 
     // A file the agent does not use leaves the release as it is; a file beside its tool moves it.
     const still = await buildConfigRelease(project, commit({ 'src/app.ts': 'console.log(2)\n', 'shared/unlinked.md': 'Edited.\n' }, 'unrelated'), 'repo-agent:ops', { store });
@@ -1115,5 +1114,47 @@ describe('storeConfigArchive — publish then bound retention', () => {
     const store = new MemoryConfigArchiveStore();
     store.failWith = new Error('store down');
     expect(await storeConfigArchive(store, project, key('1'), Buffer.from('1'), { keep: 2 })).toBe('failed');
+  });
+});
+
+describe('view releases (Drive-style Access Plan A5.1)', () => {
+  const everything = { key: 'a'.repeat(64), principal: 'agent:kortix', readable: () => true, closed: null };
+
+  test('a view is built from a config volume version only: a git commit gives no release, and a view variant without its view builds nothing', async () => {
+    const sha = seed();
+    const release = await buildConfigRelease(project, sha, 'view:kortix', { store, view: everything });
+    expect(release).toMatchObject({ release_id: null, files: null, archive: null, compiled_governance: null });
+    expect(release.reason).toBe('a view release is built from a config volume version only');
+    expect(store.objects.size).toBe(0);
+    await expect(buildConfigRelease(project, sha, 'view:kortix', { store })).rejects.toThrow('the view:kortix release is built only with its view');
+    await expect(buildConfigRelease(project, sha, 'view:*', { store })).rejects.toThrow('built only with its view');
+  });
+
+  test('a view release keeps its files for a session without repository access, as an agent release does', () => {
+    const files: Array<[string, string, string]> = [['notes/plan.md', '100644', 'b'.repeat(64)]];
+    const release = {
+      release_id: 'r'.repeat(64),
+      source_commit: 'c'.repeat(40),
+      config_dir: null,
+      config_tree_id: 't'.repeat(64),
+      archive: { url: '/v1/projects/p/config-archives/t', bytes: 10 },
+      files,
+      compiled_governance: '{}',
+      compiled_governance_etag: 'e'.repeat(16),
+      reason: null,
+      tools_only: true as const,
+    };
+    const descriptor = toDescriptor(release, { repositoryAccess: false });
+    expect(descriptor.files).toEqual(files);
+    expect(descriptor.config_tree_id).toBe(release.config_tree_id);
+    expect(descriptor.release_id).toBe(release.release_id);
+  });
+
+  test("a view's archive URL names only its version: the route rebuilds the session's own view, never a variant the URL names", () => {
+    const tree = 'f'.repeat(64);
+    const version = `vc_${'0'.repeat(25)}1`;
+    expect(volumeArchiveRoute('p', tree, version, 'view:kortix')).toBe(`/v1/projects/p/config-archives/${tree}?version=${version}`);
+    expect(volumeArchiveRoute('p', tree, version, 'view:*')).toBe(`/v1/projects/p/config-archives/${tree}?version=${version}`);
+    expect(volumeArchiveRoute('p', tree, version, 'agent:kortix')).toContain('&agent=kortix');
   });
 });

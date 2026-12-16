@@ -4,6 +4,7 @@ import type { FileSource } from '../viewer';
 import { downloadFile, uploadFile } from '../../internal/files/runtime-files';
 import { useFileContent } from './hooks';
 import { useBinaryBlob } from './hooks/use-binary-blob';
+import { useMediaStream } from './hooks/use-media-stream';
 import { useFileRefresh } from './hooks/use-file-refresh';
 import { useViewerImage } from './hooks/use-shared-image';
 // Do not import this component through the project-files barrel. The barrel
@@ -24,4 +25,5 @@ export const workspaceFileSource: FileSource = {
   Breadcrumbs: FilePathBreadcrumbs,
   useRefresh: useFileRefresh,
   useSharedImage: useViewerImage,
+  useMediaStream,
 };

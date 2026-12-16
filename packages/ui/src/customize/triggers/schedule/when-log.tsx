@@ -121,7 +121,7 @@ export function WhenLogFilters({
             <div className="space-y-1">
               {Array.from({ length: 2 }).map((_, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: fixed-length placeholder
-                <Skeleton key={i} className="h-6 rounded-sm" />
+                <Skeleton key={i} className="h-6 rounded-md" />
               ))}
             </div>
           ) : preview.isError ? (

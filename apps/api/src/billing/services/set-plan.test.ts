@@ -68,6 +68,7 @@ mock.module('./account-write-owner', () => ({
   applyStripeSync: async (_accountId: string, patch: Record<string, unknown>) => {
     syncs.push(patch);
   },
+  isClosedBillingAccount: () => false,
 }));
 
 mock.module('../wallet', () => ({

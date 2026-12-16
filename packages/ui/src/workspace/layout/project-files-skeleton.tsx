@@ -22,19 +22,19 @@ export function ProjectFilesSkeleton() {
           only renders once you are inside a folder, and this boundary always
           paints at the root. */}
       <div className="border-border flex h-11 shrink-0 items-center gap-2 border-b px-2">
-        <Skeleton className="size-7 rounded-md" />
-        <Skeleton className="h-4 w-16 rounded-sm" />
+        <Skeleton className="size-7 rounded-lg" />
+        <Skeleton className="h-4 w-16 rounded-md" />
         <div className="ml-auto flex items-center gap-1.5">
-          <Skeleton className="h-8 w-30 rounded-md" />
-          <Skeleton className="size-7 rounded-md" />
-          <Skeleton className="h-8 w-36 rounded-md" />
-          <Skeleton className="size-7 rounded-md" />
+          <Skeleton className="h-8 w-30 rounded-lg" />
+          <Skeleton className="size-7 rounded-lg" />
+          <Skeleton className="h-8 w-36 rounded-lg" />
+          <Skeleton className="size-7 rounded-lg" />
         </div>
       </div>
 
       <div className="min-h-0 flex-1 space-y-1 p-4">
         {Array.from({ length: 10 }).map((_, index) => (
-          <Skeleton key={index} className="h-10 w-full rounded-sm" />
+          <Skeleton key={index} className="h-10 w-full rounded-md" />
         ))}
       </div>
     </div>

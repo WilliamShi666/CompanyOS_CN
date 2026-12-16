@@ -183,6 +183,81 @@ const WORKSPACE_EQUIVALENTS: Record<string, string> = {
   revokeAccountToken: 'revokeWorkspaceToken',
 };
 
+/**
+ * Bots v1 (Bots = Agents, 2026-12-09) retired the v0 Bot routes with no v1
+ * equivalent: archive, unarchive, inbox, channels, members and iMessage
+ * answer `410 bot_route_retired`. The client names and hooks stay exported,
+ * unchanged, permanently.
+ */
+const BOT_V0_RETIRED_EXPORTS = [
+  'archiveBot',
+  'unarchiveBot',
+  'listBotInbox',
+  'resolveBotInboxItem',
+  'listBotChannels',
+  'addBotChannel',
+  'removeBotChannel',
+  'listBotMembers',
+  'addBotMember',
+  'removeBotMember',
+  'createBotImessagePairing',
+  'listBotImessageHandles',
+  'removeBotImessageHandle',
+  'useArchiveBot',
+  'useUnarchiveBot',
+  'useBotInbox',
+  'useResolveBotInboxItem',
+  'useBotChannels',
+  'useAddBotChannel',
+  'useRemoveBotChannel',
+  'useBotMembers',
+  'useAddBotMember',
+  'useRemoveBotMember',
+  'useBotImessageHandles',
+  'useCreateBotImessagePairing',
+  'useRemoveBotImessageHandle',
+];
+
+/** The channels of `kortix_v2_ux` were removed (2026-12-16). The client names and hooks stay exported permanently. */
+const BOARD_CHANNEL_EXPORTS = [
+  'listBoardChannels',
+  'createBoardChannel',
+  'getBoardChannel',
+  'updateBoardChannel',
+  'listBoardChannelMessages',
+  'postBoardChannelMessage',
+  'listBoardChannelWorkers',
+  'useBoardChannels',
+  'useBoardChannel',
+  'useCreateBoardChannel',
+  'useUpdateBoardChannel',
+  'useBoardChannelMessages',
+  'usePostBoardChannelMessage',
+  'useBoardChannelWorkers',
+];
+
+/** The Bots v1 surface is current. */
+const BOT_V1_CURRENT_EXPORTS = [
+  'listBots',
+  'getBot',
+  'createBot',
+  'updateBot',
+  'openBotChat',
+  'listBotRuns',
+  'markBotRead',
+  'listAllBotRuns',
+  'getNeedsYou',
+  'useBots',
+  'useBot',
+  'useBotChat',
+  'useBotRuns',
+  'useCreateBot',
+  'useUpdateBot',
+  'useMarkBotRead',
+  'useAllBotRuns',
+  'useNeedsYou',
+];
+
 const KEPT_PERMANENTLY = /Kept permanently\./;
 
 const ENTRIES = ['index.ts', 'react/index.ts', 'internal/idb-sync-cache.ts'];
@@ -244,6 +319,29 @@ describe('deprecated exports', () => {
   });
 
   test.each(['connectionConnect', 'connectionFinalize'])('%s, the connection sign-in name, is current', (name) => {
+    expect(isDeprecated(name)).toBe(false);
+  });
+
+  test.each(BOT_V0_RETIRED_EXPORTS)('%s is @deprecated (Bots v1 retired its route) and kept permanently', (name) => {
+    const text = deprecation(name);
+    expect(text).toContain('Bots v1 retired this route (410 bot_route_retired)');
+    expect(text).toMatch(KEPT_PERMANENTLY);
+    expect(text).not.toMatch(REMOVED_IN_NEXT_MAJOR);
+  });
+
+  test.each(BOARD_CHANNEL_EXPORTS)('%s is @deprecated (channels were removed) and kept permanently', (name) => {
+    const text = deprecation(name);
+    expect(text).toContain('Channels were removed');
+    expect(text).toMatch(KEPT_PERMANENTLY);
+  });
+
+  test('useAddBotMemoryNote is @deprecated (a v1 Bot keeps its memory in its Drive folder) and kept permanently', () => {
+    const text = deprecation('useAddBotMemoryNote');
+    expect(text).toContain('drive_path');
+    expect(text).toMatch(KEPT_PERMANENTLY);
+  });
+
+  test.each(BOT_V1_CURRENT_EXPORTS)('%s, a Bots v1 name, is current', (name) => {
     expect(isDeprecated(name)).toBe(false);
   });
 

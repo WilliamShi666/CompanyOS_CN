@@ -62,7 +62,7 @@ export function AgentFace({
       aria-hidden
       data-tone="agent"
       style={agentMarkVars(slug)}
-      className={cn('flex size-4 shrink-0 items-center justify-center rounded-sm bg-(--mark-tile)', agentMarkTileClass(slug), className)}
+      className={cn('flex size-4 shrink-0 items-center justify-center rounded-md bg-(--mark-tile)', agentMarkTileClass(slug), className)}
     >
       <AgentMarkGlyph slug={slug} size={14} />
     </span>
@@ -345,7 +345,7 @@ export function OpenAgentButton({ onClick, label, children }: { onClick: () => v
         event.stopPropagation();
         onClick();
       }}
-      className="text-foreground hover:bg-muted/60 -ml-1.5 flex h-7 w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs transition-colors"
+      className="text-foreground hover:bg-muted/60 -ml-1.5 flex h-7 w-fit cursor-pointer items-center gap-1 rounded-lg px-1.5 text-xs transition-colors"
     >
       {children ?? t('open')}
       <ArrowUpRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />

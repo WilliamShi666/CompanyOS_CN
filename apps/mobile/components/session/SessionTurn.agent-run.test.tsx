@@ -180,7 +180,7 @@ function render(turns: readonly SessionLogTurn[]) {
 
 function toggleRow() {
   const rows = tree!.root.findAllByType('work-row' as never);
-  act(() => (rows[0]!.props.onToggle as () => void)());
+  act(() => (rows[0]!.props.onPress as () => void)());
 }
 
 describe('an agent that reports back three times (KRTX-5377)', () => {
@@ -234,5 +234,37 @@ describe('an agent that reports back three times (KRTX-5377)', () => {
     expect(words.indexOf('steps:r3-a-tool')).toBeLessThan(words.indexOf('busy'));
     // No action bar while the run still works.
     expect(words).not.toContain('actions');
+  });
+});
+
+describe('a settled turn\'s own "Worked for" row', () => {
+  const rows = [
+    userRow('q', 'Check the notes.', min(0)),
+    assistantRow('q-a', 'q', min(0), min(0.05), [
+      tool('q-a', 'read', { filePath: '/workspace/notes.md' }),
+      { ...textPart('q-a', 'Reading them first.'), id: 'q-a-x1' },
+      { ...tool('q-b', 'bash', { command: 'ls' }), messageID: 'q-a' },
+      { ...textPart('q-a', 'All good.'), id: 'q-a-x2' },
+    ]),
+  ];
+
+  test('never opens inline: a tap opens the activity sheet with the steps and interim text', async () => {
+    const { useActivitySheetStore } = await import('@/lib/session/activity-sheet-store');
+    const { activitySheetEntries } = await import('@/lib/session/activity-sheet');
+    useActivitySheetStore.getState().close();
+    render(turnsOf(rows, false));
+    expect(read()).toEqual(['notice:q', 'row:own', 'answer:All good.', 'actions']);
+    toggleRow();
+    // The work stays folded in the transcript.
+    expect(read()).toEqual(['notice:q', 'row:own', 'answer:All good.', 'actions']);
+    const sheet = useActivitySheetStore.getState().sheet;
+    expect(sheet?.title).toBe('Worked for 3s');
+    expect(sheet?.blockIds).toEqual([]);
+    expect(activitySheetEntries(sheet!.view).map((entry) => [entry.kind, entry.title])).toEqual([
+      ['tool', 'Read notes.md'],
+      ['text', 'Reading them first.'],
+      ['tool', 'Ran ls'],
+    ]);
+    useActivitySheetStore.getState().close();
   });
 });

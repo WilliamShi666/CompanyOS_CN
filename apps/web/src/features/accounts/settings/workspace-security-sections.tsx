@@ -92,7 +92,7 @@ function LegalDocuments() {
       <SettingsRowGroup>
         {LEGAL_DOCUMENTS.map(({ id, href }) => (
           <SettingsRow key={id} label={t(`${id}.label`)} description={t(`${id}.description`)}>
-            <Button asChild variant="secondary" size="sm">
+            <Button asChild variant="secondary">
               <a
                 href={href}
                 target="_blank"

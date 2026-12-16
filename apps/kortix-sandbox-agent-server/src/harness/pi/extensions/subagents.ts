@@ -53,8 +53,11 @@
  * Named subagent types: `general` (every workspace tool), `explore` (read-only
  * search), and every compiled agent whose `mode` is `subagent` or `all`. A
  * compiled agent with a built-in's name replaces it. kortix.yaml v3 has no
- * built-in: only declared agents. The calling agent's `permission.task` rule
- * filters the list: a denied type is not offered, and a call to it is refused.
+ * built-in: only declared agents. A box holds only its own agent's config;
+ * where it can start separate sessions it names any other project agent
+ * (`namesProjectAgents`), and the API decides which agents this one may call
+ * (the agent boundary's `@call` rules). A `permission.task` deny from a
+ * release compiled before 2026-12-07 still filters the list.
  * An inline agent has no name to deny; the session's tool rules still gate every
  * call its child makes, so delegating never unlocks a denied call.
  * A `same` child gets no `agent`/`task` (no nesting) and no `question` (nobody answers a
@@ -122,6 +125,11 @@ export interface KortixHost {
    * would otherwise have no type to name.
    */
   anyProjectAgent?(): boolean
+  /**
+   * True when a separate session may name a project agent this box does not
+   * compile: the API decides whether this agent may call it (`@call`).
+   */
+  namesProjectAgents?(): boolean
   /**
    * The router (flag `chat_front`, harness/pi/front.ts): every `agent`
    * call starts or continues one named background worker, as the project
@@ -431,7 +439,7 @@ interface InlineAgent {
   secrets?: string[]
 }
 
-function describe(types: Map<string, SubagentType>, anyProjectAgent = false, top = false, teams = false): string {
+function describe(types: Map<string, SubagentType>, anyProjectAgent = false, top = false, teams = false, otherAgents = false): string {
   return [
     'Launch a subagent to handle a complex, multi-step task on its own, with a fresh context. The subagent returns one final report.',
     'When to use: independent work to run in parallel, a long job that should keep running after your turn, or work that needs an agent with access or a computer you lack. ' +
@@ -442,7 +450,10 @@ function describe(types: Map<string, SubagentType>, anyProjectAgent = false, top
       ? ["Agent types: any agent of this project, by its name (`kortix agents ls` shows them). It runs in its own new session as that agent, with that agent's instructions and access."]
       : types.size > 0
         ? ['Available agent types:', ...[...types].map(([name, type]) => `- ${name}: ${type.description}`)]
-        : [NO_SUBAGENT_TYPES]),
+        : otherAgents
+          ? []
+          : [NO_SUBAGENT_TYPES]),
+    ...(otherAgents && !anyProjectAgent ? [OTHER_PROJECT_AGENTS] : []),
     '',
     'Usage:',
     `- ${anyProjectAgent || types.size > 0 ? `Set subagent_type to one of the types above${types.has('general') && !anyProjectAgent ? ' (omitted: general)' : ''}, OR pass` : 'Pass'} an inline \`agent\` spec ({ instructions, model?, tools?, description? }) to define one on the fly: its own system prompt, its own model, and a subset of your tools.`,
@@ -524,6 +535,10 @@ export const SUBAGENT_SPEC_REQUIRED = 'Set subagent_type to a named agent, or pa
 const NO_SUBAGENT_TYPES =
   'This session can start no named subagent type. Omit subagent_type: the subagent runs as a general-purpose inline agent with your own access. Pass an inline `agent: { instructions }` spec to give it its own instructions.'
 
+/** The roster line for the other agents of the project, which a separate session may name. */
+const OTHER_PROJECT_AGENTS =
+  "Any other agent of this project, by its name (kortix_agents `list` shows them), runs in its own new session as that agent, with that agent's instructions and access. The workspace's rules decide which agents you may call: a refusal names the rule."
+
 /** The child agent name an inline ephemeral spec runs under; labels the child's messages. */
 export const INLINE_AGENT = 'inline'
 
@@ -534,7 +549,7 @@ function register(pi: ExtensionAPI, host: KortixHost): void {
     const top = host.subagentDepth() === 0 && host.separateSessions()
     const types = subagentTypes(host)
     const anyProjectAgent = host.anyProjectAgent?.() === true
-    const description = describe(types, anyProjectAgent, top, host.teamLeadForSpawn() !== null)
+    const description = describe(types, anyProjectAgent, top, host.teamLeadForSpawn() !== null, host.namesProjectAgents?.() === true)
     const parameters = parametersFor(types.has('general') || anyProjectAgent)
     // Several calls in one message run their subagents at the same time.
     const tool = (name: string, toolDescription: string) => ({
@@ -808,7 +823,7 @@ function resolveSpec(params: SubagentParams, host: KortixHost): Omit<SpawnSessio
   // The title is the task alone: the child carries its agent as `agent_name`, and every list shows it from there.
   const type = types.get(params.subagent_type)
   // A project agent this box does not compile: the API authorizes the name and the child runs as it.
-  if (!type && anyProjectAgent && params.session !== 'same') {
+  if (!type && (anyProjectAgent || host.namesProjectAgents?.() === true) && params.session !== 'same') {
     return { title: params.description, agent: params.subagent_type, systemPrompt: SUBAGENT_PROMPT }
   }
   if (!type) {

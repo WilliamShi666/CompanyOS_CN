@@ -113,7 +113,7 @@ const question = <div>question</div>;
 // only. A rounded top there cut notches into the docked question.
 describe('ComposerAboveCard stack corners', () => {
   test('alone, the notice rounds its top and carries no ring', () => {
-    expect(classOf(render({ notice: 'waking' }), NOTICE)).toContain('rounded-t-xl');
+    expect(classOf(render({ notice: 'waking' }), NOTICE)).toContain('rounded-t-2xl');
     expect(classOf(render({ notice: 'waking' }), NOTICE)).not.toContain('ring-3');
   });
 

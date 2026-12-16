@@ -451,6 +451,7 @@ export interface DriveStorageBackend {
   ): Promise<VolumeWriteCommit | undefined>;
   statFile(volume: DriveVolume, path: string, at?: string, opts?: { signal?: AbortSignal }): Promise<VolumeFileStat>;
   makeFolder(volume: DriveVolume, path: string): Promise<void>;
+  createFolder(volume: DriveVolume, path: string): Promise<boolean>;
   moveFile(volume: DriveVolume, src: string, dst: string): Promise<void>;
   removeFile(volume: DriveVolume, path: string, recursive: boolean): Promise<void>;
 

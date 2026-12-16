@@ -58,7 +58,7 @@ export function GenuiStatRow({ props, renderChild }: GenuiComponentProps) {
   // right when auto-fit wraps the cells onto a second line in a narrow message column.
   return (
     <InStatRow.Provider value>
-      <div className="border-border bg-border grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-px overflow-hidden rounded-lg border">
+      <div className="border-border bg-border grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-px overflow-hidden rounded-xl border">
         {kids(props.stats).map(renderChild)}
       </div>
     </InStatRow.Provider>
@@ -187,7 +187,7 @@ export function GenuiRankedList({ props }: GenuiComponentProps) {
               {index + 1}
             </span>
             {item.props.image ? (
-              <span className="bg-muted size-10 shrink-0 overflow-hidden rounded-md [&>span]:size-full [&_img]:size-full [&_img]:rounded-none [&_img]:object-cover [&_img]:outline-0">
+              <span className="bg-muted size-10 shrink-0 overflow-hidden rounded-lg [&>span]:size-full [&_img]:size-full [&_img]:rounded-none [&_img]:object-cover [&_img]:outline-0">
                 <MarkdownImage src={String(item.props.image)} alt="" flush compact />
               </span>
             ) : null}
@@ -228,12 +228,12 @@ export function GenuiSteps({ props }: GenuiComponentProps) {
           <li key={step.id} className="flex gap-4">
             <div className={cn('flex shrink-0 flex-col items-center', photos ? 'w-26' : 'w-7')}>
               {image ? (
-                <span className="bg-muted size-26 shrink-0 overflow-hidden rounded-lg [&>span]:size-full [&_img]:size-full [&_img]:rounded-none [&_img]:object-cover [&_img]:outline-0">
+                <span className="bg-muted size-26 shrink-0 overflow-hidden rounded-xl [&>span]:size-full [&_img]:size-full [&_img]:rounded-none [&_img]:object-cover [&_img]:outline-0">
                   <MarkdownImage src={image} alt="" flush compact onError={() => setFailed((known) => new Set(known).add(image))} />
                 </span>
               ) : photos ? (
                 // In a list with photos, a row without one keeps the same thumbnail size: its number on the well.
-                <span aria-hidden className="bg-muted text-muted-foreground flex size-26 shrink-0 items-center justify-center rounded-lg font-mono text-sm tabular-nums">
+                <span aria-hidden className="bg-muted text-muted-foreground flex size-26 shrink-0 items-center justify-center rounded-xl font-mono text-sm tabular-nums">
                   {index + 1}
                 </span>
               ) : (
@@ -272,7 +272,7 @@ export function GenuiChecklist({ props }: GenuiComponentProps) {
       return next;
     });
   return (
-    <div className="border-border flex flex-col gap-3 rounded-xl border px-4 py-3.5">
+    <div className="border-border flex flex-col gap-3 rounded-2xl border px-4 py-3.5">
       <div className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-3">
           <span className="text-foreground min-w-0 text-sm font-medium text-balance">{String(props.title)}</span>

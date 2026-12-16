@@ -187,14 +187,14 @@ export function SetupLinkButton({
       onClick={() => setOpen(true)}
       className={cn(
         'border-border bg-muted/50 text-foreground hover:bg-hover inline-flex max-w-full items-center gap-1.5',
-        'rounded-md border py-0.5 pr-2 pl-0.5 align-middle text-sm font-medium',
+        'rounded-lg border py-0.5 pr-2 pl-0.5 align-middle text-sm font-medium',
         'transition-colors active:scale-[0.96] disabled:pointer-events-none disabled:opacity-50',
       )}
     >
       {kind === 'connector' ? (
         <ConnectorAppMark name={appName} iconUrl={iconUrl} size="xs" />
       ) : (
-        <span className="bg-kortix-orange/15 flex size-5 shrink-0 items-center justify-center rounded-sm">
+        <span className="bg-kortix-orange/15 flex size-5 shrink-0 items-center justify-center rounded-md">
           <Icon weight="fill" className="text-kortix-orange size-3" />
         </span>
       )}

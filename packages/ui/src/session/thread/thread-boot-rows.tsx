@@ -1,7 +1,7 @@
 'use client';
 
 import { useProjectSession, useSessionPrompts } from '@kortix/sdk/react';
-import { useContext, useMemo } from 'react';
+import { useContext, useMemo, type ReactNode } from 'react';
 
 import { AgentMark } from '../../internal/components/agent-mark';
 import { cn } from '../../lib/utils';
@@ -98,22 +98,34 @@ export function AgentBusyRow({ sessionId }: { sessionId: string }) {
 }
 
 /**
- * A channel thread whose computer is still coming up (no runtime session yet).
+ * A thread whose computer is still coming up (no runtime session yet).
  * The session page shows `InstantSessionShell` here; a thread panel shows the
- * same thing as rows: the first prompt by its author, the agent's busy row,
- * and a working reply composer. A reply typed now joins the session's prompt
- * inbox and runs once the computer is up, as on the session page.
+ * same thing: the first prompt, and a working reply composer. A reply typed now
+ * joins the session's prompt inbox and runs once the computer is up, as on the
+ * session page.
+ *
+ * A channel thread draws the prompt as rows (its author, the agent's busy row).
+ * A bubble thread (`transcript` given) draws its own prompt and `notice`, and its
+ * composer keeps `SessionChat`'s insets, so nothing moves when the chat takes over.
  */
 export function ThreadBootRows({
   projectId,
   sessionId,
   composerPlaceholder,
+  composerTop,
   readOnly = false,
+  transcript,
+  notice,
 }: {
   projectId: string;
   sessionId: string;
   composerPlaceholder?: string;
+  composerTop?: ReactNode;
   readOnly?: boolean;
+  /** A bubble thread: what the transcript shows while the computer comes up. Absent: channel rows. */
+  transcript?: ReactNode;
+  /** A bubble thread: drawn under the transcript (the start loader's notes). */
+  notice?: ReactNode;
 }) {
   const rows = useContext(TranscriptRowsContext);
   const promptInbox = useSessionPrompts(projectId, sessionId);
@@ -144,12 +156,20 @@ export function ThreadBootRows({
   // The session page's draft key: a draft typed here is there once the chat mounts.
   const draftScope = useMemo<DraftScope>(() => ({ kind: 'session', sessionId }), [sessionId]);
   const text = effectiveSubmission?.text ?? projectSession?.first_prompt ?? null;
+  const bubbles = transcript !== undefined;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto pt-4">
-        {text ? <PendingPromptRows text={text} author={rows?.owner ?? null} sessionId={sessionId} /> : null}
-      </div>
+      {bubbles ? (
+        <>
+          <div className="scrollbar-hide flex min-h-0 flex-1 flex-col overflow-y-auto">{transcript}</div>
+          {notice ? <div className="shrink-0">{notice}</div> : null}
+        </>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto pt-4">
+          {text ? <PendingPromptRows text={text} author={rows?.owner ?? null} sessionId={sessionId} /> : null}
+        </div>
+      )}
       {readOnly ? null : (
         <ComposerChatInput
           onSend={handleSend}
@@ -171,9 +191,11 @@ export function ThreadBootRows({
               onRetry={(id) => void promptInbox.retry(id).catch((error) => errorToast(error.message))}
             />
           }
-          underbarPlacement="below"
-          // The panel's rows run `px-5`, as `SessionChat`'s composer in the panel.
-          parentClassName="max-w-none px-5 pb-4"
+          cardTab={composerTop}
+          // Rows: the panel's rows run `px-5`, as `SessionChat`'s composer in the panel.
+          // Bubbles: `SessionChat`'s defaults.
+          underbarPlacement={bubbles ? undefined : 'below'}
+          parentClassName={bubbles ? undefined : 'max-w-none px-5 pb-4'}
         />
       )}
     </div>

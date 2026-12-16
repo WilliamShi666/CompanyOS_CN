@@ -22,10 +22,10 @@
  * ```tsx
  * <SettingsRowGroup>
  *   <SettingsRow label="Full name">
- *     <Input className="h-8 w-56" value={name} onChange={…} />
+ *     <Input className="w-56" value={name} onChange={…} />
  *   </SettingsRow>
  *   <SettingsRow label="Username" description="One word, like a nickname.">
- *     <Input className="h-8 w-56" value={handle} onChange={…} />
+ *     <Input className="w-56" value={handle} onChange={…} />
  *   </SettingsRow>
  * </SettingsRowGroup>
  * ```
@@ -58,7 +58,7 @@ import { cn } from '../lib/utils';
 export const SETTINGS_ROW_GROUP_CLASS = cn(
   // The panel fill (white in light, surface-1 in dark) with a border at
   // 60% of the hairline token: it outlines the card without a dark rule.
-  'bg-popover border-border/60 overflow-hidden rounded-lg border sm:-mx-4',
+  'bg-popover border-border/60 overflow-hidden rounded-xl border sm:-mx-4',
   // Row separators at 40% of the hairline: lighter than the card's own edge,
   // so the rows read as one group and the lines never compete with the text.
   '*:not-first:relative *:not-first:before:bg-border/40 *:not-first:before:absolute *:not-first:before:inset-x-4 *:not-first:before:top-0 *:not-first:before:h-px',
@@ -91,7 +91,7 @@ export function SettingsEmpty({
     <div
       data-slot="settings-empty"
       className={cn(
-        'bg-popover border-border/60 flex min-h-24 flex-col items-center justify-center gap-3 rounded-lg border px-4 py-8 text-center sm:-mx-4',
+        'bg-popover border-border/60 flex min-h-24 flex-col items-center justify-center gap-3 rounded-xl border px-4 py-8 text-center sm:-mx-4',
         className,
       )}
       {...props}

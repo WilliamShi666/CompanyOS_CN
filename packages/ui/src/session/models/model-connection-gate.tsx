@@ -73,7 +73,7 @@ function NoModelReason() {
           {showUpgradeOption ? t('noModelUpgradeReason') : t('noModelKeyReason')}
         </span>
         {showUpgradeOption ? (
-          <Button type="button" size="xs" onClick={openUpgrade}>
+          <Button type="button" onClick={openUpgrade}>
             <CreditCardIcon className="size-3.5" />
             {t('noModelUpgradePlan')}
           </Button>
@@ -81,7 +81,6 @@ function NoModelReason() {
         {canConnectProvider ? (
           <Button
             type="button"
-            size="xs"
             variant={showUpgradeOption ? 'outline' : 'default'}
             onClick={() => openConnectProvider('providers')}
           >
@@ -161,10 +160,10 @@ function ComposerTray({
             exit={reduceMotion ? undefined : { y: '-100%', transition: BAR_EXIT }}
             // `border-t-0`: the card's own bottom border is the seam. Drawing
             // one here too would put a second hairline under a card that
-            // already has one. `rounded-b-xl` matches the card's radius so
+            // already has one. `rounded-b-2xl` matches the card's radius so
             // the two share one silhouette; the top corners are square
             // because they live behind the card and are never seen.
-            className="border-border bg-muted rounded-b-xl border border-t-0 pt-4"
+            className="border-border bg-muted rounded-b-2xl border border-t-0 pt-4"
           >
             <div className="flex items-center justify-between gap-3 px-3 py-1.5">{children}</div>
           </m.div>

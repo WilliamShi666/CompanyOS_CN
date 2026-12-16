@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, mock, test } from 'bun:test';
 import { projectSessions, sessionLogs, sessionLogThreads, sessionLogMessages, sessionLogBlobs, sessionSandboxes, accountMembers, projectMembers } from '@kortix/db';
 import { insertIntoView } from './helpers/compat-views';
+import { allowOnKortixConnector } from './helpers/agent-boundary-rule';
 import { eq, sql } from 'drizzle-orm';
 import { db } from '../shared/db';
 import { fakeSessionStorage } from './helpers/fake-session-storage';
@@ -121,6 +122,9 @@ test('HTTP fork requires the session read leaf in addition to start', async () =
   await insertIntoView(db, projectMembers, { userId: member, accountId: project.account_id, projectId: project.project_id, projectRole: 'member' });
   const missingSource = crypto.randomUUID();
   const permissions = ['project.session.start', 'project.agent.read'];
+  // The token has no session, so no person is behind it: a person lets it call
+  // other agents (`@call`), so the fork reaches the read leaf this test checks.
+  await allowOnKortixConnector(project.project_id, project.account_id, '@call');
   try {
     for (const canRead of [false, true]) {
       const token = await createAccountToken({

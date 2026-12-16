@@ -94,7 +94,7 @@ export function PromoSwitcher({
               inert={!current}
               onClick={slide.onClick}
               className={cn(
-                'bg-background border-border hover:bg-hover focus-visible:ring-ring col-start-1 row-start-1 flex w-full cursor-pointer flex-col overflow-hidden rounded-md border text-left transition-[background-color,opacity] duration-moderate outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-60 motion-reduce:transition-none',
+                'bg-background border-border hover:bg-hover focus-visible:ring-ring col-start-1 row-start-1 flex w-full cursor-pointer flex-col overflow-hidden rounded-lg border text-left transition-[background-color,opacity] duration-moderate outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-60 motion-reduce:transition-none',
                 !current && 'pointer-events-none opacity-0',
               )}
             >
@@ -140,7 +140,7 @@ export function PromoSwitcher({
         type="button"
         onClick={active.onDismiss}
         aria-label={active.dismissLabel}
-        className="text-muted-foreground hover:bg-active hover:text-foreground focus-visible:ring-ring dark absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-sm opacity-0 transition-[color,background-color,opacity] duration-fast outline-none group-focus-within/promo:opacity-100 group-hover/promo:opacity-100 focus-visible:ring-2 max-md:opacity-100"
+        className="text-muted-foreground hover:bg-active hover:text-foreground focus-visible:ring-ring dark absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-md opacity-0 transition-[color,background-color,opacity] duration-fast outline-none group-focus-within/promo:opacity-100 group-hover/promo:opacity-100 focus-visible:ring-2 max-md:opacity-100"
       >
         <XIcon className="size-3.5" />
       </button>
@@ -155,7 +155,7 @@ export function PromoSwitcher({
                 aria-label={slide.title}
                 aria-current={current || undefined}
                 onClick={() => setActiveId(slide.id)}
-                className="group/dot focus-visible:ring-ring flex size-6 cursor-pointer max-md:size-8 items-center justify-center rounded-sm outline-none focus-visible:ring-2"
+                className="group/dot focus-visible:ring-ring flex size-6 cursor-pointer max-md:size-8 items-center justify-center rounded-md outline-none focus-visible:ring-2"
               >
                 <span
                   className={cn(
@@ -214,7 +214,7 @@ function FloatingPromo({
       aria-roledescription="carousel"
       aria-label={label}
       className={cn(
-        'bg-popover text-popover-foreground smooth-shadow-ring fixed right-4 bottom-4 z-40 w-80 rounded-xl p-1.5',
+        'bg-popover text-popover-foreground smooth-shadow-ring fixed right-4 bottom-4 z-40 w-80 rounded-2xl p-1.5',
         composer === 'centered' && 'hidden min-[1700px]:block',
       )}
     >
@@ -232,14 +232,14 @@ function FloatingPromo({
               inert={!current}
               onClick={slide.onClick}
               className={cn(
-                'focus-visible:ring-ring col-start-1 row-start-1 flex w-full cursor-pointer flex-col rounded-lg text-left transition-opacity duration-moderate outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-60 motion-reduce:transition-none',
+                'focus-visible:ring-ring col-start-1 row-start-1 flex w-full cursor-pointer flex-col rounded-xl text-left transition-opacity duration-moderate outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-60 motion-reduce:transition-none',
                 !current && 'pointer-events-none opacity-0',
               )}
             >
               {/* Dark in both themes, like every art pane. */}
               <span
                 aria-hidden="true"
-                className="dark bg-background relative isolate flex h-28 w-full shrink-0 items-center justify-center gap-5 overflow-hidden rounded-lg"
+                className="dark bg-background relative isolate flex h-28 w-full shrink-0 items-center justify-center gap-5 overflow-hidden rounded-xl"
               >
                 <BeamsStill />
                 <span className="bg-background/50 absolute inset-0" />
@@ -270,7 +270,7 @@ function FloatingPromo({
         type="button"
         onClick={active.onDismiss}
         aria-label={active.dismissLabel}
-        className="text-foreground hover:bg-active focus-visible:ring-ring dark absolute top-3 right-3 flex size-7 items-center justify-center rounded-md transition-colors duration-fast outline-none focus-visible:ring-2"
+        className="text-foreground hover:bg-active focus-visible:ring-ring dark absolute top-3 right-3 flex size-7 items-center justify-center rounded-lg transition-colors duration-fast outline-none focus-visible:ring-2"
       >
         <XIcon className="size-4" />
       </button>
@@ -281,7 +281,7 @@ function FloatingPromo({
           type="button"
           disabled={active.pending}
           onClick={active.onClick}
-          className="bg-secondary text-secondary-foreground hover:bg-active focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-colors duration-fast outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-60"
+          className="bg-secondary text-secondary-foreground hover:bg-active focus-visible:ring-ring inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors duration-fast outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-60"
         >
           {active.pending ? <Loading className="size-3.5 shrink-0" /> : null}
           {active.cta}
@@ -298,7 +298,7 @@ function FloatingPromo({
                   aria-label={slide.title}
                   aria-current={current || undefined}
                   onClick={() => onSelect(slide.id)}
-                  className="group/dot focus-visible:ring-ring flex size-6 cursor-pointer items-center justify-center rounded-sm outline-none focus-visible:ring-2"
+                  className="group/dot focus-visible:ring-ring flex size-6 cursor-pointer items-center justify-center rounded-md outline-none focus-visible:ring-2"
                 >
                   <span
                     className={cn(

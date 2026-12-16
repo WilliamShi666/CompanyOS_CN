@@ -102,7 +102,7 @@ export function ChannelRow({
     );
   }
   return (
-    <li className="bg-popover flex items-center gap-3 rounded-md border px-4 py-2.5">
+    <li className="bg-popover flex items-center gap-3 rounded-lg border px-4 py-2.5">
       <ConnectorLogo source={{ nativeApp: app }} size="lg" />
 
       <div className="min-w-0 flex-1">
@@ -153,7 +153,7 @@ export function ChannelDisconnectButton({
 
   if (!confirming) {
     return (
-      <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => setConfirming(true)}>
+      <Button variant="ghost" className="gap-1.5" onClick={() => setConfirming(true)}>
         <XIcon className="size-3.5 shrink-0" />
         {tI18nComplete.raw('textacfc5be785a9')}
       </Button>
@@ -162,12 +162,11 @@ export function ChannelDisconnectButton({
 
   return (
     <>
-      <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
+      <Button variant="ghost" onClick={() => setConfirming(false)}>
         {tI18nComplete.raw('text19766ed6ccb2')}
       </Button>
       <Button
         variant="destructive"
-        size="sm"
         className="gap-1.5"
         disabled={pending}
         onClick={() => onConfirm(() => setConfirming(false))}

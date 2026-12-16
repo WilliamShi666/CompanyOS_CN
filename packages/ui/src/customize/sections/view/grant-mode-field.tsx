@@ -16,6 +16,8 @@ import type { ReactNode } from 'react';
 import { KORTIX_PERMISSIONS_CATALOG } from './agent-editor-catalog';
 import { useUiParams } from '../../../providers/ui-provider';
 import { GrantModeTabs, plainGrantSwitch, useAgentGrant, withCatalog } from '../../shared/agent-resource-scope';
+import { useEditorSectionStyle } from './agent-editor-primitives';
+import { cn } from '../../../internal/lib/utils';
 
 export type GrantMode = 'all' | 'pick' | 'none';
 
@@ -79,13 +81,21 @@ export function GrantSetField({
     .filter((id) => !optionIds.has(id))
     .map((id) => ({ id, label: id }));
   const rows = [...options, ...orphans];
+  // `flush` (the one agent editor, `kortix_v2_ux` on): hairlines only, no card,
+  // and each row's checkbox starts on the heading's text edge.
+  const flush = useEditorSectionStyle() === 'flush';
   return (
     <div className="space-y-3">
       <GrantModeTabs grant={withCatalog(grant, ids)} label={tI18nComplete.raw('text74009e6664f5')} />
       {rows.length === 0 ? (
         <p className="text-muted-foreground text-xs">{emptyLabel}</p>
       ) : (
-        <ul className="bg-popover divide-border max-h-96 divide-y overflow-y-auto rounded-md border">
+        <ul
+          className={cn(
+            'divide-border max-h-96 divide-y overflow-y-auto',
+            flush ? 'divide-border/40' : 'bg-popover rounded-lg border',
+          )}
+        >
           {rows.map((o) => {
             const isOrphan = !optionIds.has(o.id);
             const control = isOrphan
@@ -93,7 +103,7 @@ export function GrantSetField({
               : box(o.id);
             const accessory = rowAccessory?.(o.id, control.checked);
             return (
-              <li key={o.id} className="flex items-center gap-3 px-4 py-2.5">
+              <li key={o.id} className={cn('flex items-center gap-3 py-2.5', flush ? 'px-0' : 'px-4')}>
                 <Checkbox variant="black" {...control} aria-label={o.label} />
                 <span className="min-w-0 flex-1">
                   <span className="text-foreground block truncate font-mono text-sm">{o.label}</span>
@@ -139,7 +149,7 @@ export function KortixPermissionsField({
   return (
     <div className="space-y-5">
       <GrantModeTabs grant={withCatalog(grant, ids)} label={tI18nComplete.raw('text74009e6664f5')} />
-      <div className="bg-popover divide-border divide-y rounded-md border">
+      <div className="bg-popover divide-border divide-y rounded-lg border">
         {groups.map((grp) => (
           <div key={grp.group} className="space-y-2.5 px-4 py-3">
             <p className="text-muted-foreground text-xs font-medium">{grp.group}</p>

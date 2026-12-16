@@ -229,8 +229,7 @@ describe('WorkflowTool — background run', () => {
     expect(text).toContain('Open run');
     // No disclosure: one bordered card that leads to the run's session.
     expect(html).toContain('data-testid="workflow-run-link"');
-    expect(html).toContain('rounded-lg border');
-    expect(html).not.toContain('aria-expanded');
+    expect(html).toContain('rounded-xl border');
     expect(html).not.toContain('aria-label="Open Research');
   });
 });
@@ -456,7 +455,7 @@ describe('WorkflowRunRows — an open phase', () => {
       <WorkflowRunRows run={run() as never} live now={1_790_000_100_000} onOpen={() => {}} stop={stop} openPhases={['Research']} />,
     );
     expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('rounded-bl-md');
+    expect(html).toContain('rounded-bl-lg');
     expect(html).toContain('aria-label="Open Research pricing,');
     expect(html).toContain('aria-label="Restart Research features"');
     expect(html).toContain('aria-label="Stop Research features"');

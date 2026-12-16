@@ -205,13 +205,13 @@ export function InlineKeyField({
         onKeyDown={onKeyDown}
         className="h-8 min-w-0 flex-1 font-mono text-xs"
       />
-      <Button type="button" size="xs" disabled={!canSave} onClick={onSave} className="gap-1.5">
+      <Button type="button" disabled={!canSave} onClick={onSave} className="gap-1.5">
         {saving ? <Loading className="size-3.5 shrink-0" /> : null}
         {t('save')}
       </Button>
       <Button
         type="button"
-        size="icon-sm"
+        size="icon"
         variant="ghost"
         aria-label={t('cancel')}
         disabled={saving}
@@ -264,7 +264,7 @@ export function AccordionRowHeader({
               Presentational — the whole row is the button. */}
           <span
             aria-hidden
-            className="bg-surface border-border hidden shrink-0 rounded-sm border px-2.5 py-1 text-xs font-medium group-hover/row:inline-flex group-focus-visible/row:inline-flex"
+            className="bg-surface border-border hidden shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium group-hover/row:inline-flex group-focus-visible/row:inline-flex"
           >
             {t('addKeyShort')}
           </span>
@@ -297,7 +297,7 @@ export function AccordionRowFrame({
     <div
       data-accordion-frame={expanded ? 'open' : inline ? 'inline' : 'closed'}
       className={cn(
-        'rounded-lg',
+        'rounded-xl',
         expanded
           ? 'bg-surface border-border border'
           : inline
@@ -463,12 +463,11 @@ function KeySubRow({
           canWrite ? (
             saved ? (
               <span className="flex shrink-0 items-center gap-1">
-                <Button type="button" size="xs" variant="ghost" onClick={() => setEditing(true)}>
+                <Button type="button" variant="ghost" onClick={() => setEditing(true)}>
                   {t('replace')}
                 </Button>
                 <Button
                   type="button"
-                  size="xs"
                   variant="ghost"
                   className="text-destructive hover:text-destructive"
                   onClick={() => setConfirmRemove(true)}
@@ -477,7 +476,7 @@ function KeySubRow({
                 </Button>
               </span>
             ) : (
-              <Button type="button" size="xs" variant="secondary" onClick={() => setEditing(true)}>
+              <Button type="button" variant="secondary" onClick={() => setEditing(true)}>
                 {t('addKeyShort')}
               </Button>
             )
@@ -525,13 +524,12 @@ function SignInSubRows({
       <AccordionSubRow
         action={
           !canSignIn ? null : waiting ? (
-            <Button type="button" size="xs" variant="ghost" onClick={sign.cancel}>
+            <Button type="button" variant="ghost" onClick={sign.cancel}>
               {t('cancel')}
             </Button>
           ) : sign.connected ? (
             <Button
               type="button"
-              size="xs"
               variant="ghost"
               className="text-muted-foreground"
               disabled={sign.disconnect.isPending}
@@ -540,7 +538,7 @@ function SignInSubRows({
               {t('disconnect')}
             </Button>
           ) : (
-            <Button type="button" size="xs" variant="secondary" onClick={() => void sign.start()}>
+            <Button type="button" variant="secondary" onClick={() => void sign.start()}>
               {t('signInTitle', { name: sub.name })}
             </Button>
           )
@@ -610,7 +608,7 @@ function ManagedUpgradeRow({ projectId, row }: { projectId: string; row: Accordi
         <span className="text-foreground block truncate text-sm font-medium">{row.label}</span>
         <span className="text-muted-foreground block truncate text-xs">{tAccess('managedRowHint')}</span>
       </span>
-      <Button type="button" size="xs" className="shrink-0" onClick={openUpgrade}>
+      <Button type="button" className="shrink-0" onClick={openUpgrade}>
         <CreditCardIcon className="size-3.5 shrink-0" />
         {t('upgrade')}
       </Button>
@@ -872,7 +870,7 @@ export function ProviderAccordion({
         size="sm"
         title={tPooled('loadError')}
         action={
-          <Button size="sm" variant="secondary" disabled={pooled.isFetching} onClick={pooled.refetch}>
+          <Button variant="secondary" disabled={pooled.isFetching} onClick={pooled.refetch}>
             {common('retry')}
           </Button>
         }
@@ -957,7 +955,7 @@ export function ProviderAccordion({
   const searchButton = (
     <Button
       type="button"
-      size="icon-xs"
+      size="icon"
       variant="ghost"
       aria-label={t('searchProviders')}
       aria-pressed={searchOpen}
@@ -1028,7 +1026,6 @@ export function ProviderAccordion({
         <div className="flex items-center gap-2 px-1 pt-1" data-provider-load-more="">
           <Button
             variant="ghost"
-            size="sm"
             onClick={() => setVisibleCount((shown) => shown + PROVIDER_PAGE_SIZE)}
           >
             {t('showMore')}

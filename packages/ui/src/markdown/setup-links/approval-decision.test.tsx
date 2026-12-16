@@ -87,7 +87,7 @@ describe('ApprovalDecisionView', () => {
 
   test('pending: the page frames the panel in one bordered card', () => {
     const html = render({});
-    expect(html).toContain('rounded-xl border');
+    expect(html).toContain('rounded-2xl border');
     expect(html).toContain('An agent wants to merge PR #482');
     expect(html).toContain('Approve and merge');
   });

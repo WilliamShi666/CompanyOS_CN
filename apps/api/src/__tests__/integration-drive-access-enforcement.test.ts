@@ -14,6 +14,8 @@
  *     a sandbox cannot name who a write is for, or why (`on_behalf_of`, `message`).
  *   - A resumed sandbox whose guest still holds a mount Platinum no longer
  *     tracks gets its folders anyway: the stale mount is cleared, not kept.
+ *   - With `path_access` on, a folder shared with a person counts for them,
+ *     and their own session's box never reaches it (decision AD12).
  *
  * Storage and the provider are faked at the volumes module (the only module
  * that talks to them); routes, authorization, grants and the DB are real.
@@ -23,8 +25,10 @@ import {
   accountMembers,
   accounts,
   driveMountRevocations,
+  projectMembers,
   projectSessions,
   projects,
+  roleAssignments,
   serviceAccounts,
   sessionSandboxes,
 } from '@kortix/db';
@@ -427,6 +431,54 @@ describe('Drive no longer depends on the old Volumes flag', () => {
       expect(readWithVolumesOn.code).not.toBe('feature_disabled');
     } finally {
       await setVolumes(true);
+    }
+  });
+});
+
+// Drive-style Access Plan A2.6 and AD12: with `path_access` on, a folder
+// shared with a person counts for them in Files; their own session's box
+// never reaches it, through its mounts or through the sync routes.
+describe('path_access on: a folder shared with a person counts for them; their session never reaches it', () => {
+  const MEMBER = crypto.randomUUID();
+  const MEMBER_BOX = crypto.randomUUID();
+  const SHARED = '/Shared with a person';
+  const pathAccess = (on: boolean) =>
+    db
+      .update(projects)
+      .set({ metadata: { experimental: { volumes: true, shared_drives: true, config_volume: true, path_access: on } } })
+      .where(eq(projects.projectId, PROJECT));
+
+  test("the person lists and reads the share; their own session's box gets 404 on it and does not mount it", async () => {
+    await insertIntoView(db, accountMembers, { userId: MEMBER, accountId: ACCOUNT, accountRole: 'member', isSuperAdmin: false });
+    await insertIntoView(db, projectMembers, { accountId: ACCOUNT, projectId: PROJECT, userId: MEMBER, projectRole: 'member' });
+    const drive = await ensureProjectDrive(ACCOUNT, PROJECT);
+    const grantId = await setFolderGrant({ drive, path: SHARED, principal: { type: 'user', id: MEMBER }, level: 'write', grantedBy: OWNER });
+    const memberToken = (await createAccountToken({ accountId: ACCOUNT, userId: MEMBER, name: 'drive-enforcement-member' })).secretKey;
+    // The member's own private session of the researcher agent, on a box synced over the API.
+    await db.insert(projectSessions).values({ sessionId: MEMBER_BOX, accountId: ACCOUNT, projectId: PROJECT, branchName: MEMBER_BOX, createdBy: MEMBER, visibility: 'private', origin: 'user', agentName: 'researcher' });
+    await db.insert(sessionSandboxes).values({ sandboxId: MEMBER_BOX, sessionId: MEMBER_BOX, accountId: ACCOUNT, projectId: PROJECT, provider: 'daytona', externalId: 'box-member', status: 'active', config: {}, metadata: { driveMounts: [], driveSync: true } });
+    sessionTokens[MEMBER_BOX] = (await createAccountToken({ accountId: ACCOUNT, userId: MEMBER, projectId: PROJECT, sessionId: MEMBER_BOX, name: 'drive-enforcement-member-box' })).secretKey;
+    clearAuthorizeCaches();
+    const asMember = (path: string) => app.request(path, { headers: { Authorization: `Bearer ${memberToken}` } });
+    const readPath = `/v1/drives/${driveId}/files/content?path=${encodeURIComponent(`${SHARED}/a.md`)}`;
+    const shared = async () => ((await (await asMember(`/v1/drives?projectId=${PROJECT}`)).json()) as { drives: Array<{ sharedWithMe?: Array<{ path: string; access: string }> }> }).drives[0]!.sharedWithMe ?? [];
+    const boxMounts = async () =>
+      ((await (await app.request(`/v1/projects/${PROJECT}/sessions/${MEMBER_BOX}/drive-sync/mounts`, { headers: { Authorization: `Bearer ${sessionTokens[MEMBER_BOX]}` } })).json()) as { mounts: Array<{ subdir?: string }> }).mounts.map((m) => m.subdir);
+    try {
+      await pathAccess(true);
+      expect(await shared()).toContainEqual({ path: SHARED, access: 'write' });
+      // 416 is the storage fake's answer to every read: the folder rules let the read through (a refusal is 404).
+      expect((await asMember(readPath)).status).toBe(416);
+      expect((await asBox(MEMBER_BOX, `/files?path=${encodeURIComponent(SHARED)}`)).status).toBe(404);
+      expect(await boxMounts()).not.toContain(SHARED);
+
+      // Off: the share counts for nobody, as before.
+      await pathAccess(false);
+      expect(await shared()).not.toContainEqual(expect.objectContaining({ path: SHARED }));
+      expect((await asMember(readPath)).status).toBe(404);
+    } finally {
+      await setFlags({});
+      await db.delete(roleAssignments).where(eq(roleAssignments.assignmentId, grantId));
     }
   });
 });

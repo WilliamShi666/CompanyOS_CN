@@ -112,7 +112,7 @@ export function AdminShell({
           title={tI18nComplete.raw('text812fc8371083')}
           description={tI18nComplete.raw('text997173af651f')}
           action={
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="outline">
               <Link href={PROJECT_LANDING_PATH}>{tI18nComplete.raw('texta6989680b352')}</Link>
             </Button>
           }

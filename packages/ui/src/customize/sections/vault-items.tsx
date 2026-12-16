@@ -99,13 +99,13 @@ export function VaultItemsSection({
         <div className="flex items-center gap-1">
           <Label>{t('vaultItemsTitle')}</Label>
           <Hint label={t('vaultDescription')}>
-            <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t('vaultDescription')}>
+            <Button type="button" variant="ghost" size="icon" className="text-muted-foreground" aria-label={t('vaultDescription')}>
               <InfoIcon className="size-4" />
             </Button>
           </Hint>
         </div>
         {vault ? (
-          <Button size="sm" variant="outline" onClick={() => setDialog({ item: null })} disabled={disabled}>
+          <Button variant="outline" onClick={() => setDialog({ item: null })} disabled={disabled}>
             <Plus className="size-4" />
             {t('vaultAddLogin')}
           </Button>
@@ -133,23 +133,23 @@ export function VaultItemsSection({
 
           {itemsQuery.isLoading ? (
             <div className="space-y-2">
-              <Skeleton className="h-14 rounded-md" />
-              <Skeleton className="h-14 rounded-md" />
+              <Skeleton className="h-14 rounded-lg" />
+              <Skeleton className="h-14 rounded-lg" />
             </div>
           ) : itemsQuery.isError ? (
             <ErrorState
               size="sm"
               title={t('vaultLoadFailed')}
               description={itemsQuery.error instanceof Error ? itemsQuery.error.message : String(itemsQuery.error)}
-              action={<Button variant="outline" size="sm" onClick={() => void itemsQuery.refetch()}>{t('vaultRetry')}</Button>}
+              action={<Button variant="outline" onClick={() => void itemsQuery.refetch()}>{t('vaultRetry')}</Button>}
             />
           ) : items.length === 0 ? (
             <EmptyState size="sm" icon={Key} title={t('vaultEmpty', { vault: vault.label })} />
           ) : (
-            <ul className="bg-popover divide-border divide-y rounded-md border">
+            <ul className="bg-popover divide-border divide-y rounded-lg border">
               {items.map((item) => (
                 <li key={item.id} className="flex items-center gap-3 px-4 py-3">
-                  <div className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
+                  <div className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-lg">
                     {item.has_password || item.key ? <Key className="size-4" /> : <Note className="size-4" />}
                   </div>
                   <div className="min-w-0 flex-1 space-y-0.5">
@@ -164,11 +164,11 @@ export function VaultItemsSection({
                       {item.secret_fields.length > 0 ? <span className="truncate">{item.secret_fields.join(', ')}</span> : null}
                     </InlineMeta>
                   </div>
-                  <Button size="icon-sm" variant="ghost" aria-label={t('vaultEdit', { label: item.label })} onClick={() => setDialog({ item })} disabled={disabled}>
+                  <Button size="icon" variant="ghost" aria-label={t('vaultEdit', { label: item.label })} onClick={() => setDialog({ item })} disabled={disabled}>
                     <Pencil className="size-4" />
                   </Button>
                   <Button
-                    size="icon-sm"
+                    size="icon"
                     variant="ghost"
                     aria-label={t('vaultRemoveItem', { label: item.label })}
                     onClick={() => setRemoveTarget(item)}

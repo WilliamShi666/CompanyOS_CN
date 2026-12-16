@@ -1,5 +1,5 @@
 /**
- * When a Bot's one chat (flag `kortix_bot`, D1/D3) replaces its current
+ * When a Bot's one chat (flag `kortix_v2_ux`, D1/D3) replaces its current
  * session. Pure, no I/O: `ensureBotChat` (service.ts) gathers the facts.
  */
 

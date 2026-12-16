@@ -47,14 +47,14 @@ export async function runArchiveTick(gate: TickGate): Promise<TickOutcome> {
 export function runAuditArchiveOnce(): Promise<TickOutcome> {
   return runArchiveTick({
     enabled: config.AUDIT_ARCHIVE_ENABLED,
-    configured: store.configured,
+    configured: store !== null,
     requireCompliance: config.INTERNAL_KORTIX_ENV === 'prod',
-    lockMode: () => store.lockMode(),
+    lockMode: async () => (store ? store.lockMode() : null),
     run: (mode, budgetMs) =>
       runArchivePass(
         {
           db: archiveDb(),
-          store,
+          store: store!,
           mode,
           rowsPerSecond: config.AUDIT_ARCHIVE_ROWS_PER_SECOND,
           log: (message, detail) => console.warn(`[audit archive] ${message}`, detail ?? ''),

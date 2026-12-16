@@ -285,7 +285,7 @@ export function ModelPickerPanel({
                   }}
                   onKeyDown={keepKeyOnButton}
                   className={cn(
-                    'text-muted-foreground flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md outline-none',
+                    'text-muted-foreground flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg outline-none',
                     'hover:bg-hover hover:text-foreground focus-visible:ring-kortix-base focus-visible:ring-2',
                     active && 'bg-active text-foreground',
                   )}
@@ -326,7 +326,7 @@ export function ModelPickerPanel({
 function ConnectPlan({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <div className="flex justify-center px-3 py-6">
-      <Button type="button" size="sm" variant="outline" onClick={onClick}>
+      <Button type="button" variant="outline" onClick={onClick}>
         {label}
       </Button>
     </div>
@@ -411,7 +411,7 @@ function PickerRow({
           onToggleFavorite(!favorite);
         }}
         className={cn(
-          'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md',
+          'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-lg',
           'text-muted-foreground hover:text-kortix-orange hover:bg-foreground/10',
           'duration-normal transition-[color,background-color,transform] ease-out motion-safe:active:scale-[0.96]',
           'focus-visible:ring-kortix-base focus-visible:ring-2 focus-visible:outline-none',
@@ -430,7 +430,7 @@ function PickerRow({
       </button>
 
       {shortcut ? (
-        <Kbd className="bg-muted h-5 w-auto min-w-7 shrink-0 tabular-nums">
+        <Kbd className="min-w-7 shrink-0 tabular-nums">
           {MOD}
           {shortcut}
         </Kbd>

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -14,6 +14,7 @@ import {
   type SettingsTabAllowedParams,
   buildSettingsPanelSettingsNav,
   isSettingsTabAllowed,
+  preloadSettingsTab,
 } from './settings-panel-body';
 import { DEFAULT_SETTINGS_TAB, SETTINGS_TABS } from '@kortix/ui/customize/settings/settings-tabs';
 import type { RailItem } from '@kortix/ui/customize/settings/type';
@@ -200,7 +201,7 @@ describe('SettingsPanelShell — desktop rail', () => {
  *
  * It is the account settings shell as an edge-to-edge overlay (Jay,
  * 2026-09-02): `side="fullscreen"` plus the important-marked overrides the
- * Apps modal uses, because `ModalContent` appends `rounded-xl` AFTER
+ * Apps modal uses, because `ModalContent` appends `rounded-2xl` AFTER
  * `className` and `ModalVariants` centres and caps the dialog at `lg:` — a
  * plain `rounded-none` or `max-w-none` loses to both.
  */
@@ -323,6 +324,10 @@ describe('SettingsPanelShell — pane wiring', () => {
  * mounts here any more.
  */
 describe('SettingsPanelShell — real tab content gating', () => {
+  beforeAll(async () => {
+    await Promise.all(SETTINGS_TABS.map((tab) => preloadSettingsTab(tab)));
+  });
+
   test('no pane mounts while no tab is active — the negative control for the two cases below', () => {
     expect(() => render()).not.toThrow();
   });

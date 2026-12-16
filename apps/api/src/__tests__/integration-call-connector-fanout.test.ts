@@ -76,8 +76,12 @@ import {
  * may run as), and the workspace's `untrusted_sessions` flag. The rule gate's
  * project rules and the flag are read once per request (`requestMemo`), not
  * once by the gate and again by the gateway.
+ *
+ * One read is the audit row's, off the request path: a session token with no
+ * service account (My Kortix while its person drives it) names its agent, read
+ * from the session row (`agentAttributionForSnapshot`).
  */
-const CALL_STATEMENT_BUDGET = 22;
+const CALL_STATEMENT_BUDGET = 23;
 
 const AGENT = 'main';
 const CONNECTOR_SLUG = 'stub';

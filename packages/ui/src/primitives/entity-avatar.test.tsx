@@ -249,7 +249,7 @@ describe('EntityAvatar — the emoji tile’s surface', () => {
    * surviving fragment of the chalk object puts it back.
    */
   const EMOJI_TILE =
-    '<span data-slot="entity-avatar" class="inline-flex shrink-0 items-center justify-center font-semibold size-8 rounded-md border-0 bg-emoji-ring-red/15 dark:bg-emoji-ring-red/30 text-base"><span aria-hidden="true" class="leading-none">🚀</span></span>';
+    '<span data-slot="entity-avatar" class="inline-flex shrink-0 items-center justify-center font-semibold size-8 rounded-lg border-0 bg-emoji-ring-red/15 dark:bg-emoji-ring-red/30 text-base"><span aria-hidden="true" class="leading-none">🚀</span></span>';
 
   /**
    * The same, for the exact call shape the project card uses — which no longer
@@ -258,7 +258,7 @@ describe('EntityAvatar — the emoji tile’s surface', () => {
    * beat `bg-emoji-fill-*` and left the card's tile ringed but grey.
    */
   const EMOJI_CARD_TILE =
-    '<span data-slot="entity-avatar" class="inline-flex shrink-0 items-center justify-center font-semibold size-10 rounded-md border-0 bg-emoji-ring-red/15 dark:bg-emoji-ring-red/30 text-xl"><span aria-hidden="true" class="leading-none">🚀</span></span>';
+    '<span data-slot="entity-avatar" class="inline-flex shrink-0 items-center justify-center font-semibold size-10 rounded-lg border-0 bg-emoji-ring-red/15 dark:bg-emoji-ring-red/30 text-xl"><span aria-hidden="true" class="leading-none">🚀</span></span>';
 
   test('the emoji tile drops the WHOLE chalk object, not just its background', () => {
     // 🚀 is not in the anchor table, so `red` here is the HASH's answer — which
@@ -338,11 +338,11 @@ describe('EntityAvatar — existing callers', () => {
    * caller.
    */
   const LEGACY_INITIAL_TILE =
-    '<span data-slot="entity-avatar" style="background-color:hsl(179 46% 79%);color:hsl(179 56% 27%)" class="inline-flex shrink-0 items-center justify-center font-semibold size-8 rounded-md text-xs">D</span>';
+    '<span data-slot="entity-avatar" style="background-color:hsl(179 46% 79%);color:hsl(179 56% 27%)" class="inline-flex shrink-0 items-center justify-center font-semibold size-8 rounded-lg text-xs">D</span>';
 
   /** The same, for the one call shape the project card uses today. */
   const LEGACY_CARD_TILE =
-    '<span data-slot="entity-avatar" style="background-color:hsl(179 46% 79%);color:hsl(179 56% 27%)" class="inline-flex shrink-0 items-center justify-center font-semibold size-10 rounded-md text-sm bg-background">D</span>';
+    '<span data-slot="entity-avatar" style="background-color:hsl(179 46% 79%);color:hsl(179 56% 27%)" class="inline-flex shrink-0 items-center justify-center font-semibold size-10 rounded-lg text-sm bg-background">D</span>';
 
   test('an emoji-less tile is byte-identical to the pre-emoji component', () => {
     expect(render({ label: 'Demo' })).toBe(LEGACY_INITIAL_TILE);
@@ -379,7 +379,7 @@ describe('EntityAvatar — existing callers', () => {
   const withoutPathData = (html: string) => html.replace(/<path\b[^>]*><\/path>/g, '<path/>');
 
   const LEGACY_ICON_TILE =
-    '<span data-slot="entity-avatar" style="background-color:hsl(179 46% 79%);color:hsl(179 56% 27%)" class="inline-flex shrink-0 items-center justify-center font-semibold size-8 rounded-md text-xs"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" class="size-4"><path/></svg></span>';
+    '<span data-slot="entity-avatar" style="background-color:hsl(179 46% 79%);color:hsl(179 56% 27%)" class="inline-flex shrink-0 items-center justify-center font-semibold size-8 rounded-lg text-xs"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="currentColor" viewBox="0 0 256 256" class="size-4"><path/></svg></span>';
 
   /** The icon slot per tile size — the other half of SIZE_MAP's geometry. */
   const ICON_SIZE: Record<EntityAvatarSize, string> = {

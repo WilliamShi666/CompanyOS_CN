@@ -485,7 +485,7 @@ function SessionContextModalBody({
                   <li key={segment.key} className="flex items-center gap-2 text-xs">
                     <span
                       className={cn(
-                        'size-2 shrink-0 rounded-sm',
+                        'size-2 shrink-0 rounded-md',
                         BREAKDOWN_SEGMENT_CLASS[segment.key],
                       )}
                     />

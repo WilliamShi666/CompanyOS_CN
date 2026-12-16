@@ -27,7 +27,7 @@ import {
   isReservedWhileTerminalFocused,
   matchesTerminalBinding,
 } from './features/terminal/keys.ts';
-import { matchesBinding } from './keymap.ts';
+import { altPressed, macOptionKey, matchesBinding } from './keymap.ts';
 
 /** The screens the app routes between. Overlays are separate state. */
 export type Route =
@@ -68,14 +68,14 @@ export const SCREEN_BINDINGS: readonly (readonly [string, Route])[] = [
 
 export type AppKeyAction =
   | { kind: 'quit' }
+  /** Ctrl+Z: suspend to the shell (`fg` resumes). */
+  | { kind: 'suspend' }
   /** First Ctrl+C: ask before leaving. */
   | { kind: 'arm-quit' }
   | { kind: 'focus'; step: 1 | -1 }
   | { kind: 'toggle-terminal' }
   /** Alt+K: the session terminal on the person's own terminal, full screen. */
   | { kind: 'full-terminal' }
-  | { kind: 'toggle-sidebar' }
-  | { kind: 'toggle-info' }
   /** Alt+[ / Alt+]: the previous or next session tab. */
   | { kind: 'tab'; step: 1 | -1 }
   | { kind: 'overlay'; overlay: Exclude<Overlay, null> }
@@ -118,6 +118,20 @@ export function globalKeyBlocked(focus: Focus): boolean {
 }
 
 /**
+ * True when the composer must get `key` as typing, not as an app chord.
+ *
+ * In a text input Option does what macOS does natively. Option+← / Option+→
+ * arrive as `ESC b` / `ESC f` (Terminal.app, iTerm2's natural text editing,
+ * Ghostty's default keybinds) and move by word. Option+letter arrives as a
+ * character (`∫`, `π`, and `“` `@` `[` on other layouts) and is typed.
+ */
+export function isComposerText(key: KeyEvent): boolean {
+  if (macOptionKey(key) !== null) return true;
+  if (key.ctrl || !altPressed(key)) return false;
+  return key.name === 'b' || key.name === 'f';
+}
+
+/**
  * The action for `key`, or null when the app leaves the key alone.
  *
  * A non-null result also means "call `key.preventDefault()`", with one
@@ -131,12 +145,20 @@ export function globalKeyAction(key: KeyEvent, state: AppKeyState): AppKeyAction
     return key.name === 'q' || state.quitArmed ? { kind: 'quit' } : { kind: 'arm-quit' };
   }
 
+  // Option in the input is native editing and typing (`isComposerText`).
+  if (state.focus === 'composer' && isComposerText(key)) return null;
+
   const terminalFocused = state.focus === 'terminal';
   if (terminalFocused && !isReservedWhileTerminalFocused(key)) return null;
   // Tab is the shell's inside the panel, so the panel has a chord of its own
   // to give the keyboard back. The panel stays open and its shell keeps running.
   if (terminalFocused && matchesTerminalBinding(key, 'terminal.leave')) {
     return { kind: 'focus-composer' };
+  }
+
+  if (matchesBinding(key, 'suspend')) {
+    // Inside the terminal panel the shell gets it (returned above, unreserved).
+    return process.platform === 'win32' ? null : { kind: 'suspend' };
   }
 
   if (matchesBinding(key, 'quit')) {
@@ -170,8 +192,6 @@ export function globalKeyAction(key: KeyEvent, state: AppKeyState): AppKeyAction
   // Nothing below this line is reserved, so the terminal keeps the rest.
   if (terminalFocused) return null;
 
-  if (matchesBinding(key, 'panel.sidebar')) return { kind: 'toggle-sidebar' };
-  if (matchesBinding(key, 'panel.info')) return { kind: 'toggle-info' };
   if (matchesBinding(key, 'tabs.prev')) return { kind: 'tab', step: -1 };
   if (matchesBinding(key, 'tabs.next')) return { kind: 'tab', step: 1 };
 

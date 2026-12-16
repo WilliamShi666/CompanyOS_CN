@@ -53,7 +53,7 @@ export function SpaceAvatar({
   const other = useOtherPerson(projectId ?? '', projectId && space?.kind === 'channel' ? (space as ProjectSpace) : null);
   if (other) {
     return (
-      <span aria-hidden data-slot="space-avatar" className={cn('inline-flex shrink-0 [&_[data-slot=avatar]]:rounded-md [&_[data-slot=avatar]]:after:rounded-md', className)}>
+      <span aria-hidden data-slot="space-avatar" className={cn('inline-flex shrink-0 [&_[data-slot=avatar]]:rounded-lg [&_[data-slot=avatar]]:after:rounded-lg', className)}>
         <UserAvatar email="" name={other.name} avatarUrl={other.avatar_url} colorKey={other.user_id} size={s.person} />
       </span>
     );
@@ -62,7 +62,7 @@ export function SpaceAvatar({
     const meta = viewer?.metadata;
     const avatarUrl = typeof meta?.avatar_url === 'string' ? meta.avatar_url : null;
     return (
-      <span aria-hidden data-slot="space-avatar" className={cn('inline-flex shrink-0 [&_[data-slot=avatar]]:rounded-md [&_[data-slot=avatar]]:after:rounded-md', className)}>
+      <span aria-hidden data-slot="space-avatar" className={cn('inline-flex shrink-0 [&_[data-slot=avatar]]:rounded-lg [&_[data-slot=avatar]]:after:rounded-lg', className)}>
         <UserAvatar email={viewer?.email ?? ''} name={viewerDisplayName(viewer)} avatarUrl={avatarUrl} colorKey={viewer?.id} size={s.person} />
       </span>
     );
@@ -70,5 +70,5 @@ export function SpaceAvatar({
   // A chat with one agent (a DM, an agent chat) wears that agent's face, the same mark as its sidebar
   // row, its welcome and its messages. Any other space wears its own mark: agents are its members.
   const slug = space?.kind === 'dm' && space.dm_agent_name ? space.dm_agent_name : `space:${space?.space_id ?? label}`;
-  return <AgentMark slug={slug} size={s.mark} tile={s.tile} label={label} className={cn(size !== 'sm' && 'rounded-md', className)} />;
+  return <AgentMark slug={slug} size={s.mark} tile={s.tile} label={label} className={cn(size !== 'sm' && 'rounded-lg', className)} />;
 }

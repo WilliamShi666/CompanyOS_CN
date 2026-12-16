@@ -73,7 +73,16 @@ export function RepositoryDisconnectText({ disconnect }: { disconnect: Repositor
  * minted on click (it carries a 30-minute install state), and a missing link
  * falls back to the project's Git settings.
  */
-export function ReconnectGitHubButton({ projectId, className }: { projectId: string; className?: string }) {
+export function ReconnectGitHubButton({
+  projectId,
+  className,
+  size = 'sm',
+}: {
+  projectId: string;
+  className?: string;
+  /** `md` (33px) in a page's banner; `sm` (29px) in the sidebar alert, beside its `sm` link. */
+  size?: 'sm' | 'md';
+}) {
   const t = useTranslations('repositoryDisconnected');
   const [pending, setPending] = useState(false);
   const reconnect = async () => {
@@ -89,7 +98,7 @@ export function ReconnectGitHubButton({ projectId, className }: { projectId: str
     }
   };
   return (
-    <Button size="sm" className={className} disabled={pending} onClick={() => void reconnect()}>
+    <Button size={size === 'md' ? 'lg' : 'default'} className={className} disabled={pending} onClick={() => void reconnect()}>
       {pending ? <Loading className="size-3.5 shrink-0" /> : null}
       {t('reconnect')}
     </Button>
@@ -111,6 +120,6 @@ export function RepositoryDisconnectedBanner({
   return (
     <BannerAlert variant="warning" ><BannerAlertMedia><PlugsIcon /></BannerAlertMedia><BannerAlertTitle>{t('title')}</BannerAlertTitle><BannerAlertDescription>
       {disconnect ? <RepositoryDisconnectText disconnect={disconnect} /> : fallbackMessage}
-    </BannerAlertDescription><BannerAlertActions>{<ReconnectGitHubButton projectId={projectId} />}</BannerAlertActions></BannerAlert>
+    </BannerAlertDescription><BannerAlertActions>{<ReconnectGitHubButton projectId={projectId} size="md" />}</BannerAlertActions></BannerAlert>
   );
 }

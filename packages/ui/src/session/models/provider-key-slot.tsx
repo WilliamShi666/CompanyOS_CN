@@ -18,7 +18,7 @@ export function ProviderKeySlot({ providerId, className = 'mt-2' }: { providerId
   return (
     <div className={className}>
       {modal}
-      <Button size="sm" className="active:scale-[0.96]" onClick={() => openConnectProvider('providers', providerId)}>
+      <Button className="active:scale-[0.96]" onClick={() => openConnectProvider('providers', providerId)}>
         {t('openProviderInModels', { provider: name })}
       </Button>
     </div>

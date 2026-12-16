@@ -33,7 +33,7 @@ import {
   familyForTool,
   narrationToolName as humanizeToolName,
 } from '@kortix/sdk';
-import { imageGenView, inputPath, parseReachable, toolCallMetadata, toolKind, type ToolCallBlock } from '@kortix/sdk';
+import { imageGenView, inputPath, parseReachable, toolCallMetadata, toolKind, type ArtifactKind, type ToolCallBlock } from '@kortix/sdk';
 import { multiAgentTool, parseKortixToolResult } from '../../tool/tools/kortix-tool-card';
 
 export interface OutputItemBase {
@@ -88,6 +88,8 @@ type ArtifactLinkOutputItem = OutputItemBase & {
   path?: never;
   url: string;
   presentationName?: never;
+  /** The artifact's kind, when known (one this session published): its row shows the kind glyph. */
+  artifactKind?: ArtifactKind;
 };
 
 export type OutputItem = ArtifactOutputItem | AppOutputItem | ArtifactLinkOutputItem;
@@ -540,13 +542,13 @@ function fetchUrlsOf(input: Record<string, unknown>): string[] {
   if (typeof input.url === 'string') raw.push(input.url);
   if (typeof input.urls === 'string') raw.push(...input.urls.split(','));
   else if (Array.isArray(input.urls)) raw.push(...input.urls);
-  const out: string[] = [];
+  const out = new Set<string>();
   for (const value of raw) {
     if (typeof value !== 'string') continue;
     const url = value.trim();
-    if (url && !out.includes(url)) out.push(url);
+    if (url) out.add(url);
   }
-  return out;
+  return [...out];
 }
 
 /**

@@ -6,12 +6,15 @@ import { ProjectGoalsNavItem } from './footer/project-goals-nav';
 import { ProjectMemoryNavItem } from './footer/project-memory-nav';
 import { ProjectFilesNavItem } from './footer/project-files-nav';
 import { ProjectReviewNavItem } from './footer/project-review-nav';
+import { ProjectTasksNavItem } from './footer/project-tasks-nav';
 import { PinnableRow, type PinnablePage } from './rail-pins';
 import {
   CustomizeGlyph,
   useCapabilityAccess,
 } from '../../internal/layout/project-settings-nav';
 import { isProjectAdminPath, useOpenNewAgent } from '../../internal/layout/project-capability-nav';
+import { NAV_ROW_ACTION_CLASS } from '../../internal/layout/project-nav-row';
+import { useDrawerViewport } from '../../primitives/drawer';
 import { PROJECT_ACTIONS } from '../../internal/lib/project-actions';
 import { useProjectCan } from '../../internal/lib/use-project-can';
 import { Button } from '../../primitives/button';
@@ -19,9 +22,27 @@ import Hint from '../../primitives/hint';
 import { SidebarMenuButton, SidebarMenuItem, useSidebar } from '../../primitives/sidebar';
 import { useIsMobile } from '../../internal/hooks';
 import { useTranslations } from '../../i18n';
-import { PlusIcon } from '@phosphor-icons/react';
+import { DotsThreeOutlineIcon, PlusIcon } from '@phosphor-icons/react';
+import { memo, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '../../primitives/dropdown-menu';
+import { SidebarGlyph } from '../../icons/sidebar-toggle';
+import { useNavRowMeta } from './nav-row-meta';
+import {
+  SIDEBAR_NAV_DEFAULTS,
+  openCustomizeSidebar,
+  useSidebarNavStore,
+  type SidebarNavEntry,
+} from '../../internal/stores/sidebar-nav-store';
 import { UiLink as Link, useUiPathname } from '../../providers/ui-provider';
-import { adminPath } from '../../lib/routes';
+import { adminPath, uiRoutes } from '../../lib/routes';
+import { ProjectNavRow } from '../../internal/layout/project-nav-row';
+import { useMountAfterOpen } from '../../hooks/use-lazy-dialog';
 
 /**
  * The nav rows under New session, in one fixed order. Each row applies its
@@ -33,20 +54,40 @@ import { adminPath } from '../../lib/routes';
  * requests, agent questions, approvals), as Review is first in the Spaces
  * list and a top row of the mobile drawer.
  *
- * `apps` is the Apps row. With the `library` flag on it is the one Library of
- * Apps and artifacts; off, the Artifacts row follows it.
+ * `apps` is the Apps row and `artifacts` the Artifacts row.
  *
- * `memory` (`config_volume`) is last and not pinnable. It is the only entry to
+ * `memory` (`config_volume`) is not pinnable. It is the only entry to
  * workspace memory when `chat` is off.
  *
- * `bots` (`kortix_bot`) leads: the Bot is the point of contact. The icon rail
- * (`sidebar_rail`) draws its own Bots button, so its More menu leaves it out.
+ * `bots` (`kortix_v2_ux`) is last: a section, the Bots row and one row per Bot
+ * (`ProjectBotsNavItem`), right above the session list. Last, so its rows
+ * never push the fixed rows down. The icon rail (`sidebar_rail`) draws its own
+ * Bots button, so its More menu leaves it out.
  */
-const NAV_ROWS = ['bots', 'review', 'customize', 'files', 'apps', 'goals', 'memory'] as const;
-type NavRowId = (typeof NAV_ROWS)[number];
+/** The customizable rows, Bots and Tasks (`ProjectBotNavItems`). */
+type NavRowId = SidebarNavEntry['id'] | 'bots' | 'tasks';
+
+const subscribeNoop = () => () => {};
+
+/** Time to cross the gap between the More row and its menu before it closes. */
+const HOVER_CLOSE_DELAY_MS = 150;
+
+/**
+ * The rows in the order and visibility chosen in "Customize sidebar"
+ * (`customize-sidebar-modal.tsx`), then Bots. The layout lives in
+ * localStorage, which the server cannot read: the first client render uses the
+ * defaults, the same as the server HTML, and the saved layout applies right
+ * after hydration.
+ */
+function useNavRows(): { shown: NavRowId[]; layout: readonly SidebarNavEntry[] } {
+  const saved = useSidebarNavStore((s) => s.items);
+  const hydrated = useSyncExternalStore(subscribeNoop, () => true, () => false);
+  const layout = hydrated ? saved : SIDEBAR_NAV_DEFAULTS;
+  return { shown: [...layout.filter((e) => e.visibility !== 'never').map((e) => e.id), 'bots'], layout };
+}
 
 /** `review={false}`: the host shows the Review row elsewhere (`chat` on: first in `ProjectSpacesNav`). */
-export function ProjectNavItems({
+export const ProjectNavItems = memo(function ProjectNavItems({
   projectId,
   review = true,
   bots = true,
@@ -65,10 +106,16 @@ export function ProjectNavItems({
   /** False (the rail's More menu): no count badges. */
   counts?: boolean;
 }) {
+  const { shown, layout } = useNavRows();
+  // The rail's More menu (`pin`) lists every row; the plain sidebar follows the layout.
+  // Review is the workspace home, so a shown Review row leads.
+  const rows: NavRowId[] = pin
+    ? [...SIDEBAR_NAV_DEFAULTS.map((e) => e.id), 'bots']
+    : reviewFirst(shown);
   return (
     <>
-      {NAV_ROWS.filter((id) => (review || id !== 'review') && (customize || id !== 'customize') && (bots && !pin ? true : id !== 'bots')).map((id) =>
-        pin && id !== 'customize' && id !== 'bots' && id !== 'memory' ? (
+      {rows.filter((id) => (review || id !== 'review') && (customize || id !== 'customize') && (bots && !pin ? true : id !== 'bots')).map((id) =>
+        pin && id !== 'customize' && id !== 'bots' && id !== 'memory' && id !== 'artifacts' && id !== 'tasks' ? (
           <PinnableRow key={id} pinned={pin.pins.includes(id)} onToggle={() => pin.toggle(id)}>
             <NavItem id={id} projectId={projectId} counts={counts} />
           </PinnableRow>
@@ -76,7 +123,122 @@ export function ProjectNavItems({
           <NavItem key={id} id={id} projectId={projectId} counts={counts} />
         ),
       )}
+      {pin ? null : <MoreNavItem projectId={projectId} layout={layout} />}
     </>
+  );
+});
+
+/**
+ * The last nav row. Its menu holds every row moved under More, so hiding a row
+ * never makes its page unreachable, then "Customize sidebar". Absent when the
+ * project offers the caller no row.
+ */
+function MoreNavItem({ projectId, layout }: { projectId: string; layout: readonly SidebarNavEntry[] }) {
+  const t = useTranslations('sidebar');
+  const meta = useNavRowMeta(projectId);
+  const isMobile = useIsMobile();
+  // Below 768px the menu opens as a modal drawer: a click opens it.
+  // Hover-to-open would open the modal drawer, whose overlay fires pointerleave
+  // on this row and closes it again.
+  const sheet = useDrawerViewport();
+  const { setOpenMobile } = useSidebar();
+  const [open, setOpen] = useState(false);
+  const menuMounted = useMountAfterOpen(open);
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hidden = layout.filter((e) => e.visibility === 'never' && meta[e.id]);
+
+  const closeSheet = () => {
+    if (isMobile) setOpenMobile(false);
+  };
+
+  // A mouse opens the menu on hover. Touch and keyboard keep the click and Enter/Space toggle.
+  // The menu was opened with the mouse: its close leaves focus where it is.
+  const byPointer = useRef(false);
+  const cancelClose = () => clearTimeout(closeTimer.current);
+  const hoverOpen = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse') byPointer.current = true;
+    if (e.pointerType !== 'mouse' || sheet) return;
+    cancelClose();
+    setOpen(true);
+  };
+  const hoverClose = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse' || sheet) return;
+    cancelClose();
+    closeTimer.current = setTimeout(() => setOpen(false), HOVER_CLOSE_DELAY_MS);
+  };
+  useEffect(() => cancelClose, []);
+
+  if (Object.keys(meta).length === 0) return null;
+
+  return (
+    <SidebarMenuItem>
+      {/* Non-modal: a modal menu blocks pointer events on the body, which fires
+          pointerleave on the row and closes the menu it just opened. */}
+      <DropdownMenu
+        open={open}
+        onOpenChange={(next) => {
+          // A click, Enter or Space: the close returns focus to More, as a keyboard needs.
+          if (next) byPointer.current = false;
+          setOpen(next);
+        }}
+        modal={false}
+      >
+        <DropdownMenuTrigger asChild>
+          <SidebarMenuButton
+            tooltip={t('more')}
+            className="group/menu-button text-sidebar-foreground relative"
+            onPointerEnter={hoverOpen}
+            onPointerLeave={hoverClose}
+            // Hover already opened it: the click must not toggle it shut.
+            onPointerDown={(e) => {
+              if (e.pointerType === 'mouse' && open && !sheet) e.preventDefault();
+            }}
+          >
+            <span className="shrink-0">
+              <DotsThreeOutlineIcon weight="fill" />
+            </span>
+            <span className="truncate">{t('more')}</span>
+          </SidebarMenuButton>
+        </DropdownMenuTrigger>
+        {menuMounted && (
+          <DropdownMenuContent
+            align="start"
+            side="right"
+            sideOffset={8}
+            className="w-[15rem]"
+            // A mouse opened it: closing must not move focus back to More, or More keeps a focus ring.
+            onCloseAutoFocus={(e) => {
+              if (byPointer.current) e.preventDefault();
+            }}
+            onPointerEnter={hoverOpen}
+            onPointerLeave={hoverClose}
+          >
+            {hidden.map((entry) => {
+              const row = meta[entry.id]!;
+              return (
+                <DropdownMenuItem key={entry.id} asChild>
+                  <Link href={row.href} prefetch={false} onClick={closeSheet}>
+                    {row.icon}
+                    {row.label}
+                  </Link>
+                </DropdownMenuItem>
+              );
+            })}
+            {hidden.length > 0 ? <DropdownMenuSeparator /> : null}
+            {/* Opens a modal from a menu: let the menu close and return focus first. */}
+            <DropdownMenuItem
+              onClick={() => {
+                setOpen(false);
+                requestAnimationFrame(openCustomizeSidebar);
+              }}
+            >
+              <SidebarGlyph />
+              {t('customizeSidebar')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        )}
+      </DropdownMenu>
+    </SidebarMenuItem>
   );
 }
 
@@ -116,7 +278,7 @@ function CustomizeNavEntry({ projectId }: { projectId: string }) {
   };
 
   return (
-    <SidebarMenuItem className="group/customize">
+    <SidebarMenuItem className="group/nav-row">
       <SidebarMenuButton asChild isActive={isProjectAdminPath(pathname)} className="text-sidebar-foreground pr-8">
         {/* Prefetched: the sidebar swaps to the panel's rail on the click,
             and the page should be there when the swap lands. */}
@@ -141,13 +303,13 @@ function CustomizeNavEntry({ projectId }: { projectId: string }) {
             size="icon-xs"
             type="button"
             aria-label={tTabs('newAgent')}
-            className="absolute top-1/2 right-1 -translate-y-1/2 opacity-100 transition-opacity group-focus-within/customize:opacity-100 group-hover/customize:opacity-100 md:opacity-0"
+            className={NAV_ROW_ACTION_CLASS}
             onClick={() => {
               close();
               openNewAgent();
             }}
           >
-            <PlusIcon className="size-4" />
+            <PlusIcon />
           </Button>
         </Hint>
       ) : null}
@@ -157,6 +319,8 @@ function CustomizeNavEntry({ projectId }: { projectId: string }) {
 
 function NavItem({ id, projectId, counts }: { id: NavRowId; projectId: string; counts: boolean }) {
   switch (id) {
+    case 'tasks':
+      return <ProjectTasksNavItem projectId={projectId} bare={!counts} />;
     case 'bots':
       return <ProjectBotsNavItem projectId={projectId} />;
     case 'review':
@@ -167,14 +331,40 @@ function NavItem({ id, projectId, counts }: { id: NavRowId; projectId: string; c
       return (
         <>
           <ProjectAppsNavItem projectId={projectId} />
-          <ProjectArtifactsNavItem projectId={projectId} />
         </>
       );
+    case 'artifacts':
+      // Its own row, so moving Apps into More never hides it.
+      return <ProjectArtifactsNavItem projectId={projectId} />;
     case 'files':
-      return <ProjectFilesNavItem projectId={projectId} showCount={counts} />;
+      // Only Review shows a count in the sidebar.
+      return <ProjectFilesNavItem projectId={projectId} showCount={false} />;
     case 'goals':
       return <ProjectGoalsNavItem projectId={projectId} />;
     case 'memory':
       return <ProjectMemoryNavItem projectId={projectId} />;
   }
+}
+
+/**
+ * The nav rows with `kortix_v2_ux` on: every row, always, in the default
+ * order with Review first. No More menu and no "Customize sidebar": a saved
+ * layout from before is ignored, so no page hides behind a menu. No Tasks row
+ * (an Agent's tasks open from its chat header). The Bots block is not here:
+ * the host draws it after these rows, before Pinned and Sessions.
+ */
+export const ProjectBotNavItems = memo(function ProjectBotNavItems({ projectId }: { projectId: string }) {
+  const rows = reviewFirst(SIDEBAR_NAV_DEFAULTS.map((e) => e.id));
+  return (
+    <>
+      {rows.map((id) => (
+        <NavItem key={id} id={id} projectId={projectId} counts />
+      ))}
+    </>
+  );
+});
+
+/** The shown rows with Review moved first; a hidden Review stays hidden. */
+export function reviewFirst(rows: readonly NavRowId[]): NavRowId[] {
+  return rows.includes('review') ? ['review', ...rows.filter((id) => id !== 'review')] : [...rows];
 }

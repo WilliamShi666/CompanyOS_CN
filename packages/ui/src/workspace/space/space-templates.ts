@@ -6,7 +6,7 @@
  * every deprecated shape (`fixManifestText`): a Kortix write saves the latest shape.
  */
 
-import { fixManifestText } from '@kortix/manifest-schema';
+import { MANIFEST_DOCUMENT_OPTIONS, fixManifestText } from '@kortix/manifest-schema';
 import { type Document, isSeq, parseDocument } from 'yaml';
 
 import { DEFAULT_SPACE_TABS, type SpaceTab } from '@kortix/sdk';
@@ -58,7 +58,8 @@ function editManifest(yamlText: string, edit: (doc: Document) => void): string {
   // The line, not the key: a comment above it stays.
   const doc = parseDocument(fixManifestText(yamlText).text);
   edit(doc);
-  return doc.toString();
+  // A multi-line text block is a literal block, never folded.
+  return doc.toString(MANIFEST_DOCUMENT_OPTIONS);
 }
 
 /** Add `spaces.<slug>` to a `kortix.yaml` text. Returns the new text. */

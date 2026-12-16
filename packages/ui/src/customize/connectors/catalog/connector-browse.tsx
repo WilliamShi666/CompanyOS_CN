@@ -45,6 +45,8 @@ export interface CatalogInstall {
   onInstall: (entry: CatalogEntry) => void;
   /** Workspace policy gate for `managed_plaza` connectors (default `true`). */
   allowManagedPlazaConnectors?: boolean;
+  /** Opened for an agent: an app the workspace has is turned on for the agent instead. */
+  turnOn?: { agent: string; run: (entry: CatalogEntry) => void; isOn: (entry: CatalogEntry) => boolean };
 }
 
 /** The Install control is offered only where the caller may add the app. */
@@ -76,17 +78,39 @@ function CatalogAffordance({
 }) {
   const t = useTranslations('connectorPages');
   const tCnCatalog = useTranslations('cnConnectors.catalog' as never);
-  if (connected) {
-    return (
-      <Badge variant="success" size="sm" data-testid="catalog-connected">
-        {t('added')}
-      </Badge>
-    );
-  }
   if (disabledByPolicy) {
     return (
       <Badge variant="muted" size="xs" data-testid="catalog-policy-disabled">
         {tCnCatalog('disabled' as never)}
+      </Badge>
+    );
+  }
+  // Opened for an agent: an app the workspace has is on for the agent, or one
+  // click turns it on. Same quiet control as Install.
+  if (connected && install.turnOn) {
+    const turnOn = install.turnOn;
+    if (turnOn.isOn(entry)) {
+      return (
+        <span className="text-muted-foreground px-3 text-sm" data-testid="catalog-on">
+          {t('onForAgent')}
+        </span>
+      );
+    }
+    return (
+      <InstallButton
+        label={t('turnOn')}
+        variant="outline"
+        className="gap-1 rounded-full"
+        aria-label={t('turnOnNamed', { name: displayName, agent: turnOn.agent })}
+        onInstall={() => turnOn.run(entry)}
+        data-testid="catalog-turn-on"
+      />
+    );
+  }
+  if (connected) {
+    return (
+      <Badge variant="success" size="sm" data-testid="catalog-connected">
+        {t('added')}
       </Badge>
     );
   }
@@ -97,7 +121,7 @@ function CatalogAffordance({
     <InstallButton
       label={channel ? t('waySetUp') : t('install')}
       variant="outline"
-      className="gap-1 rounded-full"
+      className="gap-1"
       // A page holds dozens of these; the name says which app each installs.
       aria-label={channel ? t('setUpNamed', { name: displayName }) : t('installNamed', { name: displayName })}
       onInstall={() => install.onInstall(entry)}
@@ -181,7 +205,12 @@ const CatalogEntryCard = memo(function CatalogEntryCard({
       {...shared}
       href={href}
       disabled={disabledByPolicy && !connected}
-      trailingInteractive={!connected && !disabledByPolicy && canInstallEntry(install)}
+      trailingInteractive={
+        !disabledByPolicy &&
+        (connected
+          ? Boolean(install.turnOn && !install.turnOn.isOn(entry))
+          : canInstallEntry(install))
+      }
     />
   );
 });
@@ -225,7 +254,6 @@ function CatalogFoot({
       {hasMore && !isLoadingMore ? (
         <Button
           variant="outline"
-          size="sm"
           onClick={loadMore}
           className="transition-transform duration-(--duration-normal) ease-out active:scale-[0.96]"
         >

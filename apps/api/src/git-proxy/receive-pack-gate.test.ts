@@ -29,6 +29,10 @@ const DEFAULT_BRANCH = 'main';
 let principal: any = { kind: 'user', userId: 'user-1' };
 /** The agent grant the scope resolver reads; null = an ungoverned project. */
 let agentGrant: any = null;
+/** The agent the credential acts as, whatever its principal (a workspace key minted for an agent). */
+let actingAgentGrant: any = null;
+/** The agents the boundary was asked about, and its answer: an agent may not configure every agent. */
+const boundaryAsked: string[] = [];
 /** The account of the project the push authorizes against; swapped per test. */
 let accountId = 'acc-1';
 /** Refs the fake upstream actually received — empty means nothing was forwarded. */
@@ -92,6 +96,17 @@ mock.module('../shared/db', () => ({ ...realDb, db: {
 } }));
 
 const realProjects = await import('../projects');
+const realPolicies = await import('../connectors/project-policies');
+mock.module('../connectors/project-policies', () => ({
+  ...realPolicies,
+  // Only the agent the boundary test names is refused here; every other call decides as before.
+  decideAgentBoundaryFor: async (...args: Parameters<typeof realPolicies.decideAgentBoundaryFor>) => {
+    if (args[1]?.agent !== 'key-agent') return realPolicies.decideAgentBoundaryFor(...args);
+    boundaryAsked.push(args[1].agent);
+    return { action: 'block', source: 'boundary' };
+  },
+}));
+
 mock.module('../projects', () => ({
   ...realProjects,
   authorizeGitProxy: async () => ({
@@ -102,6 +117,7 @@ mock.module('../projects', () => ({
     // context for the ref-scope resolver. The test must NOT inject the grant
     // through a host middleware, or it would mask the exact plumbing under test.
     agentGrant,
+    actingAgentGrant,
     project: {
       projectId: PROJECT_ID,
       accountId,
@@ -423,6 +439,20 @@ describe('a user principal', () => {
     const { code } = await push('--force', 'origin', `${DEFAULT_BRANCH}:refs/heads/main`);
     expect(code).toBe(0);
     expect(upstreamReceived).toEqual(['refs/heads/main']);
+  });
+
+  test("a workspace key minted for an agent is decided by the agent boundary: pushing the default branch is refused", async () => {
+    actingAgentGrant = { agent: 'key-agent', permissions: 'all', connectors: 'all' };
+    boundaryAsked.length = 0;
+    try {
+      const { code, output } = await push('--force', 'origin', `${DEFAULT_BRANCH}:refs/heads/main`);
+      expect(code).not.toBe(0);
+      expect(output).toContain("could change another agent's config unchecked");
+      expect(upstreamReceived).toEqual([]);
+      expect(boundaryAsked).toEqual(['key-agent']);
+    } finally {
+      actingAgentGrant = null;
+    }
   });
 
   test('CAN push and delete an ordinary branch', async () => {

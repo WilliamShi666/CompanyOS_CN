@@ -3,7 +3,7 @@
 import type { ProjectMemoryPage, ProjectMemoryPageSummary, ProjectMemoryVersion } from '@kortix/sdk';
 import { useDeleteProjectMemoryPage } from '@kortix/sdk/react';
 import { CaretLeftIcon, ClockCounterClockwiseIcon, PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { useLocale, useTranslations } from '../../i18n';
 import { relativeTime } from '../../internal/lib/relative-time';
@@ -16,9 +16,10 @@ import { errorToast, successToast } from '../../primitives/toast';
 import { cn } from '../../lib/utils';
 import { hasOpenFloatingLayer } from '../../lib/z-stack';
 import { hasMemoryAuthor, useMemoryAuthorName } from './memory-labels';
-import { MemoryBody } from './memory-body';
 import { useMemoryVersions, useRestoreMemoryVersion } from './memory-history';
 import { SourceList } from './source-mark';
+
+const MemoryBody = lazy(() => import('./memory-body').then((m) => ({ default: m.MemoryBody })));
 
 /** The reader's three quiet bordered buttons: Edit, History, Delete. */
 const ACTION = 'text-muted-foreground hover:text-foreground font-normal';
@@ -119,7 +120,6 @@ export function MemoryReader({
       <article className="flex flex-col px-6 py-8 @2xl/reader:px-16 @2xl/reader:py-10">
         <Button
           variant="ghost"
-          size="toolbar"
           className="text-muted-foreground mb-4 -ml-2 self-start @md/memory:hidden"
           onClick={onBack}
         >
@@ -146,17 +146,17 @@ export function MemoryReader({
               inert={editing || undefined}
             >
               {page.can_edit ? (
-                <Button variant="outline" size="toolbar" className={ACTION} onClick={onEdit}>
+                <Button variant="outline" className={ACTION} onClick={onEdit}>
                   <PencilSimpleIcon aria-hidden />
                   {t('edit')}
                 </Button>
               ) : null}
-              <Button ref={historyRef} variant="outline" size="toolbar" className={ACTION} onClick={onHistory}>
+              <Button ref={historyRef} variant="outline" className={ACTION} onClick={onHistory}>
                 <ClockCounterClockwiseIcon aria-hidden />
                 {t('history.title')}
               </Button>
               {page.can_delete ? (
-                <Button variant="outline" size="toolbar" className={ACTION} onClick={() => setDeleting(true)}>
+                <Button variant="outline" className={ACTION} onClick={() => setDeleting(true)}>
                   <TrashIcon aria-hidden />
                   {t('delete')}
                 </Button>
@@ -170,35 +170,39 @@ export function MemoryReader({
               size="sm"
               title={t('pageLoadError')}
               action={
-                <Button variant="outline" size="sm" onClick={onRetry}>
+                <Button variant="outline" onClick={onRetry}>
                   {t('retry')}
                 </Button>
               }
             />
           </div>
         ) : page && preview ? (
-          <MemoryBody
-            key={`preview:${preview.version_id}`}
-            projectId={projectId}
-            page={{ ...page, body: preview.snapshot.body }}
-            pages={pages}
-            editing={false}
-            onSelectPage={onSelectPage}
-            onDone={() => {}}
-            onReload={() => {}}
-          />
+          <Suspense fallback={<BodySkeleton />}>
+            <MemoryBody
+              key={`preview:${preview.version_id}`}
+              projectId={projectId}
+              page={{ ...page, body: preview.snapshot.body }}
+              pages={pages}
+              editing={false}
+              onSelectPage={onSelectPage}
+              onDone={() => {}}
+              onReload={() => {}}
+            />
+          </Suspense>
         ) : page ? (
           <>
-            <MemoryBody
-              key={`${page.page_id}:${page.version_no}:${editorRun}`}
-              projectId={projectId}
-              page={page}
-              pages={pages}
-              editing={editing}
-              onSelectPage={onSelectPage}
-              onDone={onEditDone}
-              onReload={onReload}
-            />
+            <Suspense fallback={<BodySkeleton />}>
+              <MemoryBody
+                key={`${page.page_id}:${page.version_no}:${editorRun}`}
+                projectId={projectId}
+                page={page}
+                pages={pages}
+                editing={editing}
+                onSelectPage={onSelectPage}
+                onDone={onEditDone}
+                onReload={onReload}
+              />
+            </Suspense>
             <PageFooter projectId={projectId} page={page} onSelectPage={onSelectPage} />
           </>
         ) : (
@@ -269,13 +273,12 @@ function PreviewBar({
         ) : null}
       </AlertContent>
       <AlertActions className="ml-auto">
-        <Button ref={backRef} variant="ghost" size="sm" onClick={onEnd}>
+        <Button ref={backRef} variant="ghost" onClick={onEnd}>
           {t('history.backToCurrent')}
         </Button>
         {page.can_edit ? (
           <Button
             variant="outline"
-            size="sm"
             disabled={restoring}
             aria-busy={restoring || undefined}
             onClick={() => restore(version)}
@@ -292,7 +295,7 @@ function PreviewBar({
 export function Line({ line, className }: { line: string; className: string }) {
   return (
     <div className={line}>
-      <Skeleton className={cn('inline-block rounded-sm py-0 align-middle', className)} />
+      <Skeleton className={cn('inline-block rounded-md py-0 align-middle', className)} />
     </div>
   );
 }
@@ -367,7 +370,6 @@ function PageFooter({
               <Button
                 key={related.page_id}
                 variant="outline"
-                size="sm"
                 className="max-w-full px-3.5 text-xs font-normal"
                 onClick={() => onSelectPage(related.page_id)}
               >

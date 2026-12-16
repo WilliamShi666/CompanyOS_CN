@@ -42,15 +42,19 @@ OTA updates alike: `eas env:list production`. Change them there, never in
 
 ## TestFlight with the production API
 
-`Mobile TestFlight` runs automatically after mobile changes merge into `dev`.
-Changes to the TestFlight workflow also trigger it. SDK or shared-package
-changes that affect mobile must include the required mobile version bump,
-which triggers this workflow. The repo-wide lockfile alone does not trigger it.
-Markdown-only and test-only changes do not trigger a build. A running build
-continues. New pushes replace the pending build with the newest commit.
-To retry manually: Actions → Mobile TestFlight → Run workflow → select `dev`.
-Each run consumes EAS iOS build quota and keeps a GitHub runner active while
-waiting. The workflow timeout is 180 minutes.
+`Mobile TestFlight` runs once a day at 04:23 UTC on the `dev` HEAD. It
+compares `dev` with the commit of its last successful run, and it builds only
+when app files under `apps/mobile/` changed. Markdown, test, and
+`apps/mobile/scripts/` changes do not count. SDK or shared-package changes
+that affect mobile must include the required mobile version bump, which is an
+app change. If app files changed without a newer, synchronized version, the
+run fails before EAS; merge a version bump, and the next run builds.
+Until 2026-12-15 every mobile merge built: about 90 EAS iOS builds a month at
+$2 each. One run a day costs at most 30.
+For an urgent build: Actions → Mobile TestFlight → Run workflow → select `dev`.
+A dispatched run always builds and skips the version check. Each build
+consumes EAS iOS build credit and keeps a GitHub runner active while waiting.
+The workflow timeout is 180 minutes.
 
 The workflow builds iOS with `prod-testflight`, then uploads that exact build
 to TestFlight with EAS Submit. It checks that the production EAS environment
@@ -114,7 +118,12 @@ the existing `mobile-store.yml` builds on EAS, submits Android to Play productio
 and submits iOS for App Review. JS-only changes also wait for that new binary.
 A mobile task does not authorize a production promotion or a manual submission.
 
-`scripts/set-version.test.ts` fails when the copies disagree. A native change
+`scripts/set-version.test.ts` fails when the copies disagree. Android builds
+on Expo's `large` worker, which needs a paid Expo plan. The `medium` worker
+(4 vCPU, 15.6 GB) runs out of memory: on 2026-12-13 the Gradle daemon was
+killed during the native C++ builds, with 4 ABIs and with 2. Without a plan,
+EAS refuses the build ("Large resource classes only for subscribers").
+A native change
 (new native module, permission, Expo SDK, anything under `ios/` or `android/`)
 needs a new version and a store build: OTA cannot ship it.
 

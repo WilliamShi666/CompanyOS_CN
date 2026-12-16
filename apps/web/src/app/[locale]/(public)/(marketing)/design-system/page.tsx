@@ -416,7 +416,7 @@ const BANNED_PATTERNS = [
   {
     name: 'SectionCard',
     why: 'A second panel system beside Card.',
-    instead: 'Card, or a bg-popover rounded-md border panel',
+    instead: 'Card, or a bg-popover rounded-lg border panel',
   },
   {
     name: 'List / ListRow',
@@ -583,7 +583,7 @@ function LogoCard({ asset, fmt }: { asset: LogoAsset; fmt: LogoFormat }) {
     <div className="group relative">
       <div
         className={cn(
-          'border-border relative flex aspect-[3/2] items-center justify-center overflow-hidden rounded-md border transition-colors',
+          'border-border relative flex aspect-[3/2] items-center justify-center overflow-hidden rounded-lg border transition-colors',
           isWide ? 'px-6 py-8' : 'p-10',
           asset.dark ? LOGO_GROUND_DARK : LOGO_GROUND_LIGHT,
         )}
@@ -605,7 +605,7 @@ function LogoCard({ asset, fmt }: { asset: LogoAsset; fmt: LogoFormat }) {
         <a
           href={downloadHref}
           download={downloadName}
-          className="bg-hover absolute inset-0 flex cursor-pointer items-center justify-center rounded-md opacity-0 transition-opacity group-hover:opacity-100"
+          className="bg-hover absolute inset-0 flex cursor-pointer items-center justify-center rounded-lg opacity-0 transition-opacity group-hover:opacity-100"
         >
           <span className="bg-background ring-border flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium shadow-sm ring-1">
             <Download className="size-3" /> {downloadFmt.toUpperCase()}
@@ -627,7 +627,7 @@ function SocialCard({ asset }: { asset: SocialAsset }) {
 
   return (
     <div className="group relative">
-      <div className={cn('border-border relative aspect-square overflow-hidden rounded-md border')}>
+      <div className={cn('border-border relative aspect-square overflow-hidden rounded-lg border')}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={asset.pngSrc}
@@ -638,7 +638,7 @@ function SocialCard({ asset }: { asset: SocialAsset }) {
         <a
           href={asset.pngSrc}
           download={downloadName}
-          className="bg-hover absolute inset-0 flex cursor-pointer items-center justify-center rounded-md opacity-0 transition-opacity group-hover:opacity-100"
+          className="bg-hover absolute inset-0 flex cursor-pointer items-center justify-center rounded-lg opacity-0 transition-opacity group-hover:opacity-100"
         >
           <span className="bg-background ring-border flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium shadow-sm ring-1">
             <Download className="size-3" /> PNG
@@ -679,7 +679,7 @@ function WallpaperCard({ wallpaper }: { wallpaper: WallpaperDownload }) {
 
   return (
     <div className="group relative">
-      <div className="border-border relative aspect-video overflow-hidden rounded-md border">
+      <div className="border-border relative aspect-video overflow-hidden rounded-lg border">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={wallpaper.preview}
@@ -814,7 +814,7 @@ function EmojiPickerDemo() {
                 ? tI18nComplete('text1c01c6630cab', { value0: selection.label })
                 : tI18nComplete.raw('textb9edcf16a2bc')
             }
-            className="hit-area-1 duration-normal size-9 shrink-0 transition-[color,background-color,scale] motion-safe:active:scale-[0.96]"
+            className="hit-area-1 duration-normal shrink-0 transition-[color,background-color,scale] motion-safe:active:scale-[0.96]"
           >
             {selection ? (
               // Named by the button's aria-label, so the glyph itself stays out
@@ -884,7 +884,7 @@ function ProjectIconPickerDemo() {
                   : tI18nComplete.raw('textf2a9bd94c131')
             }
             className={cn(
-              'hit-area-1 duration-normal size-9 shrink-0 transition-[color,background-color,box-shadow,scale] motion-safe:active:scale-[0.96]',
+              'hit-area-1 duration-normal shrink-0 transition-[color,background-color,box-shadow,scale] motion-safe:active:scale-[0.96]',
               glyph && [
                 glyphTint(glyph.color),
                 glyphTintHover(glyph.color),
@@ -952,7 +952,7 @@ function AntiPatternBlock({
 }) {
   const tHardcodedUi = useTranslations('hardcodedUi');
   return (
-    <div className="border-border overflow-hidden rounded-md border">
+    <div className="border-border overflow-hidden rounded-lg border">
       <div className="border-border flex items-center gap-1.5 border-b px-5 py-3">
         <h4 className="text-foreground text-sm font-medium">{title}</h4>
         <InfoHint label={aboutLabel(title)}>{description}</InfoHint>
@@ -965,7 +965,7 @@ function AntiPatternBlock({
               {tHardcodedUi.raw('appHomeDesignSystemPage.line566JsxTextDonAposT')}
             </span>
           </div>
-          <pre className="text-muted-foreground bg-muted max-w-full min-w-0 overflow-x-auto rounded-sm p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+          <pre className="text-muted-foreground bg-muted max-w-full min-w-0 overflow-x-auto rounded-md p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
             {bad}
           </pre>
         </div>
@@ -976,7 +976,7 @@ function AntiPatternBlock({
               {tHardcodedUi.raw('i18nComplete.text30094e0bec00')}
             </span>
           </div>
-          <pre className="text-muted-foreground bg-muted max-w-full min-w-0 overflow-x-auto rounded-sm p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+          <pre className="text-muted-foreground bg-muted max-w-full min-w-0 overflow-x-auto rounded-md p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
             {good}
           </pre>
         </div>
@@ -1139,7 +1139,6 @@ function TocSidebar({ onNavigate }: { onNavigate: (id: string) => boolean }) {
                       <Button
                         type="button"
                         variant={activeId === c.id ? 'secondary' : 'ghost'}
-                        size="sm"
                         data-toc-id={c.id}
                         onClick={() => handleNavClick(c.id)}
                         className="flex w-full items-center justify-start text-left"
@@ -1192,11 +1191,13 @@ export default function BrandPage() {
   // A deep link must open what it points at: /design-system#comp-button opens
   // Components and scrolls to the button demo, on load and on later hash changes.
   useEffect(() => {
+    let scrollTimer: number | undefined;
     const followHash = () => {
       const id = window.location.hash.slice(1);
       if (!id) return;
       const opened = revealSection(id);
-      window.setTimeout(
+      window.clearTimeout(scrollTimer);
+      scrollTimer = window.setTimeout(
         () => {
           const el = document.getElementById(id);
           if (!el) return;
@@ -1209,7 +1210,10 @@ export default function BrandPage() {
 
     followHash();
     window.addEventListener('hashchange', followHash);
-    return () => window.removeEventListener('hashchange', followHash);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.removeEventListener('hashchange', followHash);
+    };
   }, [revealSection]);
   const [collapsibleOpen, setCollapsibleOpen] = useState(false);
 
@@ -1406,7 +1410,7 @@ export default function BrandPage() {
                   name={tI18nHardcoded.raw('i18nComplete.text809a706ff256')}
                   about={tI18nHardcoded.raw('i18nComplete.text5ed8e8176c1d')}
                 >
-                  <div className="border-border rounded-md border px-4">
+                  <div className="border-border rounded-lg border px-4">
                     {ACCENTS.map((a) => (
                       <AccentRow
                         key={a.token}
@@ -1553,24 +1557,24 @@ export default function BrandPage() {
                     <div className="mb-6 grid gap-6 sm:grid-cols-2">
                       <div className="space-y-3">
                         <h3 className="text-sm font-medium">In the page</h3>
-                        <div className="bg-popover border-border rounded-md border p-6 text-sm">
+                        <div className="bg-popover border-border rounded-lg border p-6 text-sm">
                           Flat panel · no shadow
                         </div>
                       </div>
                       <div className="space-y-3">
                         <h3 className="text-sm font-medium">Above the page</h3>
-                        <div className="bg-popover border-border rounded-md border p-6 text-sm shadow-xs">
+                        <div className="bg-popover border-border rounded-lg border p-6 text-sm shadow-xs">
                           Floating panel · hairline + shadow-xs
                         </div>
                       </div>
                     </div>
-                    <div className="bg-muted rounded-md p-8">
+                    <div className="bg-muted rounded-lg p-8">
                       <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
                         {SHADOW_SCALE.map((s) => (
                           <div key={s.label} className="flex flex-col gap-3">
                             <div
                               className={cn(
-                                'bg-popover border-border flex h-28 items-center justify-center rounded-md border',
+                                'bg-popover border-border flex h-28 items-center justify-center rounded-lg border',
                                 s.twClass,
                               )}
                             >
@@ -1665,7 +1669,7 @@ export default function BrandPage() {
                     <>
                       {tI18nHardcoded.rich('i18nComplete.textf25fe860a82d', {
                         code: (chunks) => (
-                          <code className="bg-muted rounded-sm px-1 font-mono text-xs">
+                          <code className="bg-muted rounded-md px-1 font-mono text-xs">
                             {chunks}
                           </code>
                         ),
@@ -1710,13 +1714,13 @@ export default function BrandPage() {
                           <Button variant="secondary">
                             {tI18nHardcoded.raw('i18nComplete.text62f2ccfffcc5')}
                           </Button>
-                          <Button variant="muted">
+                          <Button variant="secondary">
                             {tI18nHardcoded.raw('i18nComplete.text2346f214ad56')}
                           </Button>
-                          <Button variant="inverse">
+                          <Button>
                             {tI18nHardcoded.raw('i18nComplete.textbfe272f94fb0')}
                           </Button>
-                          <Button variant="success">
+                          <Button>
                             {tI18nHardcoded.raw('i18nComplete.textc88a0b907419')}
                           </Button>
                         </div>
@@ -1726,21 +1730,17 @@ export default function BrandPage() {
                           'appHomeDesignSystemPage.line1061JsxTextStandardSizes',
                         )}
                       >
+                        {/* 37px `lg`, then the 33px default (no size prop) and its icon pair. */}
                         <div className="flex flex-wrap items-center gap-2">
                           <Button size="lg">
                             {tI18nHardcoded.raw('i18nComplete.textab80540d98d2')}
                           </Button>
-                          <Button size="default">
-                            {tI18nHardcoded.raw('i18nComplete.text21b111cbfe6e')}
-                          </Button>
-                          <Button size="sm">
-                            {tI18nHardcoded.raw('i18nComplete.text5263293fc202')}
-                          </Button>
+                          <Button>{tI18nHardcoded.raw('i18nComplete.text21b111cbfe6e')}</Button>
                           <Button
                             size="icon"
                             aria-label={tI18nHardcoded.raw('i18nComplete.text74a883a037bc')}
                           >
-                            <Settings className="size-4" />
+                            <Settings />
                           </Button>
                         </div>
                       </SpecRow>
@@ -1749,26 +1749,24 @@ export default function BrandPage() {
                           'appHomeDesignSystemPage.line1071JsxTextCompactSizes',
                         )}
                       >
+                        {/* The 29px step: `sm` and `icon`, for a row with `TabsList size="sm"` or a toolbar. */}
                         <div className="flex flex-wrap items-center gap-2">
-                          <Button size="toolbar" variant="muted">
-                            {tI18nHardcoded.raw('i18nComplete.text451aa51a0fb5')}
-                          </Button>
-                          <Button size="xs" variant="muted">
-                            {tI18nHardcoded.raw('i18nComplete.text35542ace70ce')}
+                          <Button variant="secondary">
+                            {tI18nHardcoded.raw('i18nComplete.text5263293fc202')}
                           </Button>
                           <Button
-                            size="icon-sm"
+                            size="icon"
                             variant="ghost"
                             aria-label={tI18nHardcoded.raw('i18nComplete.text74a883a037bc')}
                           >
-                            <Settings className="size-3.5" />
+                            <Settings />
                           </Button>
                           <Button
-                            size="icon-xs"
+                            size="icon"
                             variant="ghost"
                             aria-label={tI18nHardcoded.raw('i18nComplete.text7d9eb7acb13e')}
                           >
-                            <X className="size-3" />
+                            <X />
                           </Button>
                         </div>
                       </SpecRow>
@@ -1792,11 +1790,11 @@ export default function BrandPage() {
                             <Trash2 className="size-4" />{' '}
                             {tI18nHardcoded.raw('i18nComplete.texte2d0a54968ea')}
                           </Button>
-                          <Button variant="inverse">
+                          <Button>
                             <ArrowRight className="size-4" />{' '}
                             {tI18nHardcoded.raw('i18nComplete.textccf56ef5db0b')}
                           </Button>
-                          <Button variant="success" size="toolbar">
+                          <Button>
                             <Check className="size-3.5" />{' '}
                             {tI18nHardcoded.raw('i18nComplete.texteebdd24a77d9')}
                           </Button>
@@ -1829,7 +1827,7 @@ export default function BrandPage() {
                   about={
                     <>
                       {tI18nHardcoded.raw('i18nComplete.text07b547d6911c')}{' '}
-                      <code className="bg-muted rounded-sm px-1 font-mono text-xs">
+                      <code className="bg-muted rounded-md px-1 font-mono text-xs">
                         orientation=&quot;vertical&quot;
                       </code>
                       .
@@ -1840,16 +1838,16 @@ export default function BrandPage() {
                     <div className="space-y-6">
                       <SpecRow label={tI18nHardcoded.raw('i18nComplete.text0abba441f16e')}>
                         <div className="flex flex-wrap items-center gap-4">
-                          {(['secondary', 'muted', 'ghost', 'outline', 'default'] as const).map(
+                          {(['secondary', 'ghost', 'outline', 'default'] as const).map(
                             (variant) => (
                               <ButtonGroup key={variant}>
-                                <Button variant={variant} size="sm">
+                                <Button variant={variant}>
                                   {tI18nHardcoded.raw('i18nComplete.text8f2364e11b8b')}
                                 </Button>
-                                <Button variant={variant} size="sm">
+                                <Button variant={variant}>
                                   {tI18nHardcoded.raw('i18nComplete.texte78041ab51a8')}
                                 </Button>
-                                <Button variant={variant} size="sm">
+                                <Button variant={variant}>
                                   {tI18nHardcoded.raw('i18nComplete.text310ca503ef36')}
                                 </Button>
                               </ButtonGroup>
@@ -1863,21 +1861,21 @@ export default function BrandPage() {
                             <ButtonGroup key={variant}>
                               <Button
                                 variant={variant}
-                                size="icon-sm"
+                                size="icon"
                                 aria-label={tI18nHardcoded.raw('i18nComplete.text49c266baaaa7')}
                               >
                                 <Search />
                               </Button>
                               <Button
                                 variant={variant}
-                                size="icon-sm"
+                                size="icon"
                                 aria-label={tI18nHardcoded.raw('i18nComplete.texte21f935f11d7')}
                               >
                                 <Copy />
                               </Button>
                               <Button
                                 variant={variant}
-                                size="icon-sm"
+                                size="icon"
                                 aria-label={tI18nHardcoded.raw('i18nComplete.texte2d0a54968ea')}
                               >
                                 <Trash2 />
@@ -1885,12 +1883,12 @@ export default function BrandPage() {
                             </ButtonGroup>
                           ))}
                           <ButtonGroup>
-                            <Button variant="secondary" size="sm">
+                            <Button variant="secondary">
                               <Plus /> {tI18nHardcoded.raw('i18nComplete.text18fdd549b2ed')}
                             </Button>
                             <Button
                               variant="secondary"
-                              size="icon-sm"
+                              size="icon"
                               aria-label={tI18nHardcoded.raw('i18nComplete.textbc79cdffbaa8')}
                             >
                               <ChevronsUpDown />
@@ -2887,7 +2885,6 @@ export default function BrandPage() {
                                   onDismiss={() => {}}
                                 />
                                 <Button
-                                  size="xs"
                                   variant="secondary"
                                   onClick={() => {
                                     const options = {
@@ -2928,7 +2925,6 @@ export default function BrandPage() {
                                 description: tI18nHardcoded.raw('i18nComplete.texta96b9d862cf9'),
                               })
                             }
-                            variant="success"
                           >
                             {tI18nHardcoded.raw('i18nComplete.textc88a0b907419')}
                           </Button>
@@ -2938,7 +2934,7 @@ export default function BrandPage() {
                                 description: tI18nHardcoded.raw('i18nComplete.text69fe3e7c4d5a'),
                               })
                             }
-                            variant="error"
+                            variant="destructive"
                           >
                             {tI18nHardcoded.raw('i18nComplete.text54a0e8c17ebb')}
                           </Button>
@@ -2948,7 +2944,7 @@ export default function BrandPage() {
                                 description: tI18nHardcoded.raw('i18nComplete.text5a4db0bfccdc'),
                               })
                             }
-                            variant="info"
+                            variant="blue"
                           >
                             {tI18nHardcoded.raw('i18nComplete.text170322a32f3c')}
                           </Button>
@@ -2958,7 +2954,6 @@ export default function BrandPage() {
                                 description: tI18nHardcoded.raw('i18nComplete.text558bb9bf0163'),
                               })
                             }
-                            variant="warning"
                           >
                             {tI18nHardcoded.raw('i18nComplete.texte981ddae45d8')}
                           </Button>
@@ -3128,7 +3123,7 @@ export default function BrandPage() {
                           )}
                         </span>
                         <CollapsibleTrigger asChild>
-                          <Button variant="ghost" size="sm">
+                          <Button variant="ghost">
                             <ChevronsUpDown className="size-4" />
                             <span className="sr-only">
                               {tI18nHardcoded.raw('i18nComplete.text3d03a1dea561')}
@@ -3136,18 +3131,18 @@ export default function BrandPage() {
                           </Button>
                         </CollapsibleTrigger>
                       </div>
-                      <div className="border-border mt-2 rounded-md border px-4 py-2 text-sm">
+                      <div className="border-border mt-2 rounded-lg border px-4 py-2 text-sm">
                         {tHardcodedUi.raw(
                           'appHomeDesignSystemPage.line1751JsxTextKortixDesignSystem',
                         )}
                       </div>
                       <CollapsibleContent className="mt-2 space-y-2">
-                        <div className="border-border rounded-md border px-4 py-2 text-sm">
+                        <div className="border-border rounded-lg border px-4 py-2 text-sm">
                           {tHardcodedUi.raw(
                             'appHomeDesignSystemPage.line1755JsxTextKortixComponents',
                           )}
                         </div>
-                        <div className="border-border rounded-md border px-4 py-2 text-sm">
+                        <div className="border-border rounded-lg border px-4 py-2 text-sm">
                           {tHardcodedUi.raw('appHomeDesignSystemPage.line1758JsxTextKortixTokens')}
                         </div>
                       </CollapsibleContent>
@@ -3214,11 +3209,11 @@ export default function BrandPage() {
                         )}
                       >
                         <div className="space-y-3">
-                          <Skeleton className="h-10 w-full rounded-2xl" />
+                          <Skeleton className="h-10 w-full rounded-3xl" />
                           <div className="flex gap-3">
-                            <Skeleton className="h-8 w-24 rounded-xl" />
-                            <Skeleton className="h-8 w-32 rounded-xl" />
-                            <Skeleton className="h-8 w-20 rounded-xl" />
+                            <Skeleton className="h-8 w-24 rounded-2xl" />
+                            <Skeleton className="h-8 w-32 rounded-2xl" />
+                            <Skeleton className="h-8 w-20 rounded-2xl" />
                           </div>
                         </div>
                       </SpecRow>
@@ -3542,7 +3537,7 @@ export default function BrandPage() {
                       mode="single"
                       selected={selectedDate}
                       onSelect={setSelectedDate}
-                      className="border-border rounded-lg border"
+                      className="border-border rounded-xl border"
                     />
                   </DemoContainer>
                 </Spec>
@@ -3556,7 +3551,7 @@ export default function BrandPage() {
                   )}
                 >
                   <DemoContainer>
-                    <ScrollArea className="border-border h-48 w-full rounded-md border p-4">
+                    <ScrollArea className="border-border h-48 w-full rounded-lg border p-4">
                       <div className="space-y-2">
                         {Array.from({ length: 20 }, (_, i) => (
                           <div
@@ -3636,7 +3631,6 @@ export default function BrandPage() {
                       action={
                         <Button
                           variant="secondary"
-                          size="xs"
                           onClick={() =>
                             infoToast('Edit instructions from the skill details page.')
                           }
@@ -3867,12 +3861,12 @@ export default function BrandPage() {
                         'appHomeDesignSystemPage.line2454JsxAttrDescriptionCreateYourFirstIssueWithCOrImport',
                       )}
                       action={
-                        <Button size="sm" className="h-8 px-4 text-sm">
+                        <Button className="px-4 text-sm">
                           {tHardcodedUi.raw('appHomeDesignSystemPage.line2457JsxTextNewIssue')}
                         </Button>
                       }
                       secondaryAction={
-                        <Button variant="ghost" size="sm" className="h-8 px-3 text-sm">
+                        <Button variant="ghost" className="px-3 text-sm">
                           {tHardcodedUi.raw('appHomeDesignSystemPage.line2462JsxTextLearnMore')}
                         </Button>
                       }

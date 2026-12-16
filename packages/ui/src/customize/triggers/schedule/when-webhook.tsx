@@ -66,8 +66,7 @@ export function WhenWebhook({
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-9 shrink-0 gap-1.5"
+            className="shrink-0 gap-1.5"
             onClick={() => patch({ signingKey: generateSigningKey() })}
           >
             <ArrowsClockwiseIcon className="size-3.5 shrink-0" />

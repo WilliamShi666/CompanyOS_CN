@@ -208,6 +208,29 @@ describe('lintMigrationSequence (the #8846 dev-deploy halt)', () => {
   test('no merged list (origin/main unavailable) checks nothing', () => {
     expect(lintMigrationSequence(['20200101000000000_x.sql'], [])).toEqual([]);
   });
+
+  test('allows only verified known-sync historical files when sync predecessor is present and still rejects unpinned older files', () => {
+    const predecessor = '20261130162831188_session_message_reactions_workspace_twin_fk.sql';
+    const newest = '20261215150345783_add_goal_harness.sql';
+    const pinnedUpstream = '20261212232227000_sandbox_provider_add_managed_pi.sql';
+    const unpinnedOld = '20261214000000000_unpinned_old.sql';
+    const verified = new Set([pinnedUpstream]);
+
+    expect(
+      lintMigrationSequence([predecessor, pinnedUpstream, newest], [predecessor, newest], verified),
+    ).toEqual([]);
+
+    const errors = lintMigrationSequence(
+      [predecessor, pinnedUpstream, unpinnedOld, newest],
+      [predecessor, newest],
+      verified,
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(unpinnedOld);
+
+    // Without the sync predecessor in merged, even a verified name is rejected (fail closed)
+    expect(lintMigrationSequence([pinnedUpstream, newest], [newest], verified)).toHaveLength(1);
+  });
 });
 
 describe('mergedMigrationFiles (the trunk ref feeds lintMigrationSequence)', () => {

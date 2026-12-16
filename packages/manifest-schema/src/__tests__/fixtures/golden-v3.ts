@@ -47,7 +47,6 @@ agents:
       external_directory: deny
     tools: all
     skills: all
-    subagents: [researcher]
     commands: [weekly-report, summarize]
     extensions: [audit, web-access]
     codemode: on

@@ -351,7 +351,7 @@ export function ChannelsSection({ projectId, platform }: { projectId: string; pl
     <ChannelHeroLayoutProvider>
       <div className="w-full space-y-6">
         {loading
-          ? platforms.map((pf) => <Skeleton key={pf} className="h-72 w-full rounded-lg" />)
+          ? platforms.map((pf) => <Skeleton key={pf} className="h-72 w-full rounded-xl" />)
           : platforms.map((pf) => (
               <div key={pf} className="space-y-4">
                 {hero(pf)}
@@ -429,7 +429,7 @@ function SlackChannelRow({
 function ChannelsButton({ count, onOpen }: { count: number; onOpen: () => void }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   return (
-    <Button size="sm" variant="secondary" className="gap-1" onClick={onOpen}>
+    <Button variant="secondary" className="gap-1" onClick={onOpen}>
       {tI18nComplete('text5dae52a3f448', { count })}
       <CaretRightIcon className="size-3.5 shrink-0" />
     </Button>
@@ -573,15 +573,14 @@ function ChannelBindingsDialog({
                   placeholder={tI18nComplete.raw('text49c266baaaa7')}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  size="sm"
                 />
                 <InputGroupSearchClear onClick={() => setQuery('')} />
               </InputGroupSearch>
             ) : null}
             {bindingsQuery.isLoading ? (
               <div className="space-y-2">
-                <Skeleton className="h-12 rounded-md" />
-                <Skeleton className="h-12 rounded-md" />
+                <Skeleton className="h-12 rounded-lg" />
+                <Skeleton className="h-12 rounded-lg" />
               </div>
             ) : visible.length === 0 ? (
               <p className="text-muted-foreground px-3 py-6 text-center text-xs">
@@ -610,7 +609,7 @@ function ChannelBindingsDialog({
             )}
           </ModalBody>
           <ModalFooter className="pt-2 pb-5">
-            <Button type="button" variant="outline-ghost" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               {tI18nComplete.raw('text11a6767d5674')}
             </Button>
           </ModalFooter>
@@ -818,7 +817,7 @@ function ChannelSettingsModalContent({
         {/* The header and footer take 153px: the whole form fits from 720px tall,
             and the footer stays on screen at the 720 × 480 desktop minimum. */}
         <ModalBody className="max-h-[calc(100dvh-15rem)] space-y-5 overflow-y-auto pt-4">
-          <div className="bg-popover flex min-w-0 items-center gap-3 rounded-md border px-3 py-2.5">
+          <div className="bg-popover flex min-w-0 items-center gap-3 rounded-lg border px-3 py-2.5">
             <BindingBrandMark platform={binding.platform} />
             <div className="min-w-0">
               <p className="truncate text-sm font-medium" title={binding.channelId}>
@@ -877,7 +876,7 @@ function ChannelSettingsModalContent({
                   onValueChange={(v) => setPolicyDraft(v as ChannelBinding['conversationPolicy'])}
                   disabled={!canWrite}
                 >
-                  <SelectTrigger className="h-9 w-full">
+                  <SelectTrigger className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -898,7 +897,7 @@ function ChannelSettingsModalContent({
         <ModalFooter className="pt-2 pb-5 sm:justify-between">
           {/* The way out is back to the list, for every member; unsaved
               picks are dropped. */}
-          <Button type="button" variant="outline-ghost" className="gap-1" onClick={onBack}>
+          <Button type="button" variant="outline" className="gap-1" onClick={onBack}>
             <CaretLeftIcon className="size-3.5 shrink-0" />
             {tI18nComplete.raw('text76900f1bfd16')}
           </Button>
@@ -1193,14 +1192,14 @@ function TeamsChannelRow({
           {!canWrite ? null : connected ? (
           <>
             {deepLinkUrl ? (
-              <Button size="sm" variant="secondary" asChild>
+              <Button variant="secondary" asChild>
                 <Link href={deepLinkUrl} target="_blank" rel="noopener noreferrer">
                   {tI18nComplete.raw('text1fece1858ee9')}
                 </Link>
               </Button>
             ) : null}
             {retryUrl ? (
-              <Button size="sm" variant="secondary" asChild>
+              <Button variant="secondary" asChild>
                 <Link href={retryUrl} target="_blank" rel="noopener noreferrer">
                   {retryLabel}
                 </Link>
@@ -1236,6 +1235,11 @@ export function failingFirst(
   platforms: readonly ChannelPlatform[],
   health: readonly ChannelDeliveryHealth[] | undefined,
 ): ChannelPlatform[] {
-  const failing = platforms.filter((pf) => platformFailure(health, pf));
-  return [...failing, ...platforms.filter((pf) => !failing.includes(pf))];
+  const failing: ChannelPlatform[] = [];
+  const rest: ChannelPlatform[] = [];
+  for (const pf of platforms) {
+    if (platformFailure(health, pf)) failing.push(pf);
+    else rest.push(pf);
+  }
+  return [...failing, ...rest];
 }

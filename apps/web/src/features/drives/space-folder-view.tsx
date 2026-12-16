@@ -55,7 +55,7 @@ export function SpaceFolderView({
         size="sm"
         title={t('folder.loadError')}
         action={
-          <Button variant="outline" size="sm" onClick={() => void drive.refetch()}>
+          <Button variant="outline" onClick={() => void drive.refetch()}>
             {t('view.retry')}
           </Button>
         }
@@ -136,7 +136,7 @@ export function DriveFolderAt({
         size="sm"
         title={t('folder.loadError')}
         action={
-          <Button variant="outline" size="sm" onClick={() => void drive.refetch()}>
+          <Button variant="outline" onClick={() => void drive.refetch()}>
             {t('view.retry')}
           </Button>
         }
@@ -223,7 +223,7 @@ function SpaceDriveFolder({
         size="sm"
         title={t('folder.loadError')}
         action={
-          <Button variant="outline" size="sm" onClick={() => void folder.refetch()}>
+          <Button variant="outline" onClick={() => void folder.refetch()}>
             {t('view.retry')}
           </Button>
         }

@@ -1,16 +1,17 @@
 /**
- * KRTX-5366: a session with no person behind it (a trigger run) may start a
- * separate session of an agent its kortix.yaml grant names in an explicit
- * `subagents` list. `all`, `{ exclude }` and unnamed agents stay refused, and a
- * person-backed session is decided by the person alone, as before.
+ * Which agents an agent session may start (the agent boundary's `@call`):
+ * a session with no person behind it (a trigger run) starts its own agent,
+ * and another agent only where a person allowed it on the agent's Kortix
+ * page. A person-backed session is decided by the person, as before.
+ * kortix.yaml `subagents` grants nothing (deprecation `agent-subagents`).
  *
- * Covers the chain manifest → AgentSpec → AgentGrant (the token row) → the
- * session-start gate `resolveAndAuthorizeAgentAs`. The gate's only database
- * read on the delegation path is the person's accessible fold, mocked here.
+ * Covers the session-start handler's backstop (`resolveAndAuthorizeAgentAs`);
+ * the gate makes the same decision first (iam/kortix-rules.test.ts). Its
+ * database reads, the person's accessible fold and the Kortix rules, are mocked.
  */
 import { describe, expect, mock, test } from 'bun:test';
-import type { AgentGrant } from '@kortix/db';
 import { HTTPException } from 'hono/http-exception';
+import type { Policy } from '../connectors/policy';
 
 const PERSON = '00000000-0000-4000-8000-000000000001';
 const ACCOUNT = '00000000-0000-4000-8000-000000000002';
@@ -26,9 +27,17 @@ mock.module('../iam/authorize', () => ({
   loadObjectGrants: async () => new Map<string, never>(),
 }));
 
+/** The rules a person set on the Kortix connector for the calling agent. */
+let kortixRules: Policy[] = [];
+const realPolicies = await import('../connectors/project-policies');
+mock.module('../connectors/project-policies', () => ({
+  ...realPolicies,
+  loadProjectPoliciesFor: async () => [],
+  loadPlatformConnectorRules: async () => ({ connectorPolicies: kortixRules, setPolicies: undefined }),
+}));
+
 const { extractAgents, grantFromLoadedAgents } = await import('../projects/agents');
 const { parseManifestString } = await import('../projects/triggers');
-const { agentGrantDiffers } = await import('../projects/lib/secret-grant');
 const { resolveAndAuthorizeAgentAs } = await import('../projects/lib/agent-access');
 type Actor = import('../iam/actor').Actor;
 
@@ -40,12 +49,6 @@ function loaded(agentsBody: string) {
 const manifest = loaded(`
   picker:
     subagents: [reviewer]
-  broad:
-    subagents: all
-  excluder:
-    subagents:
-      exclude: [vault]
-  quiet: {}
   reviewer:
     mode: subagent
     secrets: [REVIEW_TOKEN]
@@ -85,56 +88,53 @@ async function start(actor: Actor, target: string): Promise<{ agent: string | nu
   }
 }
 
-describe('manifest → AgentGrant.subagents', () => {
-  test('only an explicit list reaches the grant; all, exclude and omitted name no agent', () => {
-    expect(grantFromLoadedAgents('picker', manifest)?.subagents).toEqual(['reviewer']);
-    for (const agent of ['broad', 'excluder', 'quiet', 'vault']) {
-      expect('subagents' in grantFromLoadedAgents(agent, manifest)!).toBe(false);
-    }
-  });
-
-  test('the child keeps its own secrets: the grant of the named agent is its own', () => {
+describe('kortix.yaml subagents grants nothing', () => {
+  test('the grant carries no subagents list; the child keeps its own secrets', () => {
+    expect('subagents' in grantFromLoadedAgents('picker', manifest)!).toBe(false);
     expect(grantFromLoadedAgents('reviewer', manifest)?.env).toEqual(['REVIEW_TOKEN']);
     expect(grantFromLoadedAgents('picker', manifest)?.env).toEqual([]);
-  });
-
-  test('a changed list re-mints the session token, an equal one does not', () => {
-    const before = grantFromLoadedAgents('picker', manifest)!;
-    expect(agentGrantDiffers(before, { ...before, subagents: ['reviewer'] })).toBe(false);
-    expect(agentGrantDiffers(before, { ...before, subagents: [] })).toBe(true);
-    expect(agentGrantDiffers(before, { ...before, subagents: undefined })).toBe(true);
   });
 });
 
 describe('a trigger run (no person behind it) starting a separate session', () => {
-  test('starts an agent its explicit subagents list names', async () => {
-    expect(await start(agentSession('picker', null), 'reviewer')).toEqual({ agent: 'reviewer' });
-  });
-
-  test('still starts its own agent', async () => {
+  test('starts its own agent', async () => {
+    kortixRules = [];
     expect(await start(agentSession('picker', null), 'picker')).toEqual({ agent: 'picker' });
   });
 
-  test('an agent the list does not name → 403 agent_not_accessible naming the grant rule', async () => {
-    const denied = await start(agentSession('picker', null), 'vault');
+  test('another agent with no rule → 403 agent_not_accessible naming Call other agents, even one subagents lists', async () => {
+    kortixRules = [];
+    const denied = await start(agentSession('picker', null), 'reviewer');
     expect(denied).toMatchObject({ code: 'agent_not_accessible' });
-    expect((denied as { message: string }).message).toContain('agents.picker.subagents');
+    expect((denied as { message: string }).message).toContain('Call other agents');
   });
 
-  test('subagents: all, { exclude } or none still start only their own agent', async () => {
-    for (const parent of ['broad', 'excluder', 'quiet']) {
-      expect(await start(agentSession(parent, null), 'reviewer')).toMatchObject({ code: 'agent_not_accessible' });
-    }
+  test('an agent a person allowed by name, or every agent, starts; a named Block wins over every agent', async () => {
+    kortixRules = [{ match: '@call.reviewer', action: 'always_run' }];
+    expect(await start(agentSession('picker', null), 'reviewer')).toEqual({ agent: 'reviewer' });
+    expect(await start(agentSession('picker', null), 'vault')).toMatchObject({ code: 'agent_not_accessible' });
+    kortixRules = [{ match: '@call', action: 'always_run' }, { match: '@call.vault', action: 'block' }];
+    expect(await start(agentSession('picker', null), 'reviewer')).toEqual({ agent: 'reviewer' });
+    expect(await start(agentSession('picker', null), 'vault')).toMatchObject({ code: 'agent_not_accessible' });
+    kortixRules = [];
+  });
+
+  test('Ask: the gate held the call and a person approved it, so the handler runs it', async () => {
+    kortixRules = [{ match: '@call', action: 'require_approval' }];
+    expect(await start(agentSession('picker', null), 'reviewer')).toEqual({ agent: 'reviewer' });
+    kortixRules = [];
   });
 });
 
-describe('a person-backed agent session behaves as before', () => {
-  test('the person decides: a listed subagent the person may not run is refused', async () => {
+describe('a person-backed agent session: the person decides', () => {
+  test('an agent the person may not run is refused, whatever the rules allow', async () => {
     personMayRun = [];
+    kortixRules = [{ match: '@call', action: 'always_run' }];
     expect(await start(agentSession('picker', PERSON), 'reviewer')).toMatchObject({ code: 'agent_not_accessible' });
+    kortixRules = [];
   });
 
-  test('an agent the person may run starts, listed or not', async () => {
+  test('an agent the person may run starts', async () => {
     personMayRun = ['vault'];
     expect(await start(agentSession('picker', PERSON), 'vault')).toEqual({ agent: 'vault' });
     personMayRun = [];

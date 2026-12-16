@@ -307,7 +307,7 @@ export default function AdminSandboxesPage() {
           >
             <AdminPanel className="space-y-5">
               {distQ.isLoading ? (
-                <Skeleton className="h-24 w-full rounded-md" />
+                <Skeleton className="h-24 w-full rounded-lg" />
               ) : (
                 <>
                   <div className="flex flex-wrap gap-4">
@@ -353,7 +353,6 @@ export default function AdminSandboxesPage() {
                     })}
                   </div>
                   <Button
-                    size="sm"
                     onClick={() => {
                       const body: Record<string, number> = {};
                       for (const k in weights) body[k] = Number(weights[k]) || 0;
@@ -390,7 +389,6 @@ export default function AdminSandboxesPage() {
                 )}
               </div>
               <Button
-                size="sm"
                 onClick={() => saveFb.mutate(fbEnabled)}
                 disabled={saveFb.isPending}
                 className="gap-1.5"
@@ -433,7 +431,7 @@ export default function AdminSandboxesPage() {
                   }
                   action={
                     search ? (
-                      <Button variant="outline" size="sm" onClick={() => setSearch('')}>
+                      <Button variant="outline" onClick={() => setSearch('')}>
                         {tI18nComplete.raw('text3b7ea51793e9')}
                       </Button>
                     ) : undefined
@@ -546,7 +544,7 @@ export default function AdminSandboxesPage() {
           {anQ.isLoading ? (
             <>
               <StatGridSkeleton />
-              <Skeleton className="h-72 w-full rounded-md" />
+              <Skeleton className="h-72 w-full rounded-lg" />
             </>
           ) : !an || an.totals.provisions + an.totals.wakes === 0 ? (
             <AdminEmptyFrame>
@@ -941,7 +939,7 @@ export default function AdminSandboxesPage() {
             </Field>
           </div>
           <ModalFooter>
-            <Button variant="outline-ghost" onClick={() => setMigrating(null)}>
+            <Button variant="outline" onClick={() => setMigrating(null)}>
               {tI18nComplete.raw('text19766ed6ccb2')}
             </Button>
             <Button
@@ -962,7 +960,7 @@ export default function AdminSandboxesPage() {
 /** Shape-matched placeholder for the live-fleet table. */
 function FleetTableSkeleton() {
   return (
-    <div className="bg-popover overflow-hidden rounded-md border">
+    <div className="bg-popover overflow-hidden rounded-lg border">
       <div className="bg-accent border-b px-5 py-2">
         <Skeleton className="h-4 w-40" />
       </div>

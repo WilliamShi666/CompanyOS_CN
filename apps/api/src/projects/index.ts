@@ -101,6 +101,7 @@ import { registerSessionWatchRoutes } from './routes/session-watch';
 import { registerSessionListFreshnessMiddleware } from './routes/session-list-freshness';
 import { registerSessionGroupsRoutes } from './routes/session-groups';
 import { registerSessionListStateRoutes } from './routes/session-list-state';
+import { registerAgentFileScopeRoutes } from './routes/agent-file-scope';
 import { registerSessionParticipantsRoutes } from './routes/session-participants';
 import { registerSessionPromptsRoutes } from './routes/session-prompts';
 import { registerPeerMessagesRoutes } from './routes/peer-messages';
@@ -112,6 +113,7 @@ import { registerMessageReactionRoutes } from './routes/message-reactions';
 import { registerSessionRemindersRoutes } from './routes/session-reminders';
 import { registerGoalRoutes } from './routes/goals';
 import { registerBotRoutes } from './routes/bots';
+import { registerNeedsYouRoutes } from './routes/needs-you';
 import { registerEvalRoutes } from './routes/evals';
 import { registerRuntimeTriggersRoutes } from './routes/runtime-triggers';
 import { registerProjectSpacesRoutes } from './routes/project-spaces';
@@ -123,8 +125,11 @@ import { registerChangeRequestsRoutes } from './routes/change-requests';
 import { registerPromptAttachmentsRoutes } from './routes/prompt-attachments';
 import { registerDictationRoutes } from './routes/dictation';
 import { registerChangeRequestActionsRoutes } from './routes/change-request-actions';
+import { registerChangeRequestReviewRoutes } from './routes/change-request-review';
+import { registerReviewPolicyRoutes } from './routes/review-policy';
 import { registerReviewItemsRoutes } from './routes/review-items';
 import { registerAgentScopeRoutes } from './routes/agent-scope';
+import { registerGrantRequestRoutes } from './routes/grant-requests';
 import { registerAgentCapabilitiesRoutes } from './routes/agent-capabilities';
 import { registerAgentConfigRoutes } from './routes/agent-config';
 import { registerProjectSkillsRoutes } from './routes/project-skills';
@@ -229,6 +234,7 @@ export function registerAllProjectRoutes(): void {
   registerSessionPromptTimingRoutes();
   registerSessionWatchRoutes();
   registerSessionListStateRoutes();
+  registerAgentFileScopeRoutes();
   registerSessionGroupsRoutes();
   registerSessionParticipantsRoutes();
   registerSessionPromptsRoutes();
@@ -241,6 +247,7 @@ export function registerAllProjectRoutes(): void {
   registerSessionRemindersRoutes();
   registerGoalRoutes();
   registerBotRoutes();
+  registerNeedsYouRoutes();
   registerEvalRoutes();
   registerRuntimeTriggersRoutes();
   registerProjectSpacesRoutes();
@@ -251,8 +258,11 @@ export function registerAllProjectRoutes(): void {
   registerPromptAttachmentsRoutes();
   registerDictationRoutes();
   registerChangeRequestActionsRoutes();
+  registerChangeRequestReviewRoutes();
+  registerReviewPolicyRoutes();
   registerReviewItemsRoutes();
   registerAgentScopeRoutes();
+  registerGrantRequestRoutes();
   registerAgentConfigRoutes();
   registerAgentCapabilitiesRoutes();
   registerProjectSkillsRoutes();
@@ -267,7 +277,7 @@ export { projectsApp, projectWebhooksApp, sessionsApp };
 export { registerSessionLookupRoutes };
 // The canonical workspace records (`workspaces/routes.ts` declares the routes).
 export { DATA_BOUNDARY_FIELD, ProjectSchema, WORKSPACE_REGION_FIELD } from './lib/app';
-export { createWorkspace, listCallerWorkspaces, patchWorkspace, readWorkspace } from './routes/workspace-records';
+export { createWorkspace, listCallerWorkspaces, patchWorkspace, readWorkspace, startTrialWorkspaceRoute } from './routes/workspace-records';
 
 // The service surface (git-proxy, session, trigger and manifest helpers).
 export * from './surface';

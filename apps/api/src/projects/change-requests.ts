@@ -13,9 +13,10 @@
  * what.
  */
 
-import { type SQL, and, asc, desc, eq, getTableColumns, gt, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { type SQL, and, asc, desc, eq, getTableColumns, gt, inArray, isNull, like, lt, ne, sql } from 'drizzle-orm';
 import type { ChangeRequest } from '@kortix/api-contract';
 import { changeRequests, configHeldFiles } from '@kortix/db';
+import { agentTreePath, skillTreePath } from '../iam/path-access';
 import { db, withDbTransaction } from '../shared/db';
 import { isUniqueViolation } from '../shared/postgres-errors';
 import { qualifiedColumn } from '../shared/sql-qualified-column';
@@ -113,6 +114,13 @@ const MERGE_PENDING_KEY = 'merge_pending';
  * the merge that runs on it. Its files are rows of `config_held_files`.
  */
 export const HELD_HEAD_REF_PREFIX = 'held:';
+/**
+ * The `head_ref` of a person's suggestion: no id in it. A read view takes
+ * each UUID in a ref for a session (`projectReadView.refsVisible`), so a
+ * person's id there would hide the request from its own author; the person
+ * is `created_by`, and no session is named.
+ */
+export const PERSON_HELD_HEAD_REF = `${HELD_HEAD_REF_PREFIX}person`;
 export const HELD_CHANGE_KEY = 'held_change';
 export const HELD_MERGE_KEY = 'held_merge';
 
@@ -163,11 +171,97 @@ export function withLastActivity(at: Date, metadata: SQL = sql`coalesce(${change
   return sql`(${metadata}) || ${JSON.stringify({ [LAST_ACTIVITY_KEY]: at.toISOString() })}::jsonb`;
 }
 
-/** `metadata` as clients read it: without the internal keys. */
-function publicMetadata(metadata: unknown): Record<string, unknown> {
+/**
+ * The Files tree paths (`/Config/<path>`: `/Config/agents/<name>.yaml`,
+ * `/Config/skills/<slug>`) a reader may not read in view mode (projects/lib/workspace-git-access.ts
+ * `viewHeldRecordHides`): a held change's record names none of them.
+ * `readsFiles`: the reader holds `project.file.read` and only some paths are
+ * closed to them, so a record that names none of those is served whole.
+ */
+export type HiddenTreePath = ((tree: string) => boolean) & { readonly readsFiles?: true };
+
+/** The agents a check's sentence quotes by name (`agent "<name>"`). */
+const QUOTED_AGENT = /\bagent "([^"]+)"/gi;
+/** The sentence of a level short of its need (config-source/apply-change.ts `levelRefusal`), and the tree path it names. */
+const LEVEL_SENTENCE = /^Saving this change needs \w+ on (.+?)(?: \(its sections\))?\. Its author has /;
+const LEVEL_SENTENCE_END = '. Its author has ';
+
+/**
+ * A held change's record (`held_change`) as a reader in view mode reads it:
+ * what accepting it asks (`requires`) without a path, an agent or a skill
+ * whose tree path `hidden` hides, as history leaves such a file out; an
+ * entry of a shape this code does not read is left out too (fail closed).
+ * No `detail`: the sentence of the check that held it names paths and
+ * quotes agents and skills by name (`agent "<name>"`), and only `requires`
+ * is read entry by entry. A reader with `project.file.read` keeps it when
+ * they may read every agent it quotes and the path its {@link LEVEL_SENTENCE}
+ * names, or, for another sentence, when `requires` leaves nothing out. An
+ * author picks the file's name, which can spell the sentence's end: a
+ * sentence that ends twice is not served.
+ */
+function heldRecordFor(record: Record<string, unknown>, hidden: HiddenTreePath): Record<string, unknown> {
+  let whole = true;
+  const keep = <T>(items: unknown, treeOf: (item: unknown) => string | null): T[] | undefined => {
+    if (!Array.isArray(items)) return undefined;
+    const shown = items.filter((item) => {
+      const tree = treeOf(item);
+      return tree !== null && !hidden(tree);
+    }) as T[];
+    if (shown.length < items.length) whole = false;
+    return shown;
+  };
+  const out: Record<string, unknown> = { ...record };
+  const requires = record.requires;
+  if (requires && typeof requires === 'object') {
+    const r = requires as Record<string, unknown>;
+    const text = (item: unknown) => (typeof item === 'string' ? item : null);
+    const paths = keep(r.paths, (item) => (item && typeof item === 'object' && typeof (item as { tree?: unknown }).tree === 'string' ? (item as { tree: string }).tree : null));
+    const reads = keep(r.reads, text);
+    const agents = keep(r.agents, (item) => (typeof item === 'string' ? agentTreePath(item) : null));
+    const skills = keep(r.skills, (item) => (typeof item === 'string' ? skillTreePath(item) : null));
+    out.requires = { ...r, ...(paths ? { paths } : {}), ...(reads ? { reads } : {}), ...(agents ? { agents } : {}), ...(skills ? { skills } : {}) };
+  }
+  if ('detail' in record) {
+    const detail = String(record.detail ?? '');
+    const at = LEVEL_SENTENCE.exec(detail)?.[1];
+    const quoted = [...detail.matchAll(QUOTED_AGENT)].map((match) => agentTreePath(match[1]!));
+    const endsOnce = detail.split(LEVEL_SENTENCE_END).length === 2;
+    const readable = hidden.readsFiles && (at ? endsOnce && !hidden(at) : !!requires && whole) && !quoted.some(hidden);
+    if (!readable) out.detail = null;
+  }
+  return out;
+}
+
+/** The key of a person's merge past the secret check (change-request-merge.ts `secretCheckRecord`). */
+const SECRET_OVERRIDE_KEY = 'secret_override';
+
+/**
+ * `metadata` as clients read it: without the internal keys. With `hidden`
+ * (a reader in view mode some paths are closed to): the held change's
+ * record names no path the reader may not read ({@link heldRecordFor}), and
+ * a secret override names no file (its findings; `findings_total` stays).
+ */
+function publicMetadata(metadata: unknown, hidden: HiddenTreePath | null = null): Record<string, unknown> {
   const all = (metadata as Record<string, unknown> | null) ?? {};
-  if (!INTERNAL_KEYS.some((key) => key in all)) return all;
-  return Object.fromEntries(Object.entries(all).filter(([key]) => !INTERNAL_KEYS.includes(key)));
+  const shown = INTERNAL_KEYS.some((key) => key in all) ? Object.fromEntries(Object.entries(all).filter(([key]) => !INTERNAL_KEYS.includes(key))) : all;
+  if (!hidden) return shown;
+  const record = shown[HELD_CHANGE_KEY];
+  const override = shown[SECRET_OVERRIDE_KEY];
+  return {
+    ...shown,
+    ...(record && typeof record === 'object' ? { [HELD_CHANGE_KEY]: heldRecordFor(record as Record<string, unknown>, hidden) } : {}),
+    ...(override && typeof override === 'object' ? { [SECRET_OVERRIDE_KEY]: { ...(override as Record<string, unknown>), findings: [] } } : {}),
+  };
+}
+
+/**
+ * The auto-merge record as a reader in view mode reads it (`hidden`): no
+ * `reason` (a refusal's sentence, which can name paths and agents), and no
+ * `agent` whose file the reader may not read.
+ */
+function autoMergeFor(record: AutoMergeRecord, hidden: HiddenTreePath | null): AutoMergeRecord {
+  if (!hidden) return record;
+  return { ...record, reason: null, agent: record.agent !== null && hidden(agentTreePath(record.agent)) ? null : record.agent };
 }
 
 export const CR_LATER_HEAD_NOT_MERGED = 'CR_LATER_HEAD_NOT_MERGED';
@@ -208,8 +302,10 @@ export function autoMergeRecordOf(row: Pick<ChangeRequestRow, 'metadata'>): Auto
 export function serializeChangeRequest(
   row: ChangeRequestRow,
   supersededBy: ChangeRequestRef | null = null,
+  hidden: HiddenTreePath | null = null,
 ): ChangeRequest {
-  const autoMerge = autoMergeRecordOf(row);
+  const stored = autoMergeRecordOf(row);
+  const autoMerge = stored ? autoMergeFor(stored, hidden) : null;
   return {
     cr_id: row.crId,
     account_id: row.accountId,
@@ -230,7 +326,7 @@ export function serializeChangeRequest(
     closed_at: row.closedAt?.toISOString() ?? null,
     closed_by: row.closedBy,
     superseded_by: supersededBy,
-    metadata: publicMetadata(row.metadata),
+    metadata: publicMetadata(row.metadata, hidden),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     // Optional, and only where auto-merge ran: a project with the flag off
@@ -248,7 +344,20 @@ export function serializeChangeRequest(
     ...(row.revertCommitSha && row.revertedBy && row.revertedAt
       ? { revert: { commit_sha: row.revertCommitSha, reverted_by: row.revertedBy, reverted_at: row.revertedAt.toISOString() } }
       : {}),
+    auto_dismissed: autoDismissedOf(row.metadata, row.status),
   };
+}
+
+/**
+ * The review stale dismiss (`review-waiting-tick.ts`) as the request shows it:
+ * set only on a closed row; a merge or a reopen after the dismissal wins. Pure.
+ */
+export function autoDismissedOf(metadata: unknown, status?: string): { at: string; after_days: number } | null {
+  if (status !== undefined && status !== 'closed') return null;
+  const raw = (metadata as Record<string, unknown> | null)?.auto_dismissed;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { at, after_days: afterDays } = raw as Record<string, unknown>;
+  return typeof at === 'string' && at && typeof afterDays === 'number' && Number.isFinite(afterDays) ? { at, after_days: afterDays } : null;
 }
 
 export interface ListChangeRequestsForProjectOptions {
@@ -267,6 +376,23 @@ export interface ListChangeRequestsForProjectOptions {
   cursor?: number;
   /** The caller's read filter (`ProjectReadView.where`); absent reads every row. */
   visibleTo?: SQL;
+  /** Only held config changes: a person's suggestion (`person`), an agent session's (`session`), or both (`any`). */
+  held?: ChangeRequestHeldFilter;
+  /** Only these requests (`heldChangesAtTreePath`); empty: none. Absent: no filter. */
+  crIds?: readonly string[];
+  /** A reader in view mode without `project.file.read`: each held change's record names no path it hides. */
+  hidden?: HiddenTreePath | null;
+}
+
+/** The `held` filter of the change request list. */
+export const CHANGE_REQUEST_HELD_FILTERS = ['person', 'session', 'any'] as const;
+export type ChangeRequestHeldFilter = (typeof CHANGE_REQUEST_HELD_FILTERS)[number];
+
+/** The rows of one kind of held config change, by `head_ref` (no git ref has a colon). */
+function heldRequestsWhere(kind: ChangeRequestHeldFilter): SQL {
+  if (kind === 'person') return and(eq(changeRequests.headRef, PERSON_HELD_HEAD_REF), isNull(changeRequests.originSessionId))!;
+  const held = like(changeRequests.headRef, `${HELD_HEAD_REF_PREFIX}%`);
+  return kind === 'session' ? and(held, ne(changeRequests.headRef, PERSON_HELD_HEAD_REF))! : held;
 }
 
 /** A list cursor is the number of the last row of the page (rows are unique by
@@ -295,6 +421,9 @@ export async function listChangeRequestsForProject(
     whereClauses.push(lt(changeRequests.number, options.cursor));
   }
   if (options.visibleTo) whereClauses.push(options.visibleTo);
+  // The suggestion filters (Drive-style Access Plan A6.1) cut the rows before the page; absent, the query is as before.
+  if (options.held) whereClauses.push(heldRequestsWhere(options.held));
+  if (options.crIds) whereClauses.push(options.crIds.length > 0 ? inArray(changeRequests.crId, [...options.crIds]) : sql`false`);
   const limit = Math.min(
     options.limit ?? CHANGE_REQUEST_LIST_DEFAULT_LIMIT,
     CHANGE_REQUEST_LIST_MAX_LIMIT,
@@ -308,7 +437,7 @@ export async function listChangeRequestsForProject(
   const page = rows.slice(0, limit);
   const replaced = await supersededByFor(projectId, page, options.visibleTo);
   return {
-    change_requests: page.map((row) => serializeChangeRequest(row, replaced.get(row.crId) ?? null)),
+    change_requests: page.map((row) => serializeChangeRequest(row, replaced.get(row.crId) ?? null, options.hidden ?? null)),
     next_cursor: rows.length > limit ? String(page[page.length - 1].number) : null,
   };
 }
@@ -725,18 +854,24 @@ export function openChangeRequestsOfSessionBranch(
  * platform closed it (the expiry job, change-request-expiry.ts). A held config
  * change loses its files in the same transaction (`config_held_files`):
  * nothing merges it after, and no merge lands on a closed request.
+ * `metadataPatch` merges its keys into the row's metadata in the same UPDATE
+ * (`dismissal` from a person's dismiss, `auto_dismissed` from the review
+ * stale dismiss).
  */
 export function closeChangeRequest(
   crId: string,
   closedBy: string | null,
-  options: { guard?: SQL } = {},
+  options: { guard?: SQL; metadataPatch?: Record<string, unknown> } = {},
 ): Promise<TransitionResult<ChangeRequestRow>> {
   const now = new Date();
+  const metadata = options.metadataPatch
+    ? { metadata: sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify(options.metadataPatch)}::jsonb` }
+    : {};
   const unclaimed = sql`not coalesce(kortix.try_timestamptz(${changeRequests.metadata} -> ${HELD_MERGE_KEY} ->> 'expires_at') > ${now.toISOString()}::timestamptz, false)`;
   return withDbTransaction(async () => {
     const closed = await transitionStatus(changeRequests, changeRequests.status, CHANGE_REQUEST_TRANSITIONS.close, {
       where: eq(changeRequests.crId, crId),
-      set: { closedAt: now, closedBy, updatedAt: now },
+      set: { closedAt: now, closedBy, updatedAt: now, ...metadata },
       guard: options.guard ? and(options.guard, unclaimed)! : unclaimed,
     });
     if (closed.applied && isHeldChangeRequest(closed.row)) await db.delete(configHeldFiles).where(eq(configHeldFiles.crId, crId));
@@ -744,12 +879,18 @@ export function closeChangeRequest(
   });
 }
 
-/** Reopen a closed request. Lost race: it is open or merged. A reopen is activity (`lastActivityOf`). */
+/**
+ * Reopen a closed request. Lost race: it is open or merged. A reopen is
+ * activity (`lastActivityOf`). Stamps `metadata.reopened_at` (the review
+ * reminder clock reads it) and drops `metadata.dismissal`: the person took the
+ * dismissal back.
+ */
 export function reopenChangeRequest(crId: string): Promise<TransitionResult<ChangeRequestRow>> {
   const now = new Date();
+  const base = sql`(coalesce(${changeRequests.metadata}, '{}'::jsonb) - 'dismissal') || ${JSON.stringify({ reopened_at: now.toISOString() })}::jsonb`;
   return transitionStatus(changeRequests, changeRequests.status, CHANGE_REQUEST_TRANSITIONS.reopen, {
     where: eq(changeRequests.crId, crId),
-    set: { closedAt: null, closedBy: null, updatedAt: now, metadata: withLastActivity(now) },
+    set: { closedAt: null, closedBy: null, updatedAt: now, metadata: withLastActivity(now, base) },
   });
 }
 
@@ -1002,6 +1143,8 @@ export interface RequestedChange {
   text: string;
   by: string; // userId
   at: string; // ISO
+  /** Notes pinned on the outputs with the request (Review reply, mode `changes`): at most 20, each note at most 500 characters. */
+  anchors?: Array<{ path: string; page?: number; slide?: number; sheet?: string; cell?: string; line?: number; note: string }>;
 }
 
 /** Read the requested-changes log off a CR's metadata (safe on any shape). */

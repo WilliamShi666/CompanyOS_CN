@@ -251,7 +251,7 @@
    --ease-default, --shadow-md). `reference` stops Tailwind from also emitting
    them into :root, where `--text-sm: var(--text-sm, …)` would be a cycle. */
 @theme inline reference {
-  /* Bare `rounded` (4px at the default --radius). */
+  /* Bare `rounded` (4px at the default --radius): the sm step. */
   --radius: calc(var(--radius) - 6px);
   /* Line width of `border`, `border-t|x|…` and `divide-*` with no value
      (0.8px unless a host sets --border-width; a browser draws it as the
@@ -355,15 +355,24 @@
 
 @theme inline {
   /* App typography scale. Keep html at 100% so browser and OS zoom
-  /* Standard border radius values */
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
-  /* Standard radius for all main form elements and UI components */
-  --radius-2xl: calc(var(--radius) + 6px);
+  /* The radius ladder (D56), the reference sheet exactly: xs 2, sm 4, md 6,
+     lg 8, xl 10, 2xl 12, 3xl 16, 4xl 20, 5xl 24, full = pill. Every step is an
+     offset from --radius (10px, the xl step), so a host that sets --radius
+     moves the whole ladder. lg is the default corner of every control and row
+     (Button, Input, Textarea, SelectTrigger, Tabs, sidebar rows); xl floating
+     panels; 2xl cards and dialogs. Values: kortix-brand visual-system.json. */
+  --radius-xs: calc(var(--radius) - 8px);
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 4px);
+  --radius-lg: calc(var(--radius) - 2px);
+  --radius-xl: var(--radius);
+  --radius-2xl: calc(var(--radius) + 2px);
+  --radius-3xl: calc(var(--radius) + 6px);
+  --radius-4xl: calc(var(--radius) + 10px);
+  --radius-5xl: calc(var(--radius) + 14px);
   --spacing-sidebar: 1.5rem;
   --animate-accordion-down: accordion-down 0.2s ease-out;
+  --animate-caret-blink: caret-blink 1.25s ease-out infinite;
   --animate-accordion-up: accordion-up 0.2s ease-out;
   --animate-collapsible-down: collapsible-down 0.2s ease-out;
   --animate-collapsible-up: collapsible-up 0.15s ease-out;
@@ -443,6 +452,18 @@
     }
   }
 
+  /* InputOTP's fake caret. */
+  @keyframes caret-blink {
+    0%,
+    70%,
+    100% {
+      opacity: 1;
+    }
+    20%,
+    50% {
+      opacity: 0;
+    }
+  }
   @keyframes accordion-down {
     from {
       height: 0;

@@ -98,7 +98,7 @@ import {
   TrashIcon,
 } from '@phosphor-icons/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 
 const modKey =
   typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -129,7 +129,7 @@ interface SessionSiteHeaderProps {
   live?: boolean;
 }
 
-export function SessionSiteHeader({
+export const SessionSiteHeader = memo(function SessionSiteHeader({
   sessionId,
   sessionTitle,
   isMobileView,
@@ -288,7 +288,7 @@ export function SessionSiteHeader({
       type="button"
       variant="ghost"
       onClick={startRename}
-      className="text-foreground h-7 min-w-0 shrink justify-start rounded-md px-2.5 py-1 transition-[color,background-color] duration-(--duration-normal) ease-out"
+      className="text-foreground min-w-0 shrink justify-start px-2.5 transition-[color,background-color] duration-(--duration-normal) ease-out"
     >
       <span className="min-w-0 truncate">{headerTitle}</span>
     </Button>
@@ -603,7 +603,7 @@ export function SessionSiteHeader({
                   type="button"
                   variant="ghost"
                   onClick={parent.onOpen}
-                  className="text-foreground h-7 shrink-0 gap-1.5 rounded-md px-2 py-1 transition-[color,background-color] duration-(--duration-normal) ease-out"
+                  className="text-foreground shrink-0 gap-1.5 px-2 transition-[color,background-color] duration-(--duration-normal) ease-out"
                 >
                   <Home className="size-3.5 shrink-0" />
                   {tI18nHardcoded.raw('i18nComplete.text3a78695388b3')}
@@ -673,11 +673,11 @@ export function SessionSiteHeader({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon"
                     aria-label={tI18nHardcoded.raw(
                       'componentsProjectsProjectSessionList.line312JsxAttrAriaLabelSessionActions',
                     )}
-                    className="text-foreground data-[state=open]:bg-card shrink-0 rounded-md transition-[color,background-color,transform] duration-(--duration-normal) ease-out active:scale-[0.96]"
+                    className="text-foreground data-[state=open]:bg-card shrink-0 transition-[color,background-color,transform] duration-(--duration-normal) ease-out active:scale-[0.96]"
                   >
                     <CaretDownIcon className="size-3.5" />
                   </Button>
@@ -753,8 +753,8 @@ export function SessionSiteHeader({
                   {rightPaneLabel}
                   {!isMobileViewport && (
                     <KbdGroup>
-                      <Kbd className="font-mono">{modKey}</Kbd>
-                      <Kbd className="font-mono">I</Kbd>
+                      <Kbd>{modKey}</Kbd>
+                      <Kbd>I</Kbd>
                     </KbdGroup>
                   )}
                 </span>
@@ -762,7 +762,7 @@ export function SessionSiteHeader({
             >
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="icon"
                 aria-label={rightPaneLabel}
                 aria-expanded={rightPaneOpen}
                 aria-keyshortcuts={isMobileViewport ? undefined : 'Meta+I Control+I'}
@@ -789,7 +789,7 @@ export function SessionSiteHeader({
                 <Hint key={view} side="bottom" sideOffset={4} label={label}>
                   <Button
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon"
                     aria-label={label}
                     onClick={() => openSessionQuickView(view, 'header')}
                     className="text-foreground cursor-pointer transition-colors active:scale-[0.96]"
@@ -810,7 +810,7 @@ export function SessionSiteHeader({
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon"
                     aria-label={tI18nHardcoded.raw('i18nComplete.text96f0c06bbcb7')}
                     className="text-foreground cursor-pointer transition-colors active:scale-[0.96] lg:hidden"
                   >
@@ -837,8 +837,8 @@ export function SessionSiteHeader({
             {/* The one Share entry point (it left the session menu). Shown to
                 everyone in the session: the owner changes access here,
                 everyone else reads who has it. The embed snippet lives in the
-                session menu (KRTX-4639), not in the access dialog. `xs` is h-7,
-                the row's 28px control size. Below `md` (the same 768px as
+                session menu (KRTX-4639), not in the access dialog. `sm` is h-8,
+                the row's 29px control size. Below `md` (the same 768px as
                 `isMobileViewport`) it is the first row of the session menu. */}
             {/* Who can open the session; hover lists them. Renders for two or
                 more people. */}
@@ -848,10 +848,9 @@ export function SessionSiteHeader({
             {shareInMenu && !isMobileViewport && (
               <Button
                 variant="secondary"
-                size="xs"
                 aria-label={shareLabel}
                 onClick={() => setShareOpen(true)}
-                className="cursor-pointer rounded-md active:scale-[0.96]"
+                className="cursor-pointer rounded-lg active:scale-[0.96]"
               >
                 <Share />
                 {tI18nHardcoded.raw('i18nComplete.text29887a5ff984')}
@@ -904,4 +903,4 @@ export function SessionSiteHeader({
       )}
     </>
   );
-}
+});

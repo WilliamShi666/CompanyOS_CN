@@ -178,7 +178,7 @@ export function CreditActivityFeed({ rows }: { rows: CreditTransactionRow[] }) {
             <li key={row.id} className="flex items-center gap-3 px-4 py-3">
               <span
                 aria-hidden="true"
-                className={cn('flex size-9 shrink-0 items-center justify-center rounded-sm', tile)}
+                className={cn('flex size-9 shrink-0 items-center justify-center rounded-md', tile)}
               >
                 <Icon weight="fill" className={cn('size-4', glyph)} />
               </span>

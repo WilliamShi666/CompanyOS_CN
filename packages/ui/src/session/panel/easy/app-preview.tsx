@@ -455,7 +455,7 @@ export function AppPreview({
             detail={slow ? previewSlowReason({ port }) : undefined}
             action={
               slow ? (
-                <Button variant="outline" size="sm" className="gap-1.5" onClick={reload}>
+                <Button variant="outline" className="gap-1.5" onClick={reload}>
                   {tI18nComplete.raw('textbdc090ec61e3')}
                 </Button>
               ) : undefined
@@ -475,13 +475,13 @@ export function AppPreview({
                `previewErrorReason`. */
             description={previewErrorReason({ sandbox: sandboxHealth, port })}
             action={
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={reload}>
+              <Button variant="outline" className="gap-1.5" onClick={reload}>
                 {tI18nComplete.raw('text942087cc2d41')}
               </Button>
             }
             secondaryAction={
               onSendToAgent ? (
-                <Button size="sm" className="gap-1.5" onClick={onSendToAgent}>
+                <Button className="gap-1.5" onClick={onSendToAgent}>
                   <SparklesSolid weight="fill" className="size-3.5 shrink-0" />
                   {tI18nComplete.raw('text77a860cbc585')}
                 </Button>
@@ -581,7 +581,7 @@ function AppPreviewToolbar({
               track('app_opened_new_tab');
               window.open(openUrl || previewUrl, '_blank', 'noopener,noreferrer');
             }}
-            className="size-7 shrink-0 active:scale-[0.96]"
+            className="shrink-0 active:scale-[0.96]"
           >
             <ArrowSquareOutIcon className="size-3.5" />
           </Button>

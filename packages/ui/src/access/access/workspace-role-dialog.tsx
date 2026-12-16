@@ -347,7 +347,7 @@ export function WorkspaceRoleDialog({
 
   return (
     <Modal open={target !== null} onOpenChange={resetAndClose}>
-      <ModalContent className="sm:max-w-md">
+      <ModalContent className="lg:max-w-md">
         <ModalHeader>
           <ModalTitle>{t('title', { name: target?.label ?? '' })}</ModalTitle>
           <ModalDescription>{t('description')}</ModalDescription>
@@ -372,11 +372,10 @@ export function WorkspaceRoleDialog({
           />
         </ModalBody>
         <ModalFooter>
-          <Button variant="outline-ghost" size="sm" disabled={save.isPending} onClick={() => resetAndClose(false)}>
+          <Button variant="outline" disabled={save.isPending} onClick={() => resetAndClose(false)}>
             {t('cancel')}
           </Button>
           <Button
-            size="sm"
             className="gap-1.5"
             disabled={save.isPending || !diff.dirty}
             onClick={() => save.mutate()}

@@ -108,7 +108,7 @@ export function AgentMark({
       style={{ ...agentMarkVars(slug), width: tile, height: tile }}
       className={cn(
         'inline-flex shrink-0 items-center justify-center bg-(--mark-tile)',
-        size >= 28 ? 'rounded-md' : 'rounded-sm',
+        size >= 28 ? 'rounded-lg' : 'rounded-md',
         agentMarkTileClass(slug),
         className,
       )}

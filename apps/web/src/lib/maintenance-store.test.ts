@@ -369,7 +369,7 @@ describe('background reconcile', () => {
 });
 
 describe('stale CI rollout notice', () => {
-  // The notice scripts/ci-maintenance-banner.sh raises; updatedAt is stamped by the API.
+  // The notice scripts/ci-rollout-notice.ts raises, with updatedAt stamped at the write.
   const RAISED_AT = '2026-12-07T19:16:14.527Z';
   const raisedMs = Date.parse(RAISED_AT);
   const LIFETIME_MS = 3 * 3_600_000;

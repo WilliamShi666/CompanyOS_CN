@@ -173,13 +173,13 @@ export function MaintenanceBanner({ config }: MaintenanceBannerProps) {
     >
       <div
         className={cn(
-          'bg-background relative flex items-start gap-3 rounded-lg border p-4 shadow-md',
+          'bg-background relative flex items-start gap-3 rounded-xl border p-4 shadow-md',
           lc.border,
         )}
       >
         <span
           className={cn(
-            'flex size-10 shrink-0 items-center justify-center rounded-sm border',
+            'flex size-10 shrink-0 items-center justify-center rounded-md border',
             lc.tile,
           )}
         >
@@ -201,8 +201,7 @@ export function MaintenanceBanner({ config }: MaintenanceBannerProps) {
           )}
           {config.statusUrl && (
             <Button
-              variant="transparent"
-              size="sm"
+              variant="ghost"
               onClick={handleStatusClick}
               className="text-muted-foreground hover:text-foreground mt-2 h-auto gap-1 p-0 text-xs"
             >
@@ -219,7 +218,7 @@ export function MaintenanceBanner({ config }: MaintenanceBannerProps) {
             type="button"
             aria-label={tHardcodedUi.raw('i18nComplete.text48845bff334a')}
             onClick={handleDismiss}
-            className="text-muted-foreground hover:text-foreground hover:bg-muted-foreground/10 focus-visible:ring-ring absolute top-2.5 right-2.5 flex size-7 items-center justify-center rounded-md transition-colors focus-visible:ring-2 active:scale-[0.96]"
+            className="text-muted-foreground hover:text-foreground hover:bg-muted-foreground/10 focus-visible:ring-ring absolute top-2.5 right-2.5 flex size-7 items-center justify-center rounded-lg transition-colors focus-visible:ring-2 active:scale-[0.96]"
           >
             <X className="size-3.5" />
           </button>

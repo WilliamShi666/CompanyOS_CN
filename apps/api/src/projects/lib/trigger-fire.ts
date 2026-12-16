@@ -16,6 +16,8 @@ import { renderSessionKey, triggerFilterMatches } from './trigger-payload';
 import { keepRunFailure } from '../trigger-execution-store';
 import { TRIGGER_REUSE_RETIRED_AT } from './trigger-run-outcome';
 import { disableSessionReminder, reminderPromptText } from './session-reminders';
+import { reopenAgentChatRun } from './agent-bots/runs';
+import { postThreadNotice, workerThreadOf } from './agent-bots/messages';
 import { triggerTargetOf } from './runtime-triggers';
 import { accountMemberRow } from '../../iam/membership-read';
 import type { TriggerFireSource } from './trigger-webhook-auth';
@@ -30,7 +32,7 @@ import { triggerChecksOverlap, triggerOverlapReason } from './trigger-overlap';
 import { captureAccountProductEvent } from '../../iam/account-analytics';
 import { admitReminderFire, goalForSession, goalSuccessorAllowed, goalSuccessorMetadata } from '../goals/admission';
 import { GOAL_SESSION_SOURCE } from '../goals/effects';
-import { goalHarnessBody } from '../goals/rules';
+import { goalFileScopeFolder, goalHarnessBody } from '../goals/rules';
 
 /**
  * Find a user we can attribute trigger-spawned sessions to. Git-backed
@@ -436,6 +438,8 @@ async function fireGitTriggerOnce(input: {
   capacityRouting?: { intendedModel: string; model: string; reason: string };
   /** Authenticated session dispatcher; never supplied by the payload. */
   callerSessionId?: string | null;
+  /** A session dispatcher that is not the new session's parent (a replay): it still cuts its file scope (session-lifecycle/file-scope.ts). */
+  fileScopeFromSessionId?: string | null;
   /** The workspace event this fire reacts to (events/log.ts): a session it starts records it as its cause. */
   causedByEventId?: string | null;
   /** The platform notice the prompt carries into an existing session (enqueueTriggerPrompt). */
@@ -653,12 +657,16 @@ async function fireSessionReminder(
     : 'no-session';
   if (typeof outcome === 'object') return outcome;
   if (outcome === 'queued' || outcome === 'deduped') {
+    // A fire into a Bot task's session re-opens its run, and a done task (`kortix_v2_ux`). Never throws.
+    if (outcome === 'queued') await reopenAgentChatRun(project.metadata, sessionId!);
     return { status: 'queued', sessionId: sessionId!, deduped: outcome === 'deduped', reason: 'prompt queued for delivery' };
   }
   if (outcome === 'not-in-channel') return { status: 'failed', ...REMINDER_AUTHOR_NOT_IN_CHANNEL, retryable: false };
   // A failed box is not a decision to stop; a deleted session is. The reminder
   // carries on in a successor session, so work kept in Files outlives a box.
   if (outcome === 'failed' && sessionId) return fireReminderSuccessor(input, runAs, sessionId);
+  const inThread = sessionId ? await remindInWorkerThread(input, sessionId) : null;
+  if (inThread) return inThread;
   await disableSessionReminder(project.projectId, spec.slug, new Date());
   return {
     status: 'failed',
@@ -666,6 +674,38 @@ async function fireSessionReminder(
     errorCode: 'reminder_session_gone',
     retryable: false,
   };
+}
+
+/** The notice a reminder posts in its thread. A leading "Remind me about:" is dropped. Pure. */
+export function reminderNoticeText(prompt: string): string {
+  const full = prompt.trim().replace(/^remind me about:\s*/i, '').replace(/[.\s]+$/, '').replace(/\s+/g, ' ');
+  // A reminder on a long reply names it in one short line, not the whole reply.
+  const text = full.length > 160 ? `${full.slice(0, 157).trimEnd()}…` : full;
+  return text ? `Reminder: ${text}. Reply to pick it up.` : 'Reminder. Reply to pick it up.';
+}
+
+/**
+ * A reminder on a thread's worker session that failed or was deleted. A new
+ * session would be an orphan no one reads, so none starts: the reminder is
+ * posted in the thread as a notice, where a reply starts a worker. A one-time
+ * reminder then stops; a repeating one stays on and posts again next time.
+ * A notice that is not stored fails the fire (retryable), so no reminder is
+ * lost. Null when the session is no thread worker.
+ */
+async function remindInWorkerThread(
+  input: Parameters<typeof fireGitTrigger>[0],
+  sessionId: string,
+): Promise<Awaited<ReturnType<typeof fireGitTrigger>> | null> {
+  const { spec, project } = input;
+  const thread = await workerThreadOf(sessionId);
+  if (!thread) return null;
+  const key = `reminder:${spec.slug}:${input.idempotencyKey ?? sessionId}`;
+  const posted = await postThreadNotice(thread.chatId, thread.threadRootId, key, reminderNoticeText(spec.promptTemplate ?? ''));
+  if (!posted) {
+    return { status: 'failed', error: 'The reminder could not be posted in its thread', errorCode: 'reminder_notice_failed', retryable: true };
+  }
+  if (!spec.cron) await disableSessionReminder(project.projectId, spec.slug, new Date());
+  return { status: 'fired' };
 }
 
 /**
@@ -679,6 +719,8 @@ async function fireReminderSuccessor(
   failedSessionId: string,
 ): ReturnType<typeof fireGitTrigger> {
   const { spec, project } = input;
+  const inThread = await remindInWorkerThread(input, failedSessionId);
+  if (inThread) return inThread;
   // A goal's owner failed: the successor becomes the goal's owner (adopted in
   // its post-create step), within the goal's session cap.
   const goal = await goalSuccessorAllowed(project.projectId, spec.slug);
@@ -711,6 +753,8 @@ async function fireReminderSuccessor(
     userId: actor,
     requestingPrincipalType: 'human',
     callerSessionId: failedSessionId,
+    // A goal's successor is a session of that goal: it keeps the goal's folder (drives/own-files.ts withGoalFolder).
+    fileScopeGoalFolder: goal.goal ? goalFileScopeFolder(goal.goal) : null,
     request: input.request,
     queuePolicy: 'on_backpressure',
     idempotencyKey: input.idempotencyKey ?? null,
@@ -847,6 +891,9 @@ async function createGitTriggerSession(
     // account-local policy. Queued creates resolve it when the worker runs.
     visibility: 'private',
     callerSessionId: input.callerSessionId,
+    // The file scope also follows a dispatcher that is not the parent, and the session that emitted the cause event.
+    fileScopeFromSessionId: input.fileScopeFromSessionId ?? null,
+    fileScopeCauseEventId: input.causedByEventId ?? null,
     request: input.request,
     queuePolicy: 'on_backpressure',
     idempotencyKey: input.idempotencyKey ?? null,

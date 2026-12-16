@@ -129,8 +129,28 @@ describe('CnE2bProvider', () => {
       transport: 'websocket',
     });
     expect(ptyIngress.effectivePort).toBe(8000);
-    expect(ptyIngress.websocket?.userContextQueryParam).toBe('__kortix_user_context');
-    expect(ptyIngress.websocket?.queryDefaults).toEqual({ cursor: '0' });
+    expect(ptyIngress.url).toBe('https://8000-sbx-cn-1.cn-hangzhou.sandbox.aliyuncs.com');
+    expect(ptyIngress.headers).toEqual({ 'e2b-traffic-access-token': 'traffic_tok_secret_value' });
+    expect(ptyIngress.websocket).toEqual({
+      keepaliveMs: 25_000,
+      proactiveRotateMs: 48_000,
+      queryDefaults: { cursor: '0' },
+    });
+    expect('userContextQueryParam' in (ptyIngress.websocket ?? {})).toBe(false);
+
+    const daemonWsRoute = provider.routeIngress({
+      port: 8000,
+      path: '/kortix/chrome/bridge',
+      transport: 'websocket',
+    });
+    expect(daemonWsRoute).toEqual({
+      effectivePort: 8000,
+      websocket: {
+        keepaliveMs: 25_000,
+        proactiveRotateMs: 48_000,
+      },
+    });
+    expect('userContextQueryParam' in (daemonWsRoute.websocket ?? {})).toBe(false);
 
     const endpoint = await provider.resolveEndpoint('sbx-cn-1');
     expect(endpoint.headers['e2b-traffic-access-token']).toBe('traffic_tok_secret_value');

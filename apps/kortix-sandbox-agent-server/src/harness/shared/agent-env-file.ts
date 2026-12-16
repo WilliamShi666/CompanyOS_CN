@@ -109,6 +109,12 @@ function renderShellEnv(
     '# (BASH_ENV + /etc/profile.d). Do not edit.',
     // A crash dump carries this whole environment; on 2026-10-04 one was committed.
     'ulimit -c 0 2>/dev/null || true',
+    // A person's terminal (`personTerminalEnv` sets the variable, the agent's
+    // shells never do): its computer-link shims go first on PATH. The daemon
+    // puts them there, but the terminal is a login shell and /etc/profile sets
+    // PATH from scratch, so `open`, `xdg-open` and `pbpaste` ran the sandbox's
+    // own tools. A fixed line, not data: no project value reaches PATH.
+    'case ":$PATH:" in *":${KORTIX_TERMINAL_SHIM_DIR:-}:"*) ;; *) [ -n "${KORTIX_TERMINAL_SHIM_DIR:-}" ] && [ -d "$KORTIX_TERMINAL_SHIM_DIR" ] && PATH="$KORTIX_TERMINAL_SHIM_DIR:$PATH" ;; esac',
   ]
   for (const name of bootNames) {
     if (isUnsafeName(name)) continue

@@ -175,7 +175,6 @@ export default function ImageGenRunPage() {
             {(Object.keys(SHAPES) as Shape[]).map((one) => (
               <Button
                 key={one}
-                size="xs"
                 variant={one === shape ? 'secondary' : 'ghost'}
                 aria-pressed={one === shape}
                 onClick={() => setShape(one)}

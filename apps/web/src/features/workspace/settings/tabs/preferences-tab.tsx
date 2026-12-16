@@ -15,6 +15,8 @@
  *
  * Reduce motion (2026-11-14) sits between them: it also changes the app
  * everywhere, and it is a per-device setting like the keyboard modifier.
+ * Tabs (2026-12-15, desktop app only) follows it: the title-bar tab strip,
+ * on by default since the `desktop_tabs` flag graduated, per device.
  *
  * `PreferencesTabView` is the pure, props-only half. Its localized copy is a
  * required prop, so the view cannot render user-facing fallback text from the
@@ -45,7 +47,7 @@ import {
   setDesktopQuickEntryShortcut,
   type DesktopQuickEntryShortcut,
 } from '@kortix/ui/internal/lib/desktop';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useUserPreferencesStore, type TabSwitchModifier } from '@kortix/ui/internal/stores/user-preferences-store';
 import { useReduceMotionSetting } from '@kortix/ui/internal/hooks/use-reduced-motion';
 import { useTranslations } from '@/i18n/use-translations';
@@ -58,6 +60,8 @@ export interface PreferencesCopy {
   languageDescription: string;
   motionTitle: string;
   motionDescription: string;
+  tabsTitle: string;
+  tabsDescription: string;
   keyboardTitle: string;
   keyboardDescription: string;
   modifierKey: string;
@@ -137,6 +141,9 @@ interface PreferencesTabViewProps {
   reduceMotion?: boolean;
   onReduceMotionChange?: (reduce: boolean) => void;
 
+  // Desktop tabs. Desktop app only; null hides the row.
+  desktopTabs?: { enabled: boolean; onChange: (enabled: boolean) => void } | null;
+
   // Keyboard shortcuts
   keyboardModifier?: TabSwitchModifier;
   onKeyboardModifierChange?: (value: TabSwitchModifier) => void;
@@ -153,6 +160,7 @@ export function PreferencesTabView({
   onLocaleChange = () => {},
   reduceMotion = false,
   onReduceMotionChange = () => {},
+  desktopTabs = null,
   keyboardModifier = 'ctrl',
   onKeyboardModifierChange = () => {},
   modifierLabel = 'Ctrl',
@@ -188,6 +196,16 @@ export function PreferencesTabView({
             aria-label={copy.motionTitle}
           />
         </SettingsRow>
+        {desktopTabs ? (
+          <SettingsRow label={copy.tabsTitle} description={copy.tabsDescription}>
+            <Switch
+              id="preferences-desktop-tabs"
+              checked={desktopTabs.enabled}
+              onCheckedChange={desktopTabs.onChange}
+              aria-label={copy.tabsTitle}
+            />
+          </SettingsRow>
+        ) : null}
       </SettingsRowGroup>
 
       {/* Keyboard shortcuts: a section label over the settings card, then the list. */}
@@ -256,7 +274,7 @@ export function PreferencesTabView({
           {shortcuts.map((s) => (
             <div key={s.label} className="flex items-center justify-between gap-4 px-4 py-3">
               <span className="text-foreground text-sm">{s.label}</span>
-              <kbd className="bg-muted text-muted-foreground inline-flex h-6 items-center rounded-sm border px-2 font-mono text-xs whitespace-nowrap">
+              <kbd className="bg-muted text-muted-foreground inline-flex h-6 items-center rounded-md border px-2 font-mono text-xs whitespace-nowrap">
                 {s.keys}
               </kbd>
             </div>
@@ -277,6 +295,8 @@ export function PreferencesTab() {
   const modifierLabel = useUserPreferencesStore((s) => s.getModifierLabel());
   const reduceMotion = useReduceMotionSetting();
   const setReduceMotion = useUserPreferencesStore((s) => s.setReduceMotion);
+  const desktopTabsOn = useUserPreferencesStore((s) => s.preferences.desktopTabs !== false);
+  const setDesktopTabs = useUserPreferencesStore((s) => s.setDesktopTabs);
 
   // `useLanguage` reads the signed-in user (via `useAuth`) for its persisted
   // locale, so this container only ever runs this read while mounted, i.e.
@@ -297,35 +317,60 @@ export function PreferencesTab() {
     };
   }, []);
 
-  const copy: PreferencesCopy = {
-    title: t('title'),
-    description: t('description'),
-    languageTitle: t('languageTitle'),
-    languageDescription: t('languageDescription'),
-    motionTitle: t('motionTitle'),
-    motionDescription: t('motionDescription'),
-    keyboardTitle: t('keyboardTitle'),
-    keyboardDescription: t('keyboardDescription'),
-    modifierKey: t('modifierKey'),
-    shortcuts: {
-      newTab: t('shortcuts.newTab'),
-      closeActiveTab: t('shortcuts.closeActiveTab'),
-      reopenClosedTab: t('shortcuts.reopenClosedTab'),
-      nextTab: t('shortcuts.nextTab'),
-      previousTab: t('shortcuts.previousTab'),
-      nextTabAlt: t('shortcuts.nextTabAlt'),
-      previousTabAlt: t('shortcuts.previousTabAlt'),
-      switchToTabRange: t('shortcuts.switchToTabRange'),
-      switchToLastTab: t('shortcuts.switchToLastTab'),
-      newSession: t('shortcuts.newSession'),
-      commandPalette: t('shortcuts.commandPalette'),
-      switchWorkspace: t('shortcuts.switchWorkspace'),
-      settings: t('shortcuts.settings'),
-      toggleLeftSidebar: t('shortcuts.toggleLeftSidebar'),
-      toggleRightSidebar: t('shortcuts.toggleRightSidebar'),
-      toggleSessionActionPanel: t('shortcuts.toggleSessionActionPanel'),
-    },
-  };
+  const copy = useMemo<PreferencesCopy>(
+    () => ({
+      title: t('title'),
+      description: t('description'),
+      languageTitle: t('languageTitle'),
+      languageDescription: t('languageDescription'),
+      motionTitle: t('motionTitle'),
+      motionDescription: t('motionDescription'),
+      tabsTitle: t('tabsTitle'),
+      tabsDescription: t('tabsDescription'),
+      keyboardTitle: t('keyboardTitle'),
+      keyboardDescription: t('keyboardDescription'),
+      modifierKey: t('modifierKey'),
+      shortcuts: {
+        newTab: t('shortcuts.newTab'),
+        closeActiveTab: t('shortcuts.closeActiveTab'),
+        reopenClosedTab: t('shortcuts.reopenClosedTab'),
+        nextTab: t('shortcuts.nextTab'),
+        previousTab: t('shortcuts.previousTab'),
+        nextTabAlt: t('shortcuts.nextTabAlt'),
+        previousTabAlt: t('shortcuts.previousTabAlt'),
+        switchToTabRange: t('shortcuts.switchToTabRange'),
+        switchToLastTab: t('shortcuts.switchToLastTab'),
+        newSession: t('shortcuts.newSession'),
+        commandPalette: t('shortcuts.commandPalette'),
+        switchWorkspace: t('shortcuts.switchWorkspace'),
+        settings: t('shortcuts.settings'),
+        toggleLeftSidebar: t('shortcuts.toggleLeftSidebar'),
+        toggleRightSidebar: t('shortcuts.toggleRightSidebar'),
+        toggleSessionActionPanel: t('shortcuts.toggleSessionActionPanel'),
+      },
+    }),
+    [t],
+  );
+
+  const quickEntry = useMemo<QuickEntryShortcutSetting | null>(
+    () =>
+      quickEntryState
+        ? {
+            copy: {
+              title: t('quickEntryTitle'),
+              description: t('quickEntryDescription'),
+              off: t('quickEntryOff'),
+              inUse: t('quickEntryInUse'),
+            },
+            state: quickEntryState,
+            onChange: (shortcut) =>
+              void setDesktopQuickEntryShortcut(shortcut).then((state) => {
+                if (state) setQuickEntryState(state);
+              }),
+          }
+        : null,
+    [quickEntryState, t],
+  );
 
   return (
     <PreferencesTabView
@@ -335,28 +380,13 @@ export function PreferencesTab() {
       onLocaleChange={(next) => void setLanguage(next)}
       reduceMotion={reduceMotion}
       onReduceMotionChange={setReduceMotion}
+      desktopTabs={isDesktop() ? { enabled: desktopTabsOn, onChange: setDesktopTabs } : null}
       keyboardModifier={keyboardModifier}
       onKeyboardModifierChange={(modifier) =>
         setKeyboardPreferences({ tabSwitchModifier: modifier, closeTabModifier: modifier })
       }
       modifierLabel={modifierLabel}
-      quickEntry={
-        quickEntryState
-          ? {
-              copy: {
-                title: t('quickEntryTitle'),
-                description: t('quickEntryDescription'),
-                off: t('quickEntryOff'),
-                inUse: t('quickEntryInUse'),
-              },
-              state: quickEntryState,
-              onChange: (shortcut) =>
-                void setDesktopQuickEntryShortcut(shortcut).then((state) => {
-                  if (state) setQuickEntryState(state);
-                }),
-            }
-          : null
-      }
+      quickEntry={quickEntry}
     />
   );
 }

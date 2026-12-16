@@ -25,6 +25,13 @@ test('getReviewSummary reads the needs-you counts, not the list', async () => {
   expect(summary).toEqual({ needs_you_total: 3, needs_you_by_session: { s1: 2 } });
 });
 
+test('getReviewSummary carries how many items Waiting and Done hold', async () => {
+  nextBody = { needs_you_total: 3, needs_you_by_session: {}, segment_totals: { waiting: 0, done: 12 } };
+  const summary = await getReviewSummary('P1');
+  const totals: { waiting: number; done: number } | undefined = summary.segment_totals;
+  expect(totals).toEqual({ waiting: 0, done: 12 });
+});
+
 test('listReviewItems sends the page query and returns next_cursor', async () => {
   nextBody = { review_items: [], next_cursor: 'c2' };
   const page = await listReviewItems('P1', {
@@ -62,4 +69,11 @@ test('bulkActReviewItems returns one typed result per id', async () => {
     res.results?.[1]?.code;
   expect(code).toBe('expired');
   expect(res.updated).toBe(1);
+});
+
+test('listReviewItems returns low_risk_ready_total over every page', async () => {
+  nextBody = { review_items: [], next_cursor: null, low_risk_ready_total: 45 };
+  const page = await listReviewItems('P1', { segment: 'needs_you' });
+  const total: number | undefined = page.low_risk_ready_total;
+  expect(total).toBe(45);
 });

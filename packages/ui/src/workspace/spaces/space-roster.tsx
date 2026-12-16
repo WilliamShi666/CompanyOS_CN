@@ -30,14 +30,14 @@ export function SpaceRosterButton({ projectId, people, onViewAll }: { projectId:
   const label = t('rosterPeople', { count: people.length });
 
   return (
-    <HoverCard open={open} onOpenChange={setOpen} openDelay={300} closeDelay={100}>
+    <HoverCard open={open} onOpenChange={setOpen}>
       <HoverCardTrigger asChild>
         <button
           type="button"
           aria-label={label}
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
-          className="hover:bg-hover focus-visible:ring-ring data-[state=open]:bg-hover flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-md px-1.5 outline-none focus-visible:ring-2"
+          className="hover:bg-hover focus-visible:ring-ring data-[state=open]:bg-hover flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 outline-none focus-visible:ring-2"
         >
           {people.length > 0 ? (
             <span className="flex items-center gap-1">
@@ -91,7 +91,6 @@ export function SpaceRosterButton({ projectId, people, onViewAll }: { projectId:
         <div className="border-t p-1">
           <Button
             variant="ghost"
-            size="sm"
             className="w-full justify-start font-normal"
             onClick={() => {
               setOpen(false);

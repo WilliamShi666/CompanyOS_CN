@@ -81,8 +81,15 @@ export function bindProjectOperationsReview(projectId: string) {
     },
 
     /**
-     * Bots (`kortix_bot` flag): the point of contact people chat with. `chat(botId)`
-     * gets or creates the Bot's one shared chat; open its `session_id` as a session.
+     * What waits on the caller across the workspace (`kortix_v2_ux` flag):
+     * `{ items, resolved_today, by_bot }`. `{ bot }` keeps one Bot's items.
+     */
+    needsYou: (options?: P.NeedsYouOptions) => P.getNeedsYou(projectId, options),
+
+    /**
+     * Bots (`kortix_v2_ux` flag). v1: a Bot is a primary agent; `bot_id` is its
+     * slug. `chat(botId)` gets or creates the caller's one-to-one chat; open
+     * its `session_id` as a session.
      */
     bots: {
       /** The Bots the caller can use; `{ archived: true }` adds archived ones the caller can configure. */
@@ -90,29 +97,71 @@ export function bindProjectOperationsReview(projectId: string) {
       create: (input: P.BotCreateInput) => P.createBot(projectId, input),
       get: (botId: string) => P.getBot(projectId, botId),
       update: (botId: string, input: P.BotUpdateInput) => P.updateBot(projectId, botId, input),
+      /** @deprecated Bots v1 retired this route (410 bot_route_retired). Kept permanently. */
       archive: (botId: string) => P.archiveBot(projectId, botId),
+      /** @deprecated Bots v1 retired this route (410 bot_route_retired). Kept permanently. */
       unarchive: (botId: string) => P.unarchiveBot(projectId, botId),
-      /** The Bot's one chat: `{ session_id, generation, previous_session_ids, member_count }`. */
-      chat: (botId: string) => P.openBotChat(projectId, botId),
+      /** The caller's chat with the Bot: `{ session_id, generation, previous_session_ids, member_count }`. */
+      chat: (botId: string, options?: P.BotChatOpenOptions) => P.openBotChat(projectId, botId, options),
+      /** One page of the caller's DM with the Bot, oldest first: `{ messages, has_more }`. `{ before }` reads older ones. */
+      messages: (botId: string, options?: P.BotMessageListOptions) => P.listBotMessages(projectId, botId, options),
+      /** Send a person's message to the caller's chat with the Bot: `{ message_id, text, files?, thread_root_id? }` → the stored message. */
+      send: (botId: string, input: P.BotMessageSendInput) => P.sendBotMessage(projectId, botId, input),
       runs: (botId: string) => P.listBotRuns(projectId, botId),
-      /** What the Bot asks a person to do. */
+      /** Mark the caller's chat with the Bot read (`unread` turns false). */
+      read: (botId: string) => P.markBotRead(projectId, botId),
+      /** The working sessions of all the caller's Bot chats, newest first. */
+      allRuns: () => P.listAllBotRuns(projectId),
+      /**
+       * The caller's Bot tasks. `list({ bot, view, limit })` → `{ tasks, counts }`;
+       * `get(taskId)` adds the report, outputs, reminders and open asks;
+       * `create(botId, { task_id, title, brief })` starts one; `update(taskId, { title, state })`.
+       * `list({ view: 'suggested' })` lists the tasks a Bot suggested; `update(taskId, { state: 'started' })`
+       * starts one and `{ state: 'archived' }` dismisses it; `requestSuggestions(botId)` asks the Bot for more.
+       */
+      tasks: {
+        list: (options?: P.BotTaskListOptions) => P.listBotTasks(projectId, options),
+        get: (taskId: string) => P.getBotTask(projectId, taskId),
+        create: (botId: string, input: P.BotTaskCreateInput) => P.createBotTask(projectId, botId, input),
+        update: (taskId: string, input: P.BotTaskUpdateInput) => P.updateBotTask(projectId, taskId, input),
+        requestSuggestions: (botId: string) => P.requestBotSuggestions(projectId, botId),
+      },
+      /** @deprecated Bots v1 retired this route (410 bot_route_retired). Kept permanently. Read `needsYou()`. */
       inbox: {
         list: (...a: DropFirst<Parameters<typeof P.listBotInbox>>) => P.listBotInbox(projectId, ...a),
         /** `resolve(botId, itemId, { answer })`: the answer goes to the session that raised it. */
         resolve: (...a: DropFirst<Parameters<typeof P.resolveBotInboxItem>>) => P.resolveBotInboxItem(projectId, ...a),
       },
-      /** The Channels (spaces) the Bot is a member of. */
+      /** @deprecated Bots v1 retired this route (410 bot_route_retired). Kept permanently. */
       channels: {
         list: (botId: string) => P.listBotChannels(projectId, botId),
         add: (botId: string, spaceId: string) => P.addBotChannel(projectId, botId, spaceId),
         remove: (botId: string, spaceId: string) => P.removeBotChannel(projectId, botId, spaceId),
       },
-      /** The people and groups a private Bot is shared with (`share` adds and removes). */
+      /** @deprecated Bots v1 retired this route (410 bot_route_retired). Kept permanently. */
       members: {
         list: (botId: string) => P.listBotMembers(projectId, botId),
         add: (botId: string, principalType: P.BotMemberPrincipalType, principalId: string) => P.addBotMember(projectId, botId, principalType, principalId),
         remove: (botId: string, principalType: P.BotMemberPrincipalType, principalId: string) =>
           P.removeBotMember(projectId, botId, principalType, principalId),
+      },
+    },
+
+    /** @deprecated Channels were removed: every call rejects with a 404. Kept permanently. */
+    board: {
+      channels: {
+        /** The workspace's channels, newest activity first. */
+        list: () => P.listBoardChannels(projectId),
+        create: (input: P.BoardChannelCreateInput) => P.createBoardChannel(projectId, input),
+        get: (channelId: string) => P.getBoardChannel(projectId, channelId),
+        /** Change the topic, or replace the agents. */
+        update: (channelId: string, input: P.BoardChannelUpdateInput) => P.updateBoardChannel(projectId, channelId, input),
+        /** One page of the channel's messages, oldest first: `{ messages, has_more }`. `{ thread_root_id }` reads one thread. */
+        messages: (channelId: string, options?: P.BotMessageListOptions) => P.listBoardChannelMessages(projectId, channelId, options),
+        /** Post a person's message: `{ message_id, text, files?, thread_root_id?, agent_name? }` → the stored message. */
+        post: (channelId: string, body: P.BoardChannelMessageInput) => P.postBoardChannelMessage(projectId, channelId, body),
+        /** The sessions working on the channel's threads, running first. */
+        workers: (channelId: string) => P.listBoardChannelWorkers(projectId, channelId),
       },
     },
 
@@ -181,6 +230,10 @@ export function bindProjectOperationsReview(projectId: string) {
         P.actReviewItem(projectId, ...a),
       bulkAct: (input: Parameters<typeof P.bulkActReviewItems>[1]) =>
         P.bulkActReviewItems(projectId, input),
+      /** The workspace review policy: reminders and dismissal after N days. */
+      policy: () => P.getReviewPolicy(projectId),
+      /** Change the review policy. A person only, with `project.gitops.merge`. */
+      updatePolicy: (patch: Parameters<typeof P.updateReviewPolicy>[1]) => P.updateReviewPolicy(projectId, patch),
     },
 
     /** The manager inbox of connector-gated actions awaiting approve/deny (APPROVE / ASK / BLOCK). */

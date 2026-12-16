@@ -196,7 +196,7 @@ const handleSessionSnapshot: RouteHandler<ReturnType<typeof sessionSnapshotRoute
         const [defaults, mayUseManaged, hidden] = await Promise.all([
           getAccountModelDefaults(accountId, projectId),
           accountMayUseManagedModels(accountId),
-          hiddenResourcesForRequest({ actor: loaded.actor, projectId }),
+          hiddenResourcesForRequest({ actor: loaded.actor, projectId, row: loaded.row }),
         ]);
         const freeTier = !mayUseManaged;
         // The project-level resolution, exactly as `GET .../model-defaults`

@@ -1,6 +1,5 @@
 import { sessionSharedThroughSpace } from '../../projects/surface';
 import { ingressTargetUrl } from '../../platform/providers/ingress-url';
-import { KORTIX_USER_CONTEXT_HEADER } from '../../shared/kortix-user-context';
 import { canAccessPreviewSandbox, canAccessSandboxSession, previewAdminMfaRequired } from '../../shared/preview-ownership';
 import { ADMIN_MFA_REQUIRED_CODE } from '../../shared/admin-mfa';
 import { sessionStreamAccessCheck } from '../../shared/space-access';
@@ -139,12 +138,9 @@ export async function resolvePreviewWsUpstream(opts: {
     const upstreamUrl = new URL(
       ingressTargetUrl({ url: wsBase, queryToken: resolvedIngress.queryToken }, remainingPath + queryString),
     );
-    if (resolvedIngress.websocket?.userContextQueryParam) {
-      const signedContext = resolvedHeaders[KORTIX_USER_CONTEXT_HEADER];
-      if (signedContext) {
-        upstreamUrl.searchParams.set(resolvedIngress.websocket.userContextQueryParam, signedContext);
-      }
-    }
+    // The signed user context rides `X-Kortix-User-Context` only, never the
+    // query (CASA ADA 2.1.1): provider edges forward client headers on a
+    // WebSocket upgrade (Platinum #3509, Aliyun ACS gateway).
     for (const [key, value] of Object.entries(resolvedIngress.websocket?.queryDefaults ?? {})) {
       if (!upstreamUrl.searchParams.has(key)) upstreamUrl.searchParams.set(key, value);
     }
@@ -167,6 +163,7 @@ export async function resolvePreviewWsUpstream(opts: {
       userId,
       serviceKey: record.serviceKey,
       providerHeaders: freshIngress.headers,
+      adminMfaVerified: opts.adminMfaVerified,
     });
     return buildUpstreamTarget(freshIngress, freshHeaders);
   };

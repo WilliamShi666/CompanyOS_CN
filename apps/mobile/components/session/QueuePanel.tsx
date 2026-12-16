@@ -4,9 +4,9 @@
  * first message. Expanded: one row per message with Send now (Try again on a
  * failed row) and Remove, the composer's 36pt round controls.
  */
-import { useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ScrollView, View, useWindowDimensions } from 'react-native';
+import { FlatList, View, useWindowDimensions } from 'react-native';
 import type { SessionPrompt, SessionPromptActions } from '@kortix/sdk';
 import { COMPOSER_CONTROL_HIT_SLOP } from '@/components/kortix/composer';
 import { Button } from '@/components/ui/button';
@@ -38,6 +38,91 @@ const rowText = (row: SessionPrompt, t: QueueTranslateFn) =>
     ? t('session.queue.attachment', 'Attachment')
     : t('session.queue.message', 'Message'));
 
+const promptKey = (row: SessionPrompt) => row.prompt_id;
+
+const QueueMessageRow = memo(function QueueMessageRow({
+  row,
+  index,
+  total,
+  sender,
+  actions,
+  busy,
+  disabled,
+  onSendNow,
+  onRemove,
+}: {
+  row: SessionPrompt;
+  index: number;
+  total: number;
+  sender: AvatarPerson | null;
+  actions: SessionPromptActions;
+  busy: boolean;
+  disabled: boolean;
+  onSendNow: (promptId: string) => void;
+  onRemove: (promptId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const caption = queueRowCaption(row, t);
+  const sendLabel = queueRowSendLabel(row, t);
+  const text = rowText(row, t);
+  const handleSendNow = useCallback(() => onSendNow(row.prompt_id), [onSendNow, row.prompt_id]);
+  const handleRemove = useCallback(() => onRemove(row.prompt_id), [onRemove, row.prompt_id]);
+  return (
+    <View
+      accessibilityLabel={t('session.queue.itemA11y', {
+        index: index + 1,
+        total,
+        defaultValue: 'Queued message {{index}} of {{total}}',
+      })}
+      className="min-h-11 flex-row items-center gap-2 py-1 pl-2">
+      {sender && <ParticipantAvatar person={sender} />}
+      <View className={busy ? 'min-w-0 flex-1 opacity-50' : 'min-w-0 flex-1'}>
+        <Text variant="small" numberOfLines={2} className="leading-5">
+          {text}
+        </Text>
+        {caption && (
+          <Text
+            variant="muted"
+            numberOfLines={2}
+            className={row.state === 'failed' ? 'text-xs text-destructive' : 'text-xs'}>
+            {caption}
+          </Text>
+        )}
+      </View>
+      {actions.own && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="h-9 rounded-full"
+          hitSlop={COMPOSER_CONTROL_HIT_SLOP}
+          disabled={disabled}
+          accessibilityLabel={`${sendLabel}: ${text}`}
+          accessibilityHint={
+            row.state === 'failed' ? undefined : t('session.queue.sendsNextHint', 'Sends this message next')
+          }
+          onPress={handleSendNow}>
+          <Text>{sendLabel}</Text>
+        </Button>
+      )}
+      {actions.removable && (
+        <Button
+          variant="ghost"
+          size="icon-md"
+          className="rounded-full"
+          hitSlop={COMPOSER_CONTROL_HIT_SLOP}
+          disabled={disabled}
+          accessibilityLabel={t('session.queue.removeA11y', {
+            text,
+            defaultValue: 'Remove from queue: {{text}}',
+          })}
+          onPress={handleRemove}>
+          <Icon as={XIcon} size={16} className="text-muted-foreground" />
+        </Button>
+      )}
+    </View>
+  );
+});
+
 export function QueuePanel({
   messages,
   senderOf,
@@ -51,12 +136,7 @@ export function QueuePanel({
   const acting = useRef(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const { height } = useWindowDimensions();
-  const failed = messages.filter((row) => row.state === 'failed');
-  const head = failed[0] ?? messages[0];
-  if (!head) return null;
-  const label = queueHeaderLabel(messages.length, failed.length, t);
-  const preview = rowText(head, t);
-  const act = async (promptId: string, action: (id: string) => Promise<void>) => {
+  const act = useCallback(async (promptId: string, action: (id: string) => Promise<void>) => {
     if (acting.current) return;
     acting.current = true;
     setPendingId(promptId);
@@ -66,7 +146,33 @@ export function QueuePanel({
       acting.current = false;
       setPendingId(null);
     }
-  };
+  }, []);
+
+  const handleSendNow = useCallback((promptId: string) => void act(promptId, onSendNow), [act, onSendNow]);
+  const handleRemove = useCallback((promptId: string) => void act(promptId, onRemove), [act, onRemove]);
+
+  const renderMessage = useCallback(
+    ({ item, index }: { item: SessionPrompt; index: number }) => (
+      <QueueMessageRow
+        row={item}
+        index={index}
+        total={messages.length}
+        sender={senderOf(item)}
+        actions={actionsOf(item)}
+        busy={pendingId === item.prompt_id}
+        disabled={pendingId !== null}
+        onSendNow={handleSendNow}
+        onRemove={handleRemove}
+      />
+    ),
+    [messages.length, senderOf, actionsOf, pendingId, handleSendNow, handleRemove],
+  );
+
+  const failed = messages.filter((row) => row.state === 'failed');
+  const head = failed[0] ?? messages[0];
+  if (!head) return null;
+  const label = queueHeaderLabel(messages.length, failed.length, t);
+  const preview = rowText(head, t);
 
   return (
     <View>
@@ -101,74 +207,14 @@ export function QueuePanel({
         />
       </Button>
       {expanded && (
-        <ScrollView
+        <FlatList
+          data={messages}
+          keyExtractor={promptKey}
+          renderItem={renderMessage}
           style={{ maxHeight: Math.min(240, height / 3) }}
           nestedScrollEnabled
-          keyboardShouldPersistTaps="handled">
-          {messages.map((row, index) => {
-            const sender = senderOf(row);
-            const actions = actionsOf(row);
-            const caption = queueRowCaption(row, t);
-            const busy = pendingId === row.prompt_id;
-            const sendLabel = queueRowSendLabel(row, t);
-            const text = rowText(row, t);
-            return (
-              <View
-                key={row.prompt_id}
-                accessibilityLabel={t('session.queue.itemA11y', {
-                  index: index + 1,
-                  total: messages.length,
-                  defaultValue: 'Queued message {{index}} of {{total}}',
-                })}
-                className="min-h-11 flex-row items-center gap-2 py-1 pl-2">
-                {sender && <ParticipantAvatar person={sender} />}
-                <View className={busy ? 'min-w-0 flex-1 opacity-50' : 'min-w-0 flex-1'}>
-                  <Text variant="small" numberOfLines={2} className="leading-5">
-                    {text}
-                  </Text>
-                  {caption && (
-                    <Text
-                      variant="muted"
-                      numberOfLines={2}
-                      className={row.state === 'failed' ? 'text-xs text-destructive' : 'text-xs'}>
-                      {caption}
-                    </Text>
-                  )}
-                </View>
-                {actions.own && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="h-9 rounded-full"
-                    hitSlop={COMPOSER_CONTROL_HIT_SLOP}
-                    disabled={pendingId !== null}
-                    accessibilityLabel={`${sendLabel}: ${text}`}
-                    accessibilityHint={
-                      row.state === 'failed' ? undefined : t('session.queue.sendsNextHint', 'Sends this message next')
-                    }
-                    onPress={() => void act(row.prompt_id, onSendNow)}>
-                    <Text>{sendLabel}</Text>
-                  </Button>
-                )}
-                {actions.removable && (
-                  <Button
-                    variant="ghost"
-                    size="icon-md"
-                    className="rounded-full"
-                    hitSlop={COMPOSER_CONTROL_HIT_SLOP}
-                    disabled={pendingId !== null}
-                    accessibilityLabel={t('session.queue.removeA11y', {
-                      text,
-                      defaultValue: 'Remove from queue: {{text}}',
-                    })}
-                    onPress={() => void act(row.prompt_id, onRemove)}>
-                    <Icon as={XIcon} size={16} className="text-muted-foreground" />
-                  </Button>
-                )}
-              </View>
-            );
-          })}
-        </ScrollView>
+          keyboardShouldPersistTaps="handled"
+        />
       )}
       <Separator className="mx-2 mt-1" />
     </View>

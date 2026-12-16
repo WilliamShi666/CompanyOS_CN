@@ -13,7 +13,7 @@ import { cn } from '../../lib/utils';
 import type { SessionLogMessage } from '@kortix/sdk';
 import type { FlatModel } from '@kortix/sdk/react';
 import { ContextRing } from './context-ring';
-import { formatContextCount, getContextUsage } from './context-usage';
+import { formatContextCount, getContextUsage, type ContextUsage } from './context-usage';
 import type { ContextBreakdown } from './context-usage';
 
 export {
@@ -23,7 +23,9 @@ export {
 export type { ContextBreakdown } from './context-usage';
 
 interface TokenProgressProps {
-  messages: SessionLogMessage[] | undefined;
+  messages?: SessionLogMessage[] | undefined;
+  /** Precomputed context usage — lets hosts avoid passing raw streaming `messages`. */
+  contextUsage?: ContextUsage;
   models?: FlatModel[];
   selectedModel?: { providerID: string; modelID: string } | null;
   onContextClick?: () => void;
@@ -197,13 +199,12 @@ export function ContextUsageCard({
       {interactive && onViewDetails ? (
         <Button
           type="button"
-          variant="accent"
-          size="sm"
+          variant="secondary"
           onClick={(e) => {
             e.stopPropagation();
             onViewDetails();
           }}
-          className="w-full justify-between rounded-sm px-2.5 text-xs active:scale-[0.97]"
+          className="w-full justify-between rounded-md px-2.5 text-xs active:scale-[0.97]"
         >
           {t('viewDetails')}
           <CaretRightIcon className="text-muted-foreground size-3.5" />
@@ -215,14 +216,15 @@ export function ContextUsageCard({
 
 export function TokenProgress({
   messages,
+  contextUsage: contextUsageProp,
   models,
   selectedModel,
   onContextClick,
 }: TokenProgressProps) {
   const t = useTranslations('hardcodedUi.featuresSessionComposerTokenProgress');
   const { breakdown, limit: contextLimit, ratio, tone, percent, modelName } = useMemo(
-    () => getContextUsage(messages, models, selectedModel),
-    [messages, models, selectedModel],
+    () => contextUsageProp ?? getContextUsage(messages, models, selectedModel),
+    [contextUsageProp, messages, models, selectedModel],
   );
   if (breakdown.total === 0 && !onContextClick) return null;
 
@@ -231,11 +233,11 @@ export function TokenProgress({
   const ariaLabel = `${t(HEADLINE_TITLE_KEY[contextUsageHeadlineKind(tone)])} — ${t('percentFull', { percent })}`;
 
   return (
-    <HoverCard openDelay={200} closeDelay={100}>
+    <HoverCard>
       <HoverCardTrigger asChild>
         <span data-slot="token-progress" className="relative inline-flex shrink-0">
           <Button
-            variant="transparent"
+            variant="ghost"
             size="icon"
             type="button"
             // `hit-area-1`: the ring is a 28px control and, on a phone, the
@@ -259,7 +261,7 @@ export function TokenProgress({
           </Button>
         </span>
       </HoverCardTrigger>
-      <HoverCardContent side="top" align="center" sideOffset={8} className="w-72 p-3.5 shadow-md">
+      <HoverCardContent side="top" align="center" sideOffset={8} className="w-72 p-3.5">
         <ContextUsageCard
           breakdown={breakdown}
           limit={contextLimit}

@@ -43,6 +43,8 @@ export interface UiStrings {
   cancel: string;
   /** Screen-reader label of the Dialog, Sheet, and Mermaid fullscreen close button. */
   close: string;
+  /** A phone menu sheet's Back, from a submenu to its parent. */
+  back: string;
   /** CommandDialog screen-reader title. */
   commandPaletteTitle: string;
   /** CommandDialog screen-reader description. */
@@ -175,6 +177,7 @@ export const defaultUiStrings: UiStrings = {
   confirm: 'Confirm',
   cancel: 'Cancel',
   close: 'Close',
+  back: 'Back',
   commandPaletteTitle: 'Command Palette',
   commandPaletteDescription: 'Search for a command to run...',
   clear: 'Clear',
@@ -401,6 +404,8 @@ export const defaultUiNavigation: UiNavigation = {
 
 /** Values the host knows and the UI reads. Every field has a default. */
 export interface UiHostConfig {
+  /** Same-origin route prefix for authenticated stored audio/video (no token in the URL). */
+  sessionAttachmentMediaPath?: string;
   /**
    * The backend serves the hosted app-connector catalog ("Easy connect").
    * False hides that catalog; custom connectors stay. Default: true.
@@ -582,6 +587,16 @@ export type UpdateUiViewerMetadata = (patch: Record<string, unknown>) => Promise
  */
 export interface UiHostComponents {
   /**
+   * An agent's Kortix Apps (the editor's Apps row) with its grant. Without it,
+   * the agent editor dialog links to the full page for Apps.
+   */
+  AgentAppsView?: React.ComponentType<{
+    projectId: string;
+    agentName: string;
+    grant: import('../customize/shared/agent-resource-scope').AgentGrant;
+    needsAppRead: boolean;
+  }>;
+  /**
    * Lists, connects and removes the viewer's own accounts for one pooled
    * provider in a project. Without it, the "connect your account" controls are hidden.
    */
@@ -620,7 +635,17 @@ export interface UiHostComponents {
    * The full artifact viewer (doc editor, history, share, PDF export) for a
    * session panel. Without it, the panel shows the artifact's page read-only.
    */
-  ArtifactViewer?: React.ComponentType<{ projectId: string; artifactId: string; onClose: () => void }>;
+  ArtifactViewer?: React.ComponentType<{
+    projectId: string;
+    artifactId: string;
+    onClose: () => void;
+    /** The session whose panel shows it: in the session that made it, the panel has no Chat of its own. */
+    sessionId?: string;
+    /** The panel sits beside the chat that made it (an Agent chat, a channel): no Chat of its own either. */
+    besideChat?: boolean;
+    /** The panel can fill the window (desktop): the expand control does that instead of leaving the session. */
+    expandable?: boolean;
+  }>;
   /** The decorative background of an empty session. Without it, the plain surface. */
   Wallpaper?: React.ComponentType;
   /**

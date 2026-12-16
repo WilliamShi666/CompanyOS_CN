@@ -114,10 +114,10 @@ export function MorningPhone({ copy }: { copy: MorningPhoneCopy }) {
         <p className="m-0 mt-1.5 text-base leading-snug font-medium">{copy.title}</p>
         <p className="m-0 text-sm leading-snug text-[#666]">{copy.body}</p>
         <div className="mt-3 flex gap-2">
-          <span className="grid min-h-9 flex-1 place-items-center rounded-md border border-[#dcdcdc] text-sm font-medium">
+          <span className="grid min-h-9 flex-1 place-items-center rounded-lg border border-[#dcdcdc] text-sm font-medium">
             {copy.review}
           </span>
-          <span className="grid min-h-9 flex-1 place-items-center rounded-md border border-[#1f1f1f] bg-[#1f1f1f] text-sm font-medium text-white transition-colors duration-300 ease-out group-data-[approved=true]:border-[#dcdcdc] group-data-[approved=true]:bg-white group-data-[approved=true]:text-[#1f1f1f]">
+          <span className="grid min-h-9 flex-1 place-items-center rounded-lg border border-[#1f1f1f] bg-[#1f1f1f] text-sm font-medium text-white transition-colors duration-300 ease-out group-data-[approved=true]:border-[#dcdcdc] group-data-[approved=true]:bg-white group-data-[approved=true]:text-[#1f1f1f]">
             <span className="group-data-[approved=true]:hidden">{copy.approve}</span>
             <span className="hidden items-center gap-1 group-data-[approved=true]:inline-flex">
               {copy.approved}

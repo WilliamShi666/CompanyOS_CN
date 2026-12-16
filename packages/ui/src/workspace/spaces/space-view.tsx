@@ -1,5 +1,6 @@
 'use client';
 
+import { useMountAfterOpen } from '../../hooks/use-lazy-dialog';
 import { ApiError, type ProjectSession, type ProjectSpace } from '@kortix/sdk';
 import {
   updateCachedProjectSessions,
@@ -33,12 +34,11 @@ import { type ExportMessage, threadAsJson, threadAsMarkdown, threadAsText, threa
 import { useCopy } from '../../internal/hooks/use-copy';
 import { SolidCheckIcon } from '../../internal/icons/solid-check-icon';
 import { useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslations } from '../../i18n';
 import { Close } from '../../icons/close';
 import { SidebarToggle } from '../../internal/layout/sidebar-toggle';
-import { MemoryView } from '../memory/memory-view';
 import { UsedMemoryChip } from '../memory/used-memory-chip';
 import { ProjectScope } from '../../internal/project-scope';
 import { useComposerPrefillStore } from '../../internal/stores/composer-prefill-store';
@@ -75,11 +75,19 @@ import { CopyThreadLinkButton, MessageCopyMenu } from './message-toolbar';
 import { useProjectHomeSend } from '../layout/use-project-home-send';
 import { ChannelSetup } from './channel-setup';
 import { ChannelsIntro, GeneralChatHead } from './channels-onboarding';
-import { CreateChannelDialog } from './create-channel-dialog';
 import { channelRunnableAgents } from '../../session/composer/composer-agent-access';
-import { SpaceDetailsDialog, type SpaceDetailsTab } from './space-details-dialog';
-import { SpaceDetailsPanel } from './space-details-panel';
+import type { SpaceDetailsTab } from './space-details-dialog';
 import { parseProfileParam, type Principal, PrincipalHover, ProfileContext, ProfilePanel, profileParam } from './principal-card';
+
+const CreateChannelDialog = lazy(() =>
+  import('./create-channel-dialog').then((m) => ({ default: m.CreateChannelDialog })),
+);
+const SpaceDetailsDialog = lazy(() =>
+  import('./space-details-dialog').then((m) => ({ default: m.SpaceDetailsDialog })),
+);
+const SpaceDetailsPanel = lazy(() =>
+  import('./space-details-panel').then((m) => ({ default: m.SpaceDetailsPanel })),
+);
 import { SpaceAvatar } from './space-avatar';
 import { useSpaceMentionSource } from './space-mention-source';
 import { autoOpenThread } from './space-auto-open';
@@ -190,22 +198,31 @@ function SpaceViewBody({ projectId, target, beforeSend, renderFolder, renderFile
   const searchParams = useUiSearchParams();
   const spaces = useProjectSpaces(projectId);
   const chatOn = useFeatureFlag(projectId, 'chat').enabled;
-  // Kortix edits a space's tabs from a thread (PUT …/tabs with its session token): read them again while the page is open.
+  // Kortix edits a space's tabs from a thread (PUT …/tabs with its session token): read them again while the page is open and visible.
   const queryClient = useQueryClient();
   useEffect(() => {
-    const timer = setInterval(() => void queryClient.invalidateQueries({ queryKey: qk.project.spaces(projectId) }), SPACE_TABS_POLL_MS);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void queryClient.invalidateQueries({ queryKey: qk.project.spaces(projectId) });
+    }, SPACE_TABS_POLL_MS);
     return () => clearInterval(timer);
   }, [projectId, queryClient]);
   const openDm = useOpenProjectDm(projectId);
 
-  const channel =
-    target.kind === 'channel'
-      ? spaces.data?.find((space) => space.kind === 'channel' && space.slug === target.slug)
-      : undefined;
-  const listedDm =
-    target.kind === 'dm'
-      ? spaces.data?.find((space) => space.kind === 'dm' && space.dm_agent_name === target.agentName)
-      : undefined;
+  const channel = useMemo(
+    () =>
+      target.kind === 'channel'
+        ? spaces.data?.find((space) => space.kind === 'channel' && space.slug === target.slug)
+        : undefined,
+    [spaces.data, target],
+  );
+  const listedDm = useMemo(
+    () =>
+      target.kind === 'dm'
+        ? spaces.data?.find((space) => space.kind === 'dm' && space.dm_agent_name === target.agentName)
+        : undefined,
+    [spaces.data, target],
+  );
   const openedDm =
     target.kind === 'dm' && openDm.data?.dm_agent_name === target.agentName ? openDm.data : undefined;
   const space = channel ?? listedDm ?? openedDm;
@@ -234,16 +251,29 @@ function SpaceViewBody({ projectId, target, beforeSend, renderFolder, renderFile
   }
   const threadId = pendingThreadId ?? urlThreadId;
   const tab = openTabId(space?.tabs ?? [], searchParams.get(TAB_PARAM));
+  const searchParamsRef = useRef(searchParams);
+  searchParamsRef.current = searchParams;
   // `push` adds a history entry, so the browser's Back walks it: a tab, and
   // opening the thread panel. Filters and switching threads replace the entry.
+  // Use patched `history.pushState`/`replaceState` so pure client query-param
+  // switches update `useSearchParams` synchronously without triggering a full
+  // Next.js RSC + middleware roundtrip.
   const setParams = useCallback(
     (change: (params: URLSearchParams) => void, mode: 'push' | 'replace' = 'replace') => {
-      const params = new URLSearchParams(searchParams);
+      const params = new URLSearchParams(
+        typeof window !== 'undefined' ? window.location.search : searchParamsRef.current.toString(),
+      );
       change(params);
       const query = params.toString();
-      router[mode](query ? `${pathname}?${query}` : pathname, { scroll: false });
+      const nextUrl = query ? `${pathname}?${query}` : pathname;
+      if (typeof window !== 'undefined') {
+        if (mode === 'push') window.history.pushState(null, '', nextUrl);
+        else window.history.replaceState(null, '', nextUrl);
+      } else {
+        router[mode](nextUrl, { scroll: false });
+      }
     },
-    [pathname, router, searchParams],
+    [pathname, router],
   );
   // The current history entry is the one this view pushed to open the thread:
   // closing goes Back to the entry under it. A reload, a link or a later tab
@@ -354,6 +384,18 @@ function SpaceViewBody({ projectId, target, beforeSend, renderFolder, renderFile
     [setParams],
   );
   const closeDetails = useCallback(() => setParams((params) => params.delete(DETAILS_PARAM)), [setParams]);
+  const toggleDetails = useCallback(() => {
+    if (detailsOpen) closeDetails();
+    else openDetails();
+  }, [detailsOpen, closeDetails, openDetails]);
+  const openMembersAdd = useCallback(() => openDetails('add'), [openDetails]);
+  const openMembersPeople = useCallback(() => openDetails('people'), [openDetails]);
+  const openRename = useCallback(() => setRenameOpen(true), []);
+  const openSettingsAbout = useCallback(() => setDetails('about'), []);
+  const activeThread = useMemo(
+    () => (threadId ? threads.sessions.find((session) => session.session_id === threadId) : undefined),
+    [threads.sessions, threadId],
+  );
   // Esc closes the open right panel, unless a field, a menu or a dialog takes it
   // (the composer's own Esc ×3 stops a turn).
   const closeRightPanel = threadId ? closeThread : profile ? closeProfile : detailsOpen ? closeDetails : null;
@@ -379,13 +421,13 @@ function SpaceViewBody({ projectId, target, beforeSend, renderFolder, renderFile
       details={details}
       setDetails={setDetails}
       detailsOpen={detailsOpen}
-      onToggleDetails={() => (detailsOpen ? closeDetails() : openDetails())}
+      onToggleDetails={toggleDetails}
       renameOpen={renameOpen}
       setRenameOpen={setRenameOpen}
-      onViewAllMembers={() => openDetails('people')}
+      onViewAllMembers={openMembersPeople}
       actions={
         typeof headerActions === 'function'
-          ? headerActions({ open: detailsOpen, toggle: () => (detailsOpen ? closeDetails() : openDetails()) })
+          ? headerActions({ open: detailsOpen, toggle: toggleDetails })
           : headerActions
       }
     />
@@ -399,7 +441,7 @@ function SpaceViewBody({ projectId, target, beforeSend, renderFolder, renderFile
           size="sm"
           title={t('loadError')}
           action={
-            <Button variant="outline" size="sm" onClick={() => spaces.refetch()}>
+            <Button variant="outline" onClick={() => spaces.refetch()}>
               {t('retry')}
             </Button>
           }
@@ -413,7 +455,6 @@ function SpaceViewBody({ projectId, target, beforeSend, renderFolder, renderFile
           action={
             <Button
               variant="outline"
-              size="sm"
               onClick={() => openDm.mutate(target.agentName)}
               disabled={openDm.isPending}
             >
@@ -439,7 +480,7 @@ function SpaceViewBody({ projectId, target, beforeSend, renderFolder, renderFile
           description={t('notFoundHint')}
           action={
             fallback?.slug ? (
-              <Button asChild variant="outline" size="sm">
+              <Button asChild variant="outline">
                 <Link href={uiRoutes().channel(projectId, fallback.slug)}>
                   {t('openDefault', { name: fallback.slug })}
                 </Link>
@@ -492,7 +533,7 @@ function SpaceViewBody({ projectId, target, beforeSend, renderFolder, renderFile
             threadId={threadId}
             onOpenThread={openThread}
             onAutoOpenThread={autoOpen}
-            onOpenMembers={() => openDetails('add')}
+            onOpenMembers={openMembersAdd}
             beforeSend={beforeSend}
             renderFolder={renderFolder}
             renderFile={renderFile}
@@ -511,7 +552,7 @@ function SpaceViewBody({ projectId, target, beforeSend, renderFolder, renderFile
               projectId={projectId}
               sessionId={threadId}
               context={title}
-              thread={threads.sessions.find((session) => session.session_id === threadId)}
+              thread={activeThread}
               agentFallback={space.dm_agent_name}
               onClose={closeThread}
               // The `chat` flag, not the /chat page: every space's thread shows only messages, and links its full session.
@@ -532,17 +573,19 @@ function SpaceViewBody({ projectId, target, beforeSend, renderFolder, renderFile
         <>
           <ResizableHandle className="w-0 border-l after:absolute after:inset-y-0 after:-left-1.5 after:w-3 max-xl:hidden" />
           <ResizablePanel id="space-details" order={2} minSize={25} maxSize={50} defaultSize={30} className="flex min-w-0 flex-col">
-            <SpaceDetailsPanel
-              key={space.space_id}
-              projectId={projectId}
-              space={space}
-              name={title}
-              onClose={closeDetails}
-              onRename={space.kind === 'channel' ? () => setRenameOpen(true) : undefined}
-              onOpenSettings={space.kind === 'channel' ? () => setDetails('about') : undefined}
-              addOnOpen={detailsParam === 'add'}
-              body={detailsBody?.(space)}
-            />
+            <Suspense fallback={null}>
+              <SpaceDetailsPanel
+                key={space.space_id}
+                projectId={projectId}
+                space={space}
+                name={title}
+                onClose={closeDetails}
+                onRename={space.kind === 'channel' ? openRename : undefined}
+                onOpenSettings={space.kind === 'channel' ? openSettingsAbout : undefined}
+                addOnOpen={detailsParam === 'add'}
+                body={detailsBody?.(space)}
+              />
+            </Suspense>
           </ResizablePanel>
         </>
       ) : null}
@@ -680,6 +723,8 @@ function SpaceHeader({
   const router = useUiRouter();
   const update = useUpdateProjectSpace(projectId);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const renameMounted = useMountAfterOpen(renameOpen);
+  const archiveMounted = useMountAfterOpen(archiveOpen);
   const channel = target.kind === 'channel' && space ? space : null;
   // The channel's members: the same roster for every viewer. The threads a
   // viewer can load only add their thread counts.
@@ -724,7 +769,6 @@ function SpaceHeader({
         <h1 className="flex min-w-0 shrink-0">
           <Button
             variant="ghost"
-            size="sm"
             className="max-w-72 gap-2 px-1.5"
             aria-label={t('spaceDetails', { name: title })}
             aria-expanded={detailsOpen}
@@ -752,30 +796,40 @@ function SpaceHeader({
       ) : null}
       {channel ? (
         <>
-          <SpaceDetailsDialog
-            space={channel}
-            tab={details}
-            onTabChange={setDetails}
-            onOpenChange={(open) => setDetails(open ? 'about' : null)}
-            onEdit={() => {
-              setDetails(null);
-              setRenameOpen(true);
-            }}
-            onArchive={() => {
-              setDetails(null);
-              setArchiveOpen(true);
-            }}
-          />
-          <CreateChannelDialog projectId={projectId} open={renameOpen} onOpenChange={setRenameOpen} space={channel} />
-          <ConfirmDialog
-            open={archiveOpen}
-            onOpenChange={setArchiveOpen}
-            title={t('archiveTitle', { name: title })}
-            description={t('archiveDescription')}
-            confirmLabel={t('archive')}
-            onConfirm={archive}
-            isPending={update.isPending}
-          />
+          {details !== null ? (
+            <Suspense fallback={null}>
+              <SpaceDetailsDialog
+                space={channel}
+                tab={details}
+                onTabChange={setDetails}
+                onOpenChange={(open) => setDetails(open ? 'about' : null)}
+                onEdit={() => {
+                  setDetails(null);
+                  setRenameOpen(true);
+                }}
+                onArchive={() => {
+                  setDetails(null);
+                  setArchiveOpen(true);
+                }}
+              />
+            </Suspense>
+          ) : null}
+          {renameMounted ? (
+            <Suspense fallback={null}>
+              <CreateChannelDialog projectId={projectId} open={renameOpen} onOpenChange={setRenameOpen} space={channel} />
+            </Suspense>
+          ) : null}
+          {archiveMounted ? (
+            <ConfirmDialog
+              open={archiveOpen}
+              onOpenChange={setArchiveOpen}
+              title={t('archiveTitle', { name: title })}
+              description={t('archiveDescription')}
+              confirmLabel={t('archive')}
+              onConfirm={archive}
+              isPending={update.isPending}
+            />
+          ) : null}
         </>
       ) : null}
     </div>
@@ -822,7 +876,6 @@ function ArchivedChannel({
       action={
         <Button
           variant="outline"
-          size="sm"
           onClick={unarchive}
           disabled={update.isPending}
           aria-busy={update.isPending || undefined}
@@ -1019,17 +1072,17 @@ function ThreadFindBar({ scope, onClose }: { scope: RefObject<HTMLElement | null
         ) : null}
       </InputGroup>
       <Hint label={t('findPrevious')} side="bottom">
-        <Button variant="ghost" size="icon-base" aria-label={t('findPrevious')} disabled={count === 0} onClick={() => step(-1)}>
+        <Button variant="ghost" size="icon" aria-label={t('findPrevious')} disabled={count === 0} onClick={() => step(-1)}>
           <ArrowUpIcon className="size-4" />
         </Button>
       </Hint>
       <Hint label={t('findNext')} side="bottom">
-        <Button variant="ghost" size="icon-base" aria-label={t('findNext')} disabled={count === 0} onClick={() => step(1)}>
+        <Button variant="ghost" size="icon" aria-label={t('findNext')} disabled={count === 0} onClick={() => step(1)}>
           <ArrowDownIcon className="size-4" />
         </Button>
       </Hint>
       <Hint label={t('closeFind')} side="bottom">
-        <Button variant="ghost" size="icon-base" aria-label={t('closeFind')} onClick={onClose}>
+        <Button variant="ghost" size="icon" aria-label={t('closeFind')} onClick={onClose}>
           <Close />
         </Button>
       </Hint>
@@ -1072,7 +1125,7 @@ function ThreadMoreMenu({
     <DropdownMenu>
       <Hint label={t('moreActions')} side="bottom">
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-base" aria-label={t('moreActions')} className="text-muted-foreground hover:text-foreground">
+          <Button variant="ghost" size="icon" aria-label={t('moreActions')} className="text-muted-foreground hover:text-foreground">
             <DotsThreeIcon weight="bold" className="size-4" />
           </Button>
         </DropdownMenuTrigger>
@@ -1121,7 +1174,7 @@ function ThreadLinkButton({ sessionId }: { sessionId: string }) {
     <Hint label={label} side="bottom">
       <Button
         variant="ghost"
-        size="icon-base"
+        size="icon"
         aria-label={label}
         className="text-muted-foreground hover:text-foreground"
         onClick={() => {
@@ -1187,7 +1240,10 @@ function ThreadPanel({
   // Null from an older API that does not count replies.
   const replyCount = thread?.reply_count ?? null;
   const dividerOnTop = Boolean(replyCount) && session.hasOlder;
-  const answered = session.messages.some((message) => message.info.role === 'assistant');
+  const answered = useMemo(
+    () => session.messages.some((message) => message.info.role === 'assistant'),
+    [session.messages],
+  );
   // A turn has finished: the thread's "Used memory" record can be read.
   const turnDone = !session.isBusy && answered;
   // The first answer is on its way (or landed a frame before its count):
@@ -1264,7 +1320,7 @@ function ThreadPanel({
             <button
               type="button"
               onClick={onClose}
-              className="text-muted-foreground hover:text-foreground focus-visible:ring-ring min-w-0 truncate rounded-sm text-xs outline-none hover:underline focus-visible:ring-2"
+              className="text-muted-foreground hover:text-foreground focus-visible:ring-ring min-w-0 truncate rounded-md text-xs outline-none hover:underline focus-visible:ring-2"
             >
               {context}
             </button>
@@ -1275,7 +1331,7 @@ function ThreadPanel({
           <Hint label={<span>{t('findInThread')} · {isMac ? '⌘' : 'Ctrl'}F</span>} side="bottom">
             <Button
               variant="ghost"
-              size="icon-base"
+              size="icon"
               aria-label={t('findInThread')}
               aria-pressed={findOpen}
               onClick={() => setFindOpen((open) => !open)}
@@ -1296,7 +1352,7 @@ function ThreadPanel({
           />
           <ThreadLinkButton sessionId={sessionId} />
         <Hint label={t('closeThread')} side="bottom">
-          <Button variant="ghost" size="icon-base" aria-label={t('closeThread')} onClick={onClose}>
+          <Button variant="ghost" size="icon" aria-label={t('closeThread')} onClick={onClose}>
             <Close />
           </Button>
         </Hint>
@@ -1368,20 +1424,24 @@ function useLiveThreadRow(projectId: string, sessionId: string, session: ReturnT
   // A reply counts from Enter: the prompt inbox holds it (optimistically)
   // until the transcript has its message. The same query the panel's chat reads.
   const inbox = useSessionPrompts(projectId, sessionId);
-  const ids = new Set(session.messages.map((message) => message.info.id));
-  const waiting = inbox.prompts.filter(
-    (prompt) =>
-      prompt.state !== 'failed' && !ids.has(prompt.message_id) && !(prompt.wire_message_id && ids.has(prompt.wire_message_id)),
-  ).length;
-  const roles = [
-    ...session.messages.map((message) => replyRole(message.info.role, message.parts)),
-    ...Array.from({ length: waiting }, () => 'user'),
-  ];
-  const replies = session.hasOlder || roles.length === 0 ? null : liveReplyCount(roles);
-  // The stream has an answer: the computer is up, so a booting status is stale.
-  const answered = roles.includes('assistant');
-  // Sent, not yet running: the thread is working from Enter.
-  const working = busy || waiting > 0;
+  const { replies, answered, working } = useMemo(() => {
+    const ids = new Set(session.messages.map((message) => message.info.id));
+    const waiting = inbox.prompts.filter(
+      (prompt) =>
+        prompt.state !== 'failed' && !ids.has(prompt.message_id) && !(prompt.wire_message_id && ids.has(prompt.wire_message_id)),
+    ).length;
+    const roles = [
+      ...session.messages.map((message) => replyRole(message.info.role, message.parts)),
+      ...Array.from({ length: waiting }, () => 'user'),
+    ];
+    return {
+      replies: session.hasOlder || roles.length === 0 ? null : liveReplyCount(roles),
+      // The stream has an answer: the computer is up, so a booting status is stale.
+      answered: roles.includes('assistant'),
+      // Sent, not yet running: the thread is working from Enter.
+      working: busy || waiting > 0,
+    };
+  }, [session.messages, session.hasOlder, inbox.prompts, busy]);
   // Before the runtime is up the stream knows nothing: the list's own state stands.
   const live = !!session.runtimeSessionId;
   useEffect(() => {

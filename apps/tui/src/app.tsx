@@ -5,7 +5,7 @@
  * draft view stands in for the session it is about to create. Every action is
  * a slash command typed into that one input (`commands/registry.ts`), and
  * `runCommand` below is the one place each command is carried out. The
- * sidebar is an optional view (`/sidebar`, `Alt+B`), hidden by default and
+ * sidebar is an optional view (`/ui`, `/sidebar`), hidden by default and
  * remembered in `tui.json`; the chords are accelerators for the same commands.
  *
  * Everything visible is a child: the sidebar, the session column (which brings
@@ -33,7 +33,7 @@
 import { clearAuth } from '@kortix/cli/src/api/auth.ts';
 import { webDashboardUrl } from '@kortix/cli/src/web-url.ts';
 import { ApiError, type SessionPromptPart, sessionParentId, sessionStartKey } from '@kortix/sdk';
-import { useFeatureFlag, useProjectSessions, useProjects } from '@kortix/sdk/react';
+import { useFeatureFlag, useProjectSessions, useProjects, useTunnelConnections } from '@kortix/sdk/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useKeyboard, useRenderer, useTerminalDimensions } from '@opentui/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -71,8 +71,16 @@ import { type DraftPicks, NO_DRAFT_PICKS } from './features/session/pickers/use-
 import { focusHints } from './features/session/session-view.tsx';
 import { Sidebar, type SidebarNavItem, useRefreshSessions } from './features/sidebar/index.ts';
 import { ComputerPanel } from './features/computer/computer-panel.tsx';
-import { ComputerOfferSheet } from './features/computer/computer-sheet.tsx';
-import { connectFromTui, offerComputerAtBoot, recordNotNow } from './features/computer/connect.ts';
+import { useAttention } from './lib/attention.ts';
+import { ComputerGateSheet, ComputerRequestSheet } from './features/computer/computer-sheet.tsx';
+import { computerGate, computerRequestLine, remoteMachine, remoteRequests } from './features/computer/offer.ts';
+import {
+  type ComputerAccessRequest,
+  defaultDeps as computerDeps,
+  readAccessRequest,
+  runComputerAction,
+} from '@kortix/cli/src/commands/computer.ts';
+import { computerHere, connectFromTui } from './features/computer/connect.ts';
 import {
   type FullTerminalOutcome,
   TERMINAL_COMMAND_USAGE,
@@ -169,7 +177,7 @@ export function terminalToggle(
 }
 
 /**
- * Whether the sidebar column is drawn: chosen (`/sidebar`, `Alt+B`, the saved
+ * Whether the sidebar column is drawn: chosen (`/ui`, `/sidebar`, the saved
  * choice, `--sidebar`) and not squeezed out by a narrow terminal.
  */
 export function sidebarVisible(width: number, shown: boolean): boolean {
@@ -237,12 +245,6 @@ export interface AppProps {
   saveUi?: (ui: UiPrefs) => void;
   /** Remember that the first-run picker was answered. */
   saveOnboarded?: () => void;
-  /**
-   * Whether to offer connecting this computer once the session view is up.
-   * Test seam; production reads the agent's files and `tui.json`
-   * (`features/computer`).
-   */
-  offerComputer?: () => boolean;
 }
 
 export function App({
@@ -259,7 +261,6 @@ export function App({
   bootNotice = null,
   saveUi = (next) => void writePrefs({ ui: next }),
   saveOnboarded = () => void writePrefs({ onboarded: true }),
-  offerComputer,
 }: AppProps) {
   // A SIGWINCH re-renders through this hook, and the re-render is what
   // repaints: every region's width/height is derived from it.
@@ -524,7 +525,7 @@ export function App({
     [saveUi],
   );
 
-  /** `/sidebar`, `/info`, `/tabs`, `/header`, `/tray`, `/title`, `Alt+B`, `Alt+I`. */
+  /** `/sidebar`, `/info`, `/tabs`, `/header`, `/tray`, `/title`. */
   const toggle = useCallback(
     (id: ModuleId) => {
       setUiState((current) => {
@@ -564,30 +565,127 @@ export function App({
     void connectFromTui(renderer, host.backendUrl).then((toast) => pushToast(toast.message, toast.kind));
   }, [renderer, host.backendUrl, pushToast]);
 
-  const notNowComputer = useCallback(() => {
-    recordNotNow(host.backendUrl);
-    setPanel(null);
-    setFocus('composer');
-  }, [host.backendUrl]);
 
-  const dismissComputerOffer = useCallback(() => setPanel(null), []);
+  // "Ask each time": a session waits up to 20 s for this computer. The agent
+  // writes the request to its files; the TUI answers it the way the desktop
+  // app's dialog does (`access --allow-for` / `--deny`), over whatever is open.
+  const [computerRequest, setComputerRequest] = useState<ComputerAccessRequest | null>(null);
+  const notify = useAttention();
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+  const announcedRequest = useRef<string | null>(null);
+  const settledRequest = useRef<string | null>(null);
+  useEffect(() => {
+    const deps = computerDeps();
+    if (deps.inSession) return;
+    const read = () => {
+      let request: ComputerAccessRequest | null = null;
+      try {
+        request = readAccessRequest(deps);
+      } catch {
+        // A broken agent file asks nothing.
+      }
+      const next = request && request.id !== settledRequest.current ? request : null;
+      // A new request also notifies, while the terminal is away (`lib/attention.ts`).
+      if (next && next.id !== announcedRequest.current) {
+        announcedRequest.current = next.id;
+        notifyRef.current('Kortix', computerRequestLine(next));
+      }
+      setComputerRequest((current) => (current?.id === next?.id ? current : next));
+    };
+    read();
+    const timer = setInterval(read, 1_000);
+    return () => clearInterval(timer);
+  }, []);
+  const answerComputerRequest = useCallback(
+    (answer: 'allow' | 'deny' | 'later') => {
+      if (!computerRequest) return;
+      settledRequest.current = computerRequest.id;
+      setComputerRequest(null);
+      if (answer === 'later') return;
+      const action = answer === 'allow' ? ({ kind: 'allow', minutes: 1440 } as const) : ({ kind: 'deny' } as const);
+      void runComputerAction(computerDeps(), action).then((result) =>
+        pushToast(
+          result.ok
+            ? answer === 'allow'
+              ? 'Allowed for 24 h. /computer changes it'
+              : 'Refused for 10 minutes'
+            : (result.error ?? 'The computer agent refused the change'),
+          result.ok ? 'info' : 'error',
+        ),
+      );
+    },
+    [computerRequest, pushToast],
+  );
   // The offer acts on Enter only over an empty prompt, and never opens over a draft.
   const [promptEmpty, setPromptEmpty] = useState(true);
 
-  // The offer, once per run, when the session view is up and nothing else is
-  // open above the input (the first-run layout picker goes first).
-  const computerOfferAsked = useRef(false);
+  // The computer gate (`computerGate`): until one of this person's computers
+  // is live, the chat input waits behind a deliberate choice — connect (or
+  // resume) it, or skip for this run. On a PTXP box or over SSH it waits for
+  // their own computer instead, and lifts by itself when that one comes online.
+  const gateApplies = !computerDeps().inSession && process.stdin.isTTY === true && process.stdout.isTTY === true;
+  const [gateSkipped, setGateSkipped] = useState(false);
+  const [gateBusy, setGateBusy] = useState(false);
+  const [here, setHere] = useState(() => computerHere(host.backendUrl));
+  const computers = useTunnelConnections({ refetchInterval: gateApplies ? 5_000 : false });
+  const gate = computerGate({
+    here,
+    computers: gateApplies ? computers.data : undefined,
+    tty: gateApplies,
+    inSession: false,
+    remote: remoteMachine(),
+    skipped: gateSkipped || route !== 'session' || fullTerminal,
+  });
   useEffect(() => {
-    if (computerOfferAsked.current || panel !== null || route !== 'session' || fullTerminal || !promptEmpty) return;
-    computerOfferAsked.current = true;
-    let offer = false;
-    try {
-      offer = offerComputer ? offerComputer() : offerComputerAtBoot(host.backendUrl);
-    } catch {
-      // A broken agent file is no reason to ask, or to fail.
+    if (gate === 'none') return;
+    const timer = setInterval(() => setHere(computerHere(host.backendUrl)), 2_000);
+    return () => clearInterval(timer);
+  }, [gate, host.backendUrl]);
+  // "Ask each time" on another of your computers (your Mac while the TUI runs
+  // on a PTXP box): only that computer can allow it, so say where, once.
+  const toldRequests = useRef(new Set<string>());
+  useEffect(() => {
+    const hereTunnelId = here.kind === 'connected' ? here.tunnelId : null;
+    for (const request of remoteRequests(computers.data, hereTunnelId)) {
+      if (toldRequests.current.has(request.key)) continue;
+      toldRequests.current.add(request.key);
+      pushToast(request.line);
+      notify('Kortix', request.line);
     }
-    if (offer) setPanel({ kind: 'computer-offer' });
-  }, [panel, route, fullTerminal, promptEmpty, offerComputer, host.backendUrl]);
+  }, [computers.data, here, pushToast, notify]);
+  const refetchComputers = computers.refetch;
+  const gatePrimary = useCallback(() => {
+    if (gate === 'connect') {
+      setGateBusy(true);
+      setFocus('composer');
+      void connectFromTui(renderer, host.backendUrl)
+        .then((toast) => pushToast(toast.message, toast.kind))
+        .finally(() => {
+          setHere(computerHere(host.backendUrl));
+          void refetchComputers().finally(() => setGateBusy(false));
+        });
+      return;
+    }
+    if (gate === 'resume') {
+      setGateBusy(true);
+      void runComputerAction(computerDeps(), { kind: 'resume' })
+        .then((result) => {
+          if (!result.ok) pushToast(result.error ?? 'Could not resume this computer', 'error');
+        })
+        .finally(() => {
+          setHere(computerHere(host.backendUrl));
+          void refetchComputers().finally(() => setGateBusy(false));
+        });
+      return;
+    }
+    setGateBusy(true);
+    void refetchComputers().finally(() => setGateBusy(false));
+  }, [gate, renderer, host.backendUrl, pushToast, refetchComputers]);
+  const skipGate = useCallback(() => {
+    setGateSkipped(true);
+    pushToast('Skipped for this run. /computer connects it later.');
+  }, [pushToast]);
 
   /** The full screen is over: the chat input has the keyboard again. */
   const onFullTerminalEnd = useCallback(
@@ -897,6 +995,11 @@ export function App({
           return setPanel({ kind: 'workflows' });
         case 'tasks':
           return setPanel({ kind: 'tasks' });
+        case 'find':
+        case 'queue':
+        case 'editor':
+          // The composer runs `/queue`, the input `/editor`: they own the inbox and the draft.
+          return;
         default: {
           // Every command has a case: a new one fails the typecheck until it gets one.
           const unreachable: never = command;
@@ -951,16 +1054,19 @@ export function App({
       case 'arm-quit':
         setQuitArmed(true);
         return pushToast('Press Ctrl+C again to quit.');
+      case 'suspend':
+        // Give the terminal back, stop the process group (kortix and its TUI),
+        // and take the screen again when the shell's `fg` continues us.
+        renderer.suspend();
+        process.once('SIGCONT', () => renderer.resume());
+        process.kill(0, 'SIGTSTP');
+        return;
       case 'focus':
         return setFocus((current) => nextFocus(current, order, action.step));
       case 'toggle-terminal':
         return toggleTerminal();
       case 'full-terminal':
         return openFullTerminal();
-      case 'toggle-sidebar':
-        return toggleSidebar();
-      case 'toggle-info':
-        return toggle('info');
       case 'tab': {
         if (openTabs.length === 0) return;
         const index = sessionId ? openTabs.indexOf(sessionId) : -1;
@@ -1020,15 +1126,16 @@ export function App({
     setPanel(null);
     setFocus('composer');
   };
-  const panelNode =
-    panel?.kind === 'computer-offer' ? (
-      <ComputerOfferSheet
-        width={panelWidth}
-        onConnect={connectComputer}
-        onNotNow={notNowComputer}
-        onDismiss={dismissComputerOffer}
-        promptEmpty={promptEmpty}
-      />
+  const panelNode = computerRequest ? (
+    <ComputerRequestSheet
+      width={panelWidth}
+      line={computerRequestLine(computerRequest)}
+      onAllow={() => answerComputerRequest('allow')}
+      onDeny={() => answerComputerRequest('deny')}
+      onLater={() => answerComputerRequest('later')}
+    />
+  ) : gate !== 'none' && panel === null ? (
+      <ComputerGateSheet gate={gate} width={panelWidth} busy={gateBusy} onPrimary={gatePrimary} onSkip={skipGate} />
     ) : panel?.kind === 'computer' ? (
       <ComputerPanel
         backendUrl={host.backendUrl}
@@ -1037,6 +1144,7 @@ export function App({
         width={panelWidth}
         onConnect={connectComputer}
         onClose={closePanel}
+        onToast={pushToast}
       />
     ) : panel?.kind === 'ui' ? (
       <UiPanel
@@ -1134,7 +1242,7 @@ export function App({
             onActivity={setActivity}
             onComposerMetrics={onComposerMetrics}
             panel={panelNode}
-            panelTakesKeyboard={panel?.kind !== 'computer-offer'}
+            panelTakesKeyboard
             seed={seed}
             borderless={borderless}
             overlay={
@@ -1181,7 +1289,7 @@ export function App({
             onToast={pushToast}
             onMetrics={onComposerMetrics}
             panel={panelNode}
-            panelTakesKeyboard={panel?.kind !== 'computer-offer'}
+            panelTakesKeyboard
             seed={seed}
           />
         ) : null}
@@ -1251,6 +1359,7 @@ export function App({
       {overlay === 'ports' && portsApi ? (
         <PortsOverlay
           rows={portsApi.rows}
+          linkForwards={portsApi.linkForwards}
           onToggle={portsApi.toggle}
           onAdd={portsApi.addManual}
           onClose={() => setOverlay(null)}

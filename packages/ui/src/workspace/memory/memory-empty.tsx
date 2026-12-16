@@ -48,7 +48,7 @@ function CompanyMemoryButton({ projectId }: { projectId: string }) {
   const href = uiRoutes().memory(projectId);
   if (!href || !company.data) return null;
   return (
-    <Button asChild variant="outline" size="sm" className="gap-1.5 tabular-nums" title={t('companyLinkHint')}>
+    <Button asChild variant="outline" className="gap-1.5 tabular-nums" title={t('companyLinkHint')}>
       <UiLink href={href}>
         <BuildingsIcon className="size-3.5 shrink-0" />
         {t('empty.openCompany', { count: company.data.length })}

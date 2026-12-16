@@ -453,23 +453,27 @@ export async function runPrePromptEnvSync(
           : turnRefusal(new Error('no reach check is wired'), 'Turn reach check', 'could not check who this turn reaches');
         if (failed) return failed;
       }
-      await runWithinPrepDeadline(
-        () =>
-          deps.syncEnv({
-            projectId: record.projectId,
-            sessionId: record.sessionId,
-            externalId: record.externalId,
-            serviceKey: input.serviceKey,
-            previewUrl: input.previewUrl,
-            providerHeaders: input.providerHeaders,
-            providerName: record.provider as ProviderName,
-            // The secret grant is resolved from the agent this prompt actually runs,
-            // not the session's create-time column — see projects/lib/secret-grant.ts.
-            requestedAgent,
-          }),
-        deadlineAt,
-        'env sync',
-      );
+      // A Managed PI session (provider `managed_pi`) has no daemon to take the
+      // project env: its runtime gets none in stage 1, so nothing is pushed.
+      if (record.provider !== 'managed_pi') {
+        await runWithinPrepDeadline(
+          () =>
+            deps.syncEnv({
+              projectId: record.projectId,
+              sessionId: record.sessionId,
+              externalId: record.externalId,
+              serviceKey: input.serviceKey,
+              previewUrl: input.previewUrl,
+              providerHeaders: input.providerHeaders,
+              providerName: record.provider as ProviderName,
+              // The secret grant is resolved from the agent this prompt actually runs,
+              // not the session's create-time column — see projects/lib/secret-grant.ts.
+              requestedAgent,
+            }),
+          deadlineAt,
+          'env sync',
+        );
+      }
       // The env sync above applied the running agent's secret grant, or refused it
       // when the optional strict lock is enabled. Re-point the token's
       // connector/CLI grant at the agent that will actually run — it was frozen at

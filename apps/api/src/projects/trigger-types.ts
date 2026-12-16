@@ -285,6 +285,13 @@ export interface ParsedManifest {
    * held files laid over the head `commit`. The save joins that held change.
    */
   held?: HeldRead;
+  /**
+   * Set when the write saves each agent in its own file (flag `path_access`
+   * on, config volume; `loadManifestForEdit`): an agent the edit adds goes to
+   * `agents/<name>.yaml`, a removed agent's emptied file is removed
+   * (`manifestWrites`, projects/agent-files.ts), and a prompt is written inline.
+   */
+  agentFiles?: boolean;
 }
 
 /**
@@ -295,6 +302,9 @@ export interface ParsedManifest {
 export interface HeldRead {
   crId: string;
   files: Record<string, string | null>;
+  /** The change request's number and revision, for a read that names the suggestion (the agent page, A7.7). */
+  number?: number;
+  revision?: number;
 }
 
 /** Where a last-good manifest came from, and why (`ParsedManifest.fallback`). */

@@ -12,7 +12,7 @@ import { logger } from '@/lib/log/logger'
 import { serveLocalSocket } from './local-socket'
 import { mapComputerPaths, mountComputer, type ComputerMount } from './mount'
 import type { ComputerLinkService } from './service'
-import { writeShims } from './shims'
+import { writeShims, ensureKortixdCommand } from './shims'
 
 /** The paths a Mac computer shows, mapped before any link so that an access asks for one. */
 export const MACOS_MAP_PATHS = ['/Users', '/var/folders', '/private/var/folders']
@@ -68,6 +68,11 @@ export function startComputerLink(service: ComputerLinkService): StartedComputer
       writeShims()
     } catch (err) {
       logger.warn('[computer-link] terminal shims not written', { err: (err as Error).message })
+    }
+    try {
+      ensureKortixdCommand()
+    } catch (err) {
+      logger.warn('[computer-link] kortixd command not linked', { err: (err as Error).message })
     }
   })()
 

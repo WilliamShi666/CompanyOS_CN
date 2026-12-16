@@ -7,6 +7,7 @@
  * member can open, so it lives outside customization entirely).
  */
 
+import type { ReactNode } from 'react';
 import { ErrorState } from '../../primitives/error-state';
 import { ManifestAnnotationsProvider } from '../../files/project/manifest-annotations';
 import {
@@ -26,7 +27,7 @@ import { useTranslations } from '../../i18n';
 import { ProjectFilesSkeleton } from './project-files-skeleton';
 import { resolveFilesRef } from './resolve-files-ref';
 
-export function ProjectFilesView({ projectId }: { projectId: string }) {
+export function ProjectFilesView({ projectId, headerStart }: { projectId: string; headerStart?: ReactNode }) {
   const t = useTranslations('projectHome');
   // `qk.project.summary(id)` is the canonical getProject cache slot — the
   // same one `useProjectCan` reads (lib/use-project-can.ts:55). The sidebar's
@@ -83,7 +84,7 @@ export function ProjectFilesView({ projectId }: { projectId: string }) {
         <FilesStoreProvider>
           {/* kortix.yaml's open issues on its card and in its viewer. */}
           <ManifestAnnotationsProvider projectId={projectId} onDefaultBranch={!!ref && ref === defaultBranch}>
-            <FileExplorerPage />
+            <FileExplorerPage headerStart={headerStart} />
           </ManifestAnnotationsProvider>
         </FilesStoreProvider>
       </FileExplorerSourceProvider>

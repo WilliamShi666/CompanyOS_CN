@@ -16,6 +16,21 @@
  * repeated call never leaves a half-written plan. The API takes the call only
  * from this session's own token, and only while the session is a Bot's task.
  *
+ * With the project's `reminders` flag on, the task also gets `schedule`: a task that names a time
+ * ("remind me in 30 sec", "every Friday 3 pm") sets a reminder on its own session, which re-opens the
+ * task when it fires:
+ *
+ * | Tool | Call |
+ * | --- | --- |
+ * | `schedule` | `POST /v1/workspaces/:id/sessions/:self/chat-reminders` (`{ prompt, in | at | every | cron, timezone? }`) → `201` reminder |
+ *
+ * `chat-reminders` is the Bot's own reminder route: it takes the session's own token and no
+ * `workspace.session.start`, so a Bot with a short `kortix_permissions` list still sets it.
+ * A session that is no Bot chat or task gets `403 bot_forbidden` or `404 bot_not_found` there and
+ * the tool then calls `…/sessions/:self/reminders`, as before. Every other refusal is returned.
+ * A workspace whose triggers are paused stores the reminder and answers `scheduling.paused`:
+ * the tool says so, and the task never claims the reminder will fire.
+ *
  * Registered only on a Bot task with a control plane (runtime.ts `multiAgentExtensions`).
  */
 import type { ExtensionAPI, InlineExtension } from '@earendil-works/pi-coding-agent'
@@ -25,6 +40,7 @@ import { Type } from 'typebox'
 import { apiErrorMessage, callApi, errorKind, failure, sessionPath, toolReturn, type ControlPlane, type MultiAgentToolResult } from './control-plane'
 
 export const TASK_PLAN_TOOL = 'update_plan' as const
+export const SCHEDULE_TOOL = 'schedule' as const
 
 const parameters = Type.Object({
   steps: Type.Array(
@@ -37,11 +53,31 @@ const parameters = Type.Object({
 })
 
 const DESCRIPTION =
-  'You work on a task for a Kortix Bot. The people who asked watch your plan live, step by step. ' +
+  'You work on a task for a Kortix agent. The people who asked watch your plan live, step by step. ' +
   'Before your first action, call update_plan with the 2-7 steps you will take, in order, each a short verb-first phrase a non-engineer understands ' +
   '("Install the repo", "Install the command", "Run the setup"), the first one in_progress. ' +
   'Call it again the moment a step is done: mark it completed and the next one in_progress. Keep exactly one step in_progress while you work. ' +
   'When the plan changes, send the new list: add, rename or drop steps. Send the whole list every time. Mark every step completed before you report back.'
+
+const scheduleParameters = Type.Object({
+  note: Type.String({ description: 'What this task does when the reminder fires, in the words of the person who asked, e.g. "Remind them to call the vendor".' }),
+  in: Type.Optional(Type.String({ description: 'Fire once after this long: 30s, 10m, 2h, 1d.' })),
+  at: Type.Optional(Type.String({ description: 'Fire once at this ISO-8601 instant with its offset, e.g. 2026-12-12T09:00:00+01:00.' })),
+  every: Type.Optional(Type.String({ description: 'Repeat on this period (at least 5m): 1h, 1d.' })),
+  cron: Type.Optional(Type.String({ description: 'Repeat on a cron expression (at most once per 5 minutes), e.g. "0 15 * * 5" for Fridays 3 pm.' })),
+  timezone: Type.Optional(Type.String({ description: 'IANA timezone of cron, e.g. Europe/Berlin. Default UTC.' })),
+})
+
+const SCHEDULE_DESCRIPTION =
+  'Set a reminder on this task: at the time it fires, this task runs again with the note and does the work then. ' +
+  'Give exactly one of in, at, every or cron. in or at fires once; every or cron repeats until the person marks the task done. ' +
+  'Use it whenever the task names a time ("remind me in 30 sec", "tomorrow at 9 draft the update", "every Friday 3 pm"). Never wait or sleep instead.'
+
+/** The one rule a Bot task with `schedule` reads: a task that names a time sets its reminder and ends the turn. */
+export const SCHEDULE_RULE =
+  `When the task names a time, call ${SCHEDULE_TOOL}, set the current step to 'Send the reminder', ` +
+  "answer in ONE line that says when in the person's own words (\"Set. I'll remind you in 30 seconds.\"), and end the turn. " +
+  'Never give a UTC clock time. When the reminder fires, do what the note says and answer in one short line.'
 
 /** The system prompt section a Bot task reads every turn: the plan comes first. */
 export const TASK_PLAN_SECTION =
@@ -73,13 +109,17 @@ export function planFirstGate(): (toolName: string) => string | null {
   }
 }
 
-/** The extension, bound to the runtime that hosts it. */
-export function taskPlan(host: { controlPlane(): ControlPlane | null }): InlineExtension {
+/**
+ * The extension, bound to the runtime that hosts it. `reminders`: the project's `reminders` flag is on, so the
+ * task also gets `schedule` and its rule.
+ */
+export function taskPlan(host: { controlPlane(): ControlPlane | null; reminders?: boolean }): InlineExtension {
+  const section = host.reminders ? `${TASK_PLAN_SECTION}\n${SCHEDULE_RULE}` : TASK_PLAN_SECTION
   return {
     name: 'kortix-task-plan',
     factory: (pi: ExtensionAPI) => {
       const gate = planFirstGate()
-      pi.on('before_agent_start', (event) => ({ systemPrompt: `${event.systemPrompt}\n\n${TASK_PLAN_SECTION}` }))
+      pi.on('before_agent_start', (event) => ({ systemPrompt: `${event.systemPrompt}\n\n${section}` }))
       pi.on('tool_call', (event) => {
         const reason = gate(event.toolName)
         return reason ? { block: true, reason } : undefined
@@ -92,6 +132,15 @@ export function taskPlan(host: { controlPlane(): ControlPlane | null }): InlineE
           parameters: parameters as never,
           executionMode: 'parallel' as const,
           execute: async (_id: string, params: { steps?: unknown }, signal: AbortSignal | undefined) => toolReturn(await updatePlan(host.controlPlane(), params?.steps, signal)),
+        })
+        if (!host.reminders) return
+        pi.registerTool({
+          name: SCHEDULE_TOOL,
+          label: SCHEDULE_TOOL,
+          description: SCHEDULE_DESCRIPTION,
+          parameters: scheduleParameters as never,
+          executionMode: 'parallel' as const,
+          execute: async (_id: string, params: unknown, signal: AbortSignal | undefined) => toolReturn(await scheduleReminder(host.controlPlane(), params, signal)),
         })
       })
     },
@@ -136,5 +185,64 @@ export async function updatePlan(plane: ControlPlane | null, raw: unknown, signa
     action: 'update',
     card: { title: current ? current.title : done === steps.length ? 'Plan done' : 'Plan updated', subtitle: `${done} of ${steps.length} steps done`, status: 'done', rows: steps.map(row) },
     data: { steps },
+  }
+}
+
+const WHEN_KEYS = ['in', 'at', 'every', 'cron'] as const
+
+/** What the task reads when its reminder is stored in a workspace that pauses triggers. */
+export const PAUSED_NOTE =
+  'The reminder is saved, but triggers are paused for this workspace, so it does not fire. Tell the person that in one line. Do not say it will fire. Only a person resumes triggers.'
+
+/** The reminder body the model's call makes, or the reason it is refused before any call. Pure. */
+export function scheduleBody(raw: unknown): { body: Record<string, string> } | { error: string } {
+  const params = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const text = (key: string) => (typeof params[key] === 'string' ? (params[key] as string).trim() : '')
+  const note = text('note')
+  if (!note) return { error: 'Send note: what this task does when the reminder fires.' }
+  const when = WHEN_KEYS.filter((key) => text(key))
+  if (when.length !== 1) return { error: 'Send exactly one of in, at, every or cron.' }
+  const key = when[0]!
+  const timezone = text('timezone')
+  return { body: { prompt: note, [key]: text(key), ...(timezone ? { timezone } : {}) } }
+}
+
+export async function scheduleReminder(plane: ControlPlane | null, raw: unknown, signal?: AbortSignal): Promise<MultiAgentToolResult> {
+  const parsed = scheduleBody(raw)
+  if ('error' in parsed) return failure(SCHEDULE_TOOL, 'create', 'Reminder not set', { kind: 'invalid', message: parsed.error })
+  if (!plane) return failure(SCHEDULE_TOOL, 'create', 'Reminder not set', { kind: 'failed', message: 'This session has no Kortix control plane, so it cannot set a reminder.' })
+  let answer
+  try {
+    answer = await callApi(plane, 'POST', sessionPath(plane.projectId, plane.sessionId, '/chat-reminders'), parsed.body, signal)
+    // Not a Bot's own chat or task (a delegate, a plain session, the flag off): the session's general
+    // reminder route. Any other refusal (a workspace rule, the agent's permissions) is the answer.
+    const code = (answer.body as { code?: unknown } | null)?.code
+    if ((answer.status === 403 && code === 'bot_forbidden') || (answer.status === 404 && code === 'bot_not_found')) {
+      answer = await callApi(plane, 'POST', sessionPath(plane.projectId, plane.sessionId, '/reminders'), parsed.body, signal)
+    }
+  } catch (err) {
+    return failure(SCHEDULE_TOOL, 'create', 'Reminder not set', { kind: 'failed', message: `The Kortix API could not be reached: ${err instanceof Error ? err.message : String(err)}` })
+  }
+  if (answer.status !== 201 && answer.status !== 200) return failure(SCHEDULE_TOOL, 'create', 'Reminder not set', { kind: errorKind(answer.status), message: apiErrorMessage(answer, 'The reminder was not set') })
+  const reminder = (answer.body ?? {}) as { id?: unknown; next_fire_at?: unknown; every?: unknown; cron?: unknown; scheduling?: { paused?: unknown; exempt?: unknown } | null }
+  const next = typeof reminder.next_fire_at === 'string' ? reminder.next_fire_at : null
+  const repeats = typeof reminder.every === 'string' || typeof reminder.cron === 'string'
+  const data = { reminder_id: typeof reminder.id === 'string' ? reminder.id : null, next_fire_at: next, recurring: repeats }
+  // Stored, but the workspace pauses its triggers: it does not fire until a person resumes them.
+  if (reminder.scheduling?.paused === true && reminder.scheduling.exempt !== true) {
+    return {
+      ok: true,
+      tool: SCHEDULE_TOOL,
+      action: 'create',
+      card: { title: 'Reminder saved, triggers paused', subtitle: 'It does not fire until a person resumes triggers', status: 'done' },
+      data: { ...data, paused: true, note: PAUSED_NOTE },
+    }
+  }
+  return {
+    ok: true,
+    tool: SCHEDULE_TOOL,
+    action: 'create',
+    card: { title: 'Reminder set', subtitle: next ? `${repeats ? 'Next' : 'At'} ${next}` : 'Set', status: 'done' },
+    data,
   }
 }

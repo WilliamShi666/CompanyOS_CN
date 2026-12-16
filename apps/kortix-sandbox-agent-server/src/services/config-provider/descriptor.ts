@@ -64,6 +64,17 @@ const SnapshotRef = z.object({
 /** What this daemon asks the API for. A v3 tree release may come with no archive. */
 export const ACCEPTED_FORMATS = ['config-release-v3'] as const
 
+/**
+ * Declared in the descriptor request (`capabilities`): this daemon reads the
+ * descriptor's `view` and cuts the releases kept on its disk when the view
+ * changes (`purgeToView`, boot-config.ts). An API with path access on reads it
+ * to tell a daemon that purges from one that keeps hidden files on disk.
+ */
+export const CONFIG_VIEW_CAPABILITY = 'config.view.v1'
+
+/** A view key: the sha256 the API computes over the session view's inputs (64 hex). */
+export const VIEW_KEY = /^[0-9a-f]{64}$/
+
 const DescriptorSchema = z
   .object({
     /**
@@ -118,6 +129,18 @@ const DescriptorSchema = z
       .transform((value) => value ?? null),
     reason: z.string().nullable(),
     snapshot: SnapshotRef.nullish().transform((value) => value ?? null),
+    /**
+     * The session's view under path access: `key` names the set of config
+     * paths this session may read. Only an API with path access on sends it.
+     * When the key changes, the daemon deletes every file the new release
+     * does not list from each release kept on this box. Absent from every API
+     * before path access and whenever the flag is off: the daemon then does
+     * exactly what it did before. Kept absent, not null, so a descriptor
+     * without it parses to the same object as before.
+     */
+    view: z
+      .object({ key: z.string().regex(VIEW_KEY, 'view.key must be 64 hex characters') })
+      .nullish(),
   })
   .superRefine((value, ctx) => {
     const issue = (message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, message })

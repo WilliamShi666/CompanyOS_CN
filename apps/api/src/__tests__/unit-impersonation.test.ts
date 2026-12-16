@@ -144,6 +144,9 @@ const DURABLE_ACCESS_PATHS = [
   // Agent governance written into kortix.yaml.
   '/v1/projects/p1/agents/researcher/scope',
   '/v1/projects/p1/secrets/OPENAI_API_KEY/grant',
+  // Drive access: Files shares with agents and config shares with people, teams and agents.
+  '/v1/drives/d1/access',
+  '/v1/drives/d1/access/g1',
   // Connector credentials + OAuth state, both mounts; channel binds; and
   // the 7-day public setup-link mints.
   '/v1/projects/p1/connections/me',
@@ -190,6 +193,9 @@ const DURABLE_ACCESS_PATHS = [
   '/v1/projects/p1/git-token',
   '/v1/projects/p1/gateway/keys',
   '/v1/connectors/projects/p1/policies',
+  // Which accounts and rule set an agent uses on a connector, both spellings.
+  '/v1/connectors/projects/p1/agents/worker/access/slack',
+  '/v1/connectors/workspaces/p1/agents/worker/access/slack',
   // Workspace-keyed PAT mint and revoke.
   `${ACC_PREFIX}/tokens`,
   `${ACC_PREFIX}/tokens/t1`,
@@ -392,6 +398,16 @@ describe('decideImpersonation', () => {
     expect(isImpersonationForbiddenPath('/v1/projects/p1', 'PATCH')).toBe(true);
   });
 
+  test('an impersonated session gets route_forbidden on every Drive access write, and keeps reading who has access', () => {
+    for (const [method, path] of [
+      ['PUT', '/v1/drives/d1/access'],
+      ['DELETE', '/v1/drives/d1/access/g1'],
+    ] as const) {
+      expect(decide({ path, method })).toEqual({ ok: false, reason: 'route_forbidden' });
+    }
+    expect(decide({ path: '/v1/drives/d1/access', method: 'GET' })).toEqual({ ok: true, grantId: GRANT, targetAccountId: TARGET });
+  });
+
   test('an impersonated session gets route_forbidden on every Browser account write, and keeps reading', () => {
     const writes: Array<[string, string]> = [
       ['POST', '/browser-accounts'],
@@ -450,6 +466,17 @@ describe('decideImpersonation', () => {
       ['/v1/projects/p1/files/content', 'GET'],
       ['/v1/projects/p1/files', 'GET'],
       ['/v1/projects/p1/agents/a1/config', 'GET'],
+      // Bots: the list and a Bot read, a person's chat and its read mark create no config.
+      ['/v1/projects/p1/bots', 'GET'],
+      ['/v1/projects/p1/bots/b1', 'GET'],
+      ['/v1/projects/p1/bots/b1/chat', 'POST'],
+      ['/v1/projects/p1/bots/b1/read', 'POST'],
+      // Bot tasks: reading the person's tasks creates nothing.
+      ['/v1/projects/p1/bot-tasks', 'GET'],
+      ['/v1/projects/p1/bot-tasks/t1', 'GET'],
+      // A Bot chat's DM: reading it creates nothing.
+      ['/v1/projects/p1/bots/b1/messages', 'GET'],
+      ['/v1/projects/p1/sessions/s1/chat-messages', 'GET'],
       ['/v1/projects/p1/skills', 'GET'],
       ['/v1/projects/p1/config/export', 'GET'],
       ['/v1/accounts/a1', 'GET'],
@@ -766,6 +793,18 @@ describe('applyImpersonation', () => {
       for (const leaf of ['files/content', 'agents/a1/config', 'default-agent', 'config/export']) {
         await expectDenied({ header: GRANT, path: `${prefix}/${leaf}`, method: 'PUT' });
       }
+      // A Bot's create and update write its agent block into the config.
+      await expectDenied({ header: GRANT, path: `${prefix}/bots`, method: 'POST' });
+      await expectDenied({ header: GRANT, path: `${prefix}/bots/b1`, method: 'PATCH' });
+      // A Bot task add starts a session as the person; a task change closes or renames their work.
+      await expectDenied({ header: GRANT, path: `${prefix}/bots/b1/tasks`, method: 'POST' });
+      await expectDenied({ header: GRANT, path: `${prefix}/bot-tasks/t1`, method: 'PATCH' });
+      // Asking a Bot for suggestions sends it a message as the person.
+      await expectDenied({ header: GRANT, path: `${prefix}/bots/b1/suggestions`, method: 'POST' });
+      // A post to a Bot chat's DM speaks to the person as their agent.
+      await expectDenied({ header: GRANT, path: `${prefix}/sessions/s1/chat-messages`, method: 'POST' });
+      // A suggestion is the agent's own word to the person, as a post is.
+      await expectDenied({ header: GRANT, path: `${prefix}/sessions/s1/chat-suggestions`, method: 'POST' });
       // Every git write, the same on both spellings.
       for (const leaf of ['git/collaborators', 'git/providers/github/connect', 'git/providers/github/repositories', 'git/migrate']) {
         await expectDenied({ header: GRANT, path: `${prefix}/${leaf}`, method: 'POST' });

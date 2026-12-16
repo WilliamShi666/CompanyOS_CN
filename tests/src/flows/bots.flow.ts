@@ -1,57 +1,84 @@
 /**
- * Bots — the point of contact people chat with, behind `kortix_bot`.
- * Spec: tests/spec/end-to-end.md § 7a4. Source of truth:
- * apps/api/src/projects/routes/bots.ts + projects/lib/bots/service.ts;
- * wire contract @kortix/api-contract bots.ts.
+ * Bots v1 — a Bot is a primary agent of kortix.yaml (`primary: true`), behind
+ * `kortix_v2_ux`. Spec: tests/spec/end-to-end.md § 7a4. Source of truth:
+ * apps/api/src/projects/routes/bots.ts + projects/lib/agent-bots/; wire
+ * contract @kortix/api-contract bots.ts.
  *
- * The local profile has no sandbox, so a Bot chat's FIRST session cannot be
- * created here (session create answers 503). The flow seeds each Bot's one
- * chat with a minted session (`bots.current_session_id`, `generation = 1`, a
- * `chat` run, and the session's `kortix.bot.version`) and asserts the
- * get-or-create returns it.
- *
- * BOT-2 (Bots over iMessage, and a Bot task's plan) runs against the local
- * profile's `local` iMessage provider (tests/src/core/local-stack.ts): it
- * signs webhooks with `LOCAL_IMESSAGE_WEBHOOK_SECRET` and waits for the
- * `imessage.inbound` job the API's job worker runs.
+ * The local profile has no sandbox and no model, so a Bot chat's session
+ * cannot be created here: `POST /bots/:id/chat` (a client from before threads)
+ * passes the create's own error through, and the chat row exists with no
+ * session. `POST /bots/:id/chat?threads=1` creates no session and answers the
+ * chat with no workers. `POST /bots/:id/messages` stores the person's message
+ * (its routing and thread workers are proven against real Postgres in
+ * `apps/api/src/__tests__/integration-agent-chat-threads.test.ts`). The runs and the task plan
+ * are proven on a chat seeded with minted sessions (`agent_chats`,
+ * `agent_chat_runs`), and so is the chat's DM (`agent_chat_messages`): a
+ * session posts and reads it with its own token, the person reads it at
+ * `GET /bots/:botId/messages`. A person's prompt joining the DM and the
+ * turn-end post need a delivered turn: proven against real Postgres in
+ * `apps/api/src/__tests__/integration-bot-messages.test.ts`. The concurrent-open rule (one session for two opens)
+ * is proven against real Postgres in
+ * `apps/api/src/__tests__/integration-agent-bots.test.ts`. A suggestion is
+ * recorded, listed and dismissed here; starting one needs a task session and
+ * asking for more needs a chat session that takes a prompt: both are proven
+ * against real Postgres in
+ * `apps/api/src/__tests__/integration-bot-suggestions.test.ts`.
  */
-import { createHash, createHmac } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import {
-  BotChannelListResponseSchema,
-  BotChannelSchema,
   BotChatSchema,
-  BotImessageHandleListResponseSchema,
-  BotImessagePairingSchema,
-  BotInboxItemSchema,
-  BotInboxListResponseSchema,
   BotListResponseSchema,
-  BotMemberListResponseSchema,
-  BotMemberSchema,
+  BotMessagesResponseSchema,
   BotRunListResponseSchema,
   BotRunSchema,
   BotSchema,
+  BotSuggestionCreateResponseSchema,
+  BotTaskDetailSchema,
+  BotTaskListResponseSchema,
+  BotTaskSchema,
+  PostChatMessageResponseSchema,
+  NeedsYouResponseSchema,
   type Bot,
-  type BotChat,
-  type BotImessagePairing,
-  type BotInboxItem,
   type BotListResponse,
+  type BotMessagesResponse,
   type BotRunListResponse,
+  type BotTaskListResponse,
+  type NeedsYouResponse,
 } from '@kortix/api-contract';
 import { flow, flowMeta } from '../core/flow';
 import { LOCAL_IMESSAGE_LINE_HANDLE, LOCAL_IMESSAGE_WEBHOOK_SECRET } from '../core/local-profile';
 import { waitFor } from '../core/poll';
 import { openWorld, type AgentPrincipalsWorld } from '../fixtures/agent-principals';
-import type { Space } from '../fixtures/space';
 
 const ROUTES = [
   'GET /v1/projects/:projectId/bots',
   'POST /v1/projects/:projectId/bots',
   'GET /v1/projects/:projectId/bots/:botId',
   'PATCH /v1/projects/:projectId/bots/:botId',
+  'POST /v1/projects/:projectId/bots/:botId/chat',
+  'POST /v1/projects/:projectId/bots/:botId/read',
+  'GET /v1/projects/:projectId/bots/:botId/runs',
+  'GET /v1/projects/:projectId/bot-runs',
+  'PUT /v1/projects/:projectId/sessions/:sessionId/plan',
+  'POST /v1/projects/:projectId/bots/:botId/tasks',
+  'GET /v1/projects/:projectId/bot-tasks',
+  'GET /v1/projects/:projectId/bot-tasks/:taskId',
+  'PATCH /v1/projects/:projectId/bot-tasks/:taskId',
+  'POST /v1/projects/:projectId/bots/:botId/suggestions',
+  'POST /v1/projects/:projectId/sessions/:sessionId/chat-suggestions',
+  'POST /v1/projects/:projectId/sessions/:sessionId/chat-reminders',
+  'GET /v1/projects/:projectId/sessions/:sessionId/chat-reminders',
+  'DELETE /v1/projects/:projectId/sessions/:sessionId/chat-reminders/:reminderId',
+  'GET /v1/projects/:projectId/bots/:botId/messages',
+  'POST /v1/projects/:projectId/bots/:botId/messages',
+  'POST /v1/projects/:projectId/sessions/:sessionId/chat-messages',
+  'GET /v1/projects/:projectId/sessions/:sessionId/chat-messages',
+  'POST /v1/projects/:projectId/resource-grants',
+  'PATCH /v1/projects/:projectId/features',
+];
+const RETIRED_ROUTES = [
   'POST /v1/projects/:projectId/bots/:botId/archive',
   'POST /v1/projects/:projectId/bots/:botId/unarchive',
-  'POST /v1/projects/:projectId/bots/:botId/chat',
-  'GET /v1/projects/:projectId/bots/:botId/runs',
   'GET /v1/projects/:projectId/bots/:botId/inbox',
   'POST /v1/projects/:projectId/bots/:botId/inbox',
   'POST /v1/projects/:projectId/bots/:botId/inbox/:itemId/resolve',
@@ -61,344 +88,524 @@ const ROUTES = [
   'GET /v1/projects/:projectId/bots/:botId/members',
   'PUT /v1/projects/:projectId/bots/:botId/members/:principalType/:principalId',
   'DELETE /v1/projects/:projectId/bots/:botId/members/:principalType/:principalId',
-  'POST /v1/projects/:projectId/spaces',
+  'POST /v1/projects/:projectId/bots/:botId/imessage/pairing',
+  'GET /v1/projects/:projectId/bots/:botId/imessage/handles',
+  'DELETE /v1/projects/:projectId/bots/:botId/imessage/handles/:handle',
   'PATCH /v1/projects/:projectId/features',
-  'GET /v1/projects/:projectId/sessions/:sessionId/scope',
-  'POST /v1/projects/:projectId/sessions/:sessionId/prompts',
 ];
 const BOTS = '/v1/workspaces/:projectId/bots';
 const BOT = `${BOTS}/:botId`;
-const CHANNEL = `${BOT}/channels/:spaceId`;
-const MEMBER = `${BOT}/members/:principalType/:principalId`;
-const SCOPE = '/v1/workspaces/:projectId/sessions/:sessionId/scope';
-const PROMPTS = '/v1/workspaces/:projectId/sessions/:sessionId/prompts';
-const promptBody = (text: string) => ({
-  client_message_id: crypto.randomUUID(),
-  message_id: `msg_${Date.now().toString(16).padStart(12, '0').slice(-12)}${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
-  parts: [{ type: 'text', text }],
-});
+const ALL_RUNS = '/v1/workspaces/:projectId/bot-runs';
+const PLAN = '/v1/workspaces/:projectId/sessions/:sessionId/plan';
+const TASKS = '/v1/workspaces/:projectId/bot-tasks';
+const TASK = `${TASKS}/:taskId`;
+const BOT_TASKS = `${BOT}/tasks`;
+const BOT_MESSAGES = `${BOT}/messages`;
+const CHAT_MESSAGES = '/v1/workspaces/:projectId/sessions/:sessionId/chat-messages';
+const BOT_SUGGESTIONS = `${BOT}/suggestions`;
+const CHAT_SUGGESTIONS = '/v1/workspaces/:projectId/sessions/:sessionId/chat-suggestions';
+const CHAT_REMINDERS = '/v1/workspaces/:projectId/sessions/:sessionId/chat-reminders';
+const CHAT_REMINDER = `${CHAT_REMINDERS}/:reminderId`;
 
-/**
- * The `kortix.bot.version` a chat session on the Bot's current prompt carries
- * (api projects/lib/bots/prompt.ts `botPromptVersion`, `BOT_PROMPT_REVISION`
- * 11). A seeded session without it would run "an old prompt" and be replaced,
- * and the replacement's create answers 503 here.
- */
-function botPromptVersion(bot: { name: string; description: string; instructions: string }): string {
-  return createHash('sha256')
-    .update(JSON.stringify([11, bot.name.trim(), bot.description.trim(), bot.instructions.trim()]))
-    .digest('hex')
-    .slice(0, 16);
-}
-
-/** Seed `bot` with its one chat at generation 1: the current session, a chat run, and the prompt version. */
-async function seedBotChat(world: AgentPrincipalsWorld, bot: Bot, sessionId: string): Promise<void> {
-  await world.db.query('UPDATE kortix.bots SET current_session_id = $2, generation = 1 WHERE bot_id = $1', [bot.bot_id, sessionId]);
-  await world.db.query(
-    "INSERT INTO kortix.bot_runs (bot_id, session_id, trigger, requested_by_user_id, title) VALUES ($1, $2, 'chat', $3, $4)",
-    [bot.bot_id, sessionId, world.ownerUserId, `Chat with ${bot.name}`],
-  );
-  const context = JSON.stringify({ 'kortix.bot.version': botPromptVersion(bot) });
-  await world.db.query(
-    `INSERT INTO kortix.project_session_runtime_contexts (session_id, context, byte_size) VALUES ($1, $2::jsonb, $3)
-     ON CONFLICT (session_id) DO UPDATE SET context = EXCLUDED.context, byte_size = EXCLUDED.byte_size`,
-    [sessionId, context, Buffer.byteLength(context)],
-  );
-}
+const MANIFEST = [
+  'project:',
+  '  name: ke2e-bots',
+  'default_agent: helper',
+  'agents:',
+  '  ledger:',
+  '    title: Ledger',
+  '    description: Keeps the books.',
+  '    primary: true',
+  '    prompt: You keep the books.',
+  '    tools: "*"',
+  // Its task sessions call the plan route with their own token: the agent rules must let them.
+  '    kortix_permissions: all',
+  '  helper:',
+  '    prompt: You help.',
+  '    kortix_permissions: all',
+  '',
+].join('\n');
 
 flow('BOT-1', flowMeta('spaces', ROUTES, { timeoutMs: 180_000 }), async (ctx) => {
-  const { team, project, world } = await openWorld(ctx, { manifest: 'bots' });
-  await world.writeManifest('default_agent: kortix\nagents:\n  kortix:\n    kortix_permissions: all\n    connectors: all\n', 'ke2e: bot connector scope');
+  const { team, project, world } = await openWorld(ctx);
+  await world.writeManifest(MANIFEST, 'ke2e: bots v1 agents');
   const params = { projectId: project.id };
-  const botIds: string[] = [];
-  const seedChat = (bot: Bot, sessionId: string) => seedBotChat(world, bot, sessionId);
+  const ledger = { ...params, botId: 'ledger' };
+  const chatIds: string[] = [];
   try {
-    await ctx.step('with kortix_bot off (the default), GET /bots and POST /bots → 403 feature_disabled', async () => {
-      (await world.owner.get(BOTS, { params })).status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_bot');
+    await ctx.step('with kortix_v2_ux off (the default), GET /bots and POST /bots → 403 feature_disabled', async () => {
+      (await world.owner.get(BOTS, { params })).status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_v2_ux');
       (await world.owner.post(BOTS, { name: 'Off' }, { params })).status(403).body().has('$.code', 'feature_disabled');
+      (await world.owner.get(TASKS, { params })).status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_v2_ux');
+      (await world.owner.get(TASK, { params: { ...params, taskId: crypto.randomUUID() } })).status(403).body().has('$.code', 'feature_disabled');
+      (await world.owner.post(BOT_TASKS, { task_id: crypto.randomUUID(), title: 'Off' }, { params: ledger })).status(403).body().has('$.code', 'feature_disabled');
+      (await world.owner.patch(TASK, { state: 'done' }, { params: { ...params, taskId: crypto.randomUUID() } })).status(403).body().has('$.code', 'feature_disabled');
+      (await world.owner.get(BOT_MESSAGES, { params: ledger })).status(403).body().has('$.code', 'feature_disabled');
+      const anySession = { ...params, sessionId: crypto.randomUUID() };
+      (await world.owner.get(CHAT_MESSAGES, { params: anySession })).status(403).body().has('$.code', 'feature_disabled');
+      (await world.owner.post(CHAT_MESSAGES, { text: 'Off' }, { params: anySession })).status(403).body().has('$.code', 'feature_disabled');
+      (await world.owner.post(BOT_SUGGESTIONS, {}, { params: ledger })).status(403).body().has('$.code', 'feature_disabled');
+      (await world.owner.post(CHAT_SUGGESTIONS, { suggestion_id: crypto.randomUUID(), title: 'Off' }, { params: anySession })).status(403).body().has('$.code', 'feature_disabled');
     });
 
     await ctx.step('an anonymous caller → 401', async () => {
       (await ctx.client.as(ctx.P.ANON).get(BOTS, { params })).status(401);
     });
 
-    await world.setFeature('kortix_bot', true);
-
-    let shared = {} as Bot;
-    let secret = {} as Bot;
-    await ctx.step('the owner creates a workspace Bot → 201: idle, default agent, full access, memory folders named', async () => {
-      const res = await world.owner.post(BOTS, { name: '  Release helper ', description: 'Ships releases', instructions: 'Answer in short lists.', visibility: 'workspace' }, { params });
-      res.status(201).body().schema(BotSchema)
-        .has('$.name', 'Release helper').has('$.visibility', 'workspace').has('$.agent_name', null).has('$.status', 'idle')
-        .has('$.open_inbox_count', 0).has('$.access.use', true).has('$.access.configure', true).has('$.access.share', true);
-      shared = res.json<Bot>();
-      botIds.push(shared.bot_id);
-      if (shared.memory_paths.bot !== `/Bots/${shared.bot_id}/Memory`) throw new Error(`memory_paths.bot ${shared.memory_paths.bot}`);
-      if (!shared.memory_paths.mine.endsWith(`/Memory/bots/${shared.bot_id}`)) throw new Error(`memory_paths.mine ${shared.memory_paths.mine}`);
-    });
-
-    await ctx.step('a Bot with no visibility is private (the default), here on the kortix agent → 201; an unknown agent or a blank name → 400 bot_invalid', async () => {
-      const res = await world.owner.post(BOTS, { name: 'Owner notes', agent_name: 'kortix' }, { params });
-      res.status(201).body().schema(BotSchema).has('$.agent_name', 'kortix').has('$.visibility', 'private');
-      secret = res.json<Bot>();
-      botIds.push(secret.bot_id);
-      (await world.owner.post(BOTS, { name: 'Ghost', agent_name: 'ghost' }, { params })).status(400).body().has('$.code', 'bot_invalid');
-      (await world.owner.post(BOTS, { name: '   ' }, { params })).status(400).body().has('$.code', 'bot_invalid');
-    });
-
-    await ctx.step('the owner lists both Bots', async () => {
-      const res = await world.owner.get(BOTS, { params });
-      res.status(200).body().schema(BotListResponseSchema);
-      const ids = res.json<BotListResponse>().bots.map((bot) => bot.bot_id);
-      if (!ids.includes(shared.bot_id) || !ids.includes(secret.bot_id)) throw new Error(`owner list ${ids.join(',')}`);
-    });
-
+    await world.setFeature('kortix_v2_ux', true);
     const member = await team.addMember('member');
     await team.grantProjectRole(project.id, member.userId!, 'member');
     const asMember = ctx.client.as(member);
 
-    await ctx.step('before an invite, a workspace member lists the workspace Bot only (not the private one), with use but not configure or share', async () => {
-      const list = (await asMember.get(BOTS, { params })).status(200).json<BotListResponse>().bots.map((bot) => bot.bot_id);
-      if (list.length !== 1 || list[0] !== shared.bot_id) throw new Error(`member list ${list.join(',')}`);
-      (await asMember.get(BOT, { params: { ...params, botId: shared.bot_id } }))
-        .status(200).body().schema(BotSchema).has('$.access.use', true).has('$.access.configure', false).has('$.access.share', false);
+    await ctx.step('the owner lists the primary agent only (the non-primary default agent is no Bot), with configure', async () => {
+      const res = await waitFor(() => world.owner.get(BOTS, { params }), {
+        until: (r) => r.statusCode === 200 && r.json<BotListResponse>().bots.some((bot) => bot.bot_id === 'ledger'),
+        timeoutMs: 30_000,
+        intervalMs: 1_000,
+        description: 'the roster lists ledger',
+      });
+      res.body().schema(BotListResponseSchema);
+      const ids = res.json<BotListResponse>().bots.map((bot) => bot.bot_id);
+      if (ids.includes('helper')) throw new Error(`a non-primary agent listed: ${ids.join(',')}`);
+      (await world.owner.get(BOT, { params: ledger }))
+        .status(200).body().schema(BotSchema)
+        .has('$.agent_name', 'ledger').has('$.name', 'Ledger').has('$.instructions', 'You keep the books.')
+        .has('$.access.configure', true).has('$.drive_path', '/Agents/ledger').has('$.blocked_connectors', []);
+      (await world.owner.get(BOT, { params: { ...params, botId: 'helper' } })).status(404).body().has('$.code', 'bot_not_found');
     });
 
-    await ctx.step('the private Bot is hidden from the member: GET, chat, inbox → 404 bot_not_found', async () => {
-      const p = { ...params, botId: secret.bot_id };
-      (await asMember.get(BOT, { params: p })).status(404).body().has('$.code', 'bot_not_found');
-      (await asMember.post(`${BOT}/chat`, {}, { params: p })).status(404).body().has('$.code', 'bot_not_found');
-      (await asMember.get(`${BOT}/inbox`, { params: p })).status(404).body().has('$.code', 'bot_not_found');
+    await ctx.step('a member with no grant on the agent: GET and chat → 404 bot_not_found; with a grant: use, no configure', async () => {
+      (await asMember.get(BOT, { params: ledger })).status(404).body().has('$.code', 'bot_not_found');
+      (await asMember.post(`${BOT}/chat`, {}, { params: ledger })).status(404).body().has('$.code', 'bot_not_found');
+      await world.grantRun('ledger', member);
+      await waitFor(() => asMember.get(BOT, { params: ledger }), { until: (r) => r.statusCode === 200, timeoutMs: 30_000, intervalMs: 1_000 });
+      (await asMember.get(BOT, { params: ledger }))
+        .status(200).body().has('$.access.use', true).has('$.access.configure', false).has('$.access.share', false);
+      (await asMember.patch(BOT, { description: 'x' }, { params: ledger })).status(403).body().has('$.code', 'bot_forbidden');
     });
 
-    await ctx.step('PATCH by the member → 403 bot_forbidden; by the owner → 200 with the new instructions', async () => {
-      const p = { ...params, botId: shared.bot_id };
-      (await asMember.patch(BOT, { instructions: 'x' }, { params: p })).status(403).body().has('$.code', 'bot_forbidden');
-      const res = await world.owner.patch(BOT, { instructions: 'Answer in short lists. Link every PR.' }, { params: p });
-      res.status(200).body().schema(BotSchema).has('$.instructions', 'Answer in short lists. Link every PR.');
-      shared = res.json<Bot>();
+    let personal = {} as Bot;
+    await ctx.step('the member creates a Personal Bot → 201, owner = the member; a Team Bot → 403 bot_forbidden', async () => {
+      const res = await asMember.post(BOTS, { name: ' Notes Keeper ', description: 'Takes notes.' }, { params });
+      res.status(201).body().schema(BotSchema)
+        .has('$.bot_id', 'notes-keeper').has('$.name', 'Notes Keeper').has('$.owner_user_id', member.userId!)
+        .has('$.personal', true).has('$.visibility', 'private').has('$.access.configure', true);
+      personal = res.json<Bot>();
+      (await asMember.post(BOTS, { name: 'Team desk', visibility: 'workspace' }, { params })).status(403).body().has('$.code', 'bot_forbidden');
+      (await asMember.post(BOTS, { name: '   ' }, { params })).status(400).body().has('$.code', 'bot_invalid');
     });
 
-    // Each Bot's one chat, seeded: the local profile cannot create its first session.
-    const botSession = await world.mintAgentSession({ agent: 'kortix', launcher: ctx.P.OWNER });
-    await seedChat(shared, botSession.sessionId);
-    const secretSession = await world.mintAgentSession({ agent: 'kortix', launcher: ctx.P.OWNER });
-    await seedChat(secret, secretSession.sessionId);
-
-    await ctx.step('POST /chat twice by the owner and once by the member → 200 with the same session, generation 1, no older session', async () => {
-      const p = { ...params, botId: shared.bot_id };
-      const first = (await world.owner.post(`${BOT}/chat`, {}, { params: p })).status(200);
-      first.body().schema(BotChatSchema).has('$.session_id', botSession.sessionId).has('$.generation', 1).has('$.previous_session_ids.length', 0);
-      const second = (await world.owner.post(`${BOT}/chat`, {}, { params: p })).status(200).json<BotChat>();
-      const theirs = (await asMember.post(`${BOT}/chat`, {}, { params: p })).status(200).json<BotChat>();
-      for (const chat of [second, theirs]) {
-        if (chat.session_id !== botSession.sessionId || chat.generation !== 1) throw new Error(`chat ${JSON.stringify(chat)}`);
-      }
-      // A workspace Bot's chat holds every workspace member: at least the owner and the member.
-      if (theirs.member_count < 2) throw new Error(`workspace member_count ${theirs.member_count}`);
+    await ctx.step('the owner creates a Team Bot → 201 workspace, no owner; the member sees it with use', async () => {
+      const res = await world.owner.post(BOTS, { name: 'Team desk', visibility: 'workspace' }, { params });
+      res.status(201).body().schema(BotSchema).has('$.bot_id', 'team-desk').has('$.visibility', 'workspace').has('$.owner_user_id', '');
+      await waitFor(() => asMember.get(BOT, { params: { ...params, botId: 'team-desk' } }), { until: (r) => r.statusCode === 200, timeoutMs: 30_000, intervalMs: 1_000 });
     });
 
-    await ctx.step('the owner invites the member to the private Bot → 200; the member now lists it with use but not configure', async () => {
-      const p = { ...params, botId: secret.bot_id, principalType: 'member', principalId: member.userId! };
-      (await world.owner.put(MEMBER, {}, { params: p }))
-        .status(200).body().schema(BotMemberSchema).has('$.principal_type', 'member').has('$.principal_id', member.userId!).has('$.added_by_user_id', world.ownerUserId);
-      (await world.owner.put(MEMBER, {}, { params: p })).status(200).body().has('$.principal_id', member.userId!);
-      (await world.owner.get(`${BOT}/members`, { params: p })).status(200).body().schema(BotMemberListResponseSchema).has('$.members.length', 1);
-      const list = (await asMember.get(BOTS, { params })).status(200).json<BotListResponse>().bots.map((bot) => bot.bot_id);
-      if (!list.includes(secret.bot_id)) throw new Error(`member list after invite ${list.join(',')}`);
-      (await asMember.get(BOT, { params: p }))
-        .status(200).body().schema(BotSchema).has('$.access.use', true).has('$.access.configure', false).has('$.access.share', false);
+    await ctx.step('PATCH by the Personal owner: the profile switches → 200; the owner (agent writer) may too', async () => {
+      const p = { ...params, botId: personal.bot_id };
+      await waitFor(() => asMember.get(BOT, { params: p }), { until: (r) => r.statusCode === 200, timeoutMs: 30_000, intervalMs: 1_000 });
+      (await asMember.patch(BOT, { drive_enabled: false, capabilities: [] }, { params: p }))
+        .status(200).body().schema(BotSchema).has('$.drive_enabled', false).has('$.capabilities_limited', true);
+      (await world.owner.patch(BOT, { drive_enabled: true }, { params: p })).status(200).body().has('$.drive_enabled', true);
     });
 
-    await ctx.step('POST /chat by owner and by member → 200 with the same session_id and generation', async () => {
-      const p = { ...params, botId: secret.bot_id };
-      const mine = (await world.owner.post(`${BOT}/chat`, {}, { params: p })).status(200);
-      mine.body().schema(BotChatSchema).has('$.session_id', secretSession.sessionId).has('$.generation', 1).has('$.member_count', 2);
-      (await asMember.post(`${BOT}/chat`, {}, { params: p }))
-        .status(200).body().has('$.session_id', secretSession.sessionId).has('$.generation', 1).has('$.member_count', 2);
-    });
-
-    await ctx.step('the chat session grants: the session is restricted and both people read GET /sessions/:id/scope → 200', async () => {
-      const row = (await world.db.query<{ visibility: string }>('SELECT visibility FROM kortix.project_sessions WHERE session_id = $1', [secretSession.sessionId])).rows[0];
-      if (row?.visibility !== 'restricted') throw new Error(`chat session visibility ${row?.visibility}`);
-      const sp = { ...params, sessionId: secretSession.sessionId };
-      (await world.owner.get(SCOPE, { params: sp })).status(200);
-      (await asMember.get(SCOPE, { params: sp })).status(200);
-    });
-
-    await ctx.step('the invited member, who holds no agent grant, prompts the chat → 202 queued (not 403 no_agent_access); naming another agent → 403', async () => {
-      const sp = { ...params, sessionId: secretSession.sessionId };
-      (await asMember.post(PROMPTS, promptBody('Hi, I am from design.'), { params: sp })).status(202).body().has('$.state', 'queued');
-      (await asMember.post(PROMPTS, { ...promptBody('switch agent'), overrides: { agent: 'reviewer' } }, { params: sp })).status(403);
-    });
-
-    await ctx.step('PUT member with a non-workspace user → 400 bot_invalid; by the member (no share) → 403 bot_forbidden', async () => {
-      const p = { ...params, botId: secret.bot_id };
-      (await world.owner.put(MEMBER, {}, { params: { ...p, principalType: 'member', principalId: ctx.P.NONMEMBER.userId! } }))
-        .status(400).body().has('$.code', 'bot_invalid');
-      (await world.owner.put(MEMBER, {}, { params: { ...p, principalType: 'group', principalId: crypto.randomUUID() } }))
-        .status(400).body().has('$.code', 'bot_invalid');
-      (await asMember.put(MEMBER, {}, { params: { ...p, principalType: 'member', principalId: world.ownerUserId } }))
-        .status(403).body().has('$.code', 'bot_forbidden');
-    });
-
-    await ctx.step('the owner removes the member → 204; the member reads the Bot → 404, the chat session scope → 404 and a prompt to the chat → 404', async () => {
-      const p = { ...params, botId: secret.bot_id, principalType: 'member', principalId: member.userId! };
-      (await world.owner.del(MEMBER, { params: p })).status(204);
-      (await world.owner.del(MEMBER, { params: p })).status(204);
-      (await world.owner.get(`${BOT}/members`, { params: p })).status(200).body().has('$.members.length', 0);
-      (await asMember.get(BOT, { params: p })).status(404).body().has('$.code', 'bot_not_found');
-      (await asMember.get(SCOPE, { params: { ...params, sessionId: secretSession.sessionId } })).status(404);
-      (await asMember.post(PROMPTS, promptBody('still here?'), { params: { ...params, sessionId: secretSession.sessionId } })).status(404);
-      (await world.owner.post(`${BOT}/chat`, {}, { params: p })).status(200).body().has('$.member_count', 1);
-      // One person again: the chat is the owner's private session (their personal connector accounts resolve only here).
-      const row = (await world.db.query<{ visibility: string }>('SELECT visibility FROM kortix.project_sessions WHERE session_id = $1', [secretSession.sessionId])).rows[0];
-      if (row?.visibility !== 'private') throw new Error(`one-person chat session visibility ${row?.visibility}`);
-    });
-
-    await ctx.step('apps: the member cannot block (403), a bad slug → 400; the owner blocks one connector → 200, and the open chat binds only the other', async () => {
-      const p = { ...params, botId: shared.bot_id };
-      const [{ account_id: accountId }] = (
-        await world.db.query<{ account_id: string }>('SELECT account_id FROM kortix.projects WHERE project_id = $1', [project.id])
-      ).rows;
-      for (const slug of ['flow-crm', 'flow-wiki']) {
-        const [{ connector_id: connectorId }] = (
-          await world.db.query<{ connector_id: string }>(
-            `INSERT INTO kortix.connectors (account_id, project_id, slug, name, provider_type, config)
-             VALUES ($1, $2, $3, $3, 'http', '{"baseUrl":"https://example.test","auth":{"type":"none"}}') RETURNING connector_id`,
-            [accountId, project.id, slug],
-          )
-        ).rows;
-        await world.db.query(
-          `INSERT INTO kortix.connector_connections (account_id, project_id, connector_id, owner_type, owner_id, label, is_default, status)
-           VALUES ($1, $2, $3, 'project', NULL, $4, true, 'active')`,
-          [accountId, project.id, connectorId, `${slug} shared`],
-        );
-      }
-      (await asMember.patch(BOT, { blocked_connectors: ['flow-wiki'] }, { params: p })).status(403).body().has('$.code', 'bot_forbidden');
-      (await world.owner.patch(BOT, { blocked_connectors: ['Not A Slug'] }, { params: p })).status(400).body().has('$.code', 'bot_invalid');
-      const blocked = (await world.owner.patch(BOT, { blocked_connectors: ['flow-wiki'] }, { params: p })).status(200).json<Bot>();
-      if (JSON.stringify(blocked.blocked_connectors) !== '["flow-wiki"]') throw new Error(`blocked ${JSON.stringify(blocked.blocked_connectors)}`);
-      if (blocked.memory_layer_keys.bot !== `bot:${shared.bot_id}` || blocked.memory_layer_keys.mine !== `bot:${shared.bot_id}:me`) {
-        throw new Error(`memory keys ${JSON.stringify(blocked.memory_layer_keys)}`);
-      }
-      const scope = (await world.owner.get('/v1/workspaces/:projectId/sessions/:sessionId/scope', { params: { ...params, sessionId: botSession.sessionId } }))
-        .status(200)
-        .json<{ connector_bindings: Record<string, unknown>; connector_bindings_configured: boolean; connector_bindings_inherit_unbound: boolean }>();
-      if (!scope.connector_bindings['flow-crm'] || scope.connector_bindings['flow-wiki'] || !scope.connector_bindings_configured || scope.connector_bindings_inherit_unbound) {
-        throw new Error(`limited scope ${JSON.stringify(scope)}`);
-      }
-      // Every app back on: the chat inherits again.
-      (await world.owner.patch(BOT, { blocked_connectors: [] }, { params: p })).status(200);
-      const open = (await world.owner.get('/v1/workspaces/:projectId/sessions/:sessionId/scope', { params: { ...params, sessionId: botSession.sessionId } }))
-        .status(200)
-        .json<{ connector_bindings_configured: boolean; connector_bindings_inherit_unbound: boolean }>();
-      if (open.connector_bindings_configured || !open.connector_bindings_inherit_unbound) throw new Error(`restored scope ${JSON.stringify(open)}`);
-    });
-
-    await ctx.step('runs: the owner and the member both read the one chat run', async () => {
-      const p = { ...params, botId: shared.bot_id };
-      (await world.owner.get(`${BOT}/runs`, { params: p }))
-        .status(200).body().schema(BotRunListResponseSchema).has('$.runs.length', 1).has('$.runs[0].trigger', 'chat').has('$.runs[0].session_id', botSession.sessionId);
-      (await asMember.get(`${BOT}/runs`, { params: p })).status(200).body().has('$.runs.length', 1).has('$.runs[0].session_id', botSession.sessionId);
-    });
-
-    let item = {} as BotInboxItem;
-    await ctx.step('inbox: a person cannot raise an item (403); a one-option decision → 400; the chat session raises one → 201 for everyone in the chat', async () => {
-      const p = { ...params, botId: shared.bot_id };
-      const decision = { kind: 'decision', title: 'Ship today?', body: 'Tests are green.', options: ['yes', 'no'], recommended: 'yes' };
-      (await world.owner.post(`${BOT}/inbox`, decision, { params: p })).status(403).body().has('$.code', 'bot_forbidden');
-      (await botSession.client.post(`${BOT}/inbox`, { ...decision, options: ['yes'], recommended: null }, { params: p })).status(400).body().has('$.code', 'bot_invalid');
-      const res = await botSession.client.post(`${BOT}/inbox`, decision, { params: p });
-      res.status(201).body().schema(BotInboxItemSchema)
-        .has('$.status', 'open').has('$.for_user_id', null).has('$.session_id', botSession.sessionId).has('$.recommended', 'yes');
-      item = res.json<BotInboxItem>();
-    });
-
-    await ctx.step('the owner and the member both see it open and the Bot waiting', async () => {
-      const p = { ...params, botId: shared.bot_id };
-      (await world.owner.get(`${BOT}/inbox`, { params: p, query: { status: 'open' } })).status(200).body().schema(BotInboxListResponseSchema).has('$.items.length', 1);
-      (await world.owner.get(BOT, { params: p })).status(200).body().has('$.status', 'waiting').has('$.open_inbox_count', 1);
-      (await asMember.get(`${BOT}/inbox`, { params: p })).status(200).body().has('$.items.length', 1).has('$.items[0].item_id', item.item_id);
-      (await asMember.get(BOT, { params: p })).status(200).body().has('$.status', 'waiting');
-    });
-
-    await ctx.step('the owner resolves it → 200; the answer is queued into the Bot session; the Bot is idle again', async () => {
-      const p = { ...params, botId: shared.bot_id };
-      (await world.owner.post(`${BOT}/inbox/:itemId/resolve`, { answer: 'yes' }, { params: { ...p, itemId: item.item_id } }))
-        .status(200).body().schema(BotInboxItemSchema).has('$.status', 'resolved').has('$.answer', 'yes').has('$.answered_by_user_id', world.ownerUserId);
-      const queued = await world.db.query<{ session_id: string; text: string }>(
-        "SELECT session_id, payload->>'text' AS text FROM kortix.session_lifecycle_commands WHERE idempotency_key = $1",
-        [`bot-inbox:${item.item_id}`],
+    await ctx.step('POST /chat: the local profile cannot create the session, so the create error passes through; the chat row exists with no session', async () => {
+      const res = await asMember.post(`${BOT}/chat`, {}, { params: ledger });
+      if (res.statusCode < 400) throw new Error(`chat create answered ${res.statusCode} with no sandbox`);
+      const { rows } = await world.db.query<{ chat_id: string; current_session_id: string | null; generation: number }>(
+        'SELECT chat_id, current_session_id, generation FROM kortix.agent_chats WHERE project_id = $1 AND agent_name = $2 AND user_id = $3',
+        [project.id, 'ledger', member.userId],
       );
-      const row = queued.rows[0];
-      if (!row || row.session_id !== botSession.sessionId || row.text !== 'Inbox answer for Ship today?: yes') throw new Error(`queued answer ${JSON.stringify(queued.rows)}`);
-      (await world.owner.get(BOT, { params: p })).status(200).body().has('$.status', 'idle').has('$.open_inbox_count', 0);
-      (await world.owner.get(`${BOT}/inbox`, { params: p, query: { status: 'resolved' } })).status(200).body().has('$.items.length', 1);
+      if (rows.length !== 1 || rows[0]!.current_session_id !== null || rows[0]!.generation !== 0) throw new Error(`chat row ${JSON.stringify(rows)}`);
+      chatIds.push(rows[0]!.chat_id);
     });
 
-    await world.setFeature('channels', true);
-    let launch = '';
-    await ctx.step('channels: the owner adds the Bot to #launch (200, twice), the member cannot (403), the owner removes it (204)', async () => {
-      launch = (await world.owner.post('/v1/workspaces/:projectId/spaces', { name: 'Launch' }, { params })).status(201).json<Space>().space_id;
-      const p = { ...params, botId: shared.bot_id, spaceId: launch };
-      (await world.owner.put(CHANNEL, {}, { params: p })).status(200).body().schema(BotChannelSchema).has('$.space_id', launch).has('$.added_by_user_id', world.ownerUserId);
-      (await world.owner.put(CHANNEL, {}, { params: p })).status(200);
-      (await world.owner.get(`${BOT}/channels`, { params: p })).status(200).body().schema(BotChannelListResponseSchema).has('$.channels.length', 1);
-      (await asMember.put(CHANNEL, {}, { params: p })).status(403).body().has('$.code', 'bot_forbidden');
-      (await world.owner.put(CHANNEL, {}, { params: { ...p, spaceId: crypto.randomUUID() } })).status(400).body().has('$.code', 'bot_invalid');
-      (await world.owner.del(CHANNEL, { params: p })).status(204);
-      (await world.owner.get(`${BOT}/channels`, { params: p })).status(200).body().has('$.channels.length', 0);
+    await ctx.step('POST /chat?threads=1 → 200 the same chat with no workers and no session; nothing is created', async () => {
+      (await asMember.post(`${BOT}/chat`, {}, { params: ledger, query: { threads: '1' } }))
+        .status(200).body().schema(BotChatSchema)
+        .has('$.bot_id', 'ledger').has('$.chat_id', chatIds[0]).has('$.session_id', '').has('$.workers', []).has('$.previous_session_ids', []);
+      const { rows } = await world.db.query<{ current_session_id: string | null }>('SELECT current_session_id FROM kortix.agent_chats WHERE chat_id = $1', [chatIds[0]]);
+      if (rows[0]?.current_session_id !== null) throw new Error(`the threaded open set a session: ${JSON.stringify(rows)}`);
     });
 
-    await ctx.step('archive: archived for the owner, gone for the member, listed only with ?archived=1; chat → 403; unarchive → idle', async () => {
-      const p = { ...params, botId: shared.bot_id };
-      (await world.owner.post(`${BOT}/archive`, {}, { params: p })).status(200).body().schema(BotSchema).has('$.status', 'archived').has('$.access.use', false);
-      (await asMember.get(BOT, { params: p })).status(404).body().has('$.code', 'bot_not_found');
-      const plain = (await world.owner.get(BOTS, { params })).status(200).json<BotListResponse>().bots.map((bot) => bot.bot_id);
-      if (plain.includes(shared.bot_id)) throw new Error('an archived Bot is in the plain list');
-      const all = (await world.owner.get(BOTS, { params, query: { archived: 1 } })).status(200).json<BotListResponse>().bots.map((bot) => bot.bot_id);
-      if (!all.includes(shared.bot_id)) throw new Error('an archived Bot is missing from ?archived=1');
-      (await world.owner.post(`${BOT}/chat`, {}, { params: p })).status(403).body().has('$.code', 'bot_forbidden');
-      (await asMember.post(`${BOT}/archive`, {}, { params: p })).status(404);
-      (await world.owner.post(`${BOT}/unarchive`, {}, { params: p })).status(200).body().has('$.status', 'idle').has('$.archived_at', null);
+    await ctx.step('POST /read → 204 and the chat is read', async () => {
+      (await asMember.post(`${BOT}/read`, {}, { params: ledger })).status(204);
+      const { rows } = await world.db.query<{ last_read_at: Date | null }>('SELECT last_read_at FROM kortix.agent_chats WHERE chat_id = $1', [chatIds[0]]);
+      if (!rows[0]?.last_read_at) throw new Error('last_read_at not set');
+    });
+
+    // A seeded chat: the local profile cannot create its sessions. The Bot creates above wrote
+    // their agent blocks into kortix.yaml, so the grant resolves at the branch's new head.
+    await world.adoptManifestHead();
+    const chatSession = await world.mintAgentSession({ agent: 'ledger', launcher: member });
+    const task = await world.mintAgentSession({ agent: 'ledger', launcher: member });
+    await world.db.query('UPDATE kortix.agent_chats SET current_session_id = $2, generation = 1 WHERE chat_id = $1', [chatIds[0], chatSession.sessionId]);
+    await world.db.query(
+      "INSERT INTO kortix.agent_chat_runs (chat_id, session_id, trigger, requested_by_user_id, title) VALUES ($1, $2, 'chat', $3, 'Chat with Ledger')",
+      [chatIds[0], chatSession.sessionId, member.userId],
+    );
+    await world.db.query(
+      "INSERT INTO kortix.agent_chat_runs (chat_id, session_id, parent_session_id, trigger, requested_by_user_id, title) VALUES ($1, $2, $3, 'child', $4, 'Total the invoices.')",
+      [chatIds[0], task.sessionId, chatSession.sessionId, member.userId],
+    );
+
+    await ctx.step('runs: the child run lists for the Bot and in /bot-runs; the Bot reads working', async () => {
+      const runs = (await asMember.get(`${BOT}/runs`, { params: ledger })).status(200);
+      runs.body().schema(BotRunListResponseSchema);
+      const list = runs.json<BotRunListResponse>().runs;
+      if (list.length !== 1 || list[0]!.session_id !== task.sessionId || list[0]!.bot_id !== 'ledger' || list[0]!.trigger !== 'child') {
+        throw new Error(`runs ${JSON.stringify(list)}`);
+      }
+      const all = (await asMember.get(ALL_RUNS, { params })).status(200).json<BotRunListResponse>().runs;
+      if (all.map((run) => run.session_id).join(',') !== task.sessionId) throw new Error(`all runs ${JSON.stringify(all)}`);
+      (await world.owner.get(ALL_RUNS, { params })).status(200).body().has('$.runs', []);
+      (await asMember.get(BOT, { params: ledger })).status(200).body().has('$.working_count', 1).has('$.sessions_count', 1).has('$.status', 'working');
+    });
+
+    const steps = [
+      { title: 'Read the invoices', status: 'completed' },
+      { title: 'Total them', status: 'in_progress' },
+    ];
+    await ctx.step("task plan: a person's token → 403 bot_forbidden; another session's token → 403; the task's own token → 200 with the steps", async () => {
+      const tp = { ...params, sessionId: task.sessionId };
+      (await asMember.put(PLAN, { steps }, { params: tp })).status(403).body().has('$.code', 'bot_forbidden');
+      (await chatSession.client.put(PLAN, { steps }, { params: tp })).status(403).body().has('$.code', 'bot_forbidden');
+      (await task.client.put(PLAN, { steps: 'x' }, { params: tp })).status(400);
+      (await task.client.put(PLAN, { steps }, { params: tp }))
+        .status(200).body().schema(BotRunSchema).has('$.session_id', task.sessionId).has('$.bot_id', 'ledger').has('$.steps', steps);
+    });
+
+    await ctx.step("task plan: the chat session's own token on its own path → 404 bot_not_found (a chat is no task)", async () => {
+      (await chatSession.client.put(PLAN, { steps }, { params: { ...params, sessionId: chatSession.sessionId } })).status(404).body().has('$.code', 'bot_not_found');
+    });
+
+    // The chat's DM (`kortix board post`, `kortix board history`).
+    const chatPath = { ...params, sessionId: chatSession.sessionId };
+    const taskPath = { ...params, sessionId: task.sessionId };
+    const postId = crypto.randomUUID();
+    await ctx.step("DM post: a person's token → 403 bot_forbidden; another session's token → 403; the chat session's own token → 201 the message, a retry with its message_id → the same seq", async () => {
+      (await asMember.post(CHAT_MESSAGES, { text: 'Which currency?' }, { params: chatPath })).status(403).body().has('$.code', 'bot_forbidden');
+      (await task.client.post(CHAT_MESSAGES, { text: 'Which currency?' }, { params: chatPath })).status(403).body().has('$.code', 'bot_forbidden');
+      (await chatSession.client.post(CHAT_MESSAGES, { text: '' }, { params: chatPath })).status(400).body().has('$.code', 'bot_invalid');
+      for (let i = 0; i < 2; i++) {
+        (await chatSession.client.post(CHAT_MESSAGES, { text: ' Which currency? ', files: [{ path: '/workspace/q.md' }], message_id: postId }, { params: chatPath }))
+          .status(201).body().schema(PostChatMessageResponseSchema)
+          .has('$.message.message_id', postId).has('$.message.chat_id', chatIds[0]).has('$.message.seq', 1).has('$.message.author', 'agent')
+          .has('$.message.source', 'cli').has('$.message.session_id', chatSession.sessionId).has('$.message.text', 'Which currency?')
+          .has('$.message.files', [{ path: '/workspace/q.md', kind: 'md' }]);
+      }
+    });
+
+    await ctx.step('DM post from a task session of the chat → 201 with its run; a session in no chat → 404 bot_not_found', async () => {
+      const { rows: runs } = await world.db.query<{ run_id: string }>('SELECT run_id FROM kortix.agent_chat_runs WHERE session_id = $1', [task.sessionId]);
+      (await task.client.post(CHAT_MESSAGES, { text: 'March total: 4,210 EUR.' }, { params: taskPath }))
+        .status(201).body().schema(PostChatMessageResponseSchema)
+        .has('$.message.seq', 2).has('$.message.session_id', task.sessionId).has('$.message.run_id', runs[0]!.run_id);
+      const loose = await world.mintAgentSession({ agent: 'ledger', launcher: member });
+      const loosePath = { ...params, sessionId: loose.sessionId };
+      (await loose.client.post(CHAT_MESSAGES, { text: 'x' }, { params: loosePath })).status(404).body().has('$.code', 'bot_not_found');
+      (await loose.client.get(CHAT_MESSAGES, { params: loosePath })).status(404).body().has('$.code', 'bot_not_found');
+    });
+
+    await ctx.step('DM history: oldest first, ?limit pages back with has_more and ?before, ?q filters; the person reads the same DM; no chat → 404; a session token on the person route → 403', async () => {
+      const all = (await task.client.get(CHAT_MESSAGES, { params: taskPath })).status(200);
+      all.body().schema(BotMessagesResponseSchema).has('$.has_more', false);
+      const texts = all.json<BotMessagesResponse>().messages.map((m) => m.text);
+      if (texts.join('|') !== 'Which currency?|March total: 4,210 EUR.') throw new Error(`history ${JSON.stringify(texts)}`);
+      (await chatSession.client.get(`${CHAT_MESSAGES}?limit=1`, { params: chatPath }))
+        .status(200).body().has('$.has_more', true).has('$.messages[0].seq', 2);
+      (await chatSession.client.get(`${CHAT_MESSAGES}?limit=1&before=2`, { params: chatPath }))
+        .status(200).body().has('$.has_more', false).has('$.messages[0].message_id', postId);
+      const found = (await chatSession.client.get(`${CHAT_MESSAGES}?q=TOTAL`, { params: chatPath })).status(200).json<BotMessagesResponse>().messages;
+      if (found.map((m) => m.text).join('|') !== 'March total: 4,210 EUR.') throw new Error(`q=TOTAL ${JSON.stringify(found)}`);
+      (await chatSession.client.get(`${CHAT_MESSAGES}?limit=0`, { params: chatPath })).status(400).body().has('$.code', 'bot_invalid');
+      const mine = (await asMember.get(BOT_MESSAGES, { params: ledger })).status(200);
+      mine.body().schema(BotMessagesResponseSchema);
+      if (JSON.stringify(mine.json<BotMessagesResponse>().messages) !== JSON.stringify(all.json<BotMessagesResponse>().messages)) {
+        throw new Error('the person reads another DM than the session');
+      }
+      (await world.owner.get(BOT_MESSAGES, { params: ledger })).status(404).body().has('$.code', 'bot_not_found');
+      (await chatSession.client.get(BOT_MESSAGES, { params: ledger })).status(403).body().has('$.code', 'bot_forbidden');
+    });
+
+    await ctx.step("the Bot row reads the DM: the last message is the task's post, unread", async () => {
+      const list = (await asMember.get(BOTS, { params })).status(200).json<BotListResponse>().bots;
+      const row = list.find((bot) => bot.bot_id === 'ledger');
+      if (row?.last_message?.text !== 'March total: 4,210 EUR.' || row.last_message.from !== 'bot' || row.unread !== true) {
+        throw new Error(`bot row ${JSON.stringify({ last_message: row?.last_message, unread: row?.unread })}`);
+      }
+    });
+
+    // Bot tasks. The local profile cannot create a task's session, so a fresh create's error passes
+    // through and keeps no row; the seeded row stands in for a create whose session came up.
+    await ctx.step('POST /bots/ledger/tasks: a fresh task_id → the session create error passes through and no task row stays; bad input → 400', async () => {
+      const fresh = crypto.randomUUID();
+      const res = await asMember.post(BOT_TASKS, { task_id: fresh, title: 'Pay the rent' }, { params: ledger });
+      if (res.statusCode < 400) throw new Error(`task create answered ${res.statusCode} with no sandbox`);
+      const { rows } = await world.db.query('SELECT 1 FROM kortix.agent_chat_tasks WHERE task_id = $1', [fresh]);
+      if (rows.length !== 0) throw new Error('a task row stayed after a failed session create');
+      (await asMember.post(BOT_TASKS, { task_id: 'not-a-uuid', title: 'x' }, { params: ledger })).status(400);
+      (await asMember.post(BOT_TASKS, { task_id: crypto.randomUUID(), title: '   ' }, { params: ledger })).status(400);
+    });
+
+    const taskId = crypto.randomUUID();
+    const { rows: taskRuns } = await world.db.query<{ run_id: string }>('SELECT run_id FROM kortix.agent_chat_runs WHERE session_id = $1', [task.sessionId]);
+    await world.db.query(
+      "INSERT INTO kortix.agent_chat_tasks (task_id, chat_id, title, brief, state, origin, session_id, run_id, started_at) VALUES ($1, $2, 'Total the invoices', 'Total the invoices of March.', 'started', 'person', $3, $4, now())",
+      [taskId, chatIds[0], task.sessionId, taskRuns[0]!.run_id],
+    );
+    const tp = { ...params, taskId };
+
+    await ctx.step('POST /bots/ledger/tasks with the client task_id → 201 the task; a repeat → 201 the same row, one row in the table', async () => {
+      for (let i = 0; i < 2; i++) {
+        (await asMember.post(BOT_TASKS, { task_id: taskId, title: 'Total the invoices' }, { params: ledger }))
+          .status(201).body().schema(BotTaskSchema)
+          .has('$.kind', 'task').has('$.task_id', taskId).has('$.bot_id', 'ledger').has('$.origin', 'person')
+          .has('$.state', 'started').has('$.status', 'working').has('$.session_id', task.sessionId).has('$.run_id', taskRuns[0]!.run_id);
+      }
+      const { rows } = await world.db.query('SELECT 1 FROM kortix.agent_chat_tasks WHERE task_id = $1', [taskId]);
+      if (rows.length !== 1) throw new Error(`task rows ${rows.length}`);
+    });
+
+    await ctx.step('GET /bot-tasks: the task is working with its current step, counts {working: 1, suggested: 0}; ?bot filters; another person lists none; ?view=bad → 400', async () => {
+      const res = (await asMember.get(TASKS, { params })).status(200);
+      res.body().schema(BotTaskListResponseSchema).has('$.counts', { needs_you: 0, ready: 0, working: 1, scheduled: 0, suggested: 0 });
+      const tasks = res.json<BotTaskListResponse>().tasks;
+      if (tasks.length !== 1 || tasks[0]!.task_id !== taskId || tasks[0]!.status !== 'working' || tasks[0]!.current_step !== 'Total them') {
+        throw new Error(`tasks ${JSON.stringify(tasks)}`);
+      }
+      (await asMember.get(`${TASKS}?bot=ledger`, { params })).status(200).body().has('$.tasks[0].task_id', taskId);
+      (await asMember.get(`${TASKS}?bot=team-desk`, { params })).status(200).body().has('$.tasks', []);
+      (await world.owner.get(TASKS, { params })).status(200).body().has('$.tasks', []).has('$.counts', { needs_you: 0, ready: 0, working: 0, scheduled: 0, suggested: 0 });
+      (await asMember.get(`${TASKS}?view=bad`, { params })).status(400).body().has('$.code', 'bot_invalid');
+      (await asMember.get(`${TASKS}?limit=0`, { params })).status(400).body().has('$.code', 'bot_invalid');
+    });
+
+    await ctx.step("GET /bot-tasks/:taskId → 200 the detail with its steps; another person's read and an unknown id → 404 bot_task_not_found", async () => {
+      (await asMember.get(TASK, { params: tp }))
+        .status(200).body().schema(BotTaskDetailSchema)
+        .has('$.task_id', taskId).has('$.brief', 'Total the invoices of March.').has('$.status', 'working').has('$.steps', steps)
+        .has('$.report', null).has('$.outputs', []).has('$.reminders', []).has('$.open_ask_ids', []);
+      (await world.owner.get(TASK, { params: tp })).status(404).body().has('$.code', 'bot_task_not_found');
+      (await asMember.get(TASK, { params: { ...params, taskId: crypto.randomUUID() } })).status(404).body().has('$.code', 'bot_task_not_found');
+      (await asMember.get(TASK, { params: { ...params, taskId: 'not-a-uuid' } })).status(404).body().has('$.code', 'bot_task_not_found');
+    });
+
+    await ctx.step("PATCH /bot-tasks/:taskId: another person → 404 bot_task_not_found; an empty body → 400 bot_invalid; title → 200 renamed", async () => {
+      (await world.owner.patch(TASK, { state: 'done' }, { params: tp })).status(404).body().has('$.code', 'bot_task_not_found');
+      (await asMember.patch(TASK, {}, { params: tp })).status(400).body().has('$.code', 'bot_invalid');
+      (await asMember.patch(TASK, { title: ' Total the March invoices ' }, { params: tp }))
+        .status(200).body().schema(BotTaskSchema).has('$.title', 'Total the March invoices').has('$.status', 'working');
+    });
+
+    await ctx.step('PATCH {state: done} → 200 status done with done_at; it leaves the open view and lists in view=done, counts back to 0', async () => {
+      const res = (await asMember.patch(TASK, { state: 'done' }, { params: tp })).status(200);
+      res.body().schema(BotTaskSchema).has('$.state', 'done').has('$.status', 'done').has('$.archived_at', null);
+      if (!res.json<{ done_at: string | null }>().done_at) throw new Error('done_at not set');
+      (await asMember.get(TASKS, { params })).status(200).body().has('$.tasks', []).has('$.counts', { needs_you: 0, ready: 0, working: 0, scheduled: 0, suggested: 0 });
+      (await asMember.get(`${TASKS}?view=done`, { params })).status(200).body().has('$.tasks[0].task_id', taskId).has('$.tasks[0].status', 'done');
+    });
+
+    await ctx.step('PATCH {state: started} re-opens it → 200 status working, done_at null; it lists in the open view again', async () => {
+      (await asMember.patch(TASK, { state: 'started' }, { params: tp }))
+        .status(200).body().schema(BotTaskSchema).has('$.state', 'started').has('$.status', 'working').has('$.done_at', null);
+      (await asMember.get(TASKS, { params })).status(200).body().has('$.tasks[0].task_id', taskId).has('$.counts.working', 1);
+    });
+
+    await ctx.step('PATCH {state: archived} → 200 status archived with archived_at; it lists in no view', async () => {
+      const res = (await asMember.patch(TASK, { state: 'archived' }, { params: tp })).status(200);
+      res.body().schema(BotTaskSchema).has('$.state', 'archived').has('$.status', 'archived');
+      if (!res.json<{ archived_at: string | null }>().archived_at) throw new Error('archived_at not set');
+      (await asMember.get(TASKS, { params })).status(200).body().has('$.tasks', []);
+      (await asMember.get(`${TASKS}?view=done`, { params })).status(200).body().has('$.tasks', []);
+      (await asMember.get(TASK, { params: tp })).status(200).body().has('$.status', 'archived');
+    });
+
+    // Suggestions: the Bot records one with its session token; the person starts or dismisses it.
+    const suggestionId = crypto.randomUUID();
+    const sp = { ...params, taskId: suggestionId };
+    const suggestion = { suggestion_id: suggestionId, title: ' Review the open invoices ', brief: 'List the invoices past their due date.' };
+    // A session of the same agent that belongs to no chat.
+    const stray = await world.mintAgentSession({ agent: 'ledger', launcher: member });
+    await ctx.step("POST /sessions/<chat>/chat-suggestions: a person's token → 403 bot_forbidden; another session's token → 403; a session in no chat → 404 bot_not_found; bad input → 400 bot_invalid; the chat session's own token → 201 a suggested task with no session", async () => {
+      (await asMember.post(CHAT_SUGGESTIONS, suggestion, { params: chatPath })).status(403).body().has('$.code', 'bot_forbidden');
+      (await stray.client.post(CHAT_SUGGESTIONS, suggestion, { params: chatPath })).status(403).body().has('$.code', 'bot_forbidden');
+      (await stray.client.post(CHAT_SUGGESTIONS, suggestion, { params: { ...params, sessionId: stray.sessionId } })).status(404).body().has('$.code', 'bot_not_found');
+      (await chatSession.client.post(CHAT_SUGGESTIONS, { suggestion_id: 'not-a-uuid', title: 'x' }, { params: chatPath })).status(400).body().has('$.code', 'bot_invalid');
+      (await chatSession.client.post(CHAT_SUGGESTIONS, { suggestion_id: crypto.randomUUID(), title: '   ' }, { params: chatPath })).status(400).body().has('$.code', 'bot_invalid');
+      (await chatSession.client.post(CHAT_SUGGESTIONS, suggestion, { params: chatPath }))
+        .status(201).body().schema(BotSuggestionCreateResponseSchema)
+        .has('$.created', true).has('$.task.kind', 'task').has('$.task.task_id', suggestionId).has('$.task.bot_id', 'ledger')
+        .has('$.task.title', 'Review the open invoices').has('$.task.origin', 'suggestion')
+        .has('$.task.state', 'suggested').has('$.task.status', 'suggested').has('$.task.session_id', null);
+    });
+
+    await ctx.step('a retry with the same suggestion_id → 200 created false; the same title with a new id → 200 the same task; one suggestion row in the table', async () => {
+      (await chatSession.client.post(CHAT_SUGGESTIONS, suggestion, { params: chatPath }))
+        .status(200).body().schema(BotSuggestionCreateResponseSchema).has('$.created', false).has('$.task.task_id', suggestionId);
+      (await chatSession.client.post(CHAT_SUGGESTIONS, { suggestion_id: crypto.randomUUID(), title: 'review the open invoices!' }, { params: chatPath }))
+        .status(200).body().has('$.created', false).has('$.task.task_id', suggestionId).has('$.task.title', 'Review the open invoices');
+      const { rows } = await world.db.query("SELECT 1 FROM kortix.agent_chat_tasks WHERE chat_id = $1 AND state = 'suggested'", [chatIds[0]]);
+      if (rows.length !== 1) throw new Error(`suggestion rows ${rows.length}`);
+    });
+
+    await ctx.step('GET /bot-tasks?view=suggested lists it with counts.suggested 1; the open view does not; the detail reads its brief; another person lists none', async () => {
+      const res = (await asMember.get(`${TASKS}?view=suggested`, { params })).status(200);
+      res.body().schema(BotTaskListResponseSchema).has('$.counts.suggested', 1);
+      const tasks = res.json<BotTaskListResponse>().tasks;
+      if (tasks.length !== 1 || tasks[0]!.task_id !== suggestionId || tasks[0]!.status !== 'suggested') throw new Error(`suggested ${JSON.stringify(tasks)}`);
+      (await asMember.get(`${TASKS}?view=suggested&bot=team-desk`, { params })).status(200).body().has('$.tasks', []);
+      (await asMember.get(TASKS, { params })).status(200).body().has('$.tasks', []).has('$.counts.suggested', 1);
+      (await asMember.get(TASK, { params: sp }))
+        .status(200).body().schema(BotTaskDetailSchema).has('$.status', 'suggested').has('$.brief', 'List the invoices past their due date.').has('$.session_id', null);
+      (await world.owner.get(`${TASKS}?view=suggested`, { params })).status(200).body().has('$.tasks', []).has('$.counts.suggested', 0);
+      (await world.owner.get(TASK, { params: sp })).status(404).body().has('$.code', 'bot_task_not_found');
+    });
+
+    await ctx.step("PATCH a suggestion: {state: done} → 400 bot_invalid; a session token → 403; another person → 404; {state: started} → the task session create error passes through and it stays a suggestion with no session", async () => {
+      (await asMember.patch(TASK, { state: 'done' }, { params: sp })).status(400).body().has('$.code', 'bot_invalid');
+      (await chatSession.client.patch(TASK, { state: 'started' }, { params: sp })).status(403);
+      (await world.owner.patch(TASK, { state: 'started' }, { params: sp })).status(404).body().has('$.code', 'bot_task_not_found');
+      const res = await asMember.patch(TASK, { state: 'started' }, { params: sp });
+      if (res.statusCode < 400) throw new Error(`a suggestion started (${res.statusCode}) with no sandbox`);
+      const { rows } = await world.db.query<{ state: string; session_id: string | null }>('SELECT state, session_id FROM kortix.agent_chat_tasks WHERE task_id = $1', [suggestionId]);
+      if (rows.length !== 1 || rows[0]!.state !== 'suggested' || rows[0]!.session_id !== null) throw new Error(`suggestion row ${JSON.stringify(rows)}`);
+    });
+
+    await ctx.step('PATCH {state: archived} dismisses it → 200 status archived; view=suggested lists none with counts.suggested 0', async () => {
+      (await asMember.patch(TASK, { state: 'archived' }, { params: sp }))
+        .status(200).body().schema(BotTaskSchema).has('$.state', 'archived').has('$.status', 'archived').has('$.session_id', null);
+      (await asMember.get(`${TASKS}?view=suggested`, { params })).status(200).body().has('$.tasks', []).has('$.counts.suggested', 0);
+    });
+
+    await ctx.step('PATCH {state: suggested} brings the dismissed suggestion back (Undo) → 200 status suggested; view=suggested lists it again', async () => {
+      (await asMember.patch(TASK, { state: 'suggested' }, { params: sp })).status(200).body().schema(BotTaskSchema).has('$.state', 'suggested').has('$.status', 'suggested');
+      (await asMember.get(`${TASKS}?view=suggested`, { params })).status(200).body().has('$.tasks[0].task_id', suggestionId).has('$.counts.suggested', 1);
+      (await asMember.patch(TASK, { state: 'archived' }, { params: sp })).status(200);
+    });
+
+    await ctx.step('POST /bots/:botId/suggestions: a session token → 403; an agent that is no Bot → 404 bot_not_found; a Bot with no connected app → 200 requested false, nothing queued', async () => {
+      (await chatSession.client.post(BOT_SUGGESTIONS, {}, { params: ledger })).status(403);
+      (await asMember.post(BOT_SUGGESTIONS, {}, { params: { ...params, botId: 'helper' } })).status(404).body().has('$.code', 'bot_not_found');
+      (await asMember.post(BOT_SUGGESTIONS, {}, { params: ledger })).status(200).body().has('$.requested', false).has('$.apps', []);
+    });
+
+    // Reminders: the chat session sets one on itself (`kortix board remind`), lists it and cancels it.
+    await world.setFeature('reminders', true);
+    await ctx.step("POST /sessions/<chat>/chat-reminders: a person's token → 403; the chat session's own token → 201 with a next fire; GET lists it and the Scheduled view shows it; DELETE → 200 and the list is empty", async () => {
+      (await asMember.post(CHAT_REMINDERS, { prompt: 'Stretch', in: '10m' }, { params: chatPath })).status(403);
+      const created = (await chatSession.client.post(CHAT_REMINDERS, { prompt: 'Stretch', in: '10m' }, { params: chatPath })).status(201);
+      const reminderId = created.json<{ id: string }>().id;
+      if (!reminderId) throw new Error('reminder id not set');
+      (await chatSession.client.get(CHAT_REMINDERS, { params: chatPath })).status(200).body().has('$.reminders[0].id', reminderId);
+      (await asMember.get(`${TASKS}?view=scheduled`, { params })).status(200).body().has('$.tasks[0].kind', 'reminder').has('$.tasks[0].task_id', reminderId);
+      (await chatSession.client.del(CHAT_REMINDER, { params: { ...chatPath, reminderId } })).status(200).body().has('$.ok', true);
+      (await chatSession.client.get(CHAT_REMINDERS, { params: chatPath })).status(200).body().has('$.reminders', []);
+    });
+
+    await ctx.step("POST /bots/ledger/messages: a new message → 201 stored with no session; the same message_id and text → 200 the same row; the same id with other text → 409 message_id_conflict", async () => {
+      const messageId = crypto.randomUUID();
+      const body = { message_id: messageId, text: ' Total the April invoices. ' };
+      const first = (await asMember.post(BOT_MESSAGES, body, { params: ledger })).status(201);
+      first.body().schema(PostChatMessageResponseSchema)
+        .has('$.message.message_id', messageId).has('$.message.chat_id', chatIds[0]).has('$.message.author', 'person').has('$.message.source', 'person')
+        .has('$.message.user_id', member.userId).has('$.message.session_id', null).has('$.message.thread_root_id', null).has('$.message.text', 'Total the April invoices.');
+      const seq = first.json<{ message: { seq: number } }>().message.seq;
+      (await asMember.post(BOT_MESSAGES, body, { params: ledger }))
+        .status(200).body().schema(PostChatMessageResponseSchema).has('$.message.message_id', messageId).has('$.message.seq', seq);
+      (await asMember.post(BOT_MESSAGES, { message_id: messageId, text: 'Total the May invoices.' }, { params: ledger }))
+        .status(409).body().has('$.code', 'message_id_conflict');
+      const { rows } = await world.db.query<{ n: string }>('SELECT count(*) AS n FROM kortix.agent_chat_messages WHERE message_id = $1', [messageId]);
+      if (Number(rows[0]?.n) !== 1) throw new Error(`message rows ${rows[0]?.n}`);
     });
   } finally {
-    if (botIds.length > 0) await world.db.query('DELETE FROM kortix.bots WHERE bot_id = ANY($1::uuid[])', [botIds]).catch(() => {});
+    // Cascades to agent_chat_runs.
+    if (chatIds.length > 0) await world.db.query('DELETE FROM kortix.agent_chats WHERE chat_id = ANY($1::uuid[])', [chatIds]).catch(() => {});
+    await world.db.query('DELETE FROM kortix.agent_profiles WHERE project_id = $1', [project.id]).catch(() => {});
     await world.close();
   }
 });
 
-const IMESSAGE_ROUTES = [
-  'POST /v1/projects/:projectId/bots',
-  'GET /v1/projects/:projectId/bots/:botId/runs',
-  'POST /v1/projects/:projectId/bots/:botId/imessage/pairing',
-  'GET /v1/projects/:projectId/bots/:botId/imessage/handles',
-  'DELETE /v1/projects/:projectId/bots/:botId/imessage/handles/:handle',
-  'PUT /v1/projects/:projectId/sessions/:sessionId/plan',
-  'POST /v1/webhooks/imessage',
-  'PATCH /v1/projects/:projectId/features',
-];
-const PAIRING = `${BOT}/imessage/pairing`;
-const HANDLES = `${BOT}/imessage/handles`;
-const HANDLE = `${HANDLES}/:handle`;
-const PLAN = '/v1/workspaces/:projectId/sessions/:sessionId/plan';
-const WEBHOOK = '/v1/webhooks/imessage';
-/** The line id: the local profile sets no IMESSAGE_LINE_ID, so the line handle is the id. */
-const LINE = LOCAL_IMESSAGE_LINE_HANDLE;
+flow('BOT-2', flowMeta('spaces', RETIRED_ROUTES, { timeoutMs: 60_000 }), async (ctx) => {
+  const { project, world } = await openWorld(ctx);
+  const p = { projectId: project.id, botId: 'ledger', itemId: crypto.randomUUID(), spaceId: crypto.randomUUID(), principalType: 'member', principalId: world.ownerUserId, handle: '%2B15550000000' };
+  const retired: Array<['get' | 'post' | 'put' | 'del', string]> = [
+    ['post', '/v1/workspaces/:projectId/bots/:botId/archive'],
+    ['post', '/v1/workspaces/:projectId/bots/:botId/unarchive'],
+    ['get', '/v1/workspaces/:projectId/bots/:botId/inbox'],
+    ['post', '/v1/workspaces/:projectId/bots/:botId/inbox'],
+    ['post', '/v1/workspaces/:projectId/bots/:botId/inbox/:itemId/resolve'],
+    ['get', '/v1/workspaces/:projectId/bots/:botId/channels'],
+    ['put', '/v1/workspaces/:projectId/bots/:botId/channels/:spaceId'],
+    ['del', '/v1/workspaces/:projectId/bots/:botId/channels/:spaceId'],
+    ['get', '/v1/workspaces/:projectId/bots/:botId/members'],
+    ['put', '/v1/workspaces/:projectId/bots/:botId/members/:principalType/:principalId'],
+    ['del', '/v1/workspaces/:projectId/bots/:botId/members/:principalType/:principalId'],
+    ['post', '/v1/workspaces/:projectId/bots/:botId/imessage/pairing'],
+    ['get', '/v1/workspaces/:projectId/bots/:botId/imessage/handles'],
+    ['del', '/v1/workspaces/:projectId/bots/:botId/imessage/handles/:handle'],
+  ];
+  const call = (method: 'get' | 'post' | 'put' | 'del', path: string) => {
+    if (method === 'get') return world.owner.get(path, { params: p });
+    if (method === 'del') return world.owner.del(path, { params: p });
+    if (method === 'put') return world.owner.put(path, {}, { params: p });
+    return world.owner.post(path, {}, { params: p });
+  };
+  try {
+    await ctx.step('with kortix_v2_ux off, every retired route → 403 feature_disabled', async () => {
+      for (const [method, path] of retired) (await call(method, path)).status(403).body().has('$.code', 'feature_disabled');
+    });
+    await world.setFeature('kortix_v2_ux', true);
+    await ctx.step('with kortix_v2_ux on, every retired route → 410 bot_route_retired', async () => {
+      for (const [method, path] of retired) (await call(method, path)).status(410).body().has('$.code', 'bot_route_retired');
+    });
+  } finally {
+    await world.close();
+  }
+});
 
-/** A synthetic E.164 number in the fictional 555 range. */
-const fictionalNumber = () => `+1555${String(Math.floor(Math.random() * 10_000_000)).padStart(7, '0')}`;
-const newMessageId = () => `ke2e-${crypto.randomUUID()}`;
+const NEEDS_YOU = '/v1/workspaces/:projectId/needs-you';
+
+flow('BOT-3', flowMeta('spaces', ['GET /v1/workspaces/:workspaceId/needs-you', 'PATCH /v1/projects/:projectId/features'], { timeoutMs: 60_000 }), async (ctx) => {
+  const { project, world } = await openWorld(ctx);
+  const params = { projectId: project.id };
+  try {
+    await ctx.step('with kortix_v2_ux off, GET /needs-you → 403 feature_disabled; an anonymous caller → 401', async () => {
+      (await world.owner.get(NEEDS_YOU, { params })).status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_v2_ux');
+      (await ctx.client.as(ctx.P.ANON).get(NEEDS_YOU, { params })).status(401);
+    });
+
+    await world.setFeature('kortix_v2_ux', true);
+
+    await ctx.step('with kortix_v2_ux on, the owner reads what waits on them → 200, the contract shape, on both mounts', async () => {
+      for (const path of [NEEDS_YOU, '/v1/projects/:projectId/needs-you'] as const) {
+        const res = await world.owner.get(path, { params, query: { tz: 'Europe/Berlin' } });
+        res.status(200).body().schema(NeedsYouResponseSchema);
+        const body = res.json<NeedsYouResponse>();
+        if (!Array.isArray(body.items) || !Array.isArray(body.resolved_today)) throw new Error(`needs-you lists: ${JSON.stringify(body)}`);
+      }
+    });
+
+    await ctx.step('?bot=ledger narrows to one Bot → 200; an unknown tz or a bot longer than a slug → 400 needs_you_invalid', async () => {
+      (await world.owner.get(NEEDS_YOU, { params, query: { bot: 'ledger' } })).status(200).body().schema(NeedsYouResponseSchema);
+      (await world.owner.get(NEEDS_YOU, { params, query: { tz: 'Not/AZone' } })).status(400).body().has('$.code', 'needs_you_invalid');
+      (await world.owner.get(NEEDS_YOU, { params, query: { bot: 'x'.repeat(65) } })).status(400).body().has('$.code', 'needs_you_invalid');
+    });
+  } finally {
+    await world.close();
+  }
+});
+
+const IMESSAGE_WEBHOOK = '/v1/webhooks/imessage';
 
 /** A `message.received` event of the local provider, as the raw body it signs. `service: null` leaves the field out. */
-function imessageEvent(input: { messageId: string; from: string; text: string; service?: 'imessage' | 'sms' | null }): string {
+function imessageEvent(input: { messageId: string; from: string; text: string; to?: string; service?: 'imessage' | 'sms' | null }): string {
   const service = input.service === undefined ? 'imessage' : input.service;
   return JSON.stringify({
     type: 'message.received',
     message_id: input.messageId,
     from: input.from,
-    to: LINE,
+    to: input.to ?? LOCAL_IMESSAGE_LINE_HANDLE,
     text: input.text,
     ...(service ? { service } : {}),
     sent_at: new Date().toISOString(),
@@ -412,160 +619,25 @@ function signedHeaders(rawBody: string, secret = LOCAL_IMESSAGE_WEBHOOK_SECRET):
   return { 'content-type': 'application/json', 'x-imessage-timestamp': timestamp, 'x-imessage-signature': `sha256=${signature}` };
 }
 
-/** The `imessage.inbound` job rows of one provider message (key `<line>:<message id>`). */
+/** The `imessage.inbound` job rows of one provider message (key `<line>:<message id>`; the local profile's line id is its handle). */
 async function inboundJobs(world: AgentPrincipalsWorld, messageId: string) {
   const { rows } = await world.db.query<{ status: string; last_error: string | null }>(
     "SELECT status, last_error FROM kortix.job_queue WHERE queue = 'imessage.inbound' AND job_key = $1",
-    [`${LINE}:${messageId}`],
+    [`${LOCAL_IMESSAGE_LINE_HANDLE}:${messageId}`],
   );
   return rows;
 }
 
-/** Wait until the API's job worker ran the inbound job of `messageId`; fail with its error when it failed. */
-async function inboundHandled(world: AgentPrincipalsWorld, messageId: string): Promise<void> {
-  const [job] = await waitFor(() => inboundJobs(world, messageId), {
-    until: ([row]) => Boolean(row && (row.status !== 'queued' || row.last_error)),
-    timeoutMs: 30_000,
-    intervalMs: 250,
-    description: `the imessage.inbound job of ${messageId}`,
-  });
-  if (job?.status !== 'done') throw new Error(`imessage.inbound job ${messageId}: ${job?.status} ${job?.last_error ?? ''}`);
-}
-
-async function identityOf(world: AgentPrincipalsWorld, handle: string) {
-  const { rows } = await world.db.query<{ user_id: string; revoked_at: Date | null }>(
-    "SELECT user_id, revoked_at FROM kortix.chat_user_identities WHERE platform = 'imessage' AND workspace_id = $1 AND platform_user_id = $2",
-    [LINE, handle],
-  );
-  return rows[0] ?? null;
-}
-
-flow('BOT-2', flowMeta('spaces', IMESSAGE_ROUTES, { timeoutMs: 240_000 }), async (ctx) => {
-  const { team, project, world } = await openWorld(ctx, { manifest: 'bots-imessage' });
-  const params = { projectId: project.id };
-  const asAnon = ctx.client.as(ctx.P.ANON);
-  const webhook = (rawBody: string, headers: Record<string, string> = signedHeaders(rawBody)) => asAnon.post(WEBHOOK, rawBody, { headers });
-  const botIds: string[] = [];
-  const numbers: string[] = [];
+flow('BOT-4', flowMeta('spaces', ['POST /v1/webhooks/imessage'], { timeoutMs: 90_000 }), async (ctx) => {
+  // The webhook of the one Kortix iMessage line. Pairing a number to a Bot is
+  // retired (BOT-2), but the line still answers: each text is verified, then
+  // stored as one durable job. The local profile runs the `local` provider.
+  const { world } = await openWorld(ctx);
+  const anon = ctx.client.as(ctx.P.ANON);
+  const webhook = (rawBody: string, headers: Record<string, string> = signedHeaders(rawBody)) => anon.post(IMESSAGE_WEBHOOK, rawBody, { headers });
+  const phone = `+1555${String(Math.floor(Math.random() * 10_000_000)).padStart(7, '0')}`;
+  const newMessageId = () => `ke2e-${crypto.randomUUID()}`;
   try {
-    await ctx.step('with kortix_bot off (the default), POST /bots/:id/imessage/pairing → 403 feature_disabled', async () => {
-      (await world.owner.post(PAIRING, {}, { params: { ...params, botId: crypto.randomUUID() } }))
-        .status(403).body().has('$.code', 'feature_disabled').has('$.feature', 'kortix_bot');
-    });
-
-    await world.setFeature('kortix_bot', true);
-    const member = await team.addMember('member');
-    await team.grantProjectRole(project.id, member.userId!, 'member');
-    const asMember = ctx.client.as(member);
-
-    let bot = {} as Bot;
-    let secret = {} as Bot;
-    await ctx.step('the owner creates a workspace Bot and a private Bot → 201; the provider is on: GET /imessage/handles → 200 {available: true, handles: []}', async () => {
-      bot = (await world.owner.post(BOTS, { name: 'Ops desk', visibility: 'workspace' }, { params })).status(201).json<Bot>();
-      botIds.push(bot.bot_id);
-      secret = (await world.owner.post(BOTS, { name: 'Owner notes' }, { params })).status(201).json<Bot>();
-      botIds.push(secret.bot_id);
-      (await world.owner.get(HANDLES, { params: { ...params, botId: bot.bot_id } }))
-        .status(200).body().schema(BotImessageHandleListResponseSchema).has('$.available', true).has('$.handles', []);
-    });
-
-    const p = { ...params, botId: bot.bot_id };
-    await ctx.step('a person with use issues a pairing code → 201: 6 characters, expires in 15 min, sms_url = qr_url = sms:<line>&body=Connect to <name>: <code>', async () => {
-      const before = Date.now();
-      const res = await world.owner.post(PAIRING, {}, { params: p });
-      res.status(201).body().schema(BotImessagePairingSchema).has('$.line_handle', LINE).matches('$.code', /^[A-HJKMNP-Z2-9]{6}$/);
-      const pairing = res.json<BotImessagePairing>();
-      const ttlMs = Date.parse(pairing.expires_at) - before;
-      if (ttlMs < 14 * 60_000 || ttlMs > 16 * 60_000) throw new Error(`expires_at ${pairing.expires_at} is ${ttlMs} ms away, not ~15 min`);
-      const smsUrl = `sms:${LINE}&body=Connect%20to%20Ops%20desk%3A%20${pairing.code}`;
-      if (pairing.sms_url !== smsUrl || pairing.qr_url !== smsUrl) throw new Error(`sms_url ${pairing.sms_url} qr_url ${pairing.qr_url}`);
-      // The member uses the workspace Bot too, so they get their own code.
-      (await asMember.post(PAIRING, {}, { params: p })).status(201).body().schema(BotImessagePairingSchema);
-    });
-
-    let code = '';
-    await ctx.step('a fourth code leaves 3 live codes for the person', async () => {
-      for (let i = 0; i < 3; i++) code = (await world.owner.post(PAIRING, {}, { params: p })).status(201).json<BotImessagePairing>().code;
-      const { rows } = await world.db.query<{ live: number }>(
-        'SELECT count(*)::int AS live FROM kortix.bot_pairing_codes WHERE bot_id = $1 AND user_id = $2 AND used_at IS NULL AND expires_at > now()',
-        [bot.bot_id, world.ownerUserId],
-      );
-      if (rows[0]?.live !== 3) throw new Error(`live codes after 4: ${rows[0]?.live}`);
-    });
-
-    await ctx.step('a person without use on a private Bot: pairing → 404 bot_not_found', async () => {
-      (await asMember.post(PAIRING, {}, { params: { ...params, botId: secret.bot_id } })).status(404).body().has('$.code', 'bot_not_found');
-    });
-
-    // The Bot's one chat, seeded: the local profile cannot create its first session.
-    const chat = await world.mintAgentSession({ agent: 'kortix', launcher: ctx.P.OWNER });
-    await seedBotChat(world, bot, chat.sessionId);
-    const phone = fictionalNumber();
-    numbers.push(phone);
-
-    await ctx.step('a session token (the Bot chat\'s) on pairing, the handle list and unpair → 403 bot_forbidden', async () => {
-      (await chat.client.post(PAIRING, {}, { params: p })).status(403).body().has('$.code', 'bot_forbidden');
-      (await chat.client.get(HANDLES, { params: p })).status(403).body().has('$.code', 'bot_forbidden');
-      (await chat.client.del(HANDLE, { params: { ...p, handle: phone } })).status(403).body().has('$.code', 'bot_forbidden');
-    });
-
-    await ctx.step('a signed webhook from a new number with "Connect to <name>: <code>" → 200 {ok: true}; the number is paired with and linked to the person', async () => {
-      const messageId = newMessageId();
-      (await webhook(imessageEvent({ messageId, from: phone, text: `Connect to ${bot.name}: ${code}` })))
-        .status(200).body().has('$.ok', true).has('$.duplicate', undefined);
-      await inboundHandled(world, messageId);
-      (await world.owner.get(HANDLES, { params: p }))
-        .status(200).body().schema(BotImessageHandleListResponseSchema)
-        .has('$.available', true).has('$.handles.length', 1)
-        .has('$.handles[0].handle', phone).has('$.handles[0].user_id', world.ownerUserId).has('$.handles[0].bot_id', bot.bot_id);
-      const identity = await identityOf(world, phone);
-      if (identity?.user_id !== world.ownerUserId || identity.revoked_at !== null) throw new Error(`identity ${JSON.stringify(identity)}`);
-    });
-
-    await ctx.step('the same code again, from another new number, pairs nothing', async () => {
-      const other = fictionalNumber();
-      numbers.push(other);
-      const messageId = newMessageId();
-      (await webhook(imessageEvent({ messageId, from: other, text: `Connect to ${bot.name}: ${code}` }))).status(200).body().has('$.ok', true);
-      await inboundHandled(world, messageId);
-      const { rows } = await world.db.query('SELECT 1 FROM kortix.bot_handles WHERE line_id = $1 AND handle = $2', [LINE, other]);
-      if (rows.length !== 0) throw new Error('a spent code paired a second number');
-      if (await identityOf(world, other)) throw new Error('a spent code linked a second number');
-      (await world.owner.get(HANDLES, { params: p })).status(200).body().has('$.handles.length', 1).has('$.handles[0].handle', phone);
-    });
-
-    const promptId = newMessageId();
-    const promptBody = imessageEvent({ messageId: promptId, from: phone, text: 'What is on the release list today?' });
-    const promptKey = `prompt:${chat.sessionId}:imessage:${promptId}`;
-    const imessageCommands = async () =>
-      (await world.db.query<{ n: number }>(
-        "SELECT count(*)::int AS n FROM kortix.session_lifecycle_commands WHERE session_id = $1 AND source = 'imessage'",
-        [chat.sessionId],
-      )).rows[0]?.n ?? 0;
-
-    await ctx.step('a text from the paired number queues a continue_session command into the Bot chat, as the person, keyed prompt:<session>:imessage:<message id>', async () => {
-      (await webhook(promptBody)).status(200).body().has('$.ok', true).has('$.duplicate', undefined);
-      await inboundHandled(world, promptId);
-      const { rows } = await world.db.query<{ command_type: string; source: string; session_id: string; actor_user_id: string; bind: boolean | null }>(
-        `SELECT command_type, source, session_id, actor_user_id, (payload->'bindTurnIdentity')::boolean AS bind
-           FROM kortix.session_lifecycle_commands WHERE idempotency_key = $1`,
-        [promptKey],
-      );
-      const row = rows[0];
-      if (rows.length !== 1 || row?.command_type !== 'continue_session' || row.source !== 'imessage' || row.session_id !== chat.sessionId
-        || row.actor_user_id !== world.ownerUserId || row.bind !== true) {
-        throw new Error(`queued prompt ${JSON.stringify(rows)}`);
-      }
-    });
-
-    await ctx.step('the same webhook replayed → 200 {ok: true, duplicate: true}; no second job and no second command', async () => {
-      (await webhook(promptBody)).status(200).body().has('$.ok', true).has('$.duplicate', true);
-      const jobs = await inboundJobs(world, promptId);
-      if (jobs.length !== 1) throw new Error(`inbound jobs for one message: ${jobs.length}`);
-      const commands = await imessageCommands();
-      if (commands !== 1) throw new Error(`iMessage commands in the chat after a replay: ${commands}`);
-    });
-
     await ctx.step('a bad signature → 401 and no signature → 401; nothing is stored', async () => {
       const messageId = newMessageId();
       const raw = imessageEvent({ messageId, from: phone, text: 'forged' });
@@ -574,88 +646,36 @@ flow('BOT-2', flowMeta('spaces', IMESSAGE_ROUTES, { timeoutMs: 240_000 }), async
       if ((await inboundJobs(world, messageId)).length !== 0) throw new Error('a refused webhook stored a job');
     });
 
-    await ctx.step('a signed message with service sms, or with no service → 200 {ok: true, ignored: true} and no job', async () => {
-      for (const service of ['sms', null] as const) {
+    await ctx.step('a signed SMS, a message with no service, or one to another line → 200 {ok: true, ignored: true}; no job', async () => {
+      const cases = [{ service: 'sms' as const }, { service: null }, { to: '+15555550199' }];
+      for (const extra of cases) {
         const messageId = newMessageId();
-        (await webhook(imessageEvent({ messageId, from: phone, text: 'Ship it', service })))
+        (await webhook(imessageEvent({ messageId, from: phone, text: 'Ship it', ...extra })))
           .status(200).body().has('$.ok', true).has('$.ignored', true);
-        if ((await inboundJobs(world, messageId)).length !== 0) throw new Error(`a ${service ?? 'service-less'} message stored a job`);
+        if ((await inboundJobs(world, messageId)).length !== 0) throw new Error(`an ignored message stored a job: ${JSON.stringify(extra)}`);
       }
-      const commands = await imessageCommands();
-      if (commands !== 1) throw new Error(`iMessage commands after ignored messages: ${commands}`);
     });
 
-    await ctx.step('the text "stop" unpairs the number: the handle list is empty and the chat identity is revoked', async () => {
-      const messageId = newMessageId();
-      (await webhook(imessageEvent({ messageId, from: phone, text: 'stop' }))).status(200).body().has('$.ok', true);
-      await inboundHandled(world, messageId);
-      (await world.owner.get(HANDLES, { params: p })).status(200).body().has('$.available', true).has('$.handles', []);
-      const identity = await identityOf(world, phone);
-      if (!identity?.revoked_at) throw new Error(`identity after stop ${JSON.stringify(identity)}`);
+    const messageId = newMessageId();
+    const accepted = imessageEvent({ messageId, from: phone, text: 'What is on the release list today?' });
+
+    await ctx.step('a signed iMessage → 200 {ok: true}; the job worker runs its one imessage.inbound job to done', async () => {
+      (await webhook(accepted)).status(200).body().has('$.ok', true).has('$.duplicate', undefined).has('$.ignored', undefined);
+      const [job] = await waitFor(() => inboundJobs(world, messageId), {
+        until: ([row]) => Boolean(row && (row.status !== 'queued' || row.last_error)),
+        timeoutMs: 30_000,
+        intervalMs: 250,
+        description: `the imessage.inbound job of ${messageId}`,
+      });
+      if (job?.status !== 'done') throw new Error(`imessage.inbound job ${messageId}: ${job?.status} ${job?.last_error ?? ''}`);
     });
 
-    await ctx.step('unpair: paired again, another member without configure → 403 bot_forbidden; the number\'s owner → 204, then 404', async () => {
-      const fresh = (await world.owner.post(PAIRING, {}, { params: p })).status(201).json<BotImessagePairing>();
-      const messageId = newMessageId();
-      (await webhook(imessageEvent({ messageId, from: phone, text: `Connect to ${bot.name}: ${fresh.code}` }))).status(200);
-      await inboundHandled(world, messageId);
-      (await world.owner.get(HANDLES, { params: p })).status(200).body().has('$.handles.length', 1);
-      const h = { ...p, handle: phone };
-      (await asMember.del(HANDLE, { params: h })).status(403).body().has('$.code', 'bot_forbidden');
-      (await world.owner.del(HANDLE, { params: h })).status(204);
-      (await world.owner.del(HANDLE, { params: h })).status(404).body().has('$.code', 'bot_not_found');
-      (await world.owner.get(HANDLES, { params: p })).status(200).body().has('$.handles', []);
-      const identity = await identityOf(world, phone);
-      if (!identity?.revoked_at) throw new Error(`identity after unpair ${JSON.stringify(identity)}`);
-    });
-
-    // A Bot task: a `child` run of the chat, on its own session. The local profile cannot start one.
-    const task = await world.mintAgentSession({ agent: 'kortix', launcher: ctx.P.OWNER });
-    await world.db.query(
-      "INSERT INTO kortix.bot_runs (bot_id, session_id, parent_session_id, trigger, requested_by_user_id, title) VALUES ($1, $2, $3, 'child', $4, 'Draft the release notes')",
-      [bot.bot_id, task.sessionId, chat.sessionId, world.ownerUserId],
-    );
-    const steps = [
-      { title: 'Read the merged pull requests', status: 'completed' },
-      { title: 'Draft the notes', status: 'in_progress' },
-    ];
-    const tp = { ...params, sessionId: task.sessionId };
-
-    await ctx.step('task plan: no token → 401; a person\'s token → 403 bot_forbidden; another session\'s token → 403 bot_forbidden', async () => {
-      (await asAnon.put(PLAN, { steps }, { params: tp })).status(401);
-      (await world.owner.put(PLAN, { steps }, { params: tp })).status(403).body().has('$.code', 'bot_forbidden');
-      (await chat.client.put(PLAN, { steps }, { params: tp })).status(403).body().has('$.code', 'bot_forbidden');
-    });
-
-    await ctx.step('task plan: the task\'s own session token with {steps: "x"} → 400; with two steps → 200, and the owner reads them on the run', async () => {
-      (await task.client.put(PLAN, { steps: 'x' }, { params: tp })).status(400);
-      (await task.client.put(PLAN, { steps }, { params: tp }))
-        .status(200).body().schema(BotRunSchema).has('$.session_id', task.sessionId).has('$.trigger', 'child').has('$.steps', steps);
-      const runs = (await world.owner.get(`${BOT}/runs`, { params: p })).status(200);
-      runs.body().schema(BotRunListResponseSchema);
-      const run = runs.json<BotRunListResponse>().runs.find((r) => r.session_id === task.sessionId);
-      if (JSON.stringify(run?.steps) !== JSON.stringify(steps)) throw new Error(`run steps ${JSON.stringify(run?.steps)}`);
-    });
-
-    await ctx.step('task plan: the Bot chat session\'s own token on its own path → 404 bot_not_found (a chat is no task)', async () => {
-      (await chat.client.put(PLAN, { steps }, { params: { ...params, sessionId: chat.sessionId } })).status(404).body().has('$.code', 'bot_not_found');
+    await ctx.step('the same webhook replayed → 200 {ok: true, duplicate: true}; still one job', async () => {
+      (await webhook(accepted)).status(200).body().has('$.ok', true).has('$.duplicate', true);
+      const jobs = await inboundJobs(world, messageId);
+      if (jobs.length !== 1) throw new Error(`inbound jobs for one message: ${jobs.length}`);
     });
   } finally {
-    // Cascades to bot_runs, bot_handles and bot_pairing_codes.
-    if (botIds.length > 0) await world.db.query('DELETE FROM kortix.bots WHERE bot_id = ANY($1::uuid[])', [botIds]).catch(() => {});
-    if (numbers.length > 0) {
-      for (const [sql, args] of [
-        ["DELETE FROM kortix.chat_user_identities WHERE platform = 'imessage' AND workspace_id = $1 AND platform_user_id = ANY($2::text[])", [LINE, numbers]],
-        ["DELETE FROM kortix.bot_handle_throttle WHERE platform = 'imessage' AND line_id = $1 AND handle = ANY($2::text[])", [LINE, numbers]],
-        [
-          `DELETE FROM kortix.job_queue WHERE queue IN ('imessage.inbound', 'imessage.outbound')
-             AND (payload->'message'->>'from' = ANY($1::text[]) OR payload->>'to' = ANY($1::text[]))`,
-          [numbers],
-        ],
-      ] as const) {
-        await world.db.query(sql, [...args]).catch(() => {});
-      }
-    }
     await world.close();
   }
 });

@@ -51,7 +51,7 @@ describe('paused scheduling strings', () => {
     expect(en.t('triggers.pausedNotice.runThisOne')).toBe('Run just this one');
     expect(en.t('triggers.pausedNotice.confirmTitle')).toBe('Resume all triggers?');
     expect(en.t('triggers.pausedNotice.confirmDescription')).toBe(
-      'Triggers paused for this workspace start running again. Triggers you paused one by one stay paused. A schedule missed while paused runs once.',
+      'Triggers you paused one by one stay paused. A schedule missed while paused runs once.',
     );
     expect(en.t('triggers.pausedNotice.askOwner')).toBe('An owner or admin can resume them.');
     expect(en.t('triggers.pausedNotice.askManager')).toBe('Anyone who manages this workspace can resume them.');

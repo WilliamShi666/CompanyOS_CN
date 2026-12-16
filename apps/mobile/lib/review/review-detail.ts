@@ -6,9 +6,9 @@
  * row whose value is unknown or still loading is left out, never shown empty.
  *
  * A change request is adapted by the API (`changeRequestToReviewItem`): its
- * `agent` is empty and its `risk` is a fixed "medium" placeholder, so neither
- * row shows for it. It gets its number, branch, size (from the diff) and merge
- * state (from the merge preview) instead.
+ * `agent` is empty, and its risk shows as the sheet's badge and reason line
+ * (`review-risk.ts`), so neither row shows for it. It gets its number, branch,
+ * size (from the diff) and merge state (from the merge preview) instead.
  *
  * Pure data: unit-tested under `bun test`.
  */
@@ -87,7 +87,7 @@ export function reviewDetailRows(item: ReviewItem, extras: ReviewDetailExtras = 
     if (item.status === 'approved' || item.status === 'done') {
       rows.push({ label: mergeLabel, value: tr(t, 'review.detail.merged', 'Merged') });
     } else if (item.status === 'rejected' || item.status === 'dismissed') {
-      rows.push({ label: mergeLabel, value: tr(t, 'review.detail.closed', 'Closed') });
+      rows.push({ label: mergeLabel, value: tr(t, 'review.detail.dismissed', 'Dismissed') });
     } else if (extras.preview) {
       const { conflicts, is_up_to_date, can_merge } = extras.preview;
       if (conflicts.length > 0) {

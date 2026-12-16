@@ -8,6 +8,7 @@ import type {
 } from './contract';
 import { classifyCnE2bProxyResponseStateless, CnE2bProvider } from './cn-e2b';
 import { classifyPlatinumProxyResponse, PlatinumProvider } from './platinum';
+import { ManagedPiProvider } from './managed-pi/provider';
 
 export * from './contract';
 
@@ -18,6 +19,10 @@ const providers = new Map<ProviderName, SandboxProvider>();
  * `e2b`) to a live provider name. A row on a removed provider returns false.
  */
 export function isProviderName(name: string): name is ProviderName {
+  // `managed_pi` counts while Managed PI is configured (kill switch or not): its
+  // sessions can be read, stopped and removed. Unconfigured, a row on it is like
+  // a removed provider's: settled locally, with no provider to ask.
+  if (name === 'managed_pi') return config.isManagedPiConfigured();
   return (KNOWN_PROVIDERS as readonly string[]).includes(name);
 }
 
@@ -39,6 +44,14 @@ export function getProvider(name: ProviderName): SandboxProvider {
         throw new Error('cn-e2b provider requires CN_SANDBOX_API_KEY to be set.');
       }
       provider = new CnE2bProvider();
+      break;
+    case 'managed_pi':
+      // Constructed whenever Managed PI is configured, the kill switch included:
+      // the switch stops new use (selection, runsProvider), not cleanup.
+      if (!config.isManagedPiConfigured()) {
+        throw new Error('Managed PI is not configured here: it needs MANAGED_PI_API_URL and MANAGED_PI_API_KEY.');
+      }
+      provider = new ManagedPiProvider();
       break;
     default: {
       const exhaustive: never = name;

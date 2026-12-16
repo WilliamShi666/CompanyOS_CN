@@ -222,6 +222,35 @@ describe('connect', () => {
     expect(h.last().binaryType).toBe('arraybuffer');
   });
 
+  // CASA ADA 2.1.1: a browser carries the ticket in Sec-WebSocket-Protocol,
+  // so connectUrl may answer a URL plus the subprotocols to offer.
+  test('a connectUrl that answers a target opens the socket with its protocols', async () => {
+    const opened: Array<{ url: string; protocols: string[] | undefined }> = [];
+    setup({
+      connectUrl: async (input) => ({ url: `ws://daemon/connect?${input.query}`, protocols: ['kortix.v1', 'kortix.ws-ticket.T'] }),
+      openSocket: (url, protocols) => {
+        opened.push({ url, protocols });
+        return new FakeSocket(url);
+      },
+    });
+    await flush();
+    expect(opened).toHaveLength(1);
+    expect(opened[0]!.protocols).toEqual(['kortix.v1', 'kortix.ws-ticket.T']);
+    expect(opened[0]!.url.startsWith('ws://daemon/connect?')).toBe(true);
+  });
+
+  test('a connectUrl that answers a string opens the socket with no protocols', async () => {
+    const opened: Array<string[] | undefined> = [];
+    setup({
+      openSocket: (url, protocols) => {
+        opened.push(protocols);
+        return new FakeSocket(url);
+      },
+    });
+    await flush();
+    expect(opened).toEqual([undefined]);
+  });
+
   test('writes nothing and sends nothing before the start message', async () => {
     const h = setup();
     await flush();
@@ -1153,6 +1182,30 @@ describe('exit and detach', () => {
     expect(h.attachment.modes).toEqual(initialTerminalModes());
     expect(h.connects).toHaveLength(1);
     expect(h.timers.armed).toBe(0);
+  });
+
+  test('a restart message keeps the attach: the new shell streams on', async () => {
+    const h = setup();
+    const socket = await h.start();
+    socket.text('{"t":"restart","code":0,"signal":null}');
+    socket.bytes('$ ');
+    await flush();
+    expect(h.ends).toEqual([]);
+    expect(socket.closed).toBeNull();
+    expect(h.text()).toContain('$ ');
+  });
+
+  test('with endOnShellExit a restart ends the attach as the exit of that shell, like ssh', async () => {
+    const h = setup({ endOnShellExit: true });
+    const socket = await h.start();
+    socket.bytes('\x1b[?2004h');
+    h.clear();
+    socket.text('{"t":"restart","code":3,"signal":null}');
+    await flush();
+    expect(h.ends).toEqual([{ kind: 'exit', code: 3, signal: null }]);
+    expect(socket.closed).not.toBeNull();
+    expect(h.text()).toBe('\x1b[?2004l');
+    expect(h.connects).toHaveLength(1);
   });
 
   test('an exit message as the first frame resolves done', async () => {

@@ -192,7 +192,7 @@ export function EventsList({
       <div className="space-y-1" aria-busy>
         {Array.from({ length: 6 }).map((_, i) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: fixed-length placeholder
-          <Skeleton key={i} className="h-11 rounded-md" />
+          <Skeleton key={i} className="h-11 rounded-lg" />
         ))}
       </div>
     );
@@ -204,7 +204,7 @@ export function EventsList({
         title={t('loadError')}
         description={(query.error as Error | null)?.message}
         action={
-          <Button variant="outline" size="sm" onClick={() => query.refetch()}>
+          <Button variant="outline" onClick={() => query.refetch()}>
             {t('tryAgain')}
           </Button>
         }
@@ -220,7 +220,7 @@ export function EventsList({
       {shown.length === 0 ? (
         <EmptyState size="sm" title={t('noMatchTitle')} description={t('noMatchBody')} />
       ) : (
-        <ul className="@container/events bg-card border-border flex flex-col rounded-lg border p-1">
+        <ul className="@container/events bg-card border-border flex flex-col rounded-xl border p-1">
           {shown.map((event) => (
             <EventRow
               key={event.id}
@@ -238,7 +238,6 @@ export function EventsList({
         <div className="flex justify-center">
           <Button
             variant="outline"
-            size="sm"
             className="gap-1.5"
             disabled={query.isFetchingNextPage}
             aria-busy={query.isFetchingNextPage || undefined}
@@ -298,7 +297,7 @@ function EventRow({
         onClick={onOpen}
         aria-current={open ? 'true' : undefined}
         className={cn(
-          'flex h-11 w-full items-center gap-3 rounded-md px-3 text-left text-xs outline-none',
+          'flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-xs outline-none',
           'duration-fast transition-colors',
           open ? 'bg-active' : 'hover:bg-hover focus-visible:bg-hover',
         )}

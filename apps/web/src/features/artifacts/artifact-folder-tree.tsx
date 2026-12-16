@@ -177,7 +177,7 @@ function CollapsedFolders({ projectId, folders, className }: { projectId: string
     <BreadcrumbItem className={className}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label={t('folderPathMore')} className="text-muted-foreground -mx-1.5 shrink-0">
+          <Button variant="ghost" size="icon" aria-label={t('folderPathMore')} className="text-muted-foreground -mx-1.5 shrink-0">
             <DotsThreeIcon className="size-4" />
           </Button>
         </DropdownMenuTrigger>

@@ -76,7 +76,7 @@ export function CostChart({ series, isLoading, bars }: CostChartProps) {
     // uses for its own aria-label.
     return (
       <div aria-label={tI18nComplete.raw('text5ca55f86beaf')}>
-        <Skeleton className="h-[220px] w-full rounded-md" />
+        <Skeleton className="h-[220px] w-full rounded-lg" />
       </div>
     );
   }
@@ -116,7 +116,7 @@ export function CostChart({ series, isLoading, bars }: CostChartProps) {
                   <span className="flex w-full items-center justify-between gap-3">
                     <span className="text-muted-foreground flex items-center gap-1.5">
                       <span
-                        className="size-2 rounded-sm"
+                        className="size-2 rounded-md"
                         style={{ backgroundColor: `var(--color-${String(name)})` }}
                       />
                       {cfg?.label ?? name}

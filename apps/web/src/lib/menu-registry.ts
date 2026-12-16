@@ -45,7 +45,6 @@ import {
   FolderOpenIcon as FolderOpen,
   GitDiffIcon as GitCompareArrows,
   GlobeIcon as Globe,
-  BooksIcon as Books,
   CardsThreeIcon as GalleryVerticalEnd,
   HardDrivesIcon as HardDrives,
   KeyIcon as KeyRound,
@@ -66,6 +65,7 @@ import {
   ShieldCheckIcon as ShieldCheck,
   SlidersHorizontalIcon as SlidersHorizontal,
   RobotIcon as Robot,
+  ListChecksIcon as ListChecks,
   TargetIcon as Target,
   ChartBarIcon as ChartBar,
   CalendarBlankIcon as CalendarBlank,
@@ -129,13 +129,6 @@ export type MenuGroup =
  * without changing the overall group structure.
  */
 export type NavSubGroup = 'tools' | 'services' | 'security';
-
-/** Human-readable labels for sub-groups (used in expanded sidebar) */
-export const navSubGroupLabels: Record<NavSubGroup, string> = {
-  tools: '',
-  services: 'Services',
-  security: 'Security',
-};
 
 export function translateMenuText(value: string, tI18nComplete: UiTranslator): string {
   const key = MENU_TRANSLATION_KEYS[value];
@@ -227,9 +220,6 @@ export interface MenuItemDef {
    *  palette and the right sidebar both filter on it, fail-closed while the
    *  project detail is unresolved. */
   requiresFlag?: FeatureFlagKey;
-  /** If set, the item is hidden while the named per-project feature flag is
-   *  on: the surface it opens is replaced by the flag's own. */
-  hiddenByFlag?: FeatureFlagKey;
 }
 
 // ============================================================================
@@ -765,18 +755,33 @@ export const menuRegistry: MenuItemDef[] = [
     keywords: 'spaces space folders groups session groups organize',
   },
   {
-    // The workspace's Bots (flag `kortix_bot`): the sidebar Bots row
-    // (`project-bots-nav.tsx`) and the rail's Bots button, same icon, same route, same gate.
+    // The workspace's Bots (flag `kortix_v2_ux`), "All agents" in the UI: the sidebar Agents row
+    // (`project-bots-nav.tsx`) and the rail's Agents button, same icon, same route, same gate.
+    // Not "Agents": `proj-agents` (Workspace settings › Agents) holds that label.
     id: 'proj-bots',
-    label: 'Bots',
+    label: 'All agents',
     icon: Robot,
     group: 'navigation',
     showIn: ['commandPalette'],
     kind: 'navigate',
     href: '/workspaces/{projectId}/bot',
     requiresProject: true,
-    requiresFlag: 'kortix_bot',
-    keywords: 'bots bot assistant teammate chat point of contact',
+    requiresFlag: 'kortix_v2_ux',
+    keywords: 'agents agent all agents bots bot assistant teammate chat needs you sessions point of contact',
+  },
+  {
+    // The caller's Bot tasks (flag `kortix_v2_ux`): the sidebar Tasks row, same
+    // icon, same route, same gate. `c` on the page adds a task.
+    id: 'proj-tasks',
+    label: 'Tasks',
+    icon: ListChecks,
+    group: 'navigation',
+    showIn: ['commandPalette'],
+    kind: 'navigate',
+    href: '/workspaces/{projectId}/tasks',
+    requiresProject: true,
+    requiresFlag: 'kortix_v2_ux',
+    keywords: 'tasks task to do todo agents bots work ready for review needs you scheduled reminders done',
   },
   {
     // The project's goals (flag `goals`): the sidebar Goals row
@@ -820,22 +825,7 @@ export const menuRegistry: MenuItemDef[] = [
     keywords: 'repo repository git files browser explorer code',
   },
   {
-    // The library (flag `library`): the Apps agents deploy and the docs,
-    // slides, sheets and pages they publish, named Library, at `/apps`.
-    id: 'proj-library',
-    label: 'Library',
-    icon: Books,
-    group: 'navigation',
-    showIn: ['commandPalette'],
-    kind: 'navigate',
-    href: '/workspaces/{projectId}/apps',
-    requiresProject: true,
-    requiresFlag: 'library',
-    keywords:
-      'apps deploy deployments serverless docker static hosting urls artifacts artefacts artefact docs doc slides deck presentation sheet board design dashboard page pdf published share folders library',
-  },
-  {
-    // `library` off: the Apps page lists the project's Apps only.
+    // The Apps page lists the project's Apps.
     id: 'proj-apps',
     label: 'Apps',
     icon: Globe,
@@ -844,12 +834,11 @@ export const menuRegistry: MenuItemDef[] = [
     kind: 'navigate',
     href: '/workspaces/{projectId}/apps',
     requiresProject: true,
-    hiddenByFlag: 'library',
     keywords: 'apps deploy deployments serverless docker static hosting urls',
   },
   {
-    // `library` off: the project's artifacts (flag `artifacts`), docs, slides
-    // and pages published as pages, on their own page.
+    // The project's artifacts (flag `artifacts`), docs, slides and pages
+    // published as pages, on their own page.
     id: 'proj-artifacts',
     label: 'Artifacts',
     icon: GalleryVerticalEnd,
@@ -859,7 +848,6 @@ export const menuRegistry: MenuItemDef[] = [
     href: '/workspaces/{projectId}/artifacts',
     requiresProject: true,
     requiresFlag: 'artifacts',
-    hiddenByFlag: 'library',
     keywords: 'artifacts artefacts artefact docs doc slides deck presentation board design dashboard page published share folders',
   },
   // `proj-config-general`, `proj-config-sandbox`, `proj-config-feature-flags`
@@ -1356,6 +1344,19 @@ export const menuRegistry: MenuItemDef[] = [
     shortcut: 'Ctrl+B',
   },
   {
+    // Opens the Customize sidebar modal (`customize-sidebar-modal.tsx`),
+    // mounted by the project sidebar, so it needs a project.
+    id: 'customize-sidebar',
+    label: 'Customize Sidebar',
+    icon: PanelLeftClose,
+    group: 'view',
+    showIn: ['commandPalette'],
+    kind: 'action',
+    actionId: 'customizeSidebar',
+    requiresProject: true,
+    keywords: 'sidebar customize reorder hide show rows',
+  },
+  {
     id: 'toggle-panel-mode',
     label: 'Switch to Advanced View', // swapped dynamically at render time based on current mode
     icon: SlidersHorizontal,
@@ -1409,68 +1410,3 @@ export const menuRegistry: MenuItemDef[] = [
 export function getItemsForSurface(surface: MenuSurface): MenuItemDef[] {
   return menuRegistry.filter((item) => item.showIn.includes(surface));
 }
-
-export function getItemsByGroup(surface: MenuSurface, group: MenuGroup): MenuItemDef[] {
-  return menuRegistry.filter((item) => item.showIn.includes(surface) && item.group === group);
-}
-
-export function getItemById(id: string): MenuItemDef | undefined {
-  return menuRegistry.find((item) => item.id === id);
-}
-
-/**
- * Returns navigation items for a surface, clustered by subGroup.
- * All items with the same subGroup are merged into a single cluster,
- * regardless of their ordering in the registry.
- * The cluster order follows the first appearance of each subGroup.
- * Items without a subGroup are placed in a leading "ungrouped" cluster.
- */
-export function getNavItemsClustered(surface: MenuSurface, group: MenuGroup): MenuItemDef[][] {
-  const items = getItemsByGroup(surface, group);
-  const clusterMap = new Map<string, MenuItemDef[]>();
-  const order: string[] = [];
-
-  for (const item of items) {
-    const key = item.subGroup ?? '__ungrouped__';
-    if (!clusterMap.has(key)) {
-      clusterMap.set(key, []);
-      order.push(key);
-    }
-    clusterMap.get(key)!.push(item);
-  }
-
-  return order.map((key) => clusterMap.get(key)!);
-}
-
-/**
- * Returns whether a navigation item is currently "active" based on the pathname.
- */
-export function isItemActive(item: MenuItemDef, pathname: string | null): boolean {
-  if (!pathname || !item.href) return false;
-  if (pathname === item.href) return true;
-  if (item.activePathPrefixes) {
-    return item.activePathPrefixes.some((prefix) => pathname.startsWith(prefix));
-  }
-  return false;
-}
-
-// ============================================================================
-// Settings modal tabs — derived from the same registry
-// ============================================================================
-
-/**
- * The `SettingsTab` interface and its three builders (`getPreferenceTabs`,
- * `getInstanceTabs`, `getAccountTabs`) lived here until the merged settings
- * panel landed. Their only consumer was `SidePanelUserSettings`, deleted with
- * the modal it drove; `settings/rail.ts` now owns the rail's own vocabulary.
- * `SettingsTabId` itself stays — both modal stores still speak it.
- */
-
-/** Theme options (used in user menu & command palette) */
-export const themeOptions = menuRegistry
-  .filter((item) => item.group === 'theme')
-  .map((item) => ({
-    value: item.themeValue!,
-    icon: item.icon,
-    label: item.label,
-  }));

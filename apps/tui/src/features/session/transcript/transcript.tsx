@@ -36,7 +36,8 @@ import { ErrorBanner, describeSendError, describeStartError } from './error-bann
 import { matchesTranscriptBinding } from './keys.ts';
 import { TranscriptSessionProvider } from './session-context.tsx';
 import { Turn } from './turn.tsx';
-import { WorkingLine } from './working-line.tsx';
+import { WorkingLine, useStreamLost } from './working-line.tsx';
+import { findMatches, nextFind, onFindRequest } from './transcript-find.ts';
 
 /** The whole session, exactly as `useSession` returns it. */
 export type SessionState = ReturnType<typeof useSession>;
@@ -84,11 +85,34 @@ export function Transcript({
   inbox,
 }: TranscriptProps) {
   const scrollRef = useRef<ScrollBoxRenderable>(null);
+  const streamLost = useStreamLost(session.projectId ?? null, session.sessionId ?? null, session.switched === true);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [cursorIndex, setCursorIndex] = useState(-1);
 
   const thread = useSessionLogThread(session, undefined, inbox ? { prompts: inbox } : undefined);
   const ordered = useMemo(() => (thread ? orderedMessages(sessionLogTurns(thread)) : []), [thread]);
+
+  // `/find`: the composer asks, this transcript scrolls its match into view.
+  const orderedRef = useRef(ordered);
+  orderedRef.current = ordered;
+  const lastFind = useRef<{ query: string; index: number } | null>(null);
+  useEffect(() => {
+    const sessionId = session.sessionId;
+    if (!sessionId) return;
+    return onFindRequest(sessionId, (query) => {
+      const effective = query.trim() || lastFind.current?.query || '';
+      const matches = findMatches(orderedRef.current, effective);
+      const next = nextFind(lastFind.current, effective, matches.length);
+      if (!next) {
+        lastFind.current = null;
+        onToast?.(effective ? `No message contains "${effective}".` : 'Type what to find: /find <text>');
+        return;
+      }
+      lastFind.current = next;
+      scrollRef.current?.scrollChildIntoView(`turn-${matches[next.index]}`);
+      onToast?.(`"${next.query}": match ${next.index + 1} of ${matches.length}. /find again for the older one.`);
+    });
+  }, [session.sessionId, onToast]);
 
   // Every collapsible row in the whole transcript, in document order. The
   // cursor is an index into THIS list, so `J`/`K` never land on a row that
@@ -238,15 +262,16 @@ export function Transcript({
           <text fg={theme.faint}>No messages yet. Type a prompt below.</text>
         ) : null}
         {ordered.map((message) => (
-          <Turn
-            key={message.message_id}
-            message={message}
-            width={Math.max(width - 2, 12)}
-            expanded={expanded}
-            cursorKey={cursorKey}
-            onToggle={clickRow}
-            streaming={busy && message.message_id === lastMessageId}
-          />
+          <box key={message.message_id} id={`turn-${message.message_id}`} flexDirection="column" flexShrink={0}>
+            <Turn
+              message={message}
+              width={Math.max(width - 2, 12)}
+              expanded={expanded}
+              cursorKey={cursorKey}
+              onToggle={clickRow}
+              streaming={busy && message.message_id === lastMessageId}
+            />
+          </box>
         ))}
       </scrollbox>
 
@@ -261,6 +286,7 @@ export function Transcript({
       ) : null}
 
       <WorkingLine
+        streamLost={streamLost}
         working={session.working}
         isBusy={session.isBusy}
         phase={session.phase}
@@ -315,8 +341,8 @@ export function SessionPrompts({ session, focused, width, onToast }: SessionProm
         focused={focused}
         width={width}
         toolCall={findToolCall(thread?.messages ?? [], permission.tool)}
-        onReply={(id, reply) => {
-          void session.answerPermission(id, reply).catch(fail);
+        onReply={(id, reply, message) => {
+          void session.answerPermission(id, reply, message).catch(fail);
         }}
       />
     );

@@ -1,6 +1,6 @@
 /**
  * Integration test (real local DB, fake Drive volume): what My Kortix
- * remembers about a person (`kortix_memory`). One page per name in the
+ * remembers about a person (`kortix memory.me.agent.*`). One page per name in the
  * person's own `/Users/<person>/Memory/mykortix`, nobody else's; the caps and
  * the secret check; and the index every My Kortix turn starts with, with
  * `chat` off.
@@ -195,7 +195,7 @@ describe('the index a My Kortix turn starts with', () => {
     }
     const turn = (await myKortixMemoryTurn(PROJECT, MK_SESSION, PRIYA))!;
     expect(turn.system.length).toBeLessThanOrEqual(8_000);
-    expect(turn.system).toMatch(/- … \d+ more: `kortix_memory` `list` names them all\.$/);
+    expect(turn.system).toMatch(/- … \d+ more: `kortix memory\.me\.agent\.get --agent mykortix` lists them all\.$/);
     const layer = await myKortixLayer(project, person(PRIYA));
     const index = await listMyMemory(layer);
     expect(index.entries).toHaveLength(200);

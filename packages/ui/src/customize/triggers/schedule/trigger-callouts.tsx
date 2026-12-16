@@ -62,7 +62,7 @@ export function TriggerCallouts({
           <AlertTitle>{tComposer('composioOffTitle')}</AlertTitle>
           <AlertDescription>{status.detail}</AlertDescription>
           <AlertActions>
-            <Button asChild size="sm" variant="outline">
+            <Button asChild variant="outline">
               <Link href={projectSettingsSectionHref(projectId, 'feature-flags')}>
                 {t.raw('text20a2e59ba129')}
               </Link>
@@ -81,7 +81,6 @@ export function TriggerCallouts({
           {canConnect ? (
             <AlertActions>
               <Button
-                size="sm"
                 variant="outline"
                 className="gap-1.5"
                 disabled={Boolean(connecting)}
@@ -111,7 +110,7 @@ export function TriggerCallouts({
           <AlertDescription className="wrap-anywhere">{status.detail}</AlertDescription>
           {canEditEvent ? (
             <AlertActions>
-              <Button size="sm" variant="outline" className="gap-1.5" onClick={onEditEvent}>
+              <Button variant="outline" className="gap-1.5" onClick={onEditEvent}>
                 <PencilSimpleIcon className="size-3.5 shrink-0" />
                 {t.raw('text84e071180ac2')}
               </Button>

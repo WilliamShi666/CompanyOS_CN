@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
-import { findLocalPaths, isAttachablePath, mimeForPath } from './local-files.ts';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { findLocalPaths, isAttachablePath, mimeForPath, readLocalFile } from './local-files.ts';
 
 const HOME = '/Users/ada';
 const FILES = new Set([
@@ -82,5 +86,20 @@ describe('mimeForPath', () => {
     expect(mimeForPath('/a/b.jpeg')).toBe('image/jpeg');
     expect(mimeForPath('/a/b.md')).toBe('text/markdown');
     expect(mimeForPath('/a/b.unknownext')).toBe('application/octet-stream');
+  });
+});
+
+describe('readLocalFile', () => {
+  test('reads the bytes with their name and type, and refuses an empty file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'local-files-'));
+    try {
+      writeFileSync(join(dir, 'notes.md'), '# hi\n');
+      writeFileSync(join(dir, 'empty.txt'), '');
+      const file = readLocalFile(join(dir, 'notes.md'));
+      expect([file.name, file.type, await file.text()]).toEqual(['notes.md', 'text/markdown', '# hi\n']);
+      expect(() => readLocalFile(join(dir, 'empty.txt'))).toThrow('empty.txt is empty');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

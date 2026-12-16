@@ -108,6 +108,19 @@ export async function servedConfigWriteRule(project: ConfigStoreProject): Promis
   };
 }
 
+/**
+ * The rules `levelOpensPath` (config-source/config-paths.ts) decides a
+ * level's read by: the served manifest's, as the config write path reads
+ * them ({@link servedConfigWriteRule}). Fail closed: when the served
+ * manifest cannot be read, or no volume serves the workspace, the paths by
+ * name alone (the manifest names and the fixed config folders), so a file
+ * only the manifest names stays shut until it reads again. The cost of
+ * {@link servedConfigWriteRule}.
+ */
+export async function levelReadRules(project: ConfigStoreProject): Promise<ConfigPathRules> {
+  return (await servedConfigWriteRule(project))?.rules ?? { manifestPath: project.manifestPath };
+}
+
 /** The paths of `paths` that `rule` refuses; none without a rule. */
 export function refusedServedConfigPaths(rule: VolumeServedWriteRule | null, paths: readonly string[]): string[] {
   if (!rule) return [];

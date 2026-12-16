@@ -118,6 +118,9 @@ const RESERVED_SLUGS: Readonly<Record<string, KortixAgentService>> = {
 const reservedService = (slug: string): KortixAgentService | null =>
   Object.prototype.hasOwnProperty.call(RESERVED_SLUGS, slug) ? RESERVED_SLUGS[slug]! : null;
 
+/** The Kortix agent service a reserved connector slug names (`kortix_vault` → `vault`), or null for any other slug. */
+export const perCallerConnectorService = reservedService;
+
 /** Why `slug` may not name this connector, or null when it may. */
 export function reservedKortixAgentSlugRefusal(slug: string, provider: string, url: string | null | undefined): string | null {
   // The platform connectors (the Kortix API, Kortix Toolbox) exist once, under

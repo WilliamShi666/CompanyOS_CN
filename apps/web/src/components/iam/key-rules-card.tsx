@@ -84,14 +84,14 @@ export function KeyRulesCard({ accountId, canManage }: KeyRulesCardProps) {
       />
 
       {query.isLoading ? (
-        <Skeleton className="h-40 w-full rounded-md" />
+        <Skeleton className="h-40 w-full rounded-lg" />
       ) : query.isError || !query.data ? (
         <ErrorState
           size="sm"
           title={tI18nComplete.raw('texta9ca0174bcc8')}
           description={query.error instanceof Error ? query.error.message : undefined}
           action={
-            <Button variant="outline" size="sm" onClick={() => query.refetch()}>
+            <Button variant="outline" onClick={() => query.refetch()}>
               {tI18nComplete.raw('text942087cc2d41')}
             </Button>
           }
@@ -195,7 +195,7 @@ function KeyRulesForm({
             inputMode="numeric"
             disabled={disabled}
             variant="popover"
-            className="h-8 w-28 tabular-nums"
+            className="w-28 tabular-nums"
             aria-label={tI18nComplete.raw('text127da196f663')}
           />
           <span className="text-muted-foreground text-xs">
@@ -213,7 +213,7 @@ function KeyRulesForm({
             inputMode="numeric"
             disabled={disabled}
             variant="popover"
-            className="h-8 w-28 tabular-nums"
+            className="w-28 tabular-nums"
             aria-label={tI18nComplete.raw('text3b05fd3cdf59')}
           />
           <span className="text-muted-foreground text-xs">
@@ -230,7 +230,6 @@ function KeyRulesForm({
               always enabled invites a pointless PATCH and reads as unsaved
               work when there is none. */}
           <Button
-            size="sm"
             onClick={save}
             disabled={!dirty || mutation.isPending}
             className="gap-1.5"

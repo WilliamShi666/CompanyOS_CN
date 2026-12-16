@@ -57,7 +57,7 @@ export function SpaceMemoryPane({
           size="sm"
           title={tMemory('loadError')}
           action={
-            <Button variant="outline" size="sm" onClick={() => void pages.refetch()}>
+            <Button variant="outline" onClick={() => void pages.refetch()}>
               {tMemory('retry')}
             </Button>
           }
@@ -79,7 +79,7 @@ export function SpaceMemoryPane({
     return (
       <div aria-busy className="space-y-6 px-6 py-6">
         <Skeleton className="h-3 w-96 max-w-full py-0 motion-reduce:animate-none" />
-        <Skeleton className="h-28 w-full rounded-lg py-0 motion-reduce:animate-none" />
+        <Skeleton className="h-28 w-full rounded-xl py-0 motion-reduce:animate-none" />
       </div>
     );
   }
@@ -138,7 +138,7 @@ function AutoUpdateBar({ projectId, space }: { projectId: string; space: Project
         {updatedAt ? t('memoryUpdatedAgo', { time: formatDistanceToNow(updatedAt, { addSuffix: true }) }) : t('memoryNeverUpdated')}
       </span>
       <Hint label={t('memoryUpdateHint')}>
-        <Button variant="outline" size="sm" className="ml-auto gap-1.5" disabled={refresh.isPending} onClick={runNow}>
+        <Button variant="outline" className="ml-auto gap-1.5" disabled={refresh.isPending} onClick={runNow}>
           <span className="flex size-3.5 shrink-0 items-center justify-center">
             {refresh.isPending ? <Loading className="size-3.5" /> : <ArrowsClockwiseIcon className="size-3.5" />}
           </span>
@@ -188,7 +188,7 @@ function NoteComposer({
 
   return (
     <form
-      className="bg-popover focus-within:border-ring duration-fast rounded-lg border transition-colors"
+      className="bg-popover focus-within:border-ring duration-fast rounded-xl border transition-colors"
       onSubmit={(event) => {
         event.preventDefault();
         save();
@@ -219,7 +219,7 @@ function NoteComposer({
         <p id={hintId} role={failure ? 'alert' : undefined} className={failure ? 'text-destructive text-xs' : 'text-muted-foreground text-xs'}>
           {failure ? tMemory(`remember.status.${failure}`) : tMemory('remember.hint')}
         </p>
-        <Button type="submit" size="sm" disabled={!text.trim() || add.isPending} aria-busy={add.isPending || undefined}>
+        <Button type="submit" disabled={!text.trim() || add.isPending} aria-busy={add.isPending || undefined}>
           {add.isPending ? <Loading className="size-3.5 shrink-0" /> : null}
           {tMemory('remember.send')}
         </Button>

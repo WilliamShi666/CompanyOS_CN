@@ -40,9 +40,9 @@ release, at Promote to Production, and nowhere else. The rules:
 | Where | What runs | Blocks? |
 |---|---|---|
 | Your box | T0 for the packages you touched, the targeted test, and the real surface: the route with curl, the CLI process, the page with agent-browser | your judgment |
-| Pull request into `dev` | nothing, unless a person adds `test` or `preview` | no |
-| Push to `dev` | seconds-long guards: `secret-scan`, `secrets-guard`; path-gated `DB Migrations` / `i18n-catalogs` / `Terraform Apply Global` / `deploy-api-router-dev`; requested mobile-input-gated `Mobile TestFlight` build | no |
-| Nightly on `dev` | `Tests` `core` and `packages` lanes, no browser: a red night comments the failures on the commit, so they are ready to fix before a promote | no |
+| Pull request into `dev` | isolated authorization HTTP fixture; other test or preview lanes only when a person adds `test` or `preview` | no |
+| Push to `dev` | seconds-long guards: `secret-scan`, `secrets-guard`; path-gated `DB Migrations` / `i18n-catalogs` / `Terraform Apply Global` / `deploy-api-router-dev` | no |
+| Nightly on `dev` | `Tests` `core` and `packages` lanes, no browser: a red night comments the failures on the commit, so they are ready to fix before a promote. `Mobile TestFlight` (04:23 UTC): one iOS build when mobile app files changed since its last successful run | no |
 | Pull request into `staging` | nothing: Promote to Production opens and merges it | no |
 | Pull request into `prod` | the release suite, once (`full suite + quality gates`) | **yes, the only gate** |
 

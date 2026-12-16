@@ -176,21 +176,25 @@ function projectFixture(overrides: Record<string, unknown> = {}) {
       spaces_proactive: false,
       program_agents: false,
       evals: false,
-      desktop_tabs: false,
       review_swipe: false,
       platinum_cache: false,
+      managed_pi: false,
       sidebar_rail: false,
+      kortix_v2_ux: false,
       kortix_bot: false,
       agent_rail: false,
       config_volume: false,
       change_request_automerge: false,
       change_request_lifecycle: false,
+      path_access: false,
       agent_vault: false,
       agent_payments: false,
       platinum_browser: false,
       phone_channel: false,
-      library: false,
       untrusted_sessions: false,
+      artifact_feature_flag: false,
+      canvas: false,
+      review_automation: false,
     },
     experimental_features: [],
     default_sandbox_provider: null,
@@ -1017,20 +1021,24 @@ describe('envelopes', () => {
       'spaces_proactive',
       'program_agents',
       'evals',
-      'desktop_tabs',
       'review_swipe',
       'platinum_cache',
+      'managed_pi',
       'sidebar_rail',
+      'kortix_v2_ux',
       'kortix_bot',
       'agent_rail',
       'config_volume',
       'change_request_automerge',
       'change_request_lifecycle',
+      'path_access',
       'agent_vault',
       'agent_payments',
       'platinum_browser',
-      'library',
       'untrusted_sessions',
+      'artifact_feature_flag',
+      'canvas',
+      'review_automation',
     ]);
   });
 
@@ -1698,6 +1706,19 @@ describe('native OAuth2 lifecycle schemas', () => {
       scopes: ['read'],
     });
   });
+
+  // A failed .url() check does not stop the refine after it. The refine must
+  // report an issue, not throw: a throw is a 500 on the authorize route.
+  test.each(['//attacker.example', 'not a url', 'https//x'])(
+    'a malformed redirect URI %p is a validation issue, not a throw',
+    (value) => {
+      for (const field of ['success_redirect_uri', 'error_redirect_uri'] as const) {
+        const result = OAuth2AuthorizationStartInputSchema.safeParse({ [field]: value });
+        expect(result.success).toBe(false);
+        expect(result.error?.issues.map((issue) => issue.path.join('.'))).toContain(field);
+      }
+    },
+  );
 });
 
 describe('removed usage-attribution fields', () => {

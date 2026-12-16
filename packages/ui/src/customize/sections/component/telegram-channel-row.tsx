@@ -72,7 +72,7 @@ export function TelegramChannelRow({ projectId, canWrite }: { projectId: string;
         actions={
           !canWrite ? null : install ? (
             <>
-              <Button size="sm" variant="ghost" onClick={() => setDialog('users')}>
+              <Button variant="ghost" onClick={() => setDialog('users')}>
                 {t.raw('text2c3059c25723')}
                 {install.access_request_count ? (
                   <CountBadge count={install.access_request_count} tone="waiting" />

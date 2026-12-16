@@ -126,7 +126,7 @@ export default function DebugConnectingPage() {
       {screen}
 
       {/* Control panel — fixed, out of the way of the centered content */}
-      <div className="border-border bg-background/95 pointer-events-auto fixed top-5 right-5 z-[100] w-[260px] overflow-hidden rounded-2xl border shadow-md shadow-black/20 backdrop-blur-xl">
+      <div className="border-border bg-background/95 pointer-events-auto fixed top-5 right-5 z-[100] w-[260px] overflow-hidden rounded-3xl border shadow-md shadow-black/20 backdrop-blur-xl">
         <div className="border-border border-b px-4 py-3">
           <p className="text-muted-foreground text-xs font-medium tracking-[0.18em] uppercase">
             {tHardcodedUi.raw('appDebugConnectingPage.line93JsxTextConnectingScreen')}
@@ -151,7 +151,7 @@ export default function DebugConnectingPage() {
                     setImageSince(new Date(Date.now() - 72_000).toISOString());
                   }}
                   className={
-                    'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ' +
+                    'flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-xs transition-colors ' +
                     (variant === v.id
                       ? 'bg-foreground/[0.06] text-foreground'
                       : 'text-muted-foreground hover:bg-foreground/[0.03] hover:text-foreground/90')
@@ -377,7 +377,7 @@ function renderImageVariant(variant: Variant, since: string): React.ReactNode {
   // `SavedSessionSkeleton`'s status frame, as the boot surface draws it.
   return (
     <div className="bg-background flex h-screen w-full items-center justify-center px-4">
-      <div className="bg-background border-border rounded-xl border py-4">
+      <div className="bg-background border-border rounded-2xl border py-4">
         <SessionImageStatus
           step={{ state, image: state === 'resolving' ? null : MOCK_IMAGE, since }}
         />

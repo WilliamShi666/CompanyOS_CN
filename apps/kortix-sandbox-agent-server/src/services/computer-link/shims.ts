@@ -16,7 +16,7 @@
  * Only the terminals the PTY registry creates get the directory on PATH and
  * `BROWSER` (`personTerminalEnv` in `terminal-env.ts`). The agent's own tools never do.
  */
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveKortixRuntimeStateDirectory } from '@/lib/config/runtime-state-dir'
 
@@ -102,4 +102,28 @@ export function writeShims(command: string[] = daemonCommand(), dir: string = sh
     renameSync(tmp, path)
   }
   return dir
+}
+
+/**
+ * `kortixd` on every shell's PATH: the agent's skill (`kortix-computer`) checks
+ * the link with `kortixd local status`, and the image installs the daemon as
+ * `kortix-agent`, so that command was not found. A symlink to this binary in
+ * `/usr/local/bin` (the daemon owns the folder; it converges the CLI there).
+ * Only a compiled daemon: a source run has no one binary to point at.
+ * Returns the path written, or null.
+ */
+export function ensureKortixdCommand(command: string[] = daemonCommand(), dir = '/usr/local/bin'): string | null {
+  if (command.length !== 1) return null
+  const target = command[0]!
+  const path = join(dir, 'kortixd')
+  try {
+    if (readlinkSync(path) === target) return path
+  } catch {
+    // Missing, or not a symlink: write it.
+  }
+  const tmp = `${path}.${process.pid}.tmp`
+  rmSync(tmp, { force: true })
+  symlinkSync(target, tmp)
+  renameSync(tmp, path)
+  return path
 }

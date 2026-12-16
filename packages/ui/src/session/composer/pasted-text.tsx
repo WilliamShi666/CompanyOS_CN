@@ -21,7 +21,7 @@ import { CloseButton } from '../../files/viewer/viewer-chrome';
  */
 export function PastedTextBody({ text }: { text: string }) {
   return (
-    <pre className="bg-popover text-foreground rounded-md border px-4 py-3 font-mono text-xs break-words whitespace-pre-wrap select-text">
+    <pre className="bg-popover text-foreground rounded-lg border px-4 py-3 font-mono text-xs break-words whitespace-pre-wrap select-text">
       {text}
     </pre>
   );

@@ -152,7 +152,6 @@ export function RestartFallback({
       <Button
         type="button"
         variant="secondary"
-        size="sm"
         className={cn('w-full active:scale-[0.96]', buttonClassName)}
         disabled={pending}
         onClick={onRestart}
@@ -298,7 +297,7 @@ export function SessionConnectingBanner({
         className,
       )}
     >
-      <div className="bg-background text-muted-foreground pointer-events-auto flex max-w-md items-center gap-3 rounded-lg border py-2 pr-2 pl-3 text-xs shadow-sm">
+      <div className="bg-background text-muted-foreground pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border py-2 pr-2 pl-3 text-xs shadow-sm">
         <Loading
           variant="spokes"
           className="size-3.5 shrink-0 text-current motion-reduce:animate-none"
@@ -310,7 +309,7 @@ export function SessionConnectingBanner({
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="xs"
             className="shrink-0 active:scale-[0.96]"
             disabled={restart.isPending}
             onClick={restart.restart}

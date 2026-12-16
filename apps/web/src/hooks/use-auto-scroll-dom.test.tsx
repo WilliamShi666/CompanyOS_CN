@@ -173,11 +173,12 @@ function live(rows: { id: string; height: number }[], viewport = 600) {
     room,
     /** A settle, the way the content observer drives one. */
     settle: () => act(() => autoRef?.scrollToBottom()),
-    /** A row changes height: the browser clamps first, then the observer settles. */
+    /** A row changes height: the browser clamps first, then the observer settles on the next frame. */
     resize: (id: string, height: number) => {
       heights.set(id, height);
       top = Math.min(top, max());
       act(() => observers.forEach((observer) => observer.fire()));
+      runFrames(1000);
     },
     /** The reader scrolls: the scroll event follows the move. */
     scrollTo: (y: number) => {

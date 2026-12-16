@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { IntlTestProvider as NextIntlClientProvider } from '../../../test-utils/intl';
 import { renderToStaticMarkup } from 'react-dom/server';
 import en from '../../../../../../apps/web/translations/en.json';
-import { catalogEntryFromDiscover } from './catalog-entry';
+import { catalogEntryFromDiscover, foldKey } from './catalog-entry';
 import type { CatalogState } from './use-catalog';
 import { ConnectorBrowse } from './connector-browse';
 
@@ -209,6 +209,57 @@ describe('ConnectorBrowse sourceTrust and managed plaza policy gate', () => {
     expect(blockedHtml).toContain('Disabled by workspace policy');
     expect(blockedHtml).toContain('Install 高德地图 (Amap)');
     expect(blockedHtml).not.toContain('Install 阿里云百炼 · 联网搜索 (Aliyun Bailian Web Search)');
+  });
+
+  test('already installed managed_plaza blocked by workspace policy does not offer agent activation and preserves details link', () => {
+    const turnOnCalls: string[] = [];
+
+    const renderForAgent = (isOn: boolean) =>
+      renderToStaticMarkup(
+        <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+          <ConnectorBrowse
+            state={stateWithBoth()}
+            connectedKeys={new Set([foldKey(officialEntry.slug), foldKey(plazaEntry.slug)])}
+            hrefFor={(entry) => `/app/${entry.slug}`}
+            install={{
+              ready: true,
+              canWrite: true,
+              pendingKey: null,
+              onInstall: () => {},
+              turnOn: {
+                agent: 'coder',
+                run: (entry) => turnOnCalls.push(entry.slug),
+                isOn: () => isOn,
+              },
+            }}
+            emptyTitle="Nothing here yet"
+            emptyDescription="Browse the catalogue."
+            allowManagedPlazaConnectors={false}
+          />
+        </NextIntlClientProvider>,
+      );
+
+    const htmlOff = renderForAgent(false);
+    // Blocked installed managed_plaza: policy disabled badge, no Turn on control, details link stays active.
+    expect(htmlOff).toContain('data-testid="catalog-policy-disabled"');
+    expect(htmlOff).toContain('data-testid="managed-plaza-disabled"');
+    expect(htmlOff).not.toContain('Turn on 阿里云百炼 · 联网搜索 (Aliyun Bailian Web Search)');
+    expect(htmlOff).toContain('href="/app/bailian-web-search"');
+    const plazaAnchorMatch = htmlOff.match(/<a[^>]*href="\/app\/bailian-web-search"[^>]*>/);
+    expect(plazaAnchorMatch?.[0]).toBeDefined();
+    expect(plazaAnchorMatch?.[0]).not.toContain('aria-disabled="true"');
+    expect(plazaAnchorMatch?.[0]).not.toContain('pointer-events-none');
+    // Allowed installed official_direct in the same browse grid still offers agent activation.
+    expect(htmlOff).toContain('data-testid="catalog-turn-on"');
+    expect(htmlOff).toContain('Turn on 高德地图 (Amap)');
+
+    const htmlOn = renderForAgent(true);
+    expect(htmlOn).toContain('data-testid="catalog-policy-disabled"');
+    expect(htmlOn).toContain('href="/app/bailian-web-search"');
+    expect(htmlOn).not.toContain('data-testid="catalog-turn-on"');
+    // Only the allowed official_direct card renders `catalog-on`, never the policy-blocked managed_plaza card.
+    expect(htmlOn.split('data-testid="catalog-on"').length - 1).toBe(1);
+    expect(turnOnCalls).toEqual([]);
   });
 });
 

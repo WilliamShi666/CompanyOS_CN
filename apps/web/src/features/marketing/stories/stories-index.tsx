@@ -26,7 +26,7 @@ export function StoriesIndex() {
               {storiesIndex.lead}
             </p>
 
-            <ul className="bg-border border-border mt-14 grid grid-cols-1 gap-px overflow-hidden rounded-md border md:mt-20 md:grid-cols-2">
+            <ul className="bg-border border-border mt-14 grid grid-cols-1 gap-px overflow-hidden rounded-lg border md:mt-20 md:grid-cols-2">
               {STORIES.map((story, i) => {
                 // The first story leads, full width. A last story left alone on its row takes the full width too.
                 const lead = i === 0;

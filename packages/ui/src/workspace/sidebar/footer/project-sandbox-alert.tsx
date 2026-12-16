@@ -112,7 +112,7 @@ function SandboxAlertContent({
   // The single Details control. An outline Button, not text: it is the one
   // escape hatch on this card and it has to look like something you can press.
   const detailsButton = canOpenDetails && sandboxSectionHref ? (
-    <Button asChild size="sm" variant="outline" className={ACTION_BUTTON}>
+    <Button asChild variant="outline" className={ACTION_BUTTON}>
       <Link href={sandboxSectionHref} prefetch>
         {tI18nHardcoded.raw('i18nComplete.text45989de49fb7')}
       </Link>
@@ -191,7 +191,6 @@ function SandboxAlertContent({
         <SidebarAlertActions>
           {recovery?.fix && (
             <Button
-              size="sm"
               className={ACTION_BUTTON}
               disabled={fixWithAgent.isPending}
               onClick={() => fixWithAgent.mutate()}
@@ -213,7 +212,6 @@ function SandboxAlertContent({
           <div className="flex flex-col gap-1.5 @2xs/alert:flex-row">
             {recovery ? (
               <Button
-                size="sm"
                 variant={recovery.retryVariant}
                 className={ACTION_BUTTON}
                 disabled={retry.isPending}

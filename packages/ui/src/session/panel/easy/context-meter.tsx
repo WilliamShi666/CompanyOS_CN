@@ -131,7 +131,7 @@ export function ContextMeterToggle({
         aria-label={summary}
         aria-expanded={open}
         onClick={() => onOpenChange(!open)}
-        className="group/meter hover:bg-hover focus-visible:ring-ring/50 -mr-2 flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 transition-colors outline-none focus-visible:ring-2"
+        className="group/meter hover:bg-hover focus-visible:ring-ring/50 -mr-2 flex h-7 cursor-pointer items-center gap-2 rounded-lg px-2 transition-colors outline-none focus-visible:ring-2"
       >
         {/* Nearly full: the composer ring's tone as a dot, never as tinted text. */}
         {limit && usage.tone !== 'info' && (
@@ -187,7 +187,7 @@ export function ContextMeter({ usage, open }: { usage: ContextUsage; open: boole
             <span className="text-muted-foreground text-sm tabular-nums">
               {tProgress('remainingCount', { remaining: formatContextCount(free ?? 0) })}
             </span>
-            <Button variant="secondary" size="sm" onClick={() => setCompactOpen(true)}>
+            <Button variant="secondary" onClick={() => setCompactOpen(true)}>
               {t.raw('textee1ca259e05b')}
             </Button>
           </div>

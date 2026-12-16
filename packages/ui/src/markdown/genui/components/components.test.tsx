@@ -315,12 +315,12 @@ s3 = Step("Airport One", "Check in and board.")`);
     expect(html).not.toContain('data-fallback');
     expect(html.match(/<li class="flex gap-4">/g)).toHaveLength(3);
     // One photo box; the default policy shows the click-to-load button for a remote host until the viewer asks.
-    expect(html.match(/bg-muted size-26 shrink-0 overflow-hidden rounded-lg/g)).toHaveLength(1);
+    expect(html.match(/bg-muted size-26 shrink-0 overflow-hidden rounded-xl/g)).toHaveLength(1);
     expect(html).toContain('Load image from example.com');
     // Rows 2 and 3 have no photo: in a list with photos, their number fills a photo-sized tile, so every row
     // has the same 80px thumbnail. The <ol> already reads "item 2 of 3": the tile is hidden from screen readers.
-    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*size-26[^"]*rounded-lg font-mono text-sm tabular-nums">2<\/span>/);
-    expect(html).toMatch(/size-26[^"]*rounded-lg font-mono text-sm tabular-nums">3<\/span>/);
+    expect(html).toMatch(/<span aria-hidden="true" class="[^"]*size-26[^"]*rounded-xl font-mono text-sm tabular-nums">2<\/span>/);
+    expect(html).toMatch(/size-26[^"]*rounded-xl font-mono text-sm tabular-nums">3<\/span>/);
     expect(html).not.toContain('rounded-full font-mono');
     expect(html.match(/flex shrink-0 flex-col items-center w-26/g)).toHaveLength(3);
     // A hairline joins each row to the next; the last row has none. min-h-5 keeps it visible on a row whose

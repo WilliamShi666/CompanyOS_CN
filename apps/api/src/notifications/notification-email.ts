@@ -31,6 +31,7 @@ export const KIND_LABELS: Record<NotificationKindName, string> = {
   capture_device_recovered: 'Computer recording again',
   channel_failed: 'Channel failing',
   channel_recovered: 'Channel working again',
+  review_waiting: 'Changes waiting for review',
 };
 
 export const KIND_LABELS_ZH: Record<NotificationKindName, string> = {
@@ -45,6 +46,7 @@ export const KIND_LABELS_ZH: Record<NotificationKindName, string> = {
   capture_device_recovered: '电脑已恢复录制',
   channel_failed: '渠道异常',
   channel_recovered: '渠道已恢复',
+  review_waiting: '有待审核的变更',
 };
 
 export function kindLabelsFor(locale?: string | null): Record<NotificationKindName, string> {

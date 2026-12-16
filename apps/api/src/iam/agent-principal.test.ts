@@ -12,7 +12,6 @@ import { GRANTABLE_KORTIX_PERMISSIONS } from '@kortix/manifest-schema';
 import {
   AGENT_DEFAULT_CEILING,
   HUMAN_ONLY_ACTIONS,
-  agentDelegationAllowed,
   agentPrincipalDecision,
   isGovernedAgentGrant,
 } from './agent-principal';
@@ -173,27 +172,6 @@ describe('isGovernedAgentGrant', () => {
   });
   test('the platform meta coordinator keeps its platform grant', () => {
     expect(isGovernedAgentGrant(grant('all', 'meta'))).toBe(false);
-  });
-});
-
-describe('agentDelegationAllowed (spec §2.2: child session from an agent session)', () => {
-  test('with a human on behalf of: allowed exactly when that human may run the child agent', () => {
-    expect(agentDelegationAllowed({ parentAgent: 'coordinator', target: 'vault', onBehalfOfUserId: 'u1', humanMayRunTarget: false })).toBe(false);
-    expect(agentDelegationAllowed({ parentAgent: 'coordinator', target: 'vault', onBehalfOfUserId: 'u1', humanMayRunTarget: true })).toBe(true);
-    expect(agentDelegationAllowed({ parentAgent: 'coordinator', target: 'coordinator', onBehalfOfUserId: 'u1', humanMayRunTarget: false })).toBe(false);
-  });
-  test('with no human (unattended): only the same agent', () => {
-    expect(agentDelegationAllowed({ parentAgent: 'coordinator', target: 'coordinator', onBehalfOfUserId: null, humanMayRunTarget: false })).toBe(true);
-    expect(agentDelegationAllowed({ parentAgent: 'coordinator', target: 'vault', onBehalfOfUserId: null, humanMayRunTarget: true })).toBe(false);
-  });
-  test('with no human: also an agent the parent names in its explicit subagents list (KRTX-5366)', () => {
-    const named = { parentAgent: 'coordinator', onBehalfOfUserId: null, humanMayRunTarget: false, parentSubagents: ['reviewer'] };
-    expect(agentDelegationAllowed({ ...named, target: 'reviewer' })).toBe(true);
-    expect(agentDelegationAllowed({ ...named, target: 'vault' })).toBe(false);
-    expect(agentDelegationAllowed({ ...named, target: 'coordinator' })).toBe(true);
-  });
-  test('a person-backed session ignores the subagents list: only the person decides', () => {
-    expect(agentDelegationAllowed({ parentAgent: 'coordinator', target: 'reviewer', onBehalfOfUserId: 'u1', humanMayRunTarget: false, parentSubagents: ['reviewer'] })).toBe(false);
   });
 });
 

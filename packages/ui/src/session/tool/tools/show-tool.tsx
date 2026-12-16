@@ -147,7 +147,7 @@ export function ShowTool({ call, sessionId }: ToolProps) {
   const contentActions =
     !isCarousel && !isWebsitePreview && !activePath && content && activate && navigationEnabled ? (
       <Hint label={tHardcodedUi.raw('i18nComplete.textbb59775ca8ea')} side="top">
-        <Button type="button" onClick={activate} size="xs" className="active:scale-[0.96]">
+        <Button type="button" onClick={activate} className="active:scale-[0.96]">
           {tHardcodedUi.raw('i18nComplete.text324b134f57c7')}
         </Button>
       </Hint>
@@ -356,7 +356,7 @@ export function ShowTool({ call, sessionId }: ToolProps) {
   return (
     <div
       data-component="tool-trigger"
-      className="bg-secondary flex w-full flex-col overflow-hidden rounded-lg border-[0.5px]"
+      className="bg-secondary flex w-full flex-col overflow-hidden rounded-xl border-[0.5px]"
     >
       <div className="flex items-center justify-between gap-2 px-2 py-1.5">
         {inlineTabs ? (

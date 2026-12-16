@@ -80,7 +80,7 @@ export function CostBreakdown({ summary }: { summary: CostSummary }) {
       </div>
       {groups.map((group) => (
         <div key={group.key} role="rowgroup">
-          <div role="row" className={cn(ROW, 'bg-muted/60 h-10 rounded-md')}>
+          <div role="row" className={cn(ROW, 'bg-muted/60 h-10 rounded-lg')}>
             <span role="cell" className="text-foreground flex min-w-0 flex-1 items-center gap-2">
               <span
                 aria-hidden="true"

@@ -21,6 +21,7 @@ import { emailLinkPageUrl, isEmailLinkType, RECOVERY_LANDING_PATH } from '@/lib/
 import { sameOriginRequest } from '@/lib/auth/submit-auth';
 import { getServerPublicEnv } from '@/lib/public-env-server';
 import { createClient } from '@/lib/supabase/server';
+import { decodeSignupSource, SIGNUP_SOURCE_KEY } from '@kortix/shared/signup-source';
 import { ACTIVE_INSTANCE_COOKIE, fetchAccountStateWithToken } from '@kortix/sdk';
 import type { EmailOtpType } from '@supabase/supabase-js';
 import type { NextRequest } from 'next/server';
@@ -28,6 +29,9 @@ import { NextResponse } from 'next/server';
 
 /** A cleared cookie carries the same attributes as a set one, so a scanner never sees a weaker Set-Cookie. */
 const CLEARED_COOKIE = { maxAge: 0, path: '/', httpOnly: true, sameSite: 'lax' as const, secure: process.env.NODE_ENV === 'production' };
+
+/** How long after its creation an account's first sign-in still counts as a sign-up. */
+const SIGNUP_EVENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Auth Callback Route - Web Handler
@@ -52,10 +56,13 @@ export async function GET(request: NextRequest) {
     if (!isEmailLinkType(type)) return NextResponse.redirect(`${baseUrl}/auth?error=invalid_otp_type`);
     const callback = new URL(`${baseUrl}/auth/callback`);
     for (const [key, value] of searchParams) {
-      if (key !== 'token_hash' && key !== 'token' && key !== 'type' && key !== 'code') callback.searchParams.append(key, value);
+      if (key !== 'token_hash' && key !== 'token' && key !== 'type' && key !== 'code' && key !== 'e') callback.searchParams.append(key, value);
     }
+    // `e` (the recipient hash) stays on the page URL: the desktop app's hand-off
+    // (`kortix://auth/callback?…&e=…`) arrives here, and the page continues
+    // without a click in the app whose cookie jar asked for the email.
     return NextResponse.redirect(
-      emailLinkPageUrl({ origin: baseUrl, tokenHash, type, redirectTo: callback.toString() }),
+      emailLinkPageUrl({ origin: baseUrl, tokenHash, type, redirectTo: callback.toString(), recipient: searchParams.get('e') }),
       { headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } },
     );
   }
@@ -248,7 +255,14 @@ async function handleCallback(request: NextRequest, searchParams: URLSearchParam
         const createdAt = new Date(data.user.created_at).getTime();
         const now = Date.now();
         const isNewUser = now - createdAt < 60000; // Created within last 60 seconds
-        authEvent = isNewUser ? 'signup' : 'login';
+        // An email account exists from the moment the link is SENT, and people
+        // open it minutes later. The sign-up is the first sign-in: the one that
+        // stamps `terms_accepted_at` below. The week is the window the API
+        // gives `user_signed_up` (`signup-event.ts`); it keeps an old account
+        // that never got a stamp a login.
+        const firstSignIn =
+          termsAccepted && !data.user.user_metadata?.terms_accepted_at && now - createdAt < SIGNUP_EVENT_WINDOW_MS;
+        authEvent = isNewUser || firstSignIn ? 'signup' : 'login';
         authMethod = data.user.app_metadata?.provider || 'email';
 
         // OAuth/SSO signups reach this handler seconds after the account is
@@ -286,19 +300,28 @@ async function handleCallback(request: NextRequest, searchParams: URLSearchParam
           }
         }
 
-        if (termsAccepted) {
-          const currentMetadata = data.user.user_metadata || {};
-          if (!currentMetadata.terms_accepted_at) {
-            try {
-              await supabase.auth.updateUser({
-                data: {
-                  ...currentMetadata,
-                  terms_accepted_at: new Date().toISOString(),
-                },
-              });
-            } catch (updateError) {
-              console.warn('Failed to save terms acceptance:', updateError);
-            }
+        // Both are written once, on one request: the terms stamp, and where a
+        // new person came from. Google and SSO bring the source in the callback
+        // URL (lib/analytics/signup-source.ts); an email sign-up already has it.
+        // Awaited: the API reads it on the browser's first request after this
+        // redirect (`user_signed_up`).
+        const currentMetadata = data.user.user_metadata || {};
+        const signupSource =
+          authEvent === 'signup' && !currentMetadata[SIGNUP_SOURCE_KEY]
+            ? decodeSignupSource(searchParams.get(SIGNUP_SOURCE_KEY))
+            : null;
+        const stampTerms = termsAccepted && !currentMetadata.terms_accepted_at;
+        if (stampTerms || signupSource) {
+          try {
+            await supabase.auth.updateUser({
+              data: {
+                ...currentMetadata,
+                ...(stampTerms ? { terms_accepted_at: new Date().toISOString() } : {}),
+                ...(signupSource ? { [SIGNUP_SOURCE_KEY]: signupSource } : {}),
+              },
+            });
+          } catch (updateError) {
+            console.warn('Failed to save sign-up metadata:', updateError);
           }
         }
 

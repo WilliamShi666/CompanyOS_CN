@@ -1,44 +1,30 @@
 // This file must import the `react` module namespace rather than rely on the
-// ambient UMD `React` global. Two `@types/react` copies are in this program
-// (19.2.18 for apps/web, 19.1.17 pulled in by `next` and `@sentry/react`), and
-// the UMD global binds to 19.1.17 — which still types `DOMAttributes.onChange`
-// as `FormEventHandler<T>` instead of 19.2.18's `ChangeEventHandler<T>`. That
-// version skew, not any real prop incompatibility, made the props bag below
-// fail to type-check. The explicit import pins every `React.*` type here to the
-// same copy the JSX checker uses.
+// ambient UMD `React` global: two `@types/react` copies are in this program, and
+// the UMD global binds to the older one. The explicit import pins every
+// `React.*` type here to the copy the JSX checker uses.
 import { cva, type VariantProps } from 'class-variance-authority';
 import * as React from 'react';
 
+import { Slot } from '../lib/base-ui-compat';
 import { Separator } from './separator';
 import { cn } from '../lib/utils';
 
-// `split` (default): members sit 1px apart; the corners that face a neighbour
-// shrink to `--radius - 6px` (4px). `attached`: one control, no gap, square
-// inner corners, and a hairline in the members' own text color between them.
-// Outer corners keep the member's own radius in both. "First" and "last" skip
-// the focus-guard spans a menu or popover inserts beside its open trigger:
-// counting them made an open caret lose its outer corners.
+// A ButtonGroup's members touch, the corners between them are square, and neighbours
+// share one border. "First" and "last" skip the focus-guard spans Base UI inserts beside
+// an open menu or popover trigger (`data-base-ui-focus-guard`). Counted as members,
+// they made an open trigger lose its outer corners.
 const buttonGroupVariants = cva(
-  "flex w-fit items-stretch has-[>[data-slot=button-group]]:gap-2 [&>*]:focus-visible:relative [&>*]:focus-visible:z-10 has-[select[aria-hidden=true]:last-child]:[&>[data-slot=select-trigger]:last-of-type]:rounded-r-md [&>[data-slot=select-trigger]:not([class*='w-'])]:w-fit [&>input]:flex-1",
+  "group/button-group flex w-fit items-stretch *:focus-visible:relative *:focus-visible:z-10 has-[>[data-slot=button-group]]:gap-2 has-[select[aria-hidden=true]:last-child]:[&>[data-slot=select-trigger]:last-of-type]:rounded-r-lg [&>[data-slot=select-trigger]:not([class*='w-'])]:w-fit [&>input]:flex-1",
   {
     variants: {
-      type: {
-        split: 'gap-px',
-        attached: 'gap-0',
-      },
       orientation: {
         horizontal:
-          '[&>:not([data-base-ui-focus-guard])~*]:rounded-l-[calc(var(--radius)-6px)] [&>*:has(~:not([data-base-ui-focus-guard]))]:rounded-r-[calc(var(--radius)-6px)]',
+          '[&>:not([data-base-ui-focus-guard])~*]:rounded-l-none [&>:not([data-base-ui-focus-guard])~*]:border-l-0 [&>*:has(~:not([data-base-ui-focus-guard]))]:rounded-r-none [&>[data-slot]:not(:has(~[data-slot]))]:rounded-r-lg!',
         vertical:
-          'flex-col [&>:not([data-base-ui-focus-guard])~*]:rounded-t-[calc(var(--radius)-6px)] [&>*:has(~:not([data-base-ui-focus-guard]))]:rounded-b-[calc(var(--radius)-6px)]',
+          'flex-col [&>:not([data-base-ui-focus-guard])~*]:rounded-t-none [&>:not([data-base-ui-focus-guard])~*]:border-t-0 [&>*:has(~:not([data-base-ui-focus-guard]))]:rounded-b-none [&>[data-slot]:not(:has(~[data-slot]))]:rounded-b-lg!',
       },
     },
-    compoundVariants: [
-      { type: 'attached', orientation: 'horizontal', className: '[&>:not([data-base-ui-focus-guard])~*]:rounded-l-none [&>*:has(~:not([data-base-ui-focus-guard]))]:rounded-r-none [&>:not([data-base-ui-focus-guard])~*]:border-l [&>:not([data-base-ui-focus-guard])~*]:border-l-current/25' },
-      { type: 'attached', orientation: 'vertical', className: '[&>:not([data-base-ui-focus-guard])~*]:rounded-t-none [&>*:has(~:not([data-base-ui-focus-guard]))]:rounded-b-none [&>:not([data-base-ui-focus-guard])~*]:border-t [&>:not([data-base-ui-focus-guard])~*]:border-t-current/25' },
-    ],
     defaultVariants: {
-      type: 'split',
       orientation: 'horizontal',
     },
   },
@@ -47,7 +33,6 @@ const buttonGroupVariants = cva(
 function ButtonGroup({
   className,
   orientation,
-  type,
   ...props
 }: React.ComponentProps<'div'> & VariantProps<typeof buttonGroupVariants>) {
   return (
@@ -55,8 +40,27 @@ function ButtonGroup({
       role="group"
       data-slot="button-group"
       data-orientation={orientation}
-      data-type={type ?? 'split'}
-      className={cn(buttonGroupVariants({ type, orientation }), className)}
+      className={cn(buttonGroupVariants({ orientation }), className)}
+      {...props}
+    />
+  );
+}
+
+function ButtonGroupText({
+  className,
+  asChild = false,
+  ...props
+}: React.ComponentProps<'div'> & {
+  asChild?: boolean;
+}) {
+  const Comp = asChild ? Slot : 'div';
+
+  return (
+    <Comp
+      className={cn(
+        "bg-muted flex items-center gap-2 rounded-lg border px-2.5 text-sm font-medium [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4",
+        className,
+      )}
       {...props}
     />
   );
@@ -72,7 +76,7 @@ function ButtonGroupSeparator({
       data-slot="button-group-separator"
       orientation={orientation}
       className={cn(
-        'bg-input relative m-0! self-stretch data-[orientation=vertical]:h-auto',
+        'bg-input relative self-stretch data-[orientation=horizontal]:mx-px data-[orientation=horizontal]:w-auto data-[orientation=vertical]:my-px data-[orientation=vertical]:h-auto',
         className,
       )}
       {...props}
@@ -80,4 +84,4 @@ function ButtonGroupSeparator({
   );
 }
 
-export { ButtonGroup, ButtonGroupSeparator };
+export { ButtonGroup, ButtonGroupSeparator, ButtonGroupText, buttonGroupVariants };

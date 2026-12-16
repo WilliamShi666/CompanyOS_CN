@@ -34,7 +34,7 @@ function TaskRow({ task }: { task: SessionTask }) {
   const done = task.status === 'completed';
   const statusLabel = t(`group.${task.status}`);
   return (
-    <li data-task-seq={task.seq} className="flex min-w-0 items-center gap-2 rounded-sm px-2 py-1 text-xs">
+    <li data-task-seq={task.seq} className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-xs">
       <SmallGlyph status={task.blocked && !done ? 'stopped' : taskGlyphStatus(task.status)} label={statusLabel} />
       <span className="text-muted-foreground shrink-0 tabular-nums">#{task.seq}</span>
       <div className="min-w-0 flex-1">

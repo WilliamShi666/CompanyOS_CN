@@ -74,6 +74,7 @@
       ]
     },
     "overrides": {
+      "@convex-dev/better-auth>convex-helpers": "0.1.132",
       "shell-quote@<1.11.0": "1.11.0",
       "re2js@>=2.2.0 <2.8.7": "2.8.7",
       "systeminformation@<5.33.16": "5.33.16",
@@ -84,8 +85,8 @@
       "@types/react-dom": "19.2.3",
       "axios@>=1.0.0 <1.20.0": "1.20.0",
       "devalue@<5.9.3": "5.9.3",
-      "protobufjs@>=7.0.0 <7.6.5": "7.6.5",
-      "protobufjs@>=8.0.0 <8.6.6": "8.6.6",
+      "protobufjs@>=7.0.0 <7.6.6": "7.6.6",
+      "protobufjs@>=8.0.0 <8.8.0": "8.8.0",
       "@protobufjs/utf8@>=1.0.0 <1.1.1": "1.1.1",
       "mermaid@>=11.0.0 <11.16.1": "11.16.1",
       "@opentelemetry/api": "1.9.0",
@@ -122,6 +123,7 @@
       "tinypool@<2.1.2": "2.1.2",
       "vitest>vite": "7.3.7",
       "html2pdf.js@>=0.0.0 <0.14.0": "0.14.0",
+      "pptxgenjs@4.0.1>image-size": "2.0.4",
       "flatted@>=3.0.0 <3.4.2": "3.4.2",
       "socket.io-parser@>=4.0.0 <4.2.6": "4.2.6",
       "path-to-regexp@>=6.0.0 <6.3.0": "6.3.0",
@@ -139,6 +141,8 @@
       "picomatch@>=4.0.0 <4.0.4": "4.0.4",
       "picomatch@>=3.0.0 <3.0.2": "3.0.2",
       "tar@>=0.0.0 <8.0.5": "8.0.5",
+      "semver@>=7.0.0 <7.8.6": "7.8.6",
+      "semver@>=6.0.0 <6.3.2": "6.3.2",
       "file-type@>=21.0.0 <21.3.1": "21.3.1",
       "minimatch@>=3.0.0 <3.1.4": "3.1.4",
       "minimatch@>=9.0.0 <9.0.7": "9.0.7",
@@ -177,7 +181,8 @@
       "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
       "ws@>=8.0.0 <8.23.0": "8.23.1",
       "ws@>=7.0.0 <7.5.14": "7.5.14",
-      "terser@>=5.0.0 <5.51.3": "5.51.4"
+      "terser@>=5.0.0 <5.51.3": "5.51.4",
+      "@convex-dev/better-auth@0.13.0>convex-helpers": "0.1.132"
     },
     "patchedDependencies": {
       "blume@1.5.3": "patches/blume@1.5.3.patch",
@@ -187,7 +192,8 @@
       "@electron/asar@3.4.1": "patches/@electron__asar@3.4.1.patch",
       "rimraf@2.6.3": "patches/rimraf@2.6.3.patch",
       "streamdown@1.6.11": "patches/streamdown@1.6.11.patch",
-      "next@16.4.5": "patches/next@16.4.5.patch"
+      "next@16.4.5": "patches/next@16.4.5.patch",
+      "@extend-ai/react-xlsx@0.24.4": "patches/@extend-ai__react-xlsx@0.24.4.patch"
     }
   },
   "version": "1.0.0",

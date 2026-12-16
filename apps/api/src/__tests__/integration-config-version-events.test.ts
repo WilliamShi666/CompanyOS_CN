@@ -143,7 +143,7 @@ describe('a version is saved', () => {
       (await db.select({ slug: connectors.slug }).from(connectors).where(and(eq(connectors.projectId, w.projectId), eq(connectors.slug, 'extra-conn')))).map((row) => row.slug);
     expect(await slugsOf()).toEqual([]);
 
-    const withConnector = `${ROSTER}connectors:\n  - slug: extra-conn\n    provider: mcp\n    url: http://127.0.0.1:9/mcp\n`;
+    const withConnector = `${ROSTER}  - slug: extra-conn\n    provider: mcp\n    url: http://127.0.0.1:9/mcp\n`;
     const saved = await call(w, 'POST', configPath(w, '/changes'), {
       files: [{ path: 'kortix.yaml', content: withConnector }],
       removes: [],
@@ -163,7 +163,7 @@ describe('a version is saved', () => {
     const info = spyOn(logger, 'info');
     try {
       for (let i = 1; i <= saves; i++) {
-        const content = `${ROSTER}connectors:\n  - slug: extra-conn-${i}\n    provider: mcp\n    url: http://127.0.0.1:9/mcp\n`;
+        const content = `${ROSTER}  - slug: extra-conn-${i}\n    provider: mcp\n    url: http://127.0.0.1:9/mcp\n`;
         const saved = await call(w, 'POST', configPath(w, '/changes'), { files: [{ path: 'kortix.yaml', content }], removes: [], base: fx.headOf(w), message: `synthetic: save ${i}` });
         expect(saved.status).toBe(200);
       }

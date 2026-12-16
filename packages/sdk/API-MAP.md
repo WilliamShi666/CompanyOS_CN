@@ -164,8 +164,8 @@ gates the control. pi lists `session.subagents`, `session.compact`,
 ### 9. Terminal (PTY)  ✅
 Kortix-native (`core/runtime/pty.ts`), independent of the agent runtime — daemon
 `/kortix/pty` (`list/create/update/remove`) + `WS /kortix/pty/:id/connect?token=`
-→ `getKortixPtyWebSocketUrl`. Hooks: `useRuntimePtyList`, `useCreatePty`,
-`useRemovePty`, `useUpdatePty`, `getPtyWebSocketUrl`.
+→ `getKortixPtyWebSocket` (URL + ticket subprotocols; `getKortixPtyWebSocketUrl` is deprecated and rejects). Hooks: `useRuntimePtyList`, `useCreatePty`,
+`useRemovePty`, `useUpdatePty`, `getPtyWebSocket`.
 
 ### 10. Workspace files (the sandbox's `/workspace` directory)  ✅ (client) · 🟡 (hooks)
 Daemon-direct, full 12-op client in the SDK root (`core/files/client.ts`; the session handle binds it as `s.files.*`):
@@ -206,6 +206,7 @@ Client fns in SDK (`git-history.ts`, `change-requests.ts`), **hooks partial** (`
 | change-requests CRUD | `GET/POST/PUT /v1/projects/:id/change-requests[/:cr]`. The list is one page (default 50, at most 500): `listChangeRequests(id, status, { limit, cursor })` → `next_cursor` |
 | review inbox | `GET /v1/projects/:id/review/items` (one page, default 50, at most 200: `listReviewItems(id, { segment, kind, sessionId, limit, cursor })`, `useReviewItemPages`), `GET .../review/summary` (needs-you counts: `getReviewSummary`, `useReviewSummary`, `project(id).review.summary()`) ✅ |
 | merge / merge-preview / close / reopen | `POST .../change-requests/:cr/{merge,close,reopen}`, `GET .../merge-preview` |
+| accept what was reviewed | `GET .../change-requests/:cr` then `GET .../diff`: `getChangeRequestDiffWithRevision(id, cr, { change_request, head_ref })` → `{ diff, revision }`, facade `changeRequests.diffWithRevision(crId)`; merge with `{ expected_revision: revision }`. `isSuggestionReviewStale(err)`: 409 `suggestion_changed` / 400 `expected_revision_required`, read it again ✅ |
 | **request-changes** (Review Center feedback) | `POST .../change-requests/:cr/request-changes` → client fn already existed (`requestChangesOnChangeRequest`), now also on the facade: `project(id).changeRequests.requestChanges(crId, feedback)` ✅ |
 | project files (git-backed) | `GET /v1/projects/:id/files`, `POST /files/{content,search}`, `GET /files/archive` |
 

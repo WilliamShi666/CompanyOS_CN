@@ -231,7 +231,7 @@ export function ApprovalDecisionView({
 
   return (
     <AuthFrame footerVariant="none" art={false}>
-      <div className="border-border overflow-hidden rounded-xl border">
+      <div className="border-border overflow-hidden rounded-2xl border">
         <ApprovalDecisionPanel
           details={details}
           outcome={outcome}
@@ -622,7 +622,7 @@ export function ApprovalDecisionPanel({
             reviewComplete={details.review_complete !== false}
             resolvedPreview={details.resolved_preview}
             resolvedError={details.resolved_error}
-            className="overflow-hidden rounded-lg border"
+            className="overflow-hidden rounded-xl border"
           />
         </div>
       ) : null}

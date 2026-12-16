@@ -31,7 +31,7 @@ export function attachChipHoverCard(root: HTMLElement): () => void {
     card = document.createElement('div');
     card.setAttribute('role', 'tooltip');
     card.className =
-      'bg-foreground text-background pointer-events-none fixed z-[100000] max-w-80 rounded-sm px-2 py-1 text-xs break-words';
+      'bg-foreground text-background pointer-events-none fixed z-[100000] max-w-80 rounded-md px-2 py-1 text-xs break-words';
     const head = document.createElement('div');
     head.textContent = kind;
     card.append(head);

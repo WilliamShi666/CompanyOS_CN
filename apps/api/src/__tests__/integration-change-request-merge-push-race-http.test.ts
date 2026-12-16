@@ -127,9 +127,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const tokenId of minted) await db.execute(sql`delete from kortix.account_tokens where token_id = ${tokenId}`);
-  await db.delete(projects).where(eq(projects.accountId, ACCOUNT));
-  await db.delete(accounts).where(eq(accounts.accountId, ACCOUNT));
+  // The suite's database is its own (pnpm test -- --db-only): no row cleanup. Deleting
+  // the project here raced the connector sync a merge starts and deadlocked (40P01).
   upstream.remove();
   for (const dir of workDirs) rmSync(dir, { recursive: true, force: true });
 });

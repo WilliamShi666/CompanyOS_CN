@@ -1,7 +1,7 @@
 /**
  * Bots over iMessage: the Bot side of the channel. Wire contract:
  * @kortix/api-contract bots.ts. iMessage has no flag of its own: it is on for
- * a workspace when `kortix_bot` is on and the server has an iMessage provider
+ * a workspace when `kortix_v2_ux` is on and the server has an iMessage provider
  * (`imessageConfigured()`). Without a provider the pairing and unpair routes
  * answer `404 imessage_unavailable` and the handle list `available: false`.
  *
@@ -56,13 +56,13 @@ import { sessionAttachmentStore } from '../session-attachments';
 import { botAccess } from './access';
 import { botActorGroupIds, loadBotMembers, loadBotMembersOf } from './members';
 import { BotChatCreateError, BotError, ensureBotChat, usableBot, visibleBot, type BotActor } from './service';
+import { checkUploadType, UPLOAD_SNIFF_BYTES } from '../../../shared/upload-type-policy';
 
 const PLATFORM = 'imessage';
 /** Most Bots the `switch` reply lists (one digit each). */
 const SWITCH_BOTS_MAX = 9;
 /** `client_message_id` cap of the prompt inbox. */
 const CLIENT_MESSAGE_ID_MAX = 128;
-const MIME_RE = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/;
 
 type BotRow = typeof bots.$inferSelect;
 type HandleRow = typeof botHandles.$inferSelect;
@@ -85,7 +85,7 @@ async function maySessionStart(userId: string, accountId: string, projectId: str
 
 /**
  * Whether a text from `userId` may prompt this Bot now: the Bot exists and is
- * not archived, `kortix_bot` is on for its project, the server has an
+ * not archived, `kortix_v2_ux` is on for its project, the server has an
  * iMessage provider (`imessageConfigured()`), the person may start
  * sessions in the project and has `use` on the Bot. One call per inbound text.
  */
@@ -102,7 +102,7 @@ async function gateWithProject(botId: string, userId: string): Promise<{ gate: I
   if (bot.archivedAt) return refuse('archived');
   const project = await loadProjectRow(bot.projectId);
   if (!project) return refuse('not_found');
-  if (!resolveFeatureFlag(project.metadata, 'kortix_bot') || !imessageConfigured()) return refuse('flag_off');
+  if (!resolveFeatureFlag(project.metadata, 'kortix_v2_ux') || !imessageConfigured()) return refuse('flag_off');
   if (!(await maySessionStart(userId, project.accountId, project.projectId))) return refuse('forbidden');
   const [actor, members] = await Promise.all([phoneActor(userId, project.accountId), loadBotMembers(bot.botId)]);
   if (!botAccess(bot, actor, members).use) return refuse('forbidden');
@@ -157,11 +157,6 @@ function cleanFilename(raw: string): string {
   return (raw.trim() || 'File').slice(0, 1024);
 }
 
-function cleanMime(raw: string): string {
-  const mime = (raw.split(';')[0] ?? '').trim().toLowerCase();
-  return MIME_RE.test(mime) ? mime : 'application/octet-stream';
-}
-
 /**
  * Prompt the Bot's one chat as `userId`, the way the web composer does
  * (`routes/session-prompts.ts`): the gate, the chat (`ensureBotChat`), the
@@ -174,7 +169,7 @@ function cleanMime(raw: string): string {
  */
 export async function promptBotChatFromImessage(input: ImessagePromptInput): Promise<ImessagePromptResult> {
   const { gate, project } = await gateWithProject(input.botId, input.userId);
-  if (!gate.ok || !project) return { ok: false, reason: 'forbidden', message: 'This Bot is not available to you.' };
+  if (!gate.ok || !project) return { ok: false, reason: 'forbidden', message: 'This agent is not available to you.' };
   const actor = await phoneActor(input.userId, project.accountId);
 
   let sessionId: string;
@@ -190,7 +185,7 @@ export async function promptBotChatFromImessage(input: ImessagePromptInput): Pro
     .from(projectSessions)
     .where(eq(projectSessions.sessionId, sessionId))
     .limit(1);
-  if (!session) return { ok: false, reason: 'start_failed', message: 'The Bot chat session was not found.' };
+  if (!session) return { ok: false, reason: 'start_failed', message: 'The agent chat session was not found.' };
 
   const rawParts: Array<Record<string, unknown>> = [];
   if (input.text.trim()) rawParts.push({ type: 'text', text: input.text });
@@ -199,7 +194,10 @@ export async function promptBotChatFromImessage(input: ImessagePromptInput): Pro
       return { ok: false, reason: 'invalid', message: 'Attachments must be 50 MiB or smaller.' };
     }
     const filename = cleanFilename(file.filename);
-    const mime = cleanMime(file.mime);
+    // The shared upload type policy: the stored type is the one it accepted.
+    const typed = checkUploadType({ surface: 'channel_message', filename, mime: file.mime, head: file.bytes.subarray(0, UPLOAD_SNIFF_BYTES) });
+    if (!typed.ok) return { ok: false, reason: 'invalid', message: typed.message };
+    const mime = typed.mime;
     const saved = await sessionAttachmentStore().put({
       projectId: project.projectId,
       sessionId,
@@ -268,7 +266,7 @@ export async function promptBotChatFromImessage(input: ImessagePromptInput): Pro
 
 // ─── Routes: pairing codes and paired numbers ───────────────────────────────
 
-const notFound = () => new BotError(404, 'bot_not_found', 'Bot not found.');
+const notFound = () => new BotError(404, 'bot_not_found', 'Agent not found.');
 
 /** No iMessage provider on this server (`imessageConfigured()` false): pairing and unpair are `404 imessage_unavailable`. */
 function requireImessage(): void {
@@ -385,7 +383,7 @@ export async function removeImessageHandle(project: ProjectRow, actor: BotActor,
   const [row] = await db.select().from(botHandles).where(where).limit(1);
   if (!row) throw notFound();
   if (row.userId !== actor.userId && !botAccess(bot, actor, bot.members).configure) {
-    throw new BotError(403, 'bot_forbidden', 'Only the person who paired this number, the owner of this Bot and workspace admins can remove it.');
+    throw new BotError(403, 'bot_forbidden', 'Only the person who paired this number, the owner of this agent and workspace admins can remove it.');
   }
   await db.delete(botHandles).where(where);
   await revokeChatIdentity(chatUser(PLATFORM, lineId, normalized));

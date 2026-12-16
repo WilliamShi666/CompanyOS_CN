@@ -118,8 +118,9 @@ export async function continueSession(
   // 2026-09-22 §2.3). The prompt route marks its human prompts
   // `bindTurnIdentity`; trigger and channel deliveries are classified by
   // source. A person binds `user_id` + `on_behalf_of`; a non-person (`null`)
-  // clears `on_behalf_of` and keeps `user_id` — never the automation actor,
-  // which is the account owner.
+  // clears `on_behalf_of` and names the agent's own service account in
+  // `user_id` — never the last person, and never the automation actor, which
+  // is the account owner.
   const turnPrompter = deliveryPrompter({ source: command.source, userId: command.userId ?? null, bindTurnIdentity: command.bindTurnIdentity });
   // The clear lands BEFORE the wake: a wake that re-mints the token reads its
   // stamp and must not restore `on_behalf_of` for the automation actor.

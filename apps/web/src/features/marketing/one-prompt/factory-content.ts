@@ -84,7 +84,7 @@ export const ENGINE = [
 
 /** A running hour of the default agent computer, from the billing rate card: "$0.11". */
 export const COMPUTE_HOURLY = `$${DEFAULT_COMPUTE_HOURLY_PRICE_USD.toFixed(2)}`;
-/** The Free plan's monthly credits in dollars: "$5". */
+/** The signup trial's credits in dollars: "$5" (500 credits; `SIGNUP_TRIAL_TERMS`). */
 export const FREE_COMPUTE_USD = `$${FREE_MONTHLY_CREDITS / CREDITS_PER_USD}`;
 
 export const FAQ = [
@@ -119,7 +119,7 @@ export const FAQ = [
   },
   {
     q: 'What does it cost?',
-    a: `Adding it is free, and Free includes ${FREE_COMPUTE_USD} of compute every month. Past that you pay only for the cloud computer your agents run on: about ${COMPUTE_HOURLY} an hour, billed per second while it runs. Models run on your own subscription or API key.`,
+    a: `Adding it starts a 7-day free trial with ${FREE_COMPUTE_USD} of compute. A card is required, and nothing is charged until the trial ends. Then the Credits plan pays for the cloud computer your agents run on: about ${COMPUTE_HOURLY} an hour, billed per second while it runs. Models run on your own subscription or API key.`,
   },
   {
     q: 'Can I self-host it?',

@@ -52,8 +52,8 @@ export interface CostLevelShellProps {
 export const COST_TABLE_CLASS = cn(
   '[&_td]:px-4 [&_th]:px-4 [&_th]:h-9 [&_th]:text-xs [&_th]:font-normal [&_th]:text-muted-foreground',
   '[&_thead]:bg-transparent [&_tr]:border-0 [&_tfoot]:border-0 [&_tfoot]:bg-transparent',
-  '[&_tbody_td:first-child]:rounded-l-md [&_tbody_td:last-child]:rounded-r-md',
-  '[&_tfoot_td:first-child]:rounded-l-md [&_tfoot_td:last-child]:rounded-r-md',
+  '[&_tbody_td:first-child]:rounded-l-lg [&_tbody_td:last-child]:rounded-r-lg',
+  '[&_tfoot_td:first-child]:rounded-l-lg [&_tfoot_td:last-child]:rounded-r-lg',
 );
 
 export function CostLevelShell({

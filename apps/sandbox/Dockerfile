@@ -72,11 +72,14 @@ ARG TARGETARCH
 
 WORKDIR /cli
 COPY apps/cli ./apps/cli
+COPY packages/agent-tunnel ./packages/agent-tunnel
 COPY packages/llm-catalog ./packages/llm-catalog
 COPY packages/manifest-schema ./packages/manifest-schema
 COPY packages/sdk ./packages/sdk
 COPY packages/shared ./packages/shared
 COPY packages/starter ./packages/starter
+# The CLI carries the computer agent (`kortix __computer-agent`).
+COPY packages/agent-tunnel ./packages/agent-tunnel
 RUN printf '{"name":"kortix-cli-build","private":true,"workspaces":["apps/cli","packages/*"]}\n' > package.json \
     && case "${TARGETARCH:-}" in \
         amd64) export BUN_COMPILE_TARGET=bun-linux-x64 ;; \

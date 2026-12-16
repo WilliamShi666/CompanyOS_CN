@@ -19,13 +19,14 @@
  */
 
 import { parseTriggerReaders, type TriggerReaders } from './trigger-readers';
-import { validateAgentPolicySetRefs } from './policy-sets';
+import { validateAgentAccounts, validateAgentPolicySetRefs } from './policy-sets';
 import {
   CODEMODE_VALUES,
   CONTEXT_VALUES,
   EXTENSION_HARNESSES,
   HARNESS_TOOL_NAMES,
   HARNESS_VALUES,
+  isReservedAgentName,
   KORTIX_SKILL_NAMES,
   RETIRED_KORTIX_SKILL_NAMES,
   KORTIX_SKILL_PREFIX,
@@ -87,6 +88,7 @@ import {
   validateTriggerAgentRefsV2,
 } from './index.v2';
 import { safeAgentFile, safeRepoPath, safeToolFile } from './layout';
+import { nonCanonicalPathIssues } from './repo-paths';
 import { validateEvals } from './evals';
 import { BUILTIN_AGENT_KEYS, BUILTIN_AGENTS, LEGACY_MY_KORTIX_AGENT_NAME, type BuiltinAgentKey } from '@kortix/shared/my-kortix-agent';
 
@@ -177,7 +179,7 @@ export interface AgentBlockV3 {
   run?: string;
   /** A program agent's run limit, a duration (`"30m"`, `"2h"`). Default `30m`, at most `6h`. */
   timeout?: string;
-  /** Tool policy. Omitted: `allow`. `skill` and `task` belong to `skills` / `subagents`. */
+  /** Tool policy. Omitted: `allow`. `skill` belongs to `skills`; `task` is no rule (which agents an agent calls is the agent boundary's `@call`). */
   permission?: PermissionConfigV2;
   /** Default `true`. */
   enabled?: boolean;
@@ -191,11 +193,25 @@ export interface AgentBlockV3 {
   harness_options?: Record<string, unknown>;
   tools?: AgentToolsV3;
   skills?: ExcludableGrantSetV3;
+  /** @deprecated Changes nothing: deprecation `agent-subagents`. Which agents an agent calls is a Kortix rule (`@call`). */
   subagents?: GrantSetV2;
   commands?: GrantSetV2;
   extensions?: ExcludableGrantSetV3;
   connectors?: GrantSetV2;
   connectors_required?: string[];
+  /**
+   * Connector slug → the name of a set that connector declares
+   * (`connectors[].policy_sets`), or the agent's own set inline (AD41),
+   * stored and granted as `@<agent>` (`agentOwnPolicySetName`). Omitted: the
+   * base rules.
+   */
+  policy_sets?: Record<string, string | AgentInlinePolicySetV3>;
+  /**
+   * Connector slug → the accounts the agent runs as (AD42). With
+   * `path_access` on, the access rows follow it; off, validated and stored
+   * only (`validateAgentAccounts`).
+   */
+  accounts?: Record<string, AgentAccountV3[]>;
   secrets?: GrantSetV2;
   apps?: GrantSetV2;
   kortix_permissions?: GrantSetV2;
@@ -203,6 +219,25 @@ export interface AgentBlockV3 {
   environment?: string;
   /** The space the agent works in: a key of the top-level `spaces` map, or a bare slug. Grouping only, never a grant. */
   space?: string;
+}
+
+/** An agent's own rule set on one connector, inline in its block (`agents.<a>.policy_sets.<slug>`). */
+export interface AgentInlinePolicySetV3 {
+  description?: string;
+  /** First match wins, before the connector's base rules. `[]`: no rule. */
+  policies: Array<{ match: string; action: string; conditions?: Array<{ arg: string; match: string; negate?: boolean }> }>;
+}
+
+/** One account an agent runs as on a connector (`agents.<a>.accounts.<slug>[]`). No effect yet. */
+export interface AgentAccountV3 {
+  /** The account's label. */
+  account: string;
+  /** The user id of a private account's owner. Omitted: a shared account. */
+  owner?: string;
+  /** A set the connector declares, or `own` (the agent's inline set). Omitted: the base rules. */
+  policy_set?: string;
+  /** The account a call runs as when it names none. At most one; none marked: the first. */
+  default?: boolean;
 }
 
 /** @deprecated The repos/setup shapes moved to `environments` (`./environments`). */
@@ -420,6 +455,7 @@ export const AGENT_BLOCK_KEYS_V3 = [
   'connectors',
   'connectors_required',
   'policy_sets',
+  'accounts',
   'secrets',
   'apps',
   'kortix_permissions',
@@ -506,7 +542,9 @@ export function validateManifestBody(parsed: Record<string, unknown>, issues: Ma
   validateDefaultAgentV3(parsed.default_agent, 'default_agent', agents, myKortixDeclaredOn(parsed.builtin_agents), issues);
   validateTriggerAgentRefsV2(parsed.triggers, 'triggers', [...agents.keys()], issues);
   validateAgentPolicySetRefs(parsed.agents, parsed.connectors, 'agents', issues);
+  validateAgentAccounts(parsed.agents, parsed.connectors, 'agents', issues);
   validateEvals(parsed.evals, 'evals', issues, [...agents.keys()]);
+  issues.push(...nonCanonicalPathIssues(parsed, issues));
 }
 
 /** The sidebar holds this many primary agents well. */
@@ -781,6 +819,7 @@ function validatePiSourceV3(value: unknown, where: string, issues: ManifestIssue
 /** Declared agent name → its `enabled`, for cross-references. */
 type AgentScanV3 = Map<string, { enabled: boolean }>;
 
+
 function validateAgentsV3(node: unknown, path: string, registry: RegistryV3, issues: ManifestIssue[]): AgentScanV3 {
   const agents: AgentScanV3 = new Map();
   if (node === undefined || node === null) return agents;
@@ -793,13 +832,20 @@ function validateAgentsV3(node: unknown, path: string, registry: RegistryV3, iss
       issues.push({ path: `${path}.${name}`, message: `"${name}" is not a valid agent name (lowercase letters, digits, dashes, underscores).`, severity: 'error' });
       continue;
     }
+    if (isReservedAgentName(name)) {
+      // `newOnly`: a project that runs such an agent keeps it; a save may not add one. The block is still checked.
+      issues.push({
+        path: `${path}.${name}`,
+        message: `"${name}" is reserved: it is a built-in JavaScript object key, which Kortix cannot use as an agent name. Rename the agent.`,
+        severity: 'error',
+        newOnly: true,
+      });
+    }
     const block = isTable(entry) ? entry : {};
     agents.set(name, { enabled: block.enabled !== false });
   }
-  // The agents any agent may start: built once, so the check grows with the agents, not agents × agents.
-  const pool = new Set([...agents].filter(([, scan]) => scan.enabled).map(([name]) => name));
   for (const [name, entry] of Object.entries(node)) {
-    if (agents.has(name)) validateAgentBlockV3(name, entry, `${path}.${name}`, registry, pool, issues);
+    if (agents.has(name)) validateAgentBlockV3(name, entry, `${path}.${name}`, registry, issues);
   }
   return agents;
 }
@@ -809,8 +855,6 @@ function validateAgentBlockV3(
   entry: unknown,
   where: string,
   registry: RegistryV3,
-  /** The declared, enabled agents. */
-  pool: ReadonlySet<string>,
   issues: ManifestIssue[],
 ): void {
   if (!isTable(entry)) {
@@ -833,10 +877,11 @@ function validateAgentBlockV3(
   for (const key of BEHAVIOR_KEYS_V3) if (entry[key] !== undefined) behavior[key] = entry[key];
   validateAgentMdFrontmatter(behavior, where, issues);
   if (isTable(entry.permission)) {
-    for (const owned of [['skill', 'skills'], ['task', 'subagents']] as const) {
-      if (entry.permission[owned[0]] !== undefined) {
-        issues.push({ path: `${where}.permission.${owned[0]}`, message: `use \`${owned[1]}\` on the agent instead.`, severity: 'error' });
-      }
+    if (entry.permission.skill !== undefined) {
+      issues.push({ path: `${where}.permission.skill`, message: 'use `skills` on the agent instead.', severity: 'error' });
+    }
+    if (entry.permission.task !== undefined) {
+      issues.push({ path: `${where}.permission.task`, message: "changes nothing: which agents an agent calls is set under Call other agents on the agent's Kortix page.", severity: 'error' });
     }
   }
 
@@ -886,7 +931,6 @@ function validateAgentBlockV3(
   validateNamedGrantV3(entry.skills, `${where}.skills`, 'skills', registry.skills, issues, true);
   validateNamedGrantV3(entry.commands, `${where}.commands`, 'commands', registry.commands, issues);
   validateNamedGrantV3(entry.extensions, `${where}.extensions`, 'extensions', registry.extensions, issues, true);
-  validateNamedGrantV3(entry.subagents, `${where}.subagents`, 'subagents', { has: (other) => other !== name && pool.has(other) }, issues);
 
   // Kortix governance: the v2 rules.
   validateGrantList(entry.connectors, `${where}.connectors`, 'connectors', issues, false);
@@ -926,9 +970,7 @@ function validateNamedGrantV3(value: unknown, where: string, label: string, know
   if (unknown.length > 0) {
     issues.push({
       path: where,
-      message: label === 'subagents'
-        ? `not a declared, enabled agent (not this agent): ${unknown.join(', ')}.`
-        : `not registered under \`${label}\`: ${unknown.join(', ')}.`,
+      message: `not registered under \`${label}\`: ${unknown.join(', ')}.`,
       severity: 'error',
     });
   }

@@ -21,10 +21,10 @@ export function CapabilitiesSkeleton() {
       <div className="mx-auto w-full max-w-5xl space-y-5 px-4 py-10 pb-20 lg:py-14">
         <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-2">
-            <Skeleton className="h-6 w-24 rounded-sm py-0" />
-            <Skeleton className="h-4 w-56 rounded-sm py-0" />
+            <Skeleton className="h-6 w-24 rounded-md py-0" />
+            <Skeleton className="h-4 w-56 rounded-md py-0" />
           </div>
-          <Skeleton className="h-9 w-full rounded-md py-0 sm:w-64" />
+          <Skeleton className="h-9 w-full rounded-lg py-0 sm:w-64" />
         </header>
         <CatalogGridSkeleton />
       </div>

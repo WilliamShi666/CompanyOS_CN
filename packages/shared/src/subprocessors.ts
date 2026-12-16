@@ -115,11 +115,6 @@ export const SUBPROCESSORS_CORE: readonly Subprocessor[] = [
     location: "Germany; United States for the US region",
   },
   {
-    name: "Daytona Platforms, Inc.",
-    purpose: "Secondary agent sandbox provider",
-    location: "United States",
-  },
-  {
     name: "OpenCode Zen; Morph",
     purpose:
       "Inference for Kortix-managed AI models, through Kortix Platinum Inference",
@@ -210,12 +205,6 @@ export const SUBPROCESSORS_OPTIONAL: readonly Subprocessor[] = [
       "Speech-to-text for dictation, in workspaces with the EU data boundary on",
     location: "European Union",
     addedOn: "2026-12-03",
-  },
-  {
-    name: "European Perspective SAS (Staan)",
-    purpose: "Web search, in workspaces with the EU data boundary on",
-    location: "France",
-    addedOn: "2026-12-07",
   },
   {
     name: "Telnyx LLC",

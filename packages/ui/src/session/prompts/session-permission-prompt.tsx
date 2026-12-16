@@ -25,6 +25,7 @@ import { Button } from '../../primitives/button';
 import Loading from '../../primitives/loading';
 import { errorToast, successToast } from '../../primitives/toast';
 import { useAgentConfig, useUpdateAgentConfig } from '../../internal/hooks/projects/use-agent-config';
+import { useHeldWriteToast } from '../../internal/lib/held-write-toast';
 import { PROJECT_ACTIONS } from '../../internal/lib/project-actions';
 import { useProjectPageCans } from '../../internal/lib/use-project-can';
 import { cn } from '../../lib/utils';
@@ -165,7 +166,7 @@ function DecisionButton({
   ...props
 }: ComponentProps<typeof Button> & { pending: boolean }) {
   return (
-    <Button size="sm" {...props}>
+    <Button {...props}>
       <PendingLabel pending={pending}>{children}</PendingLabel>
     </Button>
   );
@@ -179,6 +180,7 @@ export function SessionPermissionPrompt({
   sessionControls = true,
 }: SessionPermissionPromptProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const heldToast = useHeldWriteToast();
   // Only the /workspaces/[id]/sessions/[sessionId] route has a project in scope —
   // on plain /sessions/[id], `id` IS the session, so no config surface.
   const ids = useSessionIds();
@@ -288,24 +290,32 @@ export function SessionPermissionPrompt({
         const { opencode: _legacyBehavior, ...block } = agentBlock;
         const behavior = block.behavior ?? {};
         const next = permissionRulesAllowing(behavior.permission, type);
-        await updateAgentConfig.mutateAsync({
-          ...block,
-          behavior: { ...behavior, permission: next },
-        });
+        // A person below manage on the agent's file (`path_access` on): the rule waits as a suggestion (202),
+        // and the asks it covers are still answered for this session, as "Always" answers them.
+        let held = false;
+        try {
+          await updateAgentConfig.mutateAsync({ ...block, behavior: { ...behavior, permission: next } });
+        } catch (e) {
+          const failed = e instanceof Error ? e.message : tI18nComplete.raw('text14085878939d');
+          if (heldToast.toastWriteFailure(e, failed) === 'failed') return;
+          held = true;
+        }
         const covered = permissions.filter((p) => type === '*' || p.permission === type);
         await Promise.all(covered.map((p) => sendReply(p.id, 'always')));
-        successToast(
-          type === '*'
-            ? tI18nComplete.raw('texte5776302ca62')
-            : tI18nComplete('text51a4eefaba47', { value0: PERMISSION_LABELS[type] || type }),
-        );
+        if (!held) {
+          successToast(
+            type === '*'
+              ? tI18nComplete.raw('texte5776302ca62')
+              : tI18nComplete('text51a4eefaba47', { value0: PERMISSION_LABELS[type] || type }),
+          );
+        }
       } catch (e) {
         errorToast(e instanceof Error ? e.message : tI18nComplete.raw('text14085878939d'));
       } finally {
         setBusy(null);
       }
     },
-    [agentBlock, updateAgentConfig, permissions, tI18nComplete, sendReply],
+    [agentBlock, updateAgentConfig, permissions, tI18nComplete, heldToast, sendReply],
   );
 
   // Client-side backstop for "allow everything this session": auto-approve any
@@ -331,12 +341,12 @@ export function SessionPermissionPrompt({
 
   if (autoApprove) {
     return (
-      <div className="bg-background flex w-full items-center gap-2 rounded-lg border px-3 py-2">
+      <div className="bg-background flex w-full items-center gap-2 rounded-xl border px-3 py-2">
         <ShieldCheck className="text-kortix-green size-4" />
         <span className="text-muted-foreground flex-1 text-xs">
           {tI18nComplete.raw('text60d3eb13fad7')}
         </span>
-        <Button size="xs" variant="ghost" onClick={() => void turnOffAutoApprove()}>
+        <Button variant="ghost" onClick={() => void turnOffAutoApprove()}>
           {tI18nComplete.raw('text06f0e210b27d')}
         </Button>
       </div>
@@ -381,8 +391,8 @@ export function SessionPermissionPrompt({
 
   return (
     <>
-    {sessionControls ? <NeedsInputStatus /> : null}
-    <div className="bg-background w-full overflow-hidden rounded-lg border">
+    {sessionControls ? <NeedsInputStatus ask="permission" /> : null}
+    <div className="bg-background w-full overflow-hidden rounded-xl border">
       <ul className="divide-border divide-y">
         {permissions.map((p) => {
           const detail = permissionDetail(p);
@@ -405,13 +415,15 @@ export function SessionPermissionPrompt({
                     onToggle={() => toggleExpanded(p.id)}
                   >
                     <span
-                      title={expandable ? undefined : detail}
                       className={cn(
                         'text-foreground min-w-0 flex-1 font-mono text-xs leading-5',
                         // Shiki's root `<code>` sets text-sm and whitespace-pre; the card keeps xs.
                         '[&>code]:text-xs [&>code]:leading-5 [&>code]:tracking-normal',
-                        expanded
-                          ? 'wrap-break-word [&>code]:whitespace-pre-wrap'
+                        // A detail too short to expand wraps: a phone fits fewer
+                        // characters than the threshold, and a cut line could not be read.
+                        // Highlighted code nests a `<pre>`, whose own `white-space: pre` wins over the `<code>`'s.
+                        expanded || !expandable
+                          ? 'wrap-break-word [&>code]:whitespace-pre-wrap [&_pre]:whitespace-pre-wrap'
                           : 'truncate [&>code]:whitespace-pre',
                       )}
                     >

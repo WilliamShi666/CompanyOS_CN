@@ -146,7 +146,7 @@ const Footer = ({ cta, linkOrigin = '', themeToggle = true, footerContent }: { c
             <Link
               href={linkOrigin || '/'}
               aria-label={tPublicNav('aria.home')}
-              className="text-foreground outline-ring w-fit rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2"
+              className="text-foreground outline-ring w-fit rounded-md focus-visible:outline-2 focus-visible:outline-offset-2"
             >
               <KortixLogo size={22} variant="logomark" />
             </Link>

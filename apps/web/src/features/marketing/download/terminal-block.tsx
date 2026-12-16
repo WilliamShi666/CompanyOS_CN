@@ -30,7 +30,7 @@ export function TerminalBlock() {
   const command = useDeploymentCliInstallCommand(getEnv().VERSION);
 
   return (
-    <section className="bg-popover overflow-hidden rounded-md border">
+    <section className="bg-popover overflow-hidden rounded-lg border">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 pt-5 pb-4">
         <TerminalIcon className="text-foreground size-5 shrink-0" />
         <h2 className="text-foreground text-base font-medium">{TERMINAL.title}</h2>

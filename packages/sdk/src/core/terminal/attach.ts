@@ -15,6 +15,7 @@
  * without real time.
  */
 import { classifyPtyClose, sanitizePtyChunk } from '../runtime/pty';
+import type { SandboxWebSocketTarget } from '../session/preview-auth';
 import {
   TERMINAL_ACK_EVERY_BYTES,
   TERMINAL_CLOSE_SUPERSEDED,
@@ -84,12 +85,15 @@ export interface TerminalAttachOptions {
   /** The terminal to attach to. Absent: the daemon picks or creates one. */
   ptyId?: string;
   /**
-   * Builds the socket URL for one attempt. `query` is the protocol query
-   * string, or `''` for the previous protocol. `wake` marks a user-initiated
-   * attempt, which may start a stopped sandbox.
+   * Builds what one attempt dials. `query` is the protocol query string, or
+   * `''` for the previous protocol. `wake` marks a user-initiated attempt,
+   * which may start a stopped sandbox. A `{ url, protocols }` target
+   * (`getKortixPtyWebSocket`) carries the credential in the subprotocols; the
+   * URL never carries one (CASA ADA 2.1.1).
    */
-  connectUrl(input: { query: string; wake: boolean }): Promise<string>;
-  openSocket(url: string): TerminalSocketLike;
+  connectUrl(input: { query: string; wake: boolean }): Promise<string | SandboxWebSocketTarget>;
+  /** Opens one socket: `new WebSocket(url, protocols)`. `protocols` is absent when `connectUrl` answered a string. */
+  openSocket(url: string, protocols?: string[]): TerminalSocketLike;
   /** The size of the local terminal. `resize()` replaces it. */
   size(): { cols: number; rows: number };
   /** Bytes for the local terminal: output, and mode changes the client itself makes. */
@@ -102,6 +106,12 @@ export interface TerminalAttachOptions {
   onStatus?(status: TerminalAttachStatus): void;
   /** One dim line for the person ("terminal restarted"). The host decides how to show it. */
   onNotice?(text: string): void;
+  /**
+   * End the attach when the interactive shell exits, as `ssh` does. The daemon
+   * starts a new shell in the same terminal for the next attach. Default: the
+   * attach stays and streams the new shell (a terminal panel).
+   */
+  endOnShellExit?: boolean;
   timers: TerminalAttachTimers;
   /** A random id for this window: 1 to 64 of `A-Z a-z 0-9 _ -`. Injected so the core needs no crypto global. */
   windowId: string;
@@ -524,7 +534,7 @@ export function attachTerminal(options: TerminalAttachOptions): TerminalAttachme
       lastFrameAt = timers.now();
       liveness.arm(TERMINAL_PING_MS, beat);
     }
-    let url: Promise<string>;
+    let url: Promise<string | SandboxWebSocketTarget>;
     try {
       url = options.connectUrl({ query, wake });
     } catch (error) {
@@ -540,10 +550,10 @@ export function attachTerminal(options: TerminalAttachOptions): TerminalAttachme
     );
   }
 
-  function open(gen: number, url: string): void {
+  function open(gen: number, target: string | SandboxWebSocketTarget): void {
     let next: TerminalSocketLike;
     try {
-      next = options.openSocket(url);
+      next = typeof target === 'string' ? options.openSocket(target) : options.openSocket(target.url, target.protocols);
     } catch {
       lost();
       return;
@@ -617,6 +627,8 @@ export function attachTerminal(options: TerminalAttachOptions): TerminalAttachme
       } else if (message.t === 'start') {
         started(message);
       } else if (message.t === 'exit') {
+        end({ kind: 'exit', code: message.code, signal: message.signal });
+      } else if (message.t === 'restart' && options.endOnShellExit === true) {
         end({ kind: 'exit', code: message.code, signal: message.signal });
       }
       return;

@@ -217,7 +217,7 @@ export function createPiSurface(runtime: () => PiRuntime | null): PiSurface {
             const traceparent = input.headers.get(TRACEPARENT_HEADER)?.trim()
             if (traceparent) prompt = { ...prompt, traceparent }
           } catch (err) {
-            if (err instanceof CommandNotEnabled) return json(403, { error: 'command_not_enabled', command: err.command, agent: err.agent })
+            if (err instanceof CommandNotEnabled) return json(403, { error: 'command_not_enabled', code: 'command_not_enabled', command: err.command, agent: err.agent })
             return json(400, { error: err instanceof Error ? err.message : String(err) })
           }
           let admitted: ReturnType<PiRuntime['admit']>

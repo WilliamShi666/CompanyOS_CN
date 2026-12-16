@@ -135,7 +135,7 @@ export interface CostExportButtonViewProps {
 export function CostExportButtonView({ isExporting, onExport }: CostExportButtonViewProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   return (
-    <Button type="button" variant="outline" size="sm" disabled={isExporting} onClick={onExport}>
+    <Button type="button" variant="outline" disabled={isExporting} onClick={onExport}>
       {isExporting ? (
         <Loading className="size-3.5 shrink-0" />
       ) : (

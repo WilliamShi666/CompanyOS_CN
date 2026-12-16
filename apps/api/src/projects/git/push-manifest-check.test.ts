@@ -32,12 +32,15 @@ afterAll(() => upstream.remove());
 const work = join(upstream.repoUrl, '..', 'work');
 const git = (...args: string[]) =>
   execFileSync('git', ['-c', 'user.name=Kortix Test', '-c', 'user.email=test@kortix.invalid', ...args], { cwd: work }).toString().trim();
+// A token, so the mirror never looks the project's git access up in the
+// database: this lane has none, and each failed lookup cost seconds on CI,
+// enough to pass a deadline test's 10 s wait for git to start.
 const project = {
   projectId: crypto.randomUUID(),
   repoUrl: upstream.repoUrl,
   defaultBranch: 'main',
   manifestPath: 'kortix.yaml',
-  gitAuthToken: null,
+  gitAuthToken: 'local-test',
 };
 
 /** Commit `files` on top of the upstream's main and return the push it makes: old, new, and the thin pack. */
@@ -231,13 +234,25 @@ describe('the git work of a push check', () => {
   const gitCalls = () => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean) : []);
   const ran = (command: string) => gitCalls().some((call) => call.startsWith(command));
   const childPid = () => (existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8').trim()) || null : null);
-  const alive = (pid: number) => {
+  /** A zombie has exited (it writes nothing more); only its parent has not reaped it yet. */
+  const zombie = (pid: number) => {
     try {
-      process.kill(pid, 0);
-      return true;
+      if (process.platform === 'linux') {
+        const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+        return stat.slice(stat.lastIndexOf(')') + 2).startsWith('Z');
+      }
+      return execFileSync('ps', ['-o', 'stat=', '-p', String(pid)]).toString().trim().startsWith('Z');
     } catch {
       return false;
     }
+  };
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+    return !zombie(pid);
   };
   async function waitFor(ready: () => boolean, ms: number): Promise<boolean> {
     for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => realSetTimeout(resolve, 10))) {

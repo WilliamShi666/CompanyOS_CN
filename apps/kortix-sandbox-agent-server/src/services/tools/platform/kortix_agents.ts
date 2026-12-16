@@ -44,7 +44,7 @@ function flat(block: Record<string, unknown> | null | undefined): Record<string,
  */
 const PUT_KEYS = new Set([
   'enabled', 'tools', 'sandbox', 'space', 'connectors', 'connectors_required', 'policy_sets', 'secrets', 'skills', 'apps',
-  'kortix_permissions', 'subagents', 'commands', 'extensions', 'codemode', 'repository_access', 'workspace', 'file', 'behavior',
+  'kortix_permissions', 'commands', 'extensions', 'codemode', 'repository_access', 'workspace', 'file', 'behavior',
 ])
 
 async function list(context: PlatformToolContext) {
@@ -283,7 +283,7 @@ function blockFrom(args: Record<string, any>, base: Record<string, unknown>): Re
   delete behavior.mode
   delete behavior.hidden
   if (Object.keys(behavior).length > 0) block.behavior = behavior
-  for (const key of ['connectors', 'secrets', 'apps', 'skills', 'tools', 'kortix_permissions', 'subagents'] as const) {
+  for (const key of ['connectors', 'secrets', 'apps', 'skills', 'tools', 'kortix_permissions'] as const) {
     if (args[key] === undefined) continue
     // A model writes "every" or "nothing" as a one-item list; kortix.yaml refuses `["all"]` as a skill name.
     const one = Array.isArray(args[key]) && args[key].length === 1 ? String(args[key][0]).toLowerCase() : null
@@ -373,7 +373,6 @@ export default {
       secrets: { description: 'Secret names it receives, "all" or "none".', anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] },
       apps: { description: 'App slugs it may open, "all" or "none".', anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] },
       skills: { type: 'array', items: { type: 'string' }, description: 'Skill names it may load.' },
-      subagents: { type: 'array', items: { type: 'string' }, description: 'Agents it may hand work to with the `agent` tool ("the writer passes drafts to the editor" → the writer gets ["editor"]), or ["all"]. Omitted on create: none.' },
       tools: { description: 'Tools it may use. Omitted means every tool: list only the ones the job needs (["read", "web_search"]).', anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }, { type: 'object' }] },
       kortix_permissions: { description: 'Kortix actions it may take, or "all".', anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] },
       space: { type: 'string', description: 'The space it belongs to.' },

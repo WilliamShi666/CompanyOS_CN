@@ -403,7 +403,7 @@ function ShellRow({ call }: ToolProps) {
     .join('');
   return (
     <BasicTool icon={<TerminalWindowIcon />} trigger={{ title: 'Shell', subtitle: command }}>
-      <pre data-testid="acme-shell-output" className="bg-muted overflow-x-auto rounded-md p-3 font-mono text-xs">
+      <pre data-testid="acme-shell-output" className="bg-muted overflow-x-auto rounded-lg p-3 font-mono text-xs">
         {output || 'No output yet'}
       </pre>
     </BasicTool>

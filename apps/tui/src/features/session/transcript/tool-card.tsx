@@ -30,7 +30,7 @@ export const PREVIEW_LINES = 6;
 export const WEB_RESULT_LINES = 5;
 
 function statusColor(status: ToolView['status']): string {
-  if (status === 'error') return theme.danger;
+  if (status === 'error') return theme.faint;
   if (status === 'done') return theme.ok;
   return theme.dim;
 }
@@ -112,7 +112,7 @@ function ShellRow({
         {tool.status === 'running' ? (
           <Spinner label={label} />
         ) : (
-          <text fg={failed ? theme.danger : theme.dim}>
+          <text fg={theme.dim}>
             <span fg={statusColor(state)}>{statusGlyph(state)}</span>
             {` ${label}`}
           </text>
@@ -127,7 +127,7 @@ function ShellRow({
             </text>
           ) : null}
           {model.exitCode === undefined ? null : (
-            <text fg={failed ? theme.danger : theme.faint}>{`exit ${model.exitCode}`}</text>
+            <text fg={theme.faint}>{`exit ${model.exitCode}`}</text>
           )}
         </box>
       ) : null}
@@ -235,7 +235,7 @@ function WebSearchBody({
   return (
     <box flexDirection="column">
       <Detail fg={theme.dim}>{`  “${clip(model.query, body)}”`}</Detail>
-      {model.error ? <Detail fg={theme.danger}>{`  ${clip(model.error, body)}`}</Detail> : null}
+      {model.error ? <Detail>{`  ${clip(model.error, body)}`}</Detail> : null}
       {results.map((result) => (
         <Detail
           key={result.url || result.title}
@@ -346,8 +346,8 @@ export function ToolCard({
     <box flexDirection="column">
       <CardHeader tool={tool} width={width} />
       <ToolBody model={model} width={width} />
-      {tool.status === 'error' && tool.error ? (
-        <text fg={theme.danger}>{`  ${clip(tool.error, Math.max(width - 2, 8))}`}</text>
+      {tool.status === 'error' && tool.error && !('error' in model && model.error) ? (
+        <text fg={theme.faint}>{`  ${clip(tool.error, Math.max(width - 2, 8))}`}</text>
       ) : null}
     </box>
   );

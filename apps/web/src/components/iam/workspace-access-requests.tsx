@@ -58,7 +58,7 @@ export function WorkspaceAccessRequests({
   return (
     <section className="space-y-2" data-testid="workspace-access-requests">
       <Label>{t('title', { count: requests.length })}</Label>
-      <ul className="bg-popover divide-y rounded-md border">
+      <ul className="bg-popover divide-y rounded-lg border">
         {requests.map((request) => {
           const busy = decide.isPending && decide.variables?.id === request.request_id;
           return (
@@ -73,7 +73,6 @@ export function WorkspaceAccessRequests({
               {busy ? <Loading className="text-muted-foreground size-4 shrink-0" /> : null}
               <Button
                 variant="ghost"
-                size="sm"
                 disabled={decide.isPending}
                 onClick={() => decide.mutate({ id: request.request_id, approve: false })}
               >
@@ -81,7 +80,6 @@ export function WorkspaceAccessRequests({
               </Button>
               <Button
                 variant="outline"
-                size="sm"
                 disabled={decide.isPending}
                 onClick={() => decide.mutate({ id: request.request_id, approve: true })}
               >

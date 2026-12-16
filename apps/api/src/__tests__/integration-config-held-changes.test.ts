@@ -77,27 +77,8 @@ afterAll(() => {
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Three agents: `worker` (the governed sessions' agent), `narrow` (less) and `wide` (also `project.skill.write`). */
-const ROSTER = [
-  'default_agent: worker',
-  'agents:',
-  '  worker:',
-  '    tools: "*"',
-  '    kortix_permissions: [project.agent.write, project.file.write]',
-  '    connectors: []',
-  '    secrets: []',
-  '  wide:',
-  '    tools: "*"',
-  '    kortix_permissions: [project.agent.write, project.file.write, project.skill.write]',
-  '    connectors: []',
-  '    secrets: []',
-  '  narrow:',
-  '    tools: "*"',
-  '    kortix_permissions: [project.agent.write]',
-  '    connectors: []',
-  '    secrets: []',
-  '',
-].join('\n');
+/** Three agents (`worker`, `wide`, `narrow`) and the Kortix connector rule that lets agents configure them. */
+const { ROSTER } = await import('./helpers/held-change-fixtures');
 
 /** Synthetic, assembled at runtime: no literal a secret scanner flags. */
 const FAKE_TOKEN = ['ghp', Array.from({ length: 36 }, (_, i) => 'aB3dE5gH7jK9mN2pQ4sT6vW8yZ'[(i * 7) % 26]).join('')].join('_');

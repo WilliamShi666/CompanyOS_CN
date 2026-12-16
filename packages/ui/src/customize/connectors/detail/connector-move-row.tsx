@@ -88,7 +88,6 @@ export function ConnectorMoveRow({
       >
         {canWrite ? (
           <Button
-            size="sm"
             variant="secondary"
             className="gap-1.5"
             onClick={start}

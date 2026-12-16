@@ -162,10 +162,14 @@ describe('agents', () => {
     expect(skill.warnings.map((issue) => issue.path)).toContain('agents.researcher.skills');
   });
 
-  test('subagents name other declared subagents', () => {
-    expect(errorPaths(swap('subagents: [researcher]', 'subagents: [nobody]'))).toContain('agents.assistant.subagents');
-    expect(errorPaths(swap('subagents: [researcher]', 'subagents: [assistant]'))).toContain('agents.assistant.subagents');
-    expect(errorPaths(swap('    description: Looks up an account\'s history.\n', '    description: Looks up an account\'s history.\n    enabled: false\n'))).toContain('agents.assistant.subagents');
+  test('a subagents line is a deprecation warning, never an error', () => {
+    const result = check(swap('    commands: [weekly-report, summarize]\n', '    subagents: [nobody]\n    commands: [weekly-report, summarize]\n'));
+    expect(result.errors).toEqual([]);
+    expect(result.warnings.map((issue) => [issue.path, issue.fix])).toEqual([['agents.assistant.subagents', 'agent-subagents']]);
+  });
+
+  test('a permission.task rule is an error: which agents an agent calls is a Kortix rule', () => {
+    expect(errorPaths(swap('      external_directory: deny\n', '      external_directory: deny\n      task: deny\n'))).toContain('agents.assistant.permission.task');
   });
 
   test('skills and extensions take { exclude: [...] }: everything but the named ones', () => {
@@ -177,7 +181,7 @@ describe('agents', () => {
     expect(errorPaths(swap('skills: [triage-rules, kortix-system]', 'skills: { exclude: triage-rules }'))).toContain('agents.researcher.skills');
   });
 
-  test('subagents and commands do not take the exclude form', () => {
+  test('commands do not take the exclude form', () => {
     expect(errorPaths(swap('commands: [weekly-report, summarize]', 'commands: { exclude: [summarize] }'))).toContain('agents.assistant.commands');
   });
 
@@ -391,7 +395,7 @@ describe('"*" is the canonical "every" value; `all` stays its alias', () => {
       expect(check(swap(`    ${key}: all\n`, `    ${key}: "*"\n`)).errors).toEqual([]);
       expect(check(swap(`    ${key}: all\n`, `    ${key}: ["*"]\n`)).errors).toEqual([]);
     }
-    for (const [from, key] of [['subagents: [researcher]', 'subagents'], ['commands: [weekly-report, summarize]', 'commands'], ['extensions: [audit, web-access]', 'extensions'], ['secrets: [HELPDESK_TOKEN]', 'secrets'], ['kortix_permissions: [project.session.start]', 'kortix_permissions']] as const) {
+    for (const [from, key] of [['commands: [weekly-report, summarize]', 'commands'], ['extensions: [audit, web-access]', 'extensions'], ['secrets: [HELPDESK_TOKEN]', 'secrets'], ['kortix_permissions: [project.session.start]', 'kortix_permissions']] as const) {
       expect(check(swap(from, `${key}: "*"`)).errors).toEqual([]);
       expect(check(swap(from, `${key}: all`)).errors).toEqual([]);
     }
@@ -545,12 +549,10 @@ describe('mode restricts nothing', () => {
     '    mode: primary',
     '    prompt: Lead.',
     '    tools: "*"',
-    '    subagents: [helper, side]',
     '  helper:',
     '    mode: subagent',
     '    prompt: Help.',
     '    tools: "*"',
-    '    subagents: [lead]',
     '  side:',
     '    mode: all',
     '    hidden: true',
@@ -559,7 +561,7 @@ describe('mode restricts nothing', () => {
     '',
   ].join('\n');
 
-  test('a subagent default and a primary agent in a subagents list are no error; each mode and hidden line warns', () => {
+  test('a subagent default is no error; each mode and hidden line warns', () => {
     const result = validateManifest(yaml);
     expect(result.issues.filter((i) => i.severity === 'error')).toEqual([]);
     expect(result.issues.filter((i) => i.severity === 'warning').map((i) => [i.path, i.fix])).toEqual([

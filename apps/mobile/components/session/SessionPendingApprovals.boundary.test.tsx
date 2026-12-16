@@ -25,6 +25,7 @@ await mockGraph(
     'lib/review/review-verdict',
     'lib/review/review-meta',
     'lib/review/review-optimistic',
+    'lib/review/review-v2',
     'lib/session/connector-handoff',
   ],
   {
@@ -47,6 +48,8 @@ await mockGraph(
       }),
     },
     'components/ui/button': { Button: host('button') },
+    // ReviewDetailSheet asks before undoing a merge (#14605): this boundary never opens that dialog.
+    'components/kortix/confirm-dialog': { useConfirmDialog: () => ({ confirm() {}, dialog: null }) },
     'components/ui/text': { Text: host('text') },
     'components/kortix/sheet-parts': {
       SheetFooter: host('footer'),

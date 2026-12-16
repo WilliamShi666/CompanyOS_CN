@@ -62,7 +62,7 @@ export function CostRangeTabs({
         onChange(resolvePreset(next as Exclude<CostRangePreset, 'custom'>, new Date()));
       }}
     >
-      <TabsList type="secondary" size="xs" aria-label={tI18nComplete.raw('text0a5d5c335cd8')}>
+      <TabsList type="secondary" size="sm" aria-label={tI18nComplete.raw('text0a5d5c335cd8')}>
         {PRESETS.map((preset) => (
           <TabsTrigger key={preset} value={preset} className="tabular-nums">
             {preset}

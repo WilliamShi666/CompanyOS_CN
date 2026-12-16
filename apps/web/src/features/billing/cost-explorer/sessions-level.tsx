@@ -329,7 +329,7 @@ export function SessionsLevelTable({
     return (
       <div className="space-y-2" aria-label={tI18nComplete.raw('textd8f2d0579d1a')}>
         {Array.from({ length: 5 }, (_, index) => (
-          <Skeleton key={index} className="h-12 w-full rounded-md" />
+          <Skeleton key={index} className="h-12 w-full rounded-lg" />
         ))}
       </div>
     );
@@ -487,7 +487,6 @@ export function SessionsLevelTable({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               disabled={offset === 0}
               onClick={onPreviousPage}
             >
@@ -496,7 +495,6 @@ export function SessionsLevelTable({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               disabled={data.next_offset == null}
               onClick={onNextPage}
             >

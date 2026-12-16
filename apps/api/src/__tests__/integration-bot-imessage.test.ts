@@ -1,6 +1,6 @@
 /**
  * Integration test (real local PostgreSQL): the Bots-over-iMessage tables
- * (flag `kortix_bot` plus a configured iMessage provider; iMessage has no flag
+ * (flag `kortix_v2_ux` plus a configured iMessage provider; iMessage has no flag
  * of its own) and the rules that hold in the database.
  *
  * - A pairing code is single use: two concurrent claims win once; an expired
@@ -130,7 +130,7 @@ async function codeExists(code: string): Promise<boolean> {
 }
 
 beforeAll(async () => {
-  // The `local` provider makes iMessage available outside prod; `kortix_bot` is the only flag.
+  // The `local` provider makes iMessage available outside prod; `kortix_v2_ux` is the only flag.
   config.IMESSAGE_PROVIDER = 'local';
   config.IMESSAGE_WEBHOOK_SECRET = 'whsec-integration-test';
   config.IMESSAGE_LINE_HANDLE = '+15550100000';
@@ -147,7 +147,7 @@ beforeAll(async () => {
     accountId: ACCOUNT,
     name: 'Bots over iMessage',
     repoUrl: 'https://example.test/s.git',
-    metadata: { experimental: { kortix_bot: true }, default_agent: 'kortix' },
+    metadata: { experimental: { kortix_v2_ux: true }, default_agent: 'kortix' },
   });
   await insertIntoView(db, accountMembers, [
     { userId: OWNER, accountId: ACCOUNT, accountRole: 'owner' as const, isSuperAdmin: false },
@@ -324,12 +324,12 @@ describe('no iMessage provider on the server', () => {
     await removeImessageHandle(project, ownerActor, PRIVATE_BOT, '+15550100041');
   });
 
-  test('with kortix_bot off the gate refuses every text', async () => {
-    await db.update(projects).set({ metadata: { experimental: { kortix_bot: false }, default_agent: 'kortix' } }).where(eq(projects.projectId, PROJECT));
+  test('with kortix_v2_ux off the gate refuses every text', async () => {
+    await db.update(projects).set({ metadata: { experimental: { kortix_v2_ux: false }, default_agent: 'kortix' } }).where(eq(projects.projectId, PROJECT));
     try {
       expect(await imessageBotGate(PRIVATE_BOT, OWNER)).toEqual({ ok: false, reason: 'flag_off' });
     } finally {
-      await db.update(projects).set({ metadata: { experimental: { kortix_bot: true }, default_agent: 'kortix' } }).where(eq(projects.projectId, PROJECT));
+      await db.update(projects).set({ metadata: { experimental: { kortix_v2_ux: true }, default_agent: 'kortix' } }).where(eq(projects.projectId, PROJECT));
     }
     expect((await imessageBotGate(PRIVATE_BOT, OWNER)).ok).toBe(true);
   });
@@ -362,7 +362,7 @@ describe('inbound: only an iMessage is acted on', () => {
     expect(await throttleCount('+15550100041')).toBeNull();
 
     await handleImessageInbound(inbound('+15550100042', 'hello'));
-    expect(await sentTo('+15550100042')).toEqual(["This number isn't connected. Open a Bot's settings in Kortix to connect."]);
+    expect(await sentTo('+15550100042')).toEqual(["This number isn't connected. Open an agent's settings in Kortix to connect."]);
   });
 });
 

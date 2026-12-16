@@ -231,7 +231,7 @@ function Window({
   return (
     <div
       className={cn(
-        "bg-popover absolute flex flex-col overflow-hidden rounded-lg border",
+        "bg-popover absolute flex flex-col overflow-hidden rounded-xl border",
         quiet ? "opacity-50 shadow-xs" : "shadow-md",
       )}
       style={at(box)}
@@ -266,7 +266,7 @@ function Satellite({ box, className, children }: { box: Box; className?: string;
   if (useContext(Compact)) return null;
   return (
     <div
-      className={cn("bg-popover absolute flex flex-col rounded-lg border p-3 shadow-md", className)}
+      className={cn("bg-popover absolute flex flex-col rounded-xl border p-3 shadow-md", className)}
       style={at(box)}
     >
       {children}
@@ -324,7 +324,7 @@ function Person({
       className={cn(
         "flex shrink-0 items-center justify-center text-xs font-medium",
         FACES[size].tile,
-        square ? "rounded-md" : "rounded-full",
+        square ? "rounded-lg" : "rounded-full",
         TONES[tone],
         ring && "ring-popover ring-2",
       )}
@@ -359,7 +359,7 @@ function Agent({
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-sm bg-(--mark-tile)",
+        "inline-flex shrink-0 items-center justify-center rounded-md bg-(--mark-tile)",
         FACES[size].tile,
         className,
       )}
@@ -393,7 +393,7 @@ function FileChip({ name, className }: { name: string; className?: string }) {
   return (
     <span
       className={cn(
-        "bg-popover text-foreground flex h-7 items-center gap-1.5 self-start rounded-md border px-2 text-xs",
+        "bg-popover text-foreground flex h-7 items-center gap-1.5 self-start rounded-lg border px-2 text-xs",
         className,
       )}
     >
@@ -419,7 +419,7 @@ function Sidebar({ labels, rows = 4 }: { labels: OnboardingArtLabels; rows?: num
         <span
           key={page.id}
           className={cn(
-            "text-muted-foreground flex h-7 items-center gap-2 rounded-md px-2 text-xs",
+            "text-muted-foreground flex h-7 items-center gap-2 rounded-lg px-2 text-xs",
             page.id === "sessions" && "bg-muted text-foreground",
           )}
         >
@@ -467,7 +467,7 @@ function AloneScene({ labels }: { labels: OnboardingArtLabels }) {
           trailing={<Person initial={person.initial} tone={person.tone} />}
         >
           <div className="flex flex-1 flex-col gap-4 p-4">
-            <div className="bg-muted ml-10 flex flex-col gap-2 rounded-lg p-2.5">
+            <div className="bg-muted ml-10 flex flex-col gap-2 rounded-xl p-2.5">
               <FileChip name={NAMES.pdf} className={chip} />
               {quiet ? (
                 <Bar width="72%" strong />
@@ -483,7 +483,7 @@ function AloneScene({ labels }: { labels: OnboardingArtLabels }) {
             ) : (
               <span className="text-foreground text-xs leading-5">{labels.aloneReply}</span>
             )}
-            <div className="bg-muted ml-10 flex flex-col gap-2.5 rounded-lg p-2.5">
+            <div className="bg-muted ml-10 flex flex-col gap-2.5 rounded-xl p-2.5">
               <FileChip name={NAMES.numbers} className={chip} />
               <Bar width="56%" strong />
             </div>
@@ -587,7 +587,7 @@ function ToolCalls({
   calls?: ReadonlyArray<(typeof TOOL_CALLS)[number]>;
 }) {
   return (
-    <div className="bg-popover flex flex-col divide-y rounded-lg border">
+    <div className="bg-popover flex flex-col divide-y rounded-xl border">
       {calls.map((call) => (
         <span key={call.slug} className="flex h-9 items-center gap-2.5 px-3">
           <AppLogo slug={call.slug} />
@@ -606,7 +606,7 @@ function AppCatalog({ labels, x = GUTTER }: { labels: OnboardingArtLabels; x?: n
     <Satellite box={{ x, y: 104, w: 176 }} className="gap-3">
       <div className="grid grid-cols-4 gap-2">
         {APP_GRID.map((slug) => (
-          <span key={slug} className="bg-background flex size-8 items-center justify-center rounded-md border">
+          <span key={slug} className="bg-background flex size-8 items-center justify-center rounded-lg border">
             <AppLogo slug={slug} />
           </span>
         ))}
@@ -622,7 +622,7 @@ function ToolsScene({ labels }: { labels: OnboardingArtLabels }) {
     <>
       <Window box={HERO} title={labels.toolsTitle}>
         <div className={cn("flex flex-1 flex-col gap-4 py-4 pr-4", PAST_SATELLITE)}>
-          <span className="bg-muted text-foreground self-end rounded-lg px-3 py-2 text-xs">
+          <span className="bg-muted text-foreground self-end rounded-xl px-3 py-2 text-xs">
             {labels.toolsAsk}
           </span>
           <div className="flex items-start gap-3">
@@ -691,7 +691,7 @@ function WorkScene({ labels }: { labels: OnboardingArtLabels }) {
                 {labels.changeMeta}
               </span>
             </div>
-            <span className="bg-foreground text-background flex h-7 shrink-0 items-center rounded-md px-3 text-xs font-medium">
+            <span className="bg-foreground text-background flex h-7 shrink-0 items-center rounded-lg px-3 text-xs font-medium">
               {labels.approve}
             </span>
           </div>
@@ -795,7 +795,7 @@ function FrameworkScene() {
           <span
             key={item.name}
             className={cn(
-              "text-muted-foreground flex h-7 items-center gap-2 rounded-md pr-2 font-mono text-xs",
+              "text-muted-foreground flex h-7 items-center gap-2 rounded-lg pr-2 font-mono text-xs",
               item.active && "bg-muted text-foreground",
             )}
             style={{ paddingLeft: 8 + (item.depth ?? 0) * 16 }}
@@ -921,7 +921,7 @@ function ChatWindow({
 }) {
   return (
     <div
-      className={cn("absolute flex flex-col overflow-hidden rounded-lg border shadow-md", className)}
+      className={cn("absolute flex flex-col overflow-hidden rounded-xl border shadow-md", className)}
       style={{ ...at(CHAT), ...vars }}
     >
       {children}
@@ -969,7 +969,7 @@ function ChatButton({ primary = false, children }: { primary?: boolean; children
   return (
     <span
       className={cn(
-        "flex h-7 shrink-0 items-center gap-1 self-start rounded-md border px-2.5 text-xs font-medium",
+        "flex h-7 shrink-0 items-center gap-1 self-start rounded-lg border px-2.5 text-xs font-medium",
         primary
           ? "border-transparent bg-(--chat-button) text-(--chat-on-button)"
           : "bg-popover text-foreground",
@@ -1006,7 +1006,7 @@ function Working({ labels }: { labels: OnboardingArtLabels }) {
 /** The finished work: a change request the team approves from the thread. */
 function ChangeRequest({ channel, labels }: { channel: OnboardingArtChannel; labels: OnboardingArtLabels }) {
   return (
-    <div className="bg-popover flex flex-col gap-2.5 rounded-lg border p-2.5">
+    <div className="bg-popover flex flex-col gap-2.5 rounded-xl border p-2.5">
       <div className="flex items-start gap-2">
         <GitPullRequestIcon weight="fill" className="text-kortix-green mt-0.5 size-4 shrink-0" />
         <div className="flex min-w-0 flex-col">
@@ -1030,7 +1030,7 @@ function SlackApp({ labels, children }: ChatAppProps) {
     <ChatWindow vars={SLACK_UI}>
       <div className="relative flex h-7 shrink-0 items-center border-b border-(--slack-ink)/10 bg-(--slack-bar) px-3 text-(--slack-ink)">
         <TrafficLights />
-        <span className="absolute inset-x-0 mx-auto flex h-5 w-56 items-center gap-1.5 rounded-md bg-(--slack-ink)/20 px-2">
+        <span className="absolute inset-x-0 mx-auto flex h-5 w-56 items-center gap-1.5 rounded-lg bg-(--slack-ink)/20 px-2">
           <MagnifyingGlassIcon weight="bold" className="size-3 opacity-70" />
           <span className="h-1.5 w-14 rounded-full bg-(--slack-ink)/40" />
         </span>
@@ -1049,7 +1049,7 @@ function SlackApp({ labels, children }: ChatAppProps) {
               <span
                 key={name}
                 className={cn(
-                  "flex h-7 items-center gap-1.5 rounded-md px-2",
+                  "flex h-7 items-center gap-1.5 rounded-lg px-2",
                   name === CHANNEL ? "bg-(--slack-open) font-medium" : "opacity-70",
                 )}
               >
@@ -1112,7 +1112,7 @@ function TeamsApp({ labels, children }: ChatAppProps) {
     <ChatWindow vars={TEAMS_UI}>
       <div className="bg-muted relative flex h-7 shrink-0 items-center px-3">
         <TrafficLights />
-        <span className="bg-popover absolute inset-x-0 mx-auto flex h-5 w-56 items-center gap-1.5 rounded-md border px-2">
+        <span className="bg-popover absolute inset-x-0 mx-auto flex h-5 w-56 items-center gap-1.5 rounded-lg border px-2">
           <MagnifyingGlassIcon weight="bold" className="text-muted-foreground size-3" />
           <span className="bg-muted-foreground/30 h-1.5 w-14 rounded-full" />
         </span>
@@ -1130,7 +1130,7 @@ function TeamsApp({ labels, children }: ChatAppProps) {
         </div>
         <div className="bg-accent flex w-28 shrink-0 flex-col border-r p-2 text-xs">
           <span className="text-foreground flex h-8 items-center gap-2 font-semibold">
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-(--teams-brand) text-(--chat-on-button)">
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-(--teams-brand) text-(--chat-on-button)">
               {NAMES.company.charAt(0)}
             </span>
             {NAMES.company}
@@ -1139,7 +1139,7 @@ function TeamsApp({ labels, children }: ChatAppProps) {
             <span
               key={name}
               className={cn(
-                "flex h-7 items-center rounded-md px-2 capitalize",
+                "flex h-7 items-center rounded-lg px-2 capitalize",
                 name === CHANNEL
                   ? "bg-background text-foreground font-medium shadow-xs"
                   : "text-muted-foreground",
@@ -1158,7 +1158,7 @@ function TeamsApp({ labels, children }: ChatAppProps) {
             <span className="text-muted-foreground">{labels.teamsFiles}</span>
           </div>
           <div className={cn("bg-accent flex flex-1 flex-col pt-3 pl-3", gap)}>
-            <div className="bg-popover flex flex-col divide-y rounded-md border shadow-xs">
+            <div className="bg-popover flex flex-col divide-y rounded-lg border shadow-xs">
               <div className="p-2.5">
                 <Post
                   face={
@@ -1225,7 +1225,7 @@ function EmailApp({ labels, children }: ChatAppProps) {
       </div>
       <div className="flex min-h-0 flex-1">
         <div className="flex w-11 shrink-0 flex-col items-center gap-1">
-          <span className="mb-2 flex size-8 items-center justify-center rounded-lg bg-(--mail-accent) text-(--mail-on-accent)">
+          <span className="mb-2 flex size-8 items-center justify-center rounded-xl bg-(--mail-accent) text-(--mail-on-accent)">
             <PencilSimpleIcon weight="bold" className="size-4" />
           </span>
           {MAIL_RAIL.map(({ id, Icon }) => (
@@ -1240,7 +1240,7 @@ function EmailApp({ labels, children }: ChatAppProps) {
             </span>
           ))}
         </div>
-        <div className={cn("bg-popover mr-2 flex min-w-0 flex-1 flex-col rounded-t-lg pl-4", gap)}>
+        <div className={cn("bg-popover mr-2 flex min-w-0 flex-1 flex-col rounded-t-xl pl-4", gap)}>
           <span className="text-foreground pt-3 pb-1 text-base">{labels.toolsTitle}</span>
           <div className="flex flex-col divide-y">
             {children ? (
@@ -1295,14 +1295,14 @@ function SessionCard({ channel, labels }: { channel: OnboardingArtChannel; label
         <ChatsCircleIcon weight="fill" className="size-3.5 shrink-0" />
         {labels.sessions}
       </span>
-      <span className="bg-muted text-foreground flex h-8 items-center gap-2 rounded-md px-2 text-xs">
+      <span className="bg-muted text-foreground flex h-8 items-center gap-2 rounded-lg px-2 text-xs">
         <Agent size="sm" />
         <span className="min-w-0 flex-1 truncate">{labels.toolsTitle}</span>
         <Logo className="size-3.5 shrink-0" />
       </span>
       {["64%", "48%"].map((width) => (
         <span key={width} className="flex h-8 items-center gap-2 px-2">
-          <span className="bg-muted size-5 shrink-0 rounded-sm" />
+          <span className="bg-muted size-5 shrink-0 rounded-md" />
           <Bar width={width} />
         </span>
       ))}

@@ -137,7 +137,7 @@ export function BasicsSection({
       >
         <Input
           aria-label={tSpace('space')}
-          className="h-9 w-full sm:max-w-56"
+          className="w-full sm:max-w-56"
           value={draft.space ?? ''}
           placeholder={tSpace('spacePlaceholder')}
           onChange={(e) => set('space', e.target.value.toLowerCase() || undefined)}
@@ -247,7 +247,7 @@ export function ModelSection({
               value={oc.variant ?? ''}
               placeholder={tI18nComplete.raw('text352a25678fb9')}
               variant="popover"
-              className="h-9 w-full text-sm"
+              className="w-full text-sm"
               onChange={(e) => setOc('variant', e.target.value)}
             />
           </SettingRow>
@@ -288,10 +288,10 @@ export function ModelSection({
             label={tI18nComplete.raw('text561257c019e5')}
             help={tI18nComplete.raw('textad63817393a7')}
           >
-            <Disclosure variant="outline" className="overflow-hidden rounded-md">
+            <Disclosure variant="outline" className="overflow-hidden rounded-lg">
               <DisclosureTrigger variant="outline">
                 <Button
-                  variant="popover"
+                  variant="ghost"
                   className="flex w-full items-center justify-between gap-3 rounded-none text-sm font-normal"
                 >
                   <span className="min-w-0 truncate">
@@ -356,7 +356,7 @@ export function ModelSection({
             value={oc.steps ?? ''}
             placeholder={tI18nComplete.raw('textf7fcff0d8fea')}
             variant="popover"
-            className="h-9 w-full text-sm tabular-nums"
+            className="w-full text-sm tabular-nums"
             onChange={(e) =>
               setOc('steps', e.target.value ? Math.max(1, Number(e.target.value)) : undefined)
             }

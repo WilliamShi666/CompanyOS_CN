@@ -31,7 +31,7 @@ import { MANIFEST_SYNTAX_ISSUE_PATH, yamlErrorSummary } from './format';
 import { legacyFormatMessage, legacyFormatOf } from './legacy';
 import { areValidConditions, isValidMatcher, MAX_CONDITIONS_PER_POLICY } from './policy-rules';
 import { parseConnectorHeaders } from './connector-headers';
-import { normalizeImportPath } from './imports';
+import { type ManifestSourceFile, normalizeImportPath } from './imports';
 import { appDisplayIssues, appReleaseConfigIssues, resolveAppReleaseConfig } from '@kortix/shared/app-config';
 import { appReleaseInputFromBlock } from './app-config';
 import { parseChangeRequestFilter, parseTriggerFilter } from './trigger-filter';
@@ -132,7 +132,9 @@ export {
 
 export {
   MANIFEST_FILENAME,
+  MANIFEST_DOCUMENT_OPTIONS,
   MANIFEST_SYNTAX_ISSUE_PATH,
+  MANIFEST_YAML_OPTIONS,
   ManifestSyntaxError,
   isManifestSyntaxError,
   yamlErrorSummary,
@@ -178,11 +180,18 @@ export {
   isValidMatcher,
 } from './policy-rules';
 export {
+  ACCOUNT_OWNER_ID_RE,
+  AGENT_ACCOUNT_KEYS,
+  AGENT_ACCOUNT_LABEL_MAX,
+  AGENT_OWN_POLICY_SET_PREFIX,
+  MAX_AGENT_ACCOUNTS_PER_CONNECTOR,
   MAX_POLICY_SETS_PER_CONNECTOR,
   MAX_RULES_PER_POLICY_SET,
+  OWN_POLICY_SET_REF,
   POLICY_SETS_UNSUPPORTED_PROVIDERS,
   POLICY_SET_NAME_RE,
   RESERVED_POLICY_SET_NAME,
+  agentOwnPolicySetName,
   policySetNameError,
 } from './policy-sets';
 export { normalizeTriggerEntry, normalizeTriggerList } from './trigger-shape';
@@ -307,14 +316,25 @@ export {
   RUNTIME_BUILTIN_AGENTS,
   REGISTRY_NAME_MAX,
   REGISTRY_NAME_RE,
+  RESERVED_AGENT_NAMES,
+  isReservedAgentName,
 } from './constants';
+
+export {
+  isCanonicalRepoPath,
+  NON_CANONICAL_PATH_SEVERITY,
+  type RepositoryPathVisit,
+  walkRepositoryPaths,
+} from './repo-paths';
 
 export {
   AGENT_BLOCK_KEYS_V3,
   AGENT_TITLE_MAX_LENGTH,
   AGENT_RUN_TIMEOUT_DEFAULT_SECONDS,
   AGENT_RUN_TIMEOUT_MAX_SECONDS,
+  type AgentAccountV3,
   type AgentBlockV3,
+  type AgentInlinePolicySetV3,
   type AgentToolsV3,
   type CodemodeV3,
   type CommandV3,
@@ -391,6 +411,14 @@ export interface ManifestIssue {
   severity: 'error' | 'warning';
   /** A key the format does not have. A running project ignores it. */
   unknownKey?: true;
+  /**
+   * A finding a save may not add, where a file that already holds it keeps
+   * working (Drive-style Access Plan A7.8): a reserved agent name, a
+   * repository path no reader opens as written. A running project applies the
+   * file as if it were not there (`usableManifest`), and a save is refused
+   * for it only when its base does not hold it too ({@link newManifestErrors}).
+   */
+  newOnly?: true;
   /** A deprecated shape: the id of the rewrite (`DEPRECATIONS`) that `kortix validate --fix` applies. */
   fix?: string;
   /** Optional 1-indexed line within the original YAML text. */
@@ -424,7 +452,7 @@ export function usableManifest(raw: Record<string, unknown> | null, issues: read
   const out = structuredClone(raw);
   const drop = new Map<string, Set<string>>();
   for (const issue of issues) {
-    if (issue.severity !== 'error' || issue.unknownKey) continue;
+    if (issue.severity !== 'error' || issue.unknownKey || issue.newOnly) continue;
     const m = /^()([a-z_]+)(?:\.([^.[]+)|\[(\d+)\])?/.exec(issue.path);
     const collection = m?.[2] ?? '';
     const id = m?.[3] ?? m?.[4];
@@ -460,6 +488,28 @@ export function usableManifest(raw: Record<string, unknown> | null, issues: read
       : Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([name]) => !ids.has(name)));
   }
   return out;
+}
+
+/**
+ * The errors of `issues` (a save's validation) that refuse the save: every
+ * error, except a `newOnly` one its base's validation (`baseIssues`) holds
+ * too, by path and message, each counted once (list indexes ignored, as a
+ * reorder moves them). With no base (a new file, a base that does not
+ * read), every error refuses.
+ */
+export function newManifestErrors(issues: readonly ManifestIssue[], baseIssues: readonly ManifestIssue[] | null): ManifestIssue[] {
+  const key = (issue: ManifestIssue) => `${issue.path}\u0000${issue.message}`.replace(/\[\d+\]/g, '[]');
+  const standing = new Map<string, number>();
+  for (const issue of baseIssues ?? []) {
+    if (issue.severity === 'error' && issue.newOnly) standing.set(key(issue), (standing.get(key(issue)) ?? 0) + 1);
+  }
+  return issues.filter((issue) => {
+    if (issue.severity !== 'error') return false;
+    if (!issue.newOnly) return true;
+    const left = standing.get(key(issue)) ?? 0;
+    standing.set(key(issue), left - 1);
+    return left <= 0;
+  });
 }
 
 export interface ManifestValidationResult {
@@ -876,6 +926,46 @@ export function deprecationIssues(text: string): ManifestIssue[] {
   const issues = applyDeprecations(doc).map(deprecationIssue);
   locateIssues(text, issues);
   return issues;
+}
+
+/** The directory of agent files, beside the root manifest: `agents/<name>.yaml` holds agent `<name>`. */
+export const AGENT_FILES_DIR = 'agents';
+
+/**
+ * One file per agent. An imported file at `agents/<name>.yaml` (or `.yml`),
+ * beside the root manifest, declares exactly one agent, keyed `<name>`, and
+ * no other key: the file is the whole agent, prompt and permission lines
+ * included, so it can be shared on its own. Warnings only: agents in the root
+ * manifest, and imported files outside `agents/`, stay valid. `files` is
+ * `ResolvedManifest.files` (the root first). Each issue carries the `file`
+ * that holds it, as `files` names it, and its line when that file's `text`
+ * was read.
+ */
+export function agentFileIssues(files: readonly ManifestSourceFile[]): Array<ManifestIssue & { file: string }> {
+  const [root, ...imported] = files;
+  if (!root) return [];
+  const dir = `${root.path.slice(0, root.path.lastIndexOf('/') + 1)}${AGENT_FILES_DIR}/`;
+  const out: Array<ManifestIssue & { file: string }> = [];
+  for (const file of imported) {
+    const match = file.path.startsWith(dir) ? /^([^/]+)(\.ya?ml)$/i.exec(file.path.slice(dir.length)) : null;
+    if (!match) continue;
+    const stem = match[1]!;
+    const ext = match[2]!;
+    const issues: ManifestIssue[] = [];
+    const lead = `${file.path} is an agent file: it holds one agent, keyed "${stem}".`;
+    const warn = (path: string, fix: string): void => void issues.push({ path, message: `${lead} ${fix}`, severity: 'warning' });
+    for (const key of Object.keys(file.raw)) {
+      if (key !== 'agents') warn(key, `Move \`${key}\` to ${root.path}.`);
+    }
+    const agents = isTable(file.raw.agents) ? Object.keys(file.raw.agents) : [];
+    const others = agents.filter((agent) => agent !== stem);
+    if (agents.length === 0) warn('agents', `Declare \`agents: { ${stem}: … }\` in it, or move the file out of ${dir}.`);
+    else if (others.length === 1 && agents.length === 1) warn(`agents.${others[0]}`, `Rename agent "${others[0]}" to "${stem}", or rename the file to ${dir}${others[0]}${ext}.`);
+    else for (const agent of others) warn(`agents.${agent}`, `Move agent "${agent}" to its own file, ${dir}${agent}${ext}.`);
+    if (file.text !== undefined) locateIssues(file.text, issues);
+    out.push(...issues.map((issue) => ({ ...issue, file: file.path })));
+  }
+  return out;
 }
 
 /** The current manifest reference, named in every retired-format error. */

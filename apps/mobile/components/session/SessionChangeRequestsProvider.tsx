@@ -46,9 +46,18 @@ export function SessionChangeRequestsProvider({ projectId, sessionId, busy, chil
     return map;
   }, [records.data]);
 
+  // One revert at a time. On iOS the native alert closes on the tap, so a
+  // second Revert can be tapped while the first runs: it is ignored, and the
+  // target stays until the revert succeeds or the user cancels. Otherwise the
+  // first revert's error would show under the second request's title.
+  const requestRevert = React.useCallback(
+    (cr: ChangeRequest) => setReverting((current) => current ?? cr),
+    [],
+  );
+
   const value = React.useMemo<SessionChangeRequestsValue>(
-    () => ({ recordOf: (crId) => byId.get(crId), canMerge, requestRevert: setReverting }),
-    [byId, canMerge],
+    () => ({ recordOf: (crId) => byId.get(crId), canMerge, requestRevert }),
+    [byId, canMerge, requestRevert],
   );
 
   return (

@@ -114,10 +114,10 @@ export function RememberPopover({
             </FieldDescription>
           </Field>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline-ghost" size="sm" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               {t('editor.cancel')}
             </Button>
-            <Button type="submit" size="sm" disabled={!text.trim() || add.isPending} aria-busy={add.isPending || undefined}>
+            <Button type="submit" disabled={!text.trim() || add.isPending} aria-busy={add.isPending || undefined}>
               {add.isPending ? <Loading className="size-4 shrink-0" /> : null}
               {t('remember.send')}
             </Button>

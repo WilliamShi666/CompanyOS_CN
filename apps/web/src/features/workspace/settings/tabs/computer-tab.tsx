@@ -114,7 +114,6 @@ export function ComputerTab({ projectId }: { projectId: string }) {
             <SettingsRow label={t('thisComputer')} description={tPage('oneClickDescription')}>
               <Button
                 type="button"
-                size="sm"
                 className="gap-1.5"
                 disabled={connectDesktop.isPending}
                 onClick={() => connectDesktop.mutate({ reauth: stale })}
@@ -135,7 +134,6 @@ export function ComputerTab({ projectId }: { projectId: string }) {
             >
               <Button
                 type="button"
-                size="sm"
                 className="gap-1.5"
                 onClick={() => startDownload(desktopDownloadUrl())}
               >
@@ -148,7 +146,6 @@ export function ComputerTab({ projectId }: { projectId: string }) {
             <Button
               type="button"
               variant="secondary"
-              size="sm"
               className="gap-1.5"
               onClick={copyCliCommand}
             >

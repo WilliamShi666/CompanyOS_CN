@@ -9,6 +9,9 @@
 import { flow } from '../core/flow';
 import { waitForStatus } from '../core/poll';
 import type { FlowContext, Principal } from '../core/types';
+import { openWorld } from '../fixtures/agent-principals';
+import { asPlatformAdmin } from '../fixtures/enterprise-access';
+import { setFeatureAsOperator } from '../fixtures/feature-flags';
 
 
 /**
@@ -637,6 +640,110 @@ flow(
       });
     } finally {
       if (admin) await setOverrides({ driveProjectBytes: null, driveAccountBytes: null }).catch(() => undefined);
+    }
+  },
+);
+
+// ─── DRIVE-7: the config in Files while path_access is on ────────────────────
+
+/** A split config: the root imports `agents/`, one agent file, one workflow. Synthetic. */
+const CONFIG_TREE_START: Record<string, string> = {
+  'kortix.yaml': ['project:', '  name: example-org-files', 'default_agent: worker', 'imports:', '  - agents/', ''].join('\n'),
+  'agents/worker.yaml': ['agents:', '  worker:', '    description: The sessions agent.', '    tools: "*"', '    kortix_permissions: [project.read, project.file.read]', ''].join('\n'),
+  'workflows/daily.md': '# daily\n\nA synthetic workflow.\n',
+};
+
+const fail = (what: string, got: unknown): never => {
+  throw new Error(`${what}; got ${typeof got === 'string' ? got : JSON.stringify(got)}`);
+};
+
+flow(
+  'DRIVE-7',
+  {
+    domain: 'drives',
+    // The local stack's fake Platinum serves config volumes, not Drive storage: the Drive part of Files reads empty.
+    requires: ['database', 'configVolume'],
+    timeoutMs: 180_000,
+    routes: [
+      'POST /v1/admin/api/projects/:id/config-volume/import',
+      'PUT /v1/admin/api/projects/:id/features',
+      'GET /v1/workspaces/:projectId/config/versions',
+      'GET /v1/drives',
+      'GET /v1/drives/:driveId/files',
+      'GET /v1/drives/:driveId/files/content',
+      'PUT /v1/drives/:driveId/files/content',
+      'POST /v1/drives/:driveId/files/move',
+      'POST /v1/drives/:driveId/files/mkdir',
+    ],
+  },
+  async (ctx) => {
+    const { project, world } = await openWorld(ctx);
+    const operator = asPlatformAdmin(ctx);
+    const owner = ctx.client.as(ctx.P.OWNER);
+    const head = async () =>
+      (await owner.get('/v1/workspaces/:projectId/config/versions', { params: { projectId: project.id }, query: { limit: 1 } })).status(200).json<{ versions: Array<{ id: string }> }>().versions[0]!.id;
+    let driveId = '';
+    const at = (path: string) => ({ params: { driveId }, query: { path } });
+    const listed = (r: { json<T>(): T }) => r.json<{ entries: Array<{ path: string; type: string; access: string }> }>().entries;
+    try {
+      await ctx.step('the config (kortix.yaml importing agents/, agents/worker.yaml, workflows/daily.md) is committed to main', async () => {
+        await world.commitToMain(CONFIG_TREE_START, 'ke2e: a split config for Files');
+      });
+
+      await ctx.step('the operator imports it into a config volume, turns config_volume on, then path_access on → 200 each', async () => {
+        (await operator.post('/v1/admin/api/projects/:id/config-volume/import', undefined, { params: { id: project.id } })).status(200).body().has('$.status', 'imported');
+        await setFeatureAsOperator(ctx, project.id, 'config_volume', true);
+        (await operator.put('/v1/admin/api/projects/:id/features', { feature: 'path_access', enabled: true }, { params: { id: project.id } })).status(200).body().has('$.enabled', true);
+      });
+
+      await ctx.step('OWNER opens Files: the root lists one config folder, /Config, with manage access beside the Drive (AD81)', async () => {
+        driveId = (await owner.get('/v1/drives', { query: { projectId: project.id } })).status(200).json<{ drives: Array<{ driveId: string }> }>().drives[0]!.driveId;
+        const tops = listed((await owner.get('/v1/drives/:driveId/files', at('/'))).status(200)).filter((e) => ['/Agents', '/Skills', '/Config'].includes(e.path));
+        const want = [{ path: '/Config', type: 'dir', access: 'manage' }];
+        if (JSON.stringify(tops.map(({ path, type, access }) => ({ path, type, access }))) !== JSON.stringify(want)) fail('the config tree folders', tops);
+      });
+
+      await ctx.step('/Config/agents lists worker.yaml; /Config/workflows/daily.md reads the committed bytes, its ETag the config head', async () => {
+        const agents = listed((await owner.get('/v1/drives/:driveId/files', at('/Config/agents'))).status(200)).map((e) => e.path);
+        if (agents.join(',') !== '/Config/agents/worker.yaml') fail('/Config/agents lists one agent file', agents);
+        const read = (await owner.get('/v1/drives/:driveId/files/content', at('/Config/workflows/daily.md'))).status(200);
+        if (read.text() !== CONFIG_TREE_START['workflows/daily.md']) fail('the bytes of the volume head', read.text());
+        const current = await head();
+        if (read.header('etag') !== `"${current}"`) fail(`the ETag names the head ${current}`, read.header('etag'));
+      });
+
+      await ctx.step('OWNER saves it with If-Match → 200, a new config version; it reads back; the old ETag again → 409 config_conflict', async () => {
+        const before = await head();
+        const edited = '# daily\n\nEdited in Files.\n';
+        const saved = (await owner.put('/v1/drives/:driveId/files/content', edited, { ...at('/Config/workflows/daily.md'), raw: true, headers: { 'if-match': `"${before}"` } })).status(200);
+        const after = await head();
+        if (after === before || saved.json<{ version: string }>().version !== `"${after}"`) fail('the save is the new head', { before, after, body: saved.json() });
+        const back = (await owner.get('/v1/drives/:driveId/files/content', at('/Config/workflows/daily.md'))).status(200).text();
+        if (back !== edited) fail('the saved bytes read back', back);
+        (await owner.put('/v1/drives/:driveId/files/content', 'stale\n', { ...at('/Config/workflows/daily.md'), raw: true, headers: { 'if-match': `"${before}"` } }))
+          .status(409)
+          .body()
+          .has('$.code', 'config_conflict');
+        if ((await head()) !== after) fail('the stale save saved nothing', await head());
+      });
+
+      await ctx.step('a move between the config tree and the Drive → 409 files_move_crosses_config; a Drive folder named config → 409 files_reserved_name_taken', async () => {
+        (await owner.post('/v1/drives/:driveId/files/move', { from: '/Config/workflows/daily.md', to: '/Team/daily.md' }, { params: { driveId } }))
+          .status(409)
+          .body()
+          .has('$.code', 'files_move_crosses_config');
+        (await owner.post('/v1/drives/:driveId/files/mkdir', { path: '/config' }, { params: { driveId } }))
+          .status(409)
+          .body()
+          .has('$.code', 'files_reserved_name_taken');
+      });
+
+      await ctx.step('ANON → 401 and NONMEMBER → 403/404 on the config tree', async () => {
+        (await ctx.client.as(ctx.P.ANON).get('/v1/drives/:driveId/files', at('/Config'))).status(401);
+        (await ctx.client.as(ctx.P.NONMEMBER).get('/v1/drives/:driveId/files/content', at('/Config/kortix.yaml'))).status([403, 404]);
+      });
+    } finally {
+      await world.close();
     }
   },
 );

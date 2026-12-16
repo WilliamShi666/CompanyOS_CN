@@ -18,6 +18,7 @@ import {
   type StorySlug,
 } from '@/features/marketing/stories/registry';
 import { someday } from '@/features/marketing/stories/someday/content';
+import { theMeter } from '@/features/marketing/stories/the-meter/content';
 
 import { STORY_SCENES } from '../film/films/stories/scenes';
 import { StoryScene } from '../film/films/stories/story-scene';
@@ -71,6 +72,13 @@ const STORY_CARDS: Record<StorySlug, StoryCardDef> = {
     lines: opening(houseRecipes),
     theme: 'dark',
     stage: { width: 2340, zoom: 0.7 },
+    shade: true,
+  },
+  'the-meter': {
+    t: 2.45,
+    lines: opening(theMeter),
+    theme: 'dark',
+    stage: { width: 1900 },
     shade: true,
   },
 };
@@ -141,7 +149,7 @@ function IndexCard() {
             {rest ? <span className="text-muted-foreground block">{rest}</span> : null}
           </p>
         </div>
-        <ul className="bg-border border-border absolute inset-y-12 right-12 grid aspect-[16/15] grid-cols-2 gap-px overflow-hidden rounded-md border">
+        <ul className="bg-border border-border absolute inset-y-12 right-12 grid aspect-[16/15] grid-cols-2 gap-px overflow-hidden rounded-lg border">
           {STORIES.map((s) => (
             <li key={s.slug} className="bg-background relative">
               {/* eslint-disable-next-line @next/next/no-img-element -- a fixed-size render, not a page image */}

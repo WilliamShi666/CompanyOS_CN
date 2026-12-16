@@ -5,7 +5,6 @@ import { blocksOf } from '@/lib/testing/session-log';
 import {
   DISCLOSURE_UNCAPPED_HEIGHT,
   SHIMMER,
-  activityIconKey,
   burstView,
   disclosureBodyMaxHeight,
   isStalePending,
@@ -151,27 +150,6 @@ describe('burstView', () => {
       });
     const view = burstView(blocksOf([answered(), answered()]), false, false);
     expect(view.steps.map((s) => s.kind)).toEqual(['block', 'block']);
-  });
-});
-
-describe('activityIconKey', () => {
-  test('maps tool names to the web icon families', () => {
-    expect(activityIconKey(call('read', 'completed'))).toBe('read');
-    expect(activityIconKey(call('write', 'completed'))).toBe('edit');
-    expect(activityIconKey(call('edit', 'completed'))).toBe('edit');
-    expect(activityIconKey(call('apply_patch', 'completed'))).toBe('edit');
-    expect(activityIconKey(call('bash', 'completed'))).toBe('shell');
-    expect(activityIconKey(call('glob', 'completed'))).toBe('search');
-    expect(activityIconKey(call('grep', 'completed'))).toBe('search');
-    expect(activityIconKey(call('list', 'completed'))).toBe('list');
-    expect(activityIconKey(call('web-search', 'completed'))).toBe('web');
-    expect(activityIconKey(call('webfetch', 'completed'))).toBe('web');
-    expect(activityIconKey(call('scrape-webpage', 'completed'))).toBe('web');
-    expect(activityIconKey(call('task', 'completed'))).toBe('delegate');
-    expect(activityIconKey(call('skill', 'completed'))).toBe('skill');
-    expect(activityIconKey(call('oc-read', 'completed'))).toBe('read');
-    expect(activityIconKey(call('linear/create_issue', 'completed'))).toBe('generic');
-    expect(activityIconKey(blocksOf([reasoning('x')])[0]!)).toBe('generic');
   });
 });
 

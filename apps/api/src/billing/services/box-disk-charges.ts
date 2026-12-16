@@ -53,7 +53,7 @@ import { providerBoxBelongsToThisInstance } from '../../platform/providers/plati
 import { sandboxOwnershipMarker } from '../../platform/sandbox-ownership';
 import { db } from '../../shared/db';
 import { listPlatinumSandboxesInState } from '../../shared/platinum-list';
-import { STORAGE_ROW_COLUMNS, type StorageSettleDeps, chargeStorageRow, toStoredRow } from './storage-charge-row';
+import { STORAGE_ROW_COLUMNS, type StorageSettleDeps, chargeStorageRow, tally, toStoredRow } from './storage-charge-row';
 import type { StorageOwner } from './storage-owners';
 import { type StorageFeed, accountStorageBilled, addDays, readPlatformSetting, storageFeeds, utcDay, writePlatformSetting } from './storage-shared';
 import { settleAndCheckAutoTopup } from './wallet-debits';
@@ -443,13 +443,7 @@ async function chargeEndedDays(feed: string, today: string, deps: StorageSettleD
   for (const raw of rows) {
     const row = toStoredRow(raw);
     try {
-      const outcome = await chargeStorageRow(feed, row, row.gibHours, deps);
-      if (outcome === 'unattributed') total.unattributed += 1;
-      else if (outcome === 'waived') total.waived += 1;
-      else if (typeof outcome === 'number') {
-        total.charged += 1;
-        total.chargedUsd += outcome;
-      }
+      tally(total, await chargeStorageRow(feed, row, row.gibHours, deps));
     } catch (error) {
       total.failed += 1;
       logger.error('[box-disk-billing] charge failed; the next tick retries it with the same key', {

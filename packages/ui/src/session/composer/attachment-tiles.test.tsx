@@ -225,7 +225,7 @@ describe('AttachmentTiles', () => {
     expect(markup).toContain('bg-background/70');
     expect(markup.match(/aria-label="Retry upload of a\.png"/g)).toHaveLength(1);
     const retry = markup.match(/<button[^>]*aria-label="Retry upload of a\.png"[^>]*>/)?.[0] ?? '';
-    expect(retry).toContain('size-7');
+    expect(retry).toContain('size-8');
     expect(retry).not.toMatch(/h-auto|px-1\.5|py-0\.5|text-xs/);
     expect(markup).toContain('aria-label="Remove a.png"');
     expect(markup).toContain(

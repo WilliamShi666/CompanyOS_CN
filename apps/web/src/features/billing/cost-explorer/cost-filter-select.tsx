@@ -75,7 +75,7 @@ export function CostFilterSelect({
       <CommandPopoverTrigger>
         <button
           type="button"
-          className="hover:bg-hover focus-visible:ring-ring/50 inline-flex h-8 max-w-64 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm outline-none focus-visible:ring-2"
+          className="hover:bg-hover focus-visible:ring-ring/50 inline-flex h-8 max-w-64 min-w-0 items-center gap-1.5 rounded-lg px-2 text-sm outline-none focus-visible:ring-2"
         >
           <span className="text-muted-foreground shrink-0">{label}</span>
           {selected?.leading ?? (selected ? null : allLeading)}
@@ -144,7 +144,7 @@ export function CostFilterChip({
       onClick={onClear}
       aria-label={`${clearLabel}: ${label} ${value}`}
       title={title}
-      className="hover:bg-hover focus-visible:ring-ring/50 inline-flex h-8 max-w-64 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm outline-none focus-visible:ring-2"
+      className="hover:bg-hover focus-visible:ring-ring/50 inline-flex h-8 max-w-64 min-w-0 items-center gap-1.5 rounded-lg px-2 text-sm outline-none focus-visible:ring-2"
     >
       <span className="text-muted-foreground shrink-0">{label}</span>
       <span className="text-foreground truncate tabular-nums">{value}</span>

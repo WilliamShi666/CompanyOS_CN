@@ -147,7 +147,7 @@ describe('SettingsRowGroup', () => {
     expect(group).toContain('*:not-first:before:h-px');
     // The card hangs into the gutter by its row padding: labels sit on the headings' edge.
     expect(group).toContain('sm:-mx-4');
-    expect(group).toContain('rounded-lg');
+    expect(group).toContain('rounded-xl');
     // One light surface with a soft 60% border; separators in the same soft hairline.
     expect(group.split(' ')).toContain('border');
     expect(group).toContain('border-border/60');
@@ -155,6 +155,6 @@ describe('SettingsRowGroup', () => {
     expect(group).toContain('bg-popover');
     // The rows themselves must not carry their own border — that is the
     // difference between one grouped form and a stack of cards.
-    expect(html).not.toContain('border-border rounded-md border px-3 py-2.5');
+    expect(html).not.toContain('border-border rounded-lg border px-3 py-2.5');
   });
 });

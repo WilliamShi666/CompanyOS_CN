@@ -32,8 +32,9 @@
  *     the default branch + manifest path), and (managed repos) invite a
  *     GitHub collaborator.
  *   • Delete workspace (alone, untitled) — a two-step confirm:
- *     type the exact workspace name to enable Continue, then a native "are
- *     you sure" (Jay, 2026-09-22, GitHub's repo-delete shape). The SDK call
+ *     type the exact workspace name to enable Continue, then the app's
+ *     confirm, "Delete “<workspace>”?" (the native alert on iOS; Jay,
+ *     2026-09-22, GitHub's repo-delete shape). The SDK call
  *     is `archiveProject` (there is no hard delete).
  *
  * Who may do what (KRTX-1720): one `useCans` probe asks for the leaves the
@@ -73,22 +74,13 @@ import {
 import { PressableSurface } from '@/components/kortix/pressable-surface';
 import { Text } from '@/components/ui/text';
 import { Button } from '@/components/ui/button';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { useConfirmDialog } from '@/components/kortix/confirm-dialog';
 import { PageHeader } from '@/components/kortix/page-header';
 import { useToast } from '@/components/kortix/toast-provider';
 import { PageContent } from '@/components/kortix/page-content';
 import { PageList } from '@/components/kortix/page-list';
 import { SettingsGroup, SettingsRow } from '@/components/kortix/settings-list';
-import { KortixBottomSheetModal, type SheetRef } from '@/components/kortix/sheet';
+import { KortixBottomSheetModal, useCloseThen, type SheetRef } from '@/components/kortix/sheet';
 import { SheetTextInput } from '@/components/kortix/SheetInput';
 import { WebHandoffSheet } from '@/components/session/WebHandoffSheet';
 import { useThemeColors } from '@/lib/theme-colors';
@@ -329,8 +321,9 @@ function AddCollaboratorSheet({ projectId, modalRef }: { projectId: string; moda
 
 /**
  * Step 1 — type the exact project name to enable Continue (GitHub's
- * repo-delete shape, Jay, 2026-09-22). Step 2 is a native "are you sure",
- * fired after this sheet dismisses.
+ * repo-delete shape, Jay, 2026-09-22). Step 2 is the app's confirm, fired
+ * once this sheet has finished closing (`onDismiss`): iOS presents its
+ * native alert only when no sheet is still mid-dismiss.
  */
 function DeleteProjectSheet({
   project,
@@ -345,9 +338,15 @@ function DeleteProjectSheet({
   const { t } = useLanguage();
   const [typed, setTyped] = useState('');
   const matches = typed === project.name;
+  // Continue stores the follow-up; a swipe or the close button stores none.
+  const { deferAfterClose, takeAfterClose } = useCloseThen<true>();
+  const handleDismiss = () => {
+    setTyped('');
+    if (takeAfterClose()) onConfirmed();
+  };
 
   return (
-    <KortixBottomSheetModal ref={modalRef} title={t('workspace.delete', 'Delete workspace')} onDismiss={() => setTyped('')}>
+    <KortixBottomSheetModal ref={modalRef} title={t('workspace.delete', 'Delete workspace')} onDismiss={handleDismiss}>
       <SheetView>
         <View style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 16 }}>
           <Text variant="muted">
@@ -374,8 +373,8 @@ function DeleteProjectSheet({
             disabled={!matches}
             onPress={() => {
               haptics.tap();
+              deferAfterClose(true);
               modalRef.current?.dismiss();
-              onConfirmed();
             }}>
             <Text>{t('common.continue', 'Continue')}</Text>
           </Button>
@@ -459,9 +458,10 @@ export function SettingsNavPage({
       },
     });
 
-  // Step 2 of the delete flow: the app's AlertDialog (never Alert.alert —
-  // Jay, 2026-09-22), opened after the typed-name sheet already confirmed.
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  // Step 2 of the delete flow, after the typed-name sheet confirmed: the
+  // app's confirm (`useConfirmDialog`), the native alert on iOS (owner,
+  // 2026-12-08) and the AlertDialog on Android.
+  const { confirm, dialog: confirmDialog } = useConfirmDialog();
   const handleDeleteConfirmed = () => {
     if (!project) return;
     haptics.medium();
@@ -474,6 +474,20 @@ export function SettingsNavPage({
         toast.error(t('workspace.deleteFailed', 'Unable to delete the workspace'), {
           description: e?.message || t('common.retry', 'Try again'),
         }),
+    });
+  };
+  const confirmDelete = () => {
+    if (!project) return;
+    confirm({
+      title: t('workspace.deleteConfirmTitle', {
+        defaultValue: 'Delete “{{workspace}}”?',
+        workspace: project.name,
+      }),
+      description: t('workspace.deleteConfirmBody', "This can't be undone."),
+      cancelLabel: t('common.cancel', 'Cancel'),
+      confirmLabel: t('common.delete', 'Delete'),
+      destructive: true,
+      onConfirm: handleDeleteConfirmed,
     });
   };
 
@@ -627,33 +641,11 @@ export function SettingsNavPage({
         <DeleteProjectSheet
           project={project}
           modalRef={deleteModalRef}
-          onConfirmed={() => setConfirmDeleteOpen(true)}
+          onConfirmed={confirmDelete}
         />
       ) : null}
 
-      <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('workspace.deleteConfirmTitle', 'Delete this workspace?')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t('workspace.deleteConfirmBody', {
-                defaultValue: 'Removes “{{workspace}}” for every member. This cannot be undone.',
-                workspace: project?.name ?? '',
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>
-              <Text>{t('common.cancel', 'Cancel')}</Text>
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive active:bg-destructive/90 dark:bg-destructive/60 text-white"
-              onPress={handleDeleteConfirmed}>
-              <Text>{t('workspace.delete', 'Delete workspace')}</Text>
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {confirmDialog}
     </View>
   );
 }

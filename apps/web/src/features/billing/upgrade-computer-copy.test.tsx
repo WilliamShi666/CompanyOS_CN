@@ -23,6 +23,7 @@ mock.module('@kortix/ui/modal', () => {
 });
 mock.module('@/features/providers/auth-provider', () => ({ useAuth: () => ({ user: null }) }));
 mock.module('next/navigation', () => ({
+  useParams: () => ({}),
   useSearchParams: () => new URLSearchParams(),
   usePathname: () => '/',
 }));

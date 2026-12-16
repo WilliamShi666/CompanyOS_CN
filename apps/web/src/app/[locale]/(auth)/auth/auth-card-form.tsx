@@ -41,13 +41,13 @@ import {
 } from '@kortix/ui/internal/auth/auth-primitives';
 import { useAuth } from '@/features/providers/auth-provider';
 import { adoptBrowserSession, type BrowserSession } from '@/lib/auth/browser-session';
-import { AuthRouteError, authorizeUrl, verifyEmailCode } from '@/lib/auth/session-api';
+import { carriedSignupSource } from '@/lib/analytics/signup-source';
+import { authorizeUrl } from '@/lib/auth/session-api';
 import { ENTRY_EMAIL_STASH_KEY, ENTRY_SUBMIT_FLAG_KEY } from '@/lib/auth/entry-hydration-guard';
 import {
   seedBrowserPkceVerifier,
   stashBrowserPkceVerifier,
 } from '@/lib/auth/pkce-resume';
-import { resolveNewAccountReturnUrl, sanitizeAuthReturnUrl } from '@/lib/auth/return-url';
 import {
   AUTH_EMAIL_COOLDOWN_SECONDS,
   type CredentialsMode,
@@ -57,6 +57,7 @@ import {
   passwordFailureCopy,
 } from '@/lib/auth/unified-auth-flow';
 import { authRedirectUrl } from '@kortix/ui/internal/lib/desktop';
+import { SIGNUP_SOURCE_KEY } from '@kortix/shared/signup-source';
 // Static, not lazy: the server renders the button, and a lazy chunk that is
 // still loading when the page hydrates makes React delete that button and
 // render it again once the chunk arrives (a blink of up to ~360 ms).
@@ -193,7 +194,7 @@ function PasswordInput({
         id={id}
         name={name}
         type={show ? 'text' : 'password'}
-        size="md"
+        size="lg"
         placeholder={placeholder}
         required
         autoComplete={autoComplete}
@@ -280,8 +281,6 @@ export function AuthCardForm({
   // races the re-render (state alone still reads stale `pending`).
   const submitInFlight = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(callbackError ? tI18nComplete.raw('text301fe0058472') : null);
-  const [code, setCode] = useState('');
-  const emailCodeReturnUrl = useRef<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [sentEmail, setSentEmail] = useState<string | null>(null);
   // The flow mode the send action resolved — which email GoTrue minted: the
@@ -298,7 +297,7 @@ export function AuthCardForm({
   useEffect(() => {
     // The cooldown ticks on every step, not just the link step: a rate-limited
     // send cools the button that fired it (the password form's and the SSO
-    // interstitial's "Email me a code" — KRTX-1882), so the countdown
+    // interstitial's "Email me a link" — KRTX-1882), so the countdown
     // must keep running wherever the visitor is.
     if (resendIn <= 0) return;
     const t = setTimeout(() => setResendIn((prev) => prev - 1), 1000);
@@ -377,7 +376,6 @@ export function AuthCardForm({
   const goToEntry = () => {
     clearNotices();
     setSentEmail(null);
-    setCode('');
     setSsoUrl(null);
     ssoFallbackMode.current = 'unknown';
     setCredEmailEditable(false);
@@ -417,16 +415,24 @@ export function AuthCardForm({
     window.location.assign(dest);
   };
 
+  /** The app a mobile sign-up returns to, or where a web visitor came from. */
+  const addFlowContext = (formData: FormData) => {
+    if (mobileCallbackState) {
+      formData.set('mobileCallback', 'true');
+      formData.set('mobileCallbackState', mobileCallbackState);
+      return;
+    }
+    const source = carriedSignupSource();
+    if (source) formData.set(SIGNUP_SOURCE_KEY, source);
+  };
+
   const buildBaseFormData = (target: string) => {
     const formData = new FormData();
     formData.set('email', target);
     formData.set('returnUrl', returnUrl);
     formData.set('origin', window.location.origin);
     formData.set('locale', activeLocale);
-    if (mobileCallbackState) {
-      formData.set('mobileCallback', 'true');
-      formData.set('mobileCallbackState', mobileCallbackState);
-    }
+    addFlowContext(formData);
     return formData;
   };
 
@@ -470,10 +476,6 @@ export function AuthCardForm({
       };
 
       if (result.success) {
-        setCode('');
-        emailCodeReturnUrl.current = result.redirectTo
-          ? sanitizeAuthReturnUrl(result.redirectTo)
-          : resolveNewAccountReturnUrl(returnUrl);
         setSentEmail(result.email || target);
         setLinkMode(result.mode ?? 'unknown');
         // The server owns the window: inside it the action answers "already
@@ -527,6 +529,9 @@ export function AuthCardForm({
       if (mobileCallbackState) {
         callbackParams.set('mobile_callback', '1');
         callbackParams.set('state', mobileCallbackState);
+      } else {
+        const source = carriedSignupSource();
+        if (source) callbackParams.set(SIGNUP_SOURCE_KEY, source);
       }
       const callbackPath = `${mobileCallbackState ? '/auth/mobile/callback' : '/auth/callback'}${
         callbackParams.size ? `?${callbackParams.toString()}` : ''
@@ -751,7 +756,7 @@ export function AuthCardForm({
     if (!target) {
       // No address yet: open the password step with its own address field.
       // The mode resolves when the visitor submits both. The password choice is
-      // not remembered here: "Email me a code" must lead straight back to the
+      // not remembered here: "Email me a link" must lead straight back to the
       // email-first entry step, and a remembered choice would reroute Continue.
       clearNotices();
       setCredMode('unknown');
@@ -797,10 +802,7 @@ export function AuthCardForm({
     formData.set('returnUrl', returnUrl);
     formData.set('origin', window.location.origin);
     formData.set('locale', activeLocale);
-    if (mobileCallbackState) {
-      formData.set('mobileCallback', 'true');
-      formData.set('mobileCallbackState', mobileCallbackState);
-    }
+    addFlowContext(formData);
     let mode = credMode;
     try {
       // The address was typed on this step, so its mode is not known yet.
@@ -884,7 +886,6 @@ export function AuthCardForm({
         // "Continue" live, and every click mailed the address again.
         setSentEmail((result.email as string) || email);
         setLinkMode('signup');
-        setCode('');
         setResendIn(
           typeof result.retryAfterSeconds === 'number'
             ? result.retryAfterSeconds
@@ -898,49 +899,6 @@ export function AuthCardForm({
       await establishSessionAndRedirect(result);
     } catch (err: any) {
       failWith(err?.message || t('errors.unexpected'));
-    } finally {
-      submitInFlight.current = false;
-      setPendingAction(null);
-    }
-  };
-
-  // The six-box input completes before React commits `code`, so it passes the
-  // finished value; the submit button reads state.
-  const handleVerifyCode = async (value: string = code) => {
-    if (submitInFlight.current || !sentEmail || !/^\d{6}$/.test(value)) return;
-    submitInFlight.current = true;
-    clearNotices();
-    setPendingAction('continue');
-    try {
-      // The server verifies the code and writes the HttpOnly session cookie;
-      // the page gets the public part of the session, never the refresh token.
-      let verified: Awaited<ReturnType<typeof verifyEmailCode>>;
-      try {
-        verified = await verifyEmailCode({
-          email: sentEmail,
-          token: value,
-          mobileCallbackState,
-        });
-      } catch (error) {
-        if (error instanceof AuthRouteError) {
-          // A rejected code is cleared: the next six digits are a fresh attempt,
-          // never a correction that verifies on every keystroke.
-          setCode('');
-          failWith(t('errors.invalidCode'));
-          return;
-        }
-        throw error;
-      }
-      // The send action resolves the httpOnly bounce owner before sending.
-      // Never reconstruct that policy from the raw query in the browser.
-      await establishSessionAndRedirect({
-        session: verified.session,
-        redirectTo: emailCodeReturnUrl.current ?? resolveNewAccountReturnUrl(returnUrl),
-        mobileHandoffUrl: verified.mobileHandoffUrl,
-      });
-    } catch {
-      setCode('');
-      failWith(t('errors.networkFailed'));
     } finally {
       submitInFlight.current = false;
       setPendingAction(null);
@@ -1031,9 +989,6 @@ export function AuthCardForm({
   if (step === 'link') {
     return (
       <EmailLinkStep
-        code={code}
-        onCodeChange={setCode}
-        onVerify={(value) => void handleVerifyCode(value)}
         sentEmail={sentEmail}
         mode={linkMode}
         errorMessage={errorMessage}
@@ -1079,7 +1034,7 @@ export function AuthCardForm({
                   id="credentials-email"
                   type="email"
                   name="username"
-                  size="md"
+                  size="lg"
                   autoComplete="username"
                   placeholder={t('emailPlaceholder')}
                   value={email}
@@ -1096,7 +1051,7 @@ export function AuthCardForm({
                     id="credentials-email"
                     type="email"
                     name="username"
-                    size="md"
+                    size="lg"
                     autoComplete="username"
                     value={email}
                     readOnly
@@ -1209,7 +1164,7 @@ export function AuthCardForm({
               id="email"
               name="email"
               type="email"
-              size="md"
+              size="lg"
               placeholder={t('emailPlaceholder')}
               // Controlled: React owns the value. The one exception is the
               // hydration moment — React 19 resets the field to the rendered

@@ -31,6 +31,7 @@ import { clearAuthorizeCaches } from '../../iam/authorize';
 import { resetConfigVersionMemo } from '../../projects/config-versions/service';
 import { insertIntoView } from './compat-views';
 import { fakePlatinum, workspaceWithVolume } from './fake-config-volume';
+import { KORTIX_AGENTS_RULE_ENTRY, allowAgentsToConfigureOthers } from './agent-boundary-rule';
 
 export const V = (n: number) => `vc_${String(n).padStart(26, '0')}`;
 /** The fake's default cap of entries a listing page holds. */
@@ -54,6 +55,9 @@ const manifest = (writerPrompt: string, notes: string) =>
     '    kortix_permissions: [project.read, project.file.read, project.file.write, project.gitops.push, project.config.automerge]',
     'skills:',
     `  notes: ${notes}`,
+    // A person let agents configure other agents: a config write configures every agent.
+    'connectors:',
+    KORTIX_AGENTS_RULE_ENTRY,
     '',
   ].join('\n');
 export const OLD_PROMPT = 'You write. Old private prompt.\n';
@@ -153,6 +157,7 @@ export function configVersionsHttpSuite(suite: string) {
       .where(eq(projects.projectId, projectId));
     const [row] = await db.select().from(projects).where(eq(projects.projectId, projectId));
     const accountId = row!.accountId;
+    await allowAgentsToConfigureOthers(projectId, accountId);
     const users = Object.fromEntries((['OWNER', 'IN', 'OUT', 'NOREAD', 'NOPUSH'] as const).map((who) => [who, crypto.randomUUID()])) as Record<'OWNER' | 'IN' | 'OUT' | 'NOREAD' | 'NOPUSH', string>;
     await insertIntoView(db, accountMembers, [
       { userId: users.OWNER, accountId, accountRole: 'owner', isSuperAdmin: false },

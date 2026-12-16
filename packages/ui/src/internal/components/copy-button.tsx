@@ -34,7 +34,7 @@ export function CopyButton({
   );
   useEffect(() => () => clearTimeout(resetTimer.current), []);
   const sizeClasses = {
-    sm: "size-6 rounded-sm",
+    sm: "size-6 rounded-md",
     md: "size-7",
     lg: "size-9",
   };
@@ -77,7 +77,7 @@ export function CopyButton({
               : (label ?? tI18nComplete.raw("text49a0053f3b0d"))
           }
           className={cn(
-            "inline-flex items-center justify-center rounded-md",
+            "inline-flex items-center justify-center rounded-lg",
             "text-foreground hover:text-foreground hover:bg-muted-foreground/10",
             "cursor-pointer transition-colors motion-safe:active:scale-[0.96]",
             "hit-area-3 outline-none focus-visible:outline-none",

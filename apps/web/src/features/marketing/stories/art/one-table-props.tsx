@@ -15,7 +15,7 @@ export function TableMessages({ messages }: { messages: readonly { who: string }
       key={m.who}
       data-part="message"
       aria-hidden
-      className="invisible absolute top-0 left-0 w-[86px] rounded-[6px] border border-[#e6dfd2] bg-[#fffdf9] px-[7px] pt-[7px] pb-[8px] opacity-0 shadow-[0_2px_6px_rgba(92,72,44,.16)]"
+      className="invisible absolute top-0 left-0 w-[86px] rounded-md border border-[#e6dfd2] bg-[#fffdf9] px-[7px] pt-[7px] pb-[8px] opacity-0 shadow-[0_2px_6px_rgba(92,72,44,.16)]"
     >
       <p className="m-0 flex items-center gap-[4px] text-[9px] leading-none font-medium whitespace-nowrap text-[#3b352c]">
         <i className="block size-[5px] flex-none rounded-full bg-[#b08c70]" />
@@ -45,7 +45,7 @@ export function ApprovalCard({ copy }: { copy: ApprovalCopy }) {
     <div
       data-part="approval"
       aria-hidden
-      className="invisible absolute top-0 left-0 w-[150px] rounded-[8px] border border-[#e6dfd2] bg-[#fffdf9] p-[9px] text-[#2c2720] opacity-0 shadow-[0_3px_10px_rgba(92,72,44,.2)]"
+      className="invisible absolute top-0 left-0 w-[150px] rounded-lg border border-[#e6dfd2] bg-[#fffdf9] p-[9px] text-[#2c2720] opacity-0 shadow-[0_3px_10px_rgba(92,72,44,.2)]"
     >
       <p className="m-0 flex items-center gap-[4px] text-[7.5px] leading-none whitespace-nowrap text-[#8a8174]">
         <i className="block size-[5px] flex-none rounded-full bg-[#0099ff]" />
@@ -60,12 +60,12 @@ export function ApprovalCard({ copy }: { copy: ApprovalCopy }) {
       </span>
       <p className="m-0 mt-[6px] text-[10.5px] leading-[1.25] font-medium">{copy.action}</p>
       <div className="mt-[8px] flex gap-[5px] text-[8px] leading-none font-medium">
-        <span className="grid h-[18px] flex-1 place-items-center rounded-[4px] border border-[#e1d9cb]">
+        <span className="grid h-[18px] flex-1 place-items-center rounded-sm border border-[#e1d9cb]">
           {copy.deny}
         </span>
         <span
           data-part="approve"
-          className="grid h-[18px] flex-1 place-items-center rounded-[4px] border border-[#2c2720] bg-[#2c2720] text-[#fffdf9]"
+          className="grid h-[18px] flex-1 place-items-center rounded-sm border border-[#2c2720] bg-[#2c2720] text-[#fffdf9]"
         >
           {copy.approve}
         </span>

@@ -120,6 +120,34 @@ export async function reorderMigrationsBefore(
 }
 
 /**
+ * Moves an ordered block of applied migrations immediately after `afterName`,
+ * reading the anchor's `run_on` directly inside PostgreSQL to preserve full
+ * microsecond precision. Each row gets a distinct microsecond so `ORDER BY
+ * run_on, id` places the block strictly after `afterName` in canonical order.
+ * Returns 0 when `afterName` is absent.
+ */
+export async function reorderMigrationsAfter(
+  client: pg.Client,
+  names: readonly string[],
+  afterName: string,
+): Promise<number | null> {
+  const orderResult = await client.query(
+    `update ${LEDGER_TABLE} as target
+            set run_on = anchor.run_on
+              + ordered.seq * interval '1 microsecond'
+           from (
+             select run_on
+               from ${LEDGER_TABLE}
+              where name = $2
+           ) as anchor,
+                unnest($1::text[]) with ordinality as ordered(name, seq)
+          where target.name = ordered.name`,
+    [names, afterName],
+  );
+  return orderResult.rowCount;
+}
+
+/**
  * Runs `fn` in one transaction that holds an exclusive lock on the migration
  * ledger. Returns `whenMissing` without opening a transaction when the ledger
  * table does not exist yet.

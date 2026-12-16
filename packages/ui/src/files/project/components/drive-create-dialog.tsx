@@ -167,7 +167,7 @@ export function DriveCreateDialog({
             ) : null}
           </ModalBody>
           <ModalFooter>
-            <Button type="button" variant="outline-ghost" onClick={close}>
+            <Button type="button" variant="outline" onClick={close}>
               {tI18nComplete.raw('text19766ed6ccb2')}
             </Button>
             <Button type="submit" disabled={!canSubmit}>

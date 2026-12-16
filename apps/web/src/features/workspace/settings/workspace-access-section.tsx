@@ -49,7 +49,7 @@ export function WorkspaceAccessSection({
   const active = (projectsQuery.data ?? []).filter((project) => project.status !== 'archived');
 
   if (projectsQuery.isLoading) {
-    return <Skeleton className="h-64 w-full rounded-md" />;
+    return <Skeleton className="h-64 w-full rounded-lg" />;
   }
 
   if (active.length === 1 && active[0]) {

@@ -314,6 +314,7 @@ export const REMAINING_UI_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   'Kortix Gateway': 'text88099e99f545',
   'Kortix OpenAPI document': 'texte84ccb2c62c8',
   'Kortix Public Content': 'textcc9a80a16e3c',
+  'Kortix API': 'textae145ed161d9',
   'Kortix permissions': 'text8f12a6e05e6d',
   'kortix-ai/kortix · since Mon': 'textc4736485c745',
   Latency: 'texte0e7d293043c',
@@ -888,8 +889,8 @@ export const REMAINING_UI_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   'Yes. Bring your own API key for any major provider, or sign in with the ChatGPT subscription you already pay for, or use the managed gateway and bring no key at all. The model is a line of configuration in your repo, so switching provider is a diff rather than a migration.':
     'text055026a9c10e',
   'What does it cost?': 'texte8dc9deba44c',
-  "Free is $0: 500 credits a month on your first workspace and every feature, with your own key or ChatGPT subscription for models. Kortix-managed models need a paid plan. Paid plans are credits: pick a monthly amount, members are free and unlimited, and one pool covers the whole workspace. With self-hosting, you run the infrastructure and pay for your own compute and models.":
-    'text1554fd387f25',
+  "A new workspace starts with a 7-day free trial: 500 credits and managed models. A card is required, and nothing is charged until the trial ends. Then the trial becomes the Credits plan until you cancel. Paid plans are credits: pick a monthly amount, members are free and unlimited, and one pool covers the whole workspace. With self-hosting, you run the infrastructure and pay for your own compute and models.":
+    'text78b4910d7a6a',
   'Why we are building it': 'text7ee5a6d5e8ad',
   'Read the source': 'text625b22ba31d0',
   'who does the work': 'textf16b8eb8dbdc',
@@ -1024,4 +1025,5 @@ export const REMAINING_UI_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   "Works in sessions with the agents they are granted.": 'text378393bbfa9f',
   "The floor role. Works in sessions with the agents they are granted, directly or through a group. No Customize.": 'texte82608318c7f',
   "Customize and everything in it: every agent, skill, connector, secret and trigger.": 'text7788f20533ea',
+  "Sign up": 'text5e2b8e96503d',
 };

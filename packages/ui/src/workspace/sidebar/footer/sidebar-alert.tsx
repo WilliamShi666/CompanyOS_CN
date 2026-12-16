@@ -104,7 +104,7 @@ export function SidebarAlert({
       <Disclosure
         open={open}
         onOpenChange={onOpenChange}
-        className={cn('group w-full overflow-hidden rounded-md', open && 'bg-primary/[0.06]')}
+        className={cn('group w-full overflow-hidden rounded-lg', open && 'bg-primary/[0.06]')}
       >
         <DisclosureContent>{children}</DisclosureContent>
         <DisclosureTrigger>

@@ -309,7 +309,7 @@ function LegacyLogin({ accountId, projectId, secret, now }: { accountId: string;
   const line = accountLine(live.data?.provider_account ?? secret.provider_account, secret.label);
   const at = Math.max(now, live.dataUpdatedAt);
   return (
-    <li className="border-border flex min-w-0 flex-col gap-2.5 rounded-md border px-3 py-2" data-subscription-login="">
+    <li className="border-border flex min-w-0 flex-col gap-2.5 rounded-lg border px-3 py-2" data-subscription-login="">
       <div className="flex min-w-0 items-start justify-between gap-3">
         <p className="min-w-0 text-sm">
           <span className="text-foreground font-medium">{secret.label}</span>
@@ -364,7 +364,7 @@ export function SubscriptionUsageSection({ accountId, projectId, providerId, com
     <section className="space-y-3" aria-label={t('title')} data-subscription-usage={providerId}>
       <p className={cn('text-foreground font-medium', compact ? 'text-xs' : 'text-sm')}>{t('title')}</p>
       {showSummary ? (
-        <div className="bg-muted/60 flex flex-wrap gap-x-8 gap-y-2 rounded-md px-3 py-2.5">
+        <div className="bg-muted/60 flex flex-wrap gap-x-8 gap-y-2 rounded-lg px-3 py-2.5">
           <div className="min-w-0">
             <p className="text-muted-foreground text-xs">{t('availableNow')}</p>
             <p className="text-foreground text-sm font-medium tabular-nums">{t('availableCount', { available: summary.available, total: summary.total })}</p>

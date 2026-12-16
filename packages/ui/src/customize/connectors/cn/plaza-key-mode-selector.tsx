@@ -122,8 +122,7 @@ export function PlazaKeyModeSelector({
             <div className="mt-2 pl-6">
               <Button
                 type="button"
-                variant="text"
-                size="sm"
+                variant="link"
                 className="h-auto px-0 text-xs"
                 disabled={disabled}
                 onClick={() => onReplaceSharedChange(true)}

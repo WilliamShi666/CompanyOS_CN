@@ -60,3 +60,15 @@ test('legitimate broker connector secrets can still rotate', async () => {
   expect(after).toMatchObject({ strategy: 'broker', consumer: 'connector', strategyLocked: false });
   expect(after.valueEnc !== before.valueEnc).toBe(true);
 });
+
+test('a link submit writes the value only: a runtime secret stays in the sandboxes that use it', async () => {
+  const name = 'SYNTHETIC_RUNTIME_TOKEN';
+  const id = await writeSharedProjectSecret({ projectId: project.project_id, name, value: 'synthetic-first' });
+  const before = await read(id);
+  expect([before.scope, before.strategy, before.consumer]).toEqual(['runtime', 'runtime', 'sandbox']);
+  // A connector-scope link for the same name: the value changes, the delivery does not.
+  expect(await writeSharedProjectSecret({ projectId: project.project_id, name, value: 'synthetic-second', scope: 'connector' })).toBe(id);
+  const after = await read(id);
+  expect([after.scope, after.strategy, after.consumer]).toEqual(['runtime', 'runtime', 'sandbox']);
+  expect(after.valueEnc).not.toBe(before.valueEnc);
+});

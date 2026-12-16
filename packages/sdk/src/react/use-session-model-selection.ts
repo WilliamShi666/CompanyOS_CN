@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   useRuntimeLocal,
   type RuntimeLocal,
@@ -61,7 +61,10 @@ export function useSessionModelSelection(
     onSuccess: (_result, pick) => {
       pick.apply(pick.model, { recent: true });
       pick.onChanged?.(pick.pickedAtMs);
-      void queryClient.invalidateQueries({ queryKey: qk.project.sessionsScope(pick.projectId) });
+      void queryClient.invalidateQueries({
+        queryKey: qk.project.session(pick.projectId, pick.projectSessionId),
+        exact: true,
+      });
     },
     onError: (error, pick) => {
       if (error instanceof ApiError && error.code === 'SESSION_DELETED') deleted.current = { sessionId: pick.projectSessionId, message: error.message };
@@ -69,32 +72,46 @@ export function useSessionModelSelection(
     },
   });
 
-  const persistMutate = persist.mutate;
+  const onModelChangedRef = useRef(options.onModelChanged);
+  onModelChangedRef.current = options.onModelChanged;
+  const projectSessionId = options.projectSessionId;
   // Refs keep `model.set` stable across renders while still capturing the
   // current session's `apply` and `onChanged` at the moment a pick is made.
   const baseSetRef = useRef(base.model.set);
   baseSetRef.current = base.model.set;
-  const onChangedRef = useRef(options.onModelChanged);
-  onChangedRef.current = options.onModelChanged;
+  const persistMutate = persist.mutate;
+
   const setModel = useCallback<RuntimeLocal['model']['set']>(
     (model, pickOptions) => {
-      if (model && projectId && options.projectSessionId && pickOptions?.recent && !pickOptions.autoSeed) {
-        const refusal = deleted.current?.sessionId === options.projectSessionId ? deleted.current.message : null;
+      if (model && projectId && projectSessionId && pickOptions?.recent && !pickOptions.autoSeed) {
+        const refusal = deleted.current?.sessionId === projectSessionId ? deleted.current.message : null;
         if (refusal) platformConfig().onToast?.('error', refusal);
-        else persistMutate({ projectId, projectSessionId: options.projectSessionId, model, apply: baseSetRef.current, onChanged: onChangedRef.current, pickedAtMs: Date.now() });
+        else {
+          persistMutate({
+            projectId,
+            projectSessionId,
+            model,
+            apply: baseSetRef.current,
+            onChanged: onModelChangedRef.current,
+            pickedAtMs: Date.now(),
+          });
+        }
       } else {
         baseSetRef.current(model, pickOptions);
       }
     },
-    [projectId, options.projectSessionId, persistMutate],
+    [projectId, projectSessionId, persistMutate],
   );
 
-  return {
-    ...base,
-    model: {
-      ...base.model,
-      set: setModel,
-      defaults,
-    },
-  };
+  return useMemo(
+    () => ({
+      ...base,
+      model: {
+        ...base.model,
+        set: setModel,
+        defaults,
+      },
+    }),
+    [base, setModel, defaults],
+  );
 }

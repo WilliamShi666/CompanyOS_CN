@@ -62,7 +62,7 @@ export default function CreditTransactions({ accountId }: Props) {
       <div className={SETTINGS_ROW_GROUP_CLASS}>
         {[...Array(5)].map((_, i) => (
           <div key={i} className="flex items-center gap-3 px-4 py-3">
-            <Skeleton className="size-9 rounded-sm" />
+            <Skeleton className="size-9 rounded-md" />
             <div className="min-w-0 flex-1 space-y-1.5">
               <Skeleton className="h-3.5 w-40" />
               <Skeleton className="h-3 w-24" />
@@ -144,7 +144,7 @@ export default function CreditTransactions({ accountId }: Props) {
         </Select>
         <Button
           variant="outline"
-          size="icon-md"
+          size="icon"
           aria-label={tHardcodedUi.raw('i18nComplete.text0e9161011702')}
           onClick={() => refetch()}
         >
@@ -181,7 +181,6 @@ export default function CreditTransactions({ accountId }: Props) {
               <div className="flex items-center gap-2">
                 <Button
                   variant="outline"
-                  size="sm"
                   onClick={handlePrevPage}
                   disabled={offset === 0}
                 >
@@ -189,7 +188,6 @@ export default function CreditTransactions({ accountId }: Props) {
                 </Button>
                 <Button
                   variant="outline"
-                  size="sm"
                   onClick={handleNextPage}
                   disabled={!data.pagination.has_more}
                 >

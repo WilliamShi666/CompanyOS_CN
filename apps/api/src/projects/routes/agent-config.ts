@@ -26,6 +26,8 @@ import { ignoredAgentSettings } from '@kortix/api-contract/runtime-relay';
 import {
   AGENT_TITLE_MAX_LENGTH,
   EVERY_GRANT,
+  MAX_AGENT_ACCOUNTS_PER_CONNECTOR,
+  MAX_RULES_PER_POLICY_SET,
   type ManifestIssue,
   isManifestSyntaxError,
   SLUG_RE,
@@ -41,7 +43,8 @@ import { builtinAgentConfigView, builtinAgentWriteRefusal, enabledBuiltinAgentKe
 import { changedPolicySet } from '../../iam/agent-grant-ceiling';
 import { assertNoGrantEscalation } from '../../middleware/agent-grant-ceiling';
 import { isRepoFileNotFoundError } from '../git';
-import { configReaderAt, rethrowConfigVolumeUnavailable, type ConfigRefReader } from '../config-source';
+import { configReaderAt, configReferences, rethrowConfigVolumeUnavailable, type ConfigRefReader } from '../config-source';
+import { agentFilePath, promptFileStillNeeded } from '../agent-files';
 import { GitFileRevisionConflictError, commitMultipleFilesToBranch } from '../git/branches';
 import { isRemotePushPolicyRejection } from '../git/mirror';
 import {
@@ -60,7 +63,9 @@ import {
 } from '../lib/agent-config-v2';
 import { projectsApp } from '../lib/app';
 import { HELD_CHANGE_DESCRIPTION, HeldChangeFieldsSchema } from '../lib/held-change-response';
-import { hiddenResourcesForRequest, hiddenResourcesForWrite, resourceDenierAtRef, type ResourceDenier } from '../lib/project-resources';
+import { actsAsPerson } from '../held-changes';
+import { defaultAgentSeen, hiddenResourcesForRequest, hiddenResourcesForWrite, resourceDenierAtRef, type ResourceDenier } from '../lib/project-resources';
+import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { AgentBehaviorConfigSchema } from '../lib/compile-agent-config';
 import { withProjectGitAuth } from '../lib/git';
 import { loadManifestForEdit, manifestReadRefusal } from '../lib/triggers';
@@ -69,6 +74,9 @@ import { MANIFEST_FILENAME, manifestWrites } from '../triggers';
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { workspaceIdParam } from '../../shared/route-params';
 import { metadataMerge, projectsView, updateProjectRows } from '../../workspaces/rows';
+import { agentTreePath } from '../../iam/path-access';
+import { assertConfigWriteGate } from '../lib/config-write-gate';
+import { agentConfigAccessFor, agentConfigNotShared, agentConfigUnread, agentPageReadsLevel, agentSeenBy, agentSuggestionOf, agentWriteSuggestsAtRead, personHeldReader } from '../lib/agent-config-access';
 
 // A grant set on the wire: an allowlist, or the "all"/"none" sentinels. The
 // deep per-entry validation (grantable kortix_permissions actions, etc.) happens in
@@ -98,6 +106,14 @@ const AgentToolsSchema = z.union([
   z.object({ exclude: z.array(z.string().min(1).max(200)).max(500) }).strict(),
 ]);
 
+// An agent's own rule set inline (AD41). Its rules are checked by the manifest validator, as a declared set's.
+const AgentInlinePolicySetSchema = z
+  .object({
+    description: z.string().optional(),
+    policies: z.array(z.record(z.string(), z.unknown())).max(MAX_RULES_PER_POLICY_SET),
+  })
+  .strict();
+
 // The agent's grants and settings (`block`); its behavior rides in `behavior`.
 export const AgentBlockSchema = z
   .object({
@@ -117,16 +133,23 @@ export const AgentBlockSchema = z
     connectors_required: z.array(z.string().trim().min(1).max(200)).max(500).optional(),
     // Deprecated request alias. The handler normalizes it before serialization.
     connectors_personal: z.array(z.string().min(1).max(200)).max(500).optional(),
-    // Connector slug → policy set name. A PUT that omits it keeps the declared
-    // value; a PUT that changes it needs project.connector.write too.
-    policy_sets: z.record(z.string().min(1).max(128), z.string().max(64)).optional(),
+    // Connector slug → policy set name, or the agent's own set inline
+    // (`{ description, policies }`, AD41). A PUT that omits it keeps the
+    // declared value; one that sends it back unchanged writes it unchanged; one
+    // that changes it (a name, or an inline rule or description) needs
+    // project.connector.write too. The manifest validator checks each value.
+    policy_sets: z.record(z.string().min(1).max(128), z.union([z.string().max(64), AgentInlinePolicySetSchema])).optional(),
+    // Connector slug → the accounts the agent runs as (AD42; no effect yet).
+    // Kept, sent back and changed as `policy_sets` is, with the same check.
+    accounts: z.record(z.string().min(1).max(128), z.array(z.record(z.string(), z.unknown())).max(MAX_AGENT_ACCOUNTS_PER_CONNECTOR)).optional(),
     secrets: GrantSetSchema.optional(),
     skills: ExcludableGrantSetSchema.optional(),
     // Kortix Apps (by slug) this agent may open when restricted/private (§2.5).
     apps: GrantSetSchema.optional(),
     kortix_permissions: GrantSetSchema.optional(),
-    // A PUT that omits one of these grants keeps the declared value.
+    // Deprecated (`agent-subagents`): accepted from older clients and dropped on save.
     subagents: GrantSetSchema.optional(),
+    // A PUT that omits one of these grants keeps the declared value.
     commands: GrantSetSchema.optional(),
     extensions: ExcludableGrantSetSchema.optional(),
     codemode: z.enum(['on', 'only', 'off']).optional(),
@@ -270,6 +293,8 @@ export function registerAgentConfigRoutes(): void {
       'x-kortix-exposure': 'agent',
       tags: ['projects'],
       summary: 'Get an agent\'s configuration',
+      description:
+        'With `path_access` on and the config volume serving the workspace, a person\'s answer adds `access` (their level on `/Config/agents/<name>.yaml`: `read`, `write` or `manage`, and `saves`, the keys a save at write applies) and, when their own open suggestion holds the agent\'s file, `suggestion` (`cr_id`, `number`, `revision`): `block` is then the suggestion\'s copy, and the next save joins it. An agent the caller may run and whose file is not shared with them: 403 `agent_config_not_shared`.',
       ...auth,
       request: { params: z.object({ workspaceId: z.string(), agentName: z.string() }) },
       responses: { 200: json(z.any(), 'The agent config block'), ...errors(400, 403, 404, 409) },
@@ -279,7 +304,7 @@ export function registerAgentConfigRoutes(): void {
       const agentName = c.req.param('agentName');
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
 
       // The manifest read stays forced: a GET right after a PUT may land on
       // another replica, and the editor must read back what was saved. It proves the default branch
@@ -290,9 +315,17 @@ export function registerAgentConfigRoutes(): void {
       allowStaleMirrorReads();
       let reader;
       let manifest;
+      // With `path_access` on and the volume serving, a person reads their own open suggestion's copy (A7.7):
+      // an edit builds on it and its save joins it, never a stale copy of the head.
+      let levelRead = false;
       try {
         reader = await configReaderAt(loaded.row, loaded.row.defaultBranch, { gitAuth: 'eager' });
-        manifest = await loadManifestForEdit(loaded.row, reader);
+        levelRead = agentPageReadsLevel(loaded.row, reader.store, loaded.actor);
+        manifest = await loadManifestForEdit(
+          loaded.row,
+          reader,
+          levelRead ? { heldFor: personHeldReader(requestConfigWriter(c, loaded.row.accountId)) } : undefined,
+        );
       } catch (e) {
         rethrowDatabaseError(e);
         rethrowConfigVolumeUnavailable(e);
@@ -320,12 +353,16 @@ export function registerAgentConfigRoutes(): void {
 
       // An agent outside the caller's agent scope answers as an undeclared one,
       // and the declared list leaves it out (the file routes' rule).
-      const hidden = await hiddenResourcesForRequest({ actor: loaded.actor, projectId });
+      const hidden = await hiddenResourcesForRequest({ actor: loaded.actor, projectId, row: loaded.row });
       if (!builtinKey && hidden?.agent(agentName)) return c.json(agentNotDeclaredError(manifest, agentName, hidden.agent), 404);
+      // One they may run and whose file is not shared with them: its name is no secret, its file is.
+      if (!builtinKey && hidden?.agentConfig(agentName)) return c.json(agentConfigNotShared(agentName), 403);
 
       const read = readAgentBlockV2(manifest, agentName);
       if (!read.ok) return c.json({ error: read.error, code: 'manifest_malformed' }, 400);
-      if (builtinKey) return c.json(builtinAgentConfigView(builtinKey, read.defaultAgent));
+      // `path_access` on: the name of a default agent hidden from them is not told here either.
+      const defaultAgent = resolveFeatureFlag(loaded.row.metadata, 'path_access') ? defaultAgentSeen(read.defaultAgent, hidden) : read.defaultAgent;
+      if (builtinKey) return c.json(builtinAgentConfigView(builtinKey, defaultAgent));
 
       // A name the manifest does not declare is a 404, not an empty success:
       // the dashboard's editor contract says a missing agent answers 404 (its
@@ -353,17 +390,22 @@ export function registerAgentConfigRoutes(): void {
         block = { ...view.governance, behavior: view.behavior };
       }
 
+      // A7.2: the person's level on the agent's file decides Save, Suggest or view only; flag off, none is read.
+      const access = levelRead ? await agentConfigAccessFor(loaded.actor, loaded.row, agentName) : null;
+      const suggestion = levelRead ? agentSuggestionOf(manifest.held, agentFilePath(loaded.row.manifestPath ?? MANIFEST_FILENAME, agentName)) : null;
       return c.json({
         agent: agentName,
         // Wire constant: clients released before the one manifest format read it.
         schema_version: 3,
         editable: true,
-        default_agent: read.defaultAgent,
+        default_agent: defaultAgent,
         block,
         // Every new session runs pi. The editor marks the agent settings pi
         // ignores instead of letting them look applied.
         harness: 'pi',
         ignored_settings: ignoredAgentSettings('pi'),
+        ...(access ? { access } : {}),
+        ...(suggestion ? { suggestion } : {}),
       });
     },
   );
@@ -399,7 +441,7 @@ export function registerAgentConfigRoutes(): void {
       const projectId = workspaceIdParam(c);
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
       await assertProjectCapability(
         c,
         loaded.userId,
@@ -540,14 +582,9 @@ export function registerAgentConfigRoutes(): void {
       const agentName = c.req.param('agentName');
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
-      await assertProjectCapability(
-        c,
-        loaded.userId,
-        loaded.row.accountId,
-        projectId,
-        PROJECT_ACTIONS.PROJECT_AGENT_WRITE,
-      );
+      await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
+      // `project.agent.write`; with `path_access` on, read on the agent's file (the save decides: config-write-gate.ts).
+      await assertConfigWriteGate(c, loaded, 'agent', () => [agentTreePath(agentName)]);
 
       const parsed = AgentBlockSchema.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) {
@@ -606,8 +643,14 @@ export function registerAgentConfigRoutes(): void {
 
       // A declared agent outside the caller's agent scope is not written: it answers as an undeclared one, as on GET.
       // Declared: in the head config or in this manifest. Any other name is created, as for any caller with project.agent.write.
-      const hidden = await hiddenResourcesForWrite({ actor: loaded.actor, projectId, row: loaded.row }, manifest);
-      if (hidden?.agent(agentName)) return c.json(agentNotDeclaredError(manifest, agentName, hidden.agent), 404);
+      // With `path_access` on, a reader without `project.agent.write` suggests (AD2): a read grant opens the name.
+      const hidden = await hiddenResourcesForWrite({ actor: loaded.actor, projectId, row: loaded.row }, manifest, {
+        suggestsAtRead: await agentWriteSuggestsAtRead(loaded.actor, loaded.row),
+      });
+      // A person gets that answer for a free name too, when they see nothing at its path: it does not tell that an agent has the name.
+      const closedToPerson = actsAsPerson(loaded.actor) && (await agentSeenBy({ actor: loaded.actor, projectId, row: loaded.row }, agentName)) === 'hidden';
+      if (hidden?.agent(agentName) || closedToPerson) return c.json(agentNotDeclaredError(manifest, agentName, hidden?.agent ?? (() => false)), 404);
+      if (await agentConfigUnread({ actor: loaded.actor, projectId, row: loaded.row }, agentName, manifest)) return c.json(agentConfigNotShared(agentName), 403);
 
       if (governanceBlock.harness_options !== undefined) {
         const effectiveHarness = (typeof governanceBlock.harness === 'string' ? governanceBlock.harness : 'pi') as HarnessId;
@@ -662,7 +705,8 @@ export function registerAgentConfigRoutes(): void {
       }
 
       // The caller's file scope: the head config and the commit this manifest was read at, as the agent name check above reads.
-      const fileScope = promptFileScope({ actor: loaded.actor, projectId, row: loaded.row }, manifest.commit ?? loaded.row.defaultBranch);
+      // A write: a config grant opens a prompt file the scope hides only at write or above.
+      const fileScope = promptFileScope({ actor: loaded.actor, projectId, row: loaded.row, need: 'write' }, manifest.commit ?? loaded.row.defaultBranch);
       // Behavior, grants and prompt are one YAML block plus its prompt file.
       const edit = await prepareAgentConfigV3(
         loaded.row,
@@ -672,15 +716,17 @@ export function registerAgentConfigRoutes(): void {
         fileScope,
       );
       if (!edit.ok) return c.json(edit.body, edit.status);
-      // A prompt file the caller's file scope hides (a closed agent's) is not written: the answer of `PUT files/content` there.
-      const promptPath = edit.extraWrite?.path;
-      if (promptPath && (await fileScope())?.isDenied(promptPath)) {
-        return c.json({ error: 'File not found' }, 404);
+      // A prompt file the caller's file scope hides (a closed agent's) is not written or removed: the answer of `PUT files/content` there.
+      for (const promptPath of [edit.extraWrite?.path, edit.promptRemove]) {
+        if (promptPath && (await fileScope())?.isDenied(promptPath)) {
+          return c.json({ error: 'File not found' }, 404);
+        }
       }
 
-      // `policy_sets: {}` clears the agent's sets: write no key at all.
+      // `policy_sets: {}` or `accounts: {}` clears them: write no key at all.
       const writtenBlock = (edit.raw.agents as Record<string, Record<string, unknown>> | undefined)?.[agentName];
       if (writtenBlock) dropEmptyPolicySets(writtenBlock);
+      if (writtenBlock?.accounts && typeof writtenBlock.accounts === 'object' && Object.keys(writtenBlock.accounts).length === 0) delete writtenBlock.accounts;
       // `tools` omitted is every tool, the one grant that defaults open: write
       // it so the file says what the agent holds.
       if (writtenBlock && writtenBlock.tools === undefined) writtenBlock.tools = EVERY_GRANT;
@@ -698,7 +744,7 @@ export function registerAgentConfigRoutes(): void {
       // and holds an agent's change that fails one for a person (202, Config
       // Volume Plan P4.4).
       const checkedByStore = isVolumeVersion(manifest.commit);
-      // Changing which policy set an agent runs under is a rule edit.
+      // Changing which policy set an agent runs under is a rule edit: a name, an inline set's content, or its accounts (`changedPolicySet`).
       const grantBefore = grantsByAgent(extractAgents(manifest)).get(agentName);
       const grantAfter = grantsByAgent(parsedCheck).get(agentName);
       if (!checkedByStore && grantAfter && changedPolicySet(grantBefore, grantAfter) !== null) {
@@ -742,7 +788,8 @@ export function registerAgentConfigRoutes(): void {
       const writes = manifestWrites(manifest, manifestPath);
       // The edited prompt file wins over its healed copy (a legacy manifest's first write).
       const files = [...writes.files.filter((file) => file.path !== edit.extraWrite?.path), ...(edit.extraWrite ? [edit.extraWrite] : [])];
-      const message = edit.extraWrite
+      if (edit.promptRemove && !writes.deletes.includes(edit.promptRemove)) writes.deletes.push(edit.promptRemove);
+      const message = edit.extraWrite || edit.promptRemove
         ? `chore: update agent ${agentName} + prompt`
         : `chore: update agent ${agentName} governance`;
 
@@ -750,6 +797,7 @@ export function registerAgentConfigRoutes(): void {
         // Read from the config volume: saved there, on the version read.
         const saved = await saveConfigChange(writer, loaded.row, {
           files, removes: writes.deletes, base: manifest.commit, message, heldRead: manifest.held ?? null,
+          named: [agentFilePath(manifestPath, agentName)],
         }, manifestPath);
         if (saved.held) {
           // Held for a person (P4.4): the block the change would save, and the change request.
@@ -815,6 +863,8 @@ type AgentConfigEdit =
       ok: true;
       raw: Record<string, unknown>;
       extraWrite: { path: string; content: string } | null;
+      /** The prompt file whose prompt went inline (`ParsedManifest.agentFiles`): removed unless anything else names it. */
+      promptRemove: string | null;
       responseBlock: (manifest: ManifestForEdit) => object;
     }
   | { ok: false; status: 400 | 502; body: { error: string; code?: string; issues?: ManifestIssue[] } };
@@ -842,19 +892,28 @@ async function prepareAgentConfigV3(
     rethrowDatabaseError(err);
     return { ok: false, status: 502, body: { error: `Failed to read the agent's prompt file: ${(err as Error).message || String(err)}` } };
   }
-  const applied = applyAgentConfigV3(manifest, agentName, {
-    governance: { ...input.governance, ...(input.requestedFile !== undefined ? { file: input.requestedFile } : {}) },
-    behavior: input.behavior,
-  });
+  const applied = applyAgentConfigV3(
+    manifest,
+    agentName,
+    {
+      governance: { ...input.governance, ...(input.requestedFile !== undefined ? { file: input.requestedFile } : {}) },
+      behavior: input.behavior,
+    },
+    // Drive-style access: each agent is one file, its prompt inline.
+    { inlinePrompt: manifest.agentFiles === true },
+  );
   if (!applied.ok) return { ok: false, status: 400, body: { error: applied.error, code: 'invalid_config', ...boundedIssues(applied.issues) } };
 
   // An unchanged prompt file is not rewritten.
   const { promptWrite } = applied;
   const extraWrite = promptWrite && promptWrite.content !== promptText ? promptWrite : null;
+  // A prompt that went inline leaves its file unless the manifest still names it (another agent, a command, a skill).
+  const promptRemove = applied.promptRemove && !promptFileStillNeeded(applied.promptRemove, configReferences(applied.raw)) ? applied.promptRemove : null;
   return {
     ok: true,
     raw: applied.raw,
     extraWrite,
+    promptRemove,
     responseBlock: (written) => {
       const read = readAgentBlockV2(written, agentName);
       const view = agentConfigViewV3((read.ok ? read.block : null) ?? {}, promptWrite?.content ?? promptText);

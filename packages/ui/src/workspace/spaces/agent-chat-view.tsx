@@ -28,7 +28,7 @@ export function AgentChatView({ agentName, ...props }: Omit<SpaceViewProps, 'tar
       headerActions={
         agent
           ? (details) => (
-              <Button variant="ghost" size="icon-base" aria-label={t('settingsButton')} aria-expanded={details.open} onClick={details.toggle}>
+              <Button variant="ghost" size="icon" aria-label={t('settingsButton')} aria-expanded={details.open} onClick={details.toggle}>
                 <GearSixIcon />
               </Button>
             )
@@ -45,11 +45,10 @@ function AgentPausedBar({ projectId, name, label }: { projectId: string; name: s
   const resume = useSetWorkspaceAgentPaused(projectId);
   return (
     <div data-agent-paused="" className="shrink-0 px-5 pt-1 pb-4">
-      <div className="border-border bg-muted/40 flex items-center gap-3 rounded-lg border px-3 py-2.5">
+      <div className="border-border bg-muted/40 flex items-center gap-3 rounded-xl border px-3 py-2.5">
         <PauseCircleIcon aria-hidden className="text-muted-foreground size-4 shrink-0" />
         <p className="text-muted-foreground min-w-0 flex-1 text-sm">{t('pausedBar', { name: label })}</p>
         <Button
-          size="sm"
           disabled={resume.isPending}
           onClick={() =>
             resume.mutate({ name, paused: false }, { onError: () => errorToast(t('resumeFailed', { name: label })) })

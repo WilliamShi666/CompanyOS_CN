@@ -39,8 +39,10 @@ import {
 } from './migration-ledger-repair';
 import { withMigrationRetry } from './migration-retry';
 import { materializeMigrationRuntimeDirectory } from './migration-runtime-overrides';
-import { readMigrationStatus } from './migration-status';
+import { migrationNamesInRunOrder, readMigrationStatus } from './migration-status';
 import { RUNNER_TRANSACTION_MODE, migrationBootstrapsPrerequisites, migrationCheckOrder } from './migration-target';
+import { reconcileUpstreamSyncCompat } from './upstream-sync-ledger-compat';
+import { assertSupportedUpstreamSyncHistory } from './upstream-sync-preflight';
 
 const MIGRATIONS_DIR = join(import.meta.dir, '..', 'migrations');
 const BOOTSTRAP_SQL = join(import.meta.dir, '..', 'drizzle', '0000_bootstrap.sql');
@@ -266,6 +268,48 @@ async function main() {
     }
   };
 
+  const preflightUpstreamSyncHistory = async () => {
+    const fileNames = migrationNamesInRunOrder(runtimeMigrations.path);
+    await assertSupportedUpstreamSyncHistory({
+      databaseUrl,
+      fileNames,
+    });
+  };
+
+  const reconcileKnownUpstreamSync = async () => {
+    const fileNames = migrationNamesInRunOrder(runtimeMigrations.path);
+    const result = await reconcileUpstreamSyncCompat({
+      databaseUrl,
+      migrationsDir: runtimeMigrations.path,
+      fileNames,
+      applyMigration: async (name) => {
+        await withMigrationRetry(
+          () =>
+            runner({
+              ...base,
+              direction: 'up',
+              count: 1,
+              checkOrder: false,
+              file: name,
+            }),
+          {
+            onRetry: (attempt) => {
+              console.warn(`[migrate] PostgreSQL deadlock on ${name}; retrying (${attempt}/2).`);
+            },
+            onLockRetry: (attempt) => {
+              console.warn(`[migrate] another migration holds the advisory lock for ${name}; retrying (${attempt}/12).`);
+            },
+          },
+        );
+      },
+    });
+    if (result.status === 'upgraded') {
+      console.log(
+        `[migrate] converged ${result.source} ledger (${result.applied.length} migration(s) applied, window reordered=${result.reordered}).`,
+      );
+    }
+  };
+
   const applyPendingMigrations = () => withMigrationRetry(
     () => runner({ ...base, direction: 'up', count: Number.POSITIVE_INFINITY }),
     {
@@ -279,6 +323,9 @@ async function main() {
   );
 
   try {
+    if (cmd === 'up' || cmd === 'local-up' || cmd === 'preview-up' || cmd === 'bootstrap') {
+      await preflightUpstreamSyncHistory();
+    }
     if (migrationBootstrapsPrerequisites(cmd)) {
       await selfHostBootstrapIfFresh(databaseUrl);
     }
@@ -287,6 +334,7 @@ async function main() {
         await autoBaselineIfNeeded(base, databaseUrl);
         await repairAppliedMigrationRenames();
         await releaseEarlyAppliedMigrations();
+        await reconcileKnownUpstreamSync();
         await applyPendingMigrations();
         return;
       case 'local-up': {
@@ -302,6 +350,7 @@ async function main() {
         }
         await repairAppliedMigrationRenames();
         await releaseEarlyAppliedMigrations();
+        await reconcileKnownUpstreamSync();
         await applyPendingMigrations();
         return;
       }
@@ -311,6 +360,7 @@ async function main() {
         await autoBaselineIfNeeded(base, databaseUrl);
         await repairAppliedMigrationRenames();
         await releaseEarlyAppliedMigrations();
+        await reconcileKnownUpstreamSync();
         await applyPendingMigrations();
         return;
       case 'fake':

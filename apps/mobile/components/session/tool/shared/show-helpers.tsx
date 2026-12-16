@@ -120,6 +120,9 @@ export function ShowResultRow({
   );
 }
 
+// It renders a `SettingsRow`: the row draws its own separator at the label edge.
+ShowResultRow.ownsRowSeparator = true;
+
 /** The leading still in a show row: the settings list's own icon slot, squared. */
 const SHOW_ROW_THUMB = 22;
 

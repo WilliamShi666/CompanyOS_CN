@@ -286,7 +286,6 @@ export function ServicePreviewActions({
       <Button
         type="button"
         onClick={navigateToPreviewTab}
-        size="xs"
         disabled={!navigationEnabled || !proxy}
       >
         {tHardcodedUi.raw('i18nComplete.text324b134f57c7')}
@@ -350,7 +349,6 @@ export function ServicePreviewUrlFallback({ preview }: { preview: ServicePreview
         <Hint label={tI18nHardcoded.raw('i18nComplete.text0e9161011702')} side="top">
           <Button
             variant="ghost"
-            size="xs"
             type="button"
             onClick={handleRefresh}
             className="text-muted-foreground gap-1.5"

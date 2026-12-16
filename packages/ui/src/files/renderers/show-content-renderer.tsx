@@ -41,6 +41,7 @@ import Loading from '../../primitives/loading';
 import { TextShimmer } from '../../primitives/text-shimmer';
 import { framePolicy } from '../viewer/preview-policy';
 import { useBinaryBlob } from '../runtime/hooks/use-binary-blob';
+import { useMediaStream, useStoredMediaStream } from '../runtime/hooks/use-media-stream';
 import { useSharedImage } from '../runtime/hooks/use-shared-image';
 import { sessionDriveMountPath } from '../../internal/files/session-drive-files';
 import { useFileContent } from '../runtime/hooks/use-file-content';
@@ -158,15 +159,15 @@ function ShowLinkCard({ url, title, description }: { url: string; title: string;
       target="_blank"
       rel="noopener noreferrer"
       data-testid="show-link-card"
-      className="group border-border bg-card hover:bg-hover flex w-full max-w-xl items-start gap-3 rounded-lg border p-4 transition-colors"
+      className="group border-border bg-card hover:bg-hover flex w-full max-w-xl items-start gap-3 rounded-xl border p-4 transition-colors"
     >
-      <span className="bg-muted flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md">
+      <span className="bg-muted flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg">
         {favicon && !faviconFailed ? (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img
             src={favicon}
             alt=""
-            className="size-5 rounded-sm"
+            className="size-5 rounded-md"
             onError={() => setFaviconFailed(true)}
           />
         ) : (
@@ -265,7 +266,7 @@ function LoadError({ message }: { message: string }) {
 function FileCard({ title, fileName, path }: { title?: string; fileName: string; path: string }) {
   return (
     <div className="flex items-center gap-4 px-5 py-5">
-      <div className="bg-muted/20 flex size-12 items-center justify-center rounded-xl">
+      <div className="bg-muted/20 flex size-12 items-center justify-center rounded-2xl">
         <FileText className="text-muted-foreground size-6" />
       </div>
       <div className="min-w-0 flex-1">
@@ -463,14 +464,24 @@ export function ShowContentRenderer({
   // Every other image draws from the page's shared image store (R38): by its
   // sha256 when another surface already loaded those bytes, else read once.
   const sharedImage = useSharedImage(isImage && !isHeic ? blobFilePath : null, isImage && !isHeic ? sha256 : null, { owner: blobOwner });
-  const binaryPath = isImage && !isHeic ? null : blobFilePath;
+  // A saved copy always wins: its stream and its Blob fallback both read
+  // private storage, never the stopped computer. Live media keeps its daemon stream.
+  const storedStream = useStoredMediaStream(isVideo || isAudio ? storedCopy : null);
+  const liveStream = useMediaStream((isVideo || isAudio) && !storedCopy && !owner ? sandboxPath : null);
+  const mediaStream = storedCopy ? storedStream : liveStream;
+  const binaryPath = mediaStream.active || (isImage && !isHeic) ? null : blobFilePath;
   const activeBinary = useBinaryBlob(blobOwner ? null : binaryPath);
   const ownedBinary = ownerSource.useBinaryBlob(blobOwner ? binaryPath : null);
   const binary = blobOwner ? ownedBinary : activeBinary;
   const { blob: rawBlob } = binary;
-  const blobUrl = isImage && !isHeic ? sharedImage.url : binary.blobUrl;
-  const blobLoading = isImage && !isHeic ? sharedImage.loading : binary.isLoading;
-  const blobError = isImage && !isHeic ? sharedImage.error : binary.error;
+  const onMediaError = mediaStream.active ? mediaStream.onError : undefined;
+  const blobUrl = mediaStream.active ? mediaStream.url : isImage && !isHeic ? sharedImage.url : binary.blobUrl;
+  const blobLoading = mediaStream.active
+    ? !mediaStream.url
+    : isImage && !isHeic
+      ? sharedImage.loading
+      : binary.isLoading;
+  const blobError = mediaStream.active ? null : isImage && !isHeic ? sharedImage.error : binary.error;
 
   const { url: heicImageUrl, isConverting: heicConverting } = useHeicBlob(
     isHeic ? rawBlob : null,
@@ -537,7 +548,7 @@ export function ShowContentRenderer({
       const name = fp.split('/').pop() || fp;
       return (
         <div className="flex h-full items-center gap-4 px-5 py-5">
-          <div className="bg-muted/20 flex size-12 items-center justify-center rounded-xl">
+          <div className="bg-muted/20 flex size-12 items-center justify-center rounded-2xl">
             <FileText className="text-muted-foreground size-6" />
           </div>
           <div className="min-w-0 flex-1">
@@ -715,7 +726,7 @@ export function ShowContentRenderer({
     if (blobUrl) {
       return framed(
         <div className={mediaH}>
-          <VideoRenderer url={blobUrl} />
+          <VideoRenderer url={blobUrl} onError={onMediaError} />
         </div>,
       );
     }
@@ -736,13 +747,13 @@ export function ShowContentRenderer({
             fill ? 'h-full' : 'py-10',
           )}
         >
-          <div className="bg-muted/50 flex h-14 w-14 items-center justify-center rounded-2xl">
+          <div className="bg-muted/50 flex h-14 w-14 items-center justify-center rounded-3xl">
             <Music className="text-muted-foreground size-6" />
           </div>
           {(title || fileName) && (
             <p className="text-muted-foreground text-xs">{title || fileName}</p>
           )}
-          <audio controls src={blobUrl} className="w-full max-w-sm" preload="metadata" />
+          <audio controls src={blobUrl} className="w-full max-w-sm" preload="metadata" onError={onMediaError} />
         </div>
       );
     }
@@ -1408,7 +1419,7 @@ export function ShowCarousel({
                     )}
                     aria-current={i === currentIndex ? 'true' : undefined}
                     className={cn(
-                      'shrink-0 rounded-md px-2 py-1 text-xs font-medium',
+                      'shrink-0 rounded-lg px-2 py-1 text-xs font-medium',
                       'transition-[background-color,color,transform] active:scale-[0.96]',
                       i === currentIndex
                         ? 'bg-foreground/10 text-foreground'

@@ -110,10 +110,10 @@ function ComposerBody({
         />
       </ModalBody>
       <ModalFooter>
-        <Button variant="ghost" size="sm" disabled={pending} onClick={onClose}>
+        <Button variant="ghost" disabled={pending} onClick={onClose}>
           {tI18nComplete.raw('text19766ed6ccb2')}
         </Button>
-        <Button size="sm" className="gap-1.5" disabled={!ready} aria-busy={pending || undefined} onClick={send}>
+        <Button className="gap-1.5" disabled={!ready} aria-busy={pending || undefined} onClick={send}>
           {pending ? <Loading className="size-3.5 shrink-0" /> : <ArrowUpIcon className="size-3.5 shrink-0" />}
           {tI18nComplete.raw('textf6f4688ff23d')}
         </Button>

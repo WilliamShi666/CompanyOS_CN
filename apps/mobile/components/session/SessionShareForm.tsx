@@ -128,6 +128,8 @@ export function SessionShareForm({ projectId, session, onDone }: SessionShareFor
     );
   };
 
+  const memberIdSet = new Set(memberIds);
+
   return (
     <View className="gap-4 px-4">
       <LinkShareGroup url={sessionWebUrl(projectId, seed.sessionId)} title={sessionDisplayTitle(session)} />
@@ -184,7 +186,7 @@ export function SessionShareForm({ projectId, session, onDone }: SessionShareFor
                         ? t('session.share.youSuffix', { defaultValue: '{{name}} (you)', name })
                         : name
                     }
-                    checked={memberIds.includes(member.user_id)}
+                    checked={memberIdSet.has(member.user_id)}
                     right={null}
                     onPress={() => toggleMember(member.user_id)}
                   />

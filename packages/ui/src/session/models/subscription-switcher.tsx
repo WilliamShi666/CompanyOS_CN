@@ -195,7 +195,7 @@ export function SubscriptionSwitcher({ providerId }: { providerId: 'codex' | 'cl
                 // One line per row, the model rows' shape: the name in ink, its
                 // account line muted after it, the status and the check in
                 // fixed slots so every meter lines up. `h-12` (44px) is the touch row.
-                'flex h-12 cursor-pointer items-center gap-3 rounded-md px-2 text-left text-sm outline-none sm:h-9',
+                'flex h-12 cursor-pointer items-center gap-3 rounded-lg px-2 text-left text-sm outline-none sm:h-9',
                 'hover:bg-hover focus-visible:bg-hover focus-visible:ring-kortix-base transition-colors duration-fast focus-visible:ring-2',
                 // Read-only rows dim; a save in flight keeps full ink, and
                 // the spinner says which row it applies.

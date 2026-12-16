@@ -31,11 +31,11 @@ import { type Icon as IconType } from '@phosphor-icons/react';
  * that an emoji stops being readable in an 18px square anyway.
  */
 const SIZE_MAP = {
-  xs: { box: 'size-5 rounded-sm text-xs', icon: 'size-3', emoji: 'text-xs' },
-  sm: { box: 'size-6 rounded-sm text-xs', icon: 'size-3.5', emoji: 'text-sm' },
-  md: { box: 'size-8 rounded-md text-xs', icon: 'size-4', emoji: 'text-base' },
-  lg: { box: 'size-10 rounded-md text-sm', icon: 'size-5', emoji: 'text-xl' },
-  xl: { box: 'size-14 rounded-md text-base', icon: 'size-7', emoji: 'text-3xl' },
+  xs: { box: 'size-5 rounded-md text-xs', icon: 'size-3', emoji: 'text-xs' },
+  sm: { box: 'size-6 rounded-md text-xs', icon: 'size-3.5', emoji: 'text-sm' },
+  md: { box: 'size-8 rounded-lg text-xs', icon: 'size-4', emoji: 'text-base' },
+  lg: { box: 'size-10 rounded-lg text-sm', icon: 'size-5', emoji: 'text-xl' },
+  xl: { box: 'size-14 rounded-lg text-base', icon: 'size-7', emoji: 'text-3xl' },
 } as const;
 
 export type EntityAvatarSize = keyof typeof SIZE_MAP;

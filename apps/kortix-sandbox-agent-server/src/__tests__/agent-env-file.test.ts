@@ -260,6 +260,24 @@ describe('writeAgentEnvFile', () => {
     expect(body).not.toContain('real-session-token')
   })
 
+  test("a person's terminal gets its computer-link shims back on PATH after a login profile reset it; other shells do not", () => {
+    const store = createProjectEnvStore({} as NodeJS.ProcessEnv)
+    const sh = shPath()
+    expect(writeAgentEnvFile(store, { sh })).toBe(true)
+    const shims = join(dir, 'local-bin')
+    require('node:fs').mkdirSync(shims)
+    const run = (env: Record<string, string>) =>
+      Bun.spawnSync(['bash', '-c', `PATH=/usr/bin:/bin; . '${sh}'; . '${sh}'; echo "$PATH"`], { env: { ...env, HOME: dir } })
+        .stdout.toString()
+        .trim()
+    // /etc/profile set PATH from scratch; the env file then puts the shims first, once.
+    expect(run({ KORTIX_TERMINAL_SHIM_DIR: shims })).toBe(`${shims}:/usr/bin:/bin`)
+    // The agent's shells never carry the variable: PATH is untouched.
+    expect(run({})).toBe('/usr/bin:/bin')
+    // A folder that does not exist is never put on PATH.
+    expect(run({ KORTIX_TERMINAL_SHIM_DIR: join(dir, 'missing') })).toBe('/usr/bin:/bin')
+  })
+
   test('shredAgentEnvFile removes the file', () => {
     const store = createProjectEnvStore({
       KORTIX_PROJECT_SECRET_NAMES: 'API_KEY',

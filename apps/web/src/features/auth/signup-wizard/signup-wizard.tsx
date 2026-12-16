@@ -129,7 +129,7 @@ export function SignupWizard({ params }: { params: URLSearchParams }) {
         {nav}
         <div className="flex items-center gap-1 justify-self-end">
           <LanguageSwitcher />
-          <Button asChild variant="ghost" size="sm" className="hit-area-y-2">
+          <Button asChild variant="ghost" className="hit-area-y-2">
             <Link href={authHref}>{t('signIn')}</Link>
           </Button>
         </div>
@@ -183,7 +183,6 @@ export function SignupWizard({ params }: { params: URLSearchParams }) {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
                     className="text-muted-foreground mt-4 w-full"
                     onClick={() => {
                       setChannel(null);
@@ -209,7 +208,6 @@ export function SignupWizard({ params }: { params: URLSearchParams }) {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
                     className="text-muted-foreground mt-2 w-full"
                     onClick={() => go(STEPS.length - 1)}
                   >
@@ -293,7 +291,7 @@ function ChannelPicker({
           aria-pressed={value === option.id}
           onClick={() => onPick(option.id)}
           className={cn(
-            'bg-popover text-foreground hover:bg-accent duration-fast flex h-12 items-center gap-3 rounded-md border px-4 text-left text-sm transition-colors',
+            'bg-popover text-foreground hover:bg-accent duration-fast flex h-12 items-center gap-3 rounded-lg border px-4 text-left text-sm transition-colors',
             'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none',
             value === option.id && 'border-foreground',
           )}

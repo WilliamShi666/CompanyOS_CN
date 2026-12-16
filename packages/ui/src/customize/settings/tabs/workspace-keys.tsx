@@ -140,7 +140,7 @@ export function WorkspaceKeysSection({
   const relative = (iso: string) => localizedRelativeTime(iso, locale, now);
 
   const newKeyButton = (variant: 'secondary' | 'outline' | 'ghost') => (
-    <Button size="sm" variant={variant} className="gap-1.5" onClick={() => setCreateOpen(true)}>
+    <Button variant={variant} className="gap-1.5" onClick={() => setCreateOpen(true)}>
       <PlusIcon className="size-3.5 shrink-0" />
       {t('newKey')}
     </Button>
@@ -149,13 +149,13 @@ export function WorkspaceKeysSection({
   let body: ReactNode;
   if (keysQuery.isLoading) {
     body = (
-      <Skeleton className="h-14 rounded-lg sm:-mx-4" />
+      <Skeleton className="h-14 rounded-xl sm:-mx-4" />
     );
   } else if (keysQuery.isError) {
     body = isMfaRequired(keysQuery.error) ? (
       <BannerAlert variant="warning" ><BannerAlertTitle>{tTokens('confirmIdentity')}</BannerAlertTitle><BannerAlertDescription>
         {tTokens('mfaDescription')}
-      </BannerAlertDescription><BannerAlertActions>{<Button variant="outline" size="sm" onClick={() => window.dispatchEvent(new CustomEvent(MFA_REQUIRED_EVENT))}>
+      </BannerAlertDescription><BannerAlertActions>{<Button variant="outline" onClick={() => window.dispatchEvent(new CustomEvent(MFA_REQUIRED_EVENT))}>
             {tTokens('verify')}
           </Button>}</BannerAlertActions></BannerAlert>
     ) : (
@@ -164,7 +164,7 @@ export function WorkspaceKeysSection({
         title={tTokens('loadFailed')}
         description={keysQuery.error instanceof Error ? keysQuery.error.message : undefined}
         action={
-          <Button variant="outline" size="sm" onClick={() => keysQuery.refetch()}>
+          <Button variant="outline" onClick={() => keysQuery.refetch()}>
             {tTokens('retry')}
           </Button>
         }
@@ -439,7 +439,7 @@ function CreateWorkspaceKeyDialog({
               <CopyRow value={created.secret} successMessage={tTokens('keyCopied')} />
             </ModalBody>
             <ModalFooter>
-              <Button type="button" size="sm" onClick={close}>
+              <Button type="button" onClick={close}>
                 {tTokens('done')}
               </Button>
             </ModalFooter>
@@ -480,7 +480,7 @@ function CreateWorkspaceKeyDialog({
                     onValueChange={(value) => setDraft((d) => ({ ...d, actsAs: value as WorkspaceKeyPrincipal }))}
                     disabled={mutation.isPending}
                   >
-                    <SelectTrigger id="workspace-key-acts-as" size="md" className="w-full">
+                    <SelectTrigger id="workspace-key-acts-as" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -503,7 +503,7 @@ function CreateWorkspaceKeyDialog({
                   <div className="space-y-1.5">
                     <Label htmlFor="workspace-key-agent">{t('agent')}</Label>
                     <Select value={draft.agent} onValueChange={(agent) => setDraft((d) => ({ ...d, agent }))} disabled={mutation.isPending}>
-                      <SelectTrigger id="workspace-key-agent" size="md" className="w-full">
+                      <SelectTrigger id="workspace-key-agent" className="w-full">
                         <SelectValue placeholder={t('agentPlaceholder')} />
                       </SelectTrigger>
                       <SelectContent>
@@ -521,7 +521,7 @@ function CreateWorkspaceKeyDialog({
                   <div className="space-y-1.5">
                     <Label htmlFor="workspace-key-bot">{t('bot')}</Label>
                     <Select value={draft.bot} onValueChange={(bot) => setDraft((d) => ({ ...d, bot }))} disabled={mutation.isPending}>
-                      <SelectTrigger id="workspace-key-bot" size="md" className="w-full">
+                      <SelectTrigger id="workspace-key-bot" className="w-full">
                         <SelectValue placeholder={t('botPlaceholder')} />
                       </SelectTrigger>
                       <SelectContent>
@@ -571,7 +571,7 @@ function CreateWorkspaceKeyDialog({
                       }}
                       disabled={mutation.isPending}
                     >
-                      <SelectTrigger id="workspace-key-works-in" size="md" className="w-full">
+                      <SelectTrigger id="workspace-key-works-in" className="w-full">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -589,7 +589,7 @@ function CreateWorkspaceKeyDialog({
                 <div className="space-y-1.5">
                   <Label htmlFor="workspace-key-access">{tWorkspaces('keyAccess')}</Label>
                   <Select value={access} onValueChange={(value) => setAccess(value as KeyAccess)} disabled={mutation.isPending}>
-                    <SelectTrigger id="workspace-key-access" size="md" className="w-full">
+                    <SelectTrigger id="workspace-key-access" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -622,7 +622,7 @@ function CreateWorkspaceKeyDialog({
                 <div className="space-y-1.5">
                   <Label htmlFor="workspace-key-expiry">{tTokens('expires')}</Label>
                   <Select value={selectedExpiry} onValueChange={setExpiry} disabled={mutation.isPending}>
-                    <SelectTrigger id="workspace-key-expiry" size="md" className="w-full">
+                    <SelectTrigger id="workspace-key-expiry" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -637,10 +637,10 @@ function CreateWorkspaceKeyDialog({
                 </div>
               </ModalBody>
               <ModalFooter className="sm:justify-between">
-                <Button type="button" variant="outline-ghost" size="sm" onClick={close} disabled={mutation.isPending}>
+                <Button type="button" variant="outline" onClick={close} disabled={mutation.isPending}>
                   {tTokens('cancel')}
                 </Button>
-                <Button type="submit" size="sm" disabled={!ready || mutation.isPending} className="gap-1.5">
+                <Button type="submit" disabled={!ready || mutation.isPending} className="gap-1.5">
                   {mutation.isPending ? <Loading className="size-3.5 shrink-0" /> : null}
                   {tTokens('createKey')}
                 </Button>

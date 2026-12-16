@@ -51,11 +51,13 @@ export type SessionInvocationSource =
    *  initial prompt, or an unattended session's row that could not be requeued
    *  (`sandbox-state-sync.ts` `enqueueTurnContinuation`). */
   | 'system:auto-recovery'
+  /** A resize restarted the session's computer while a turn ran: one message to continue (`session-lifecycle/resize.ts`). */
+  | 'system:session-resize'
   /** Kortix started a thread in the person's chat (`projects/routes/chat-threads.ts`, flag `chat`). */
   | 'system:chat-post'
   /** A space's watcher (`projects/lib/space-watch/`, flag `spaces_proactive`): one hidden session per space. */
   | 'system:space-watcher'
-  /** A person's private chat with a Bot, and the answers to its inbox (`projects/lib/bots/`, flag `kortix_bot`). Not `system:`: origin `user`. */
+  /** A person's private chat with a Bot, and the answers to its inbox (`projects/lib/bots/`, flag `kortix_v2_ux`). Not `system:`: origin `user`. */
   | 'bot'
   /** The goal engine (`projects/goals/`, flag `goals`): owner and verifier sessions and their prompts. */
   | 'system:goal'
@@ -166,14 +168,48 @@ export interface CreateSessionCommand {
   apiKeyType?: string | null;
   inSession?: boolean | null;
   callerSessionId?: string | null;
+  /**
+   * The session that asked for this one when the new session is not its child
+   * (a goal's owner or verifier, a chat post, a build fix, an eval trial): the
+   * new session sees at most that session's part of its person's files
+   * (`file-scope.ts`). It makes no parent link; a child passes
+   * `callerSessionId`, which cuts the same way.
+   */
+  fileScopeFromSessionId?: string | null;
+  /**
+   * Set only by the goal service, for a session of one goal: that goal's own
+   * folder (`Goals/<slug>`), which the session keeps in reach whatever its
+   * file scope (drives/own-files.ts `withGoalFolder`, AD25 clarification).
+   * Never read from a request body.
+   */
+  fileScopeGoalFolder?: string | null;
+  /**
+   * The workspace event that caused this create (a trigger run's,
+   * `projects/lib/trigger-fire.ts`): when a session emitted it, the new
+   * session sees at most that session's part of its person's files
+   * (`file-scope.ts`), also when the run fires later with no request.
+   */
+  fileScopeCauseEventId?: string | null;
   parentActor?: Actor;
   /**
-   * The Bot whose chat this create makes (flag `kortix_bot`). Set only by
+   * The Bot whose chat this create makes (flag `kortix_v2_ux`). Set only by
    * `ensureBotChat`, never from a request body: session create gives the
    * session the Bot's context and `metadata.bot_id` only with it, and drops a
    * caller's `bot_id` and `source: bot` without it (`botSessionCreateMarks`).
    */
   botChatId?: string | null;
+  /**
+   * The Bot task (`agent_chat_tasks.task_id`) this create starts the session of. Set only by
+   * `createAgentChatTask`, never from a request body: the child run it records is linked to that
+   * task instead of making a Bot-started task.
+   */
+  botTaskId?: string | null;
+  /**
+   * With `botChatId`: the session is the worker of one thread of that agent chat, the thread
+   * whose root message is this id (agent-bots/threads.ts). Set only by the chat's router, never
+   * from a request body: session create records a `thread` run instead of a `chat` run.
+   */
+  agentChatThreadRootId?: string | null;
 }
 
 export interface QueuedCreateSessionPayload {
@@ -196,6 +232,10 @@ export interface QueuedCreateSessionPayload {
   analyticsSource?: AnalyticsSource;
   /** `CreateSessionCommand.botChatId`, so a reclaimed Bot chat create stays a Bot chat. */
   botChatId?: string | null;
+  /** `CreateSessionCommand.botTaskId`, so a queued task create still links its task. */
+  botTaskId?: string | null;
+  /** `CreateSessionCommand.agentChatThreadRootId`, so a queued thread create stays a thread worker. */
+  agentChatThreadRootId?: string | null;
 }
 
 export interface ContinueSessionCommand {

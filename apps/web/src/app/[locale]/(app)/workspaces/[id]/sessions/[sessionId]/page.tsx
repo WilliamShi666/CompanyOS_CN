@@ -187,7 +187,7 @@ export default function ProjectSessionPage() {
           title={tSessionPage('missing.title')}
           message={tSessionPage('missing.message')}
           action={
-            <Button asChild variant="outline" size="sm">
+            <Button asChild variant="outline">
               <Link href={`/workspaces/${projectId}`} prefetch>
                 {tSessionPage('backToProject')}
               </Link>
@@ -990,7 +990,7 @@ function ProjectSessionView({ projectId, sessionId }: { projectId: string; sessi
       />
     );
     const missingAction = (
-      <Button asChild variant="outline" size="sm">
+      <Button asChild variant="outline">
         <Link href={`/workspaces/${projectId}`} prefetch>
           {tSessionPage('backToProject')}
         </Link>
@@ -1042,7 +1042,7 @@ function ProjectSessionView({ projectId, sessionId }: { projectId: string; sessi
     // saved conversation, Continue (`POST /recover`, KRTX-2419) boots a new
     // computer from the session branch that restores the conversation.
     const deleteAction = (
-      <Button variant="outline" size="sm" onClick={() => setDeleteOpen(true)}>
+      <Button variant="outline" onClick={() => setDeleteOpen(true)}>
         {tSessionPage('delete')}
       </Button>
     );
@@ -1215,7 +1215,7 @@ function ProjectSessionView({ projectId, sessionId }: { projectId: string; sessi
             message: recover.errorMessage ?? tSessionPage('lost.continueMessage'),
             action: (
               <div className="flex items-center gap-2">
-                <Button size="sm" disabled={recover.isPending} onClick={() => recover.recover()}>
+                <Button disabled={recover.isPending} onClick={() => recover.recover()}>
                   {recover.isPending ? <Loading className="size-3.5 shrink-0" /> : null}
                   {tSessionPage('lost.continue')}
                 </Button>
@@ -1449,7 +1449,6 @@ function RestartSessionButton({
   return (
     <Button
       type="button"
-      size="sm"
       variant="outline"
       onClick={onRestart}
       disabled={restart.isPending}
@@ -1562,7 +1561,7 @@ function InlineSessionError({
             detail || action ? (
               <div className="flex max-w-sm flex-col items-center gap-3">
                 {detail ? (
-                  <code className="border-border bg-muted/40 text-muted-foreground max-w-full rounded-md border px-2 py-1 font-mono text-xs leading-relaxed break-all">
+                  <code className="border-border bg-muted/40 text-muted-foreground max-w-full rounded-lg border px-2 py-1 font-mono text-xs leading-relaxed break-all">
                     {detail}
                   </code>
                 ) : null}

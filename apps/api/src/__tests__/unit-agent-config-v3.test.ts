@@ -59,7 +59,7 @@ describe('readAgentBlockV2 on v3', () => {
 
     expect(read).toMatchObject({ ok: true, defaultAgent: 'support' });
     if (!read.ok) return;
-    expect(read.block).toMatchObject({ prompt_file: 'agents/support.md', subagents: ['researcher'] });
+    expect(read.block).toMatchObject({ prompt_file: 'agents/support.md', commands: ['report'] });
   });
 });
 
@@ -77,7 +77,7 @@ describe('agentConfigViewV3', () => {
     expect(view.governance).toEqual({
       file: 'agents/support.md',
       skills: ['triage'],
-      subagents: ['researcher'],
+      // The deprecated `subagents` is never served.
       commands: ['report'],
       extensions: ['audit'],
       codemode: 'only',
@@ -113,8 +113,7 @@ describe('applyAgentConfigV3', () => {
       temperature: 0.2,
       prompt_file: 'agents/support.md',
       skills: '*',
-      // v3-only grants the body did not send are kept.
-      subagents: ['researcher'],
+      // v3-only grants the body did not send are kept; the deprecated `subagents` is dropped.
       commands: ['report'],
       extensions: ['audit'],
       codemode: 'only',
@@ -194,7 +193,7 @@ describe('applyAgentConfigV3', () => {
 
   test('a v3 grant sent as none clears it', () => {
     const applied = applyAgentConfigV3(manifest(), 'support', {
-      governance: { subagents: 'none', commands: 'none', extensions: 'none' },
+      governance: { commands: 'none', extensions: 'none' },
     });
 
     expect(applied.ok).toBe(true);

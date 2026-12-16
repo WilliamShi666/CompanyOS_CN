@@ -101,9 +101,8 @@ export function ResetAxisButton({
     <Button
       type="button"
       variant="ghost"
-      size="sm"
       disabled={disabled}
-      className="text-muted-foreground -ml-1 h-8"
+      className="text-muted-foreground -ml-1"
       onClick={onReset}
     >
       <ArrowCounterClockwise className="size-3.5 shrink-0" />

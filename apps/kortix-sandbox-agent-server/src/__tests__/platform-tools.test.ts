@@ -1355,7 +1355,7 @@ describe('a failure card carries no text written for the model', () => {
     // A server refusal of a well-formed call keeps its own title.
     const conflict = await fail('kortix_agents', 'create', 'Could not create the agent', { kind: 'invalid', message: 'name taken (409)' }, context)
     expect(conflict.card).toEqual({ title: 'Could not create the agent', status: 'error' })
-    const noted = await fail('kortix_memory', 'list', 'Memory is off in this workspace', { kind: 'failed', message: 'model text', note: 'Files is off.' }, context)
+    const noted = await fail('kortix_usage', 'list', 'Memory is off in this workspace', { kind: 'failed', message: 'model text', note: 'Files is off.' }, context)
     expect(noted.card).toEqual({ title: 'Memory is off in this workspace', subtitle: 'Files is off.', status: 'error' })
   })
 })

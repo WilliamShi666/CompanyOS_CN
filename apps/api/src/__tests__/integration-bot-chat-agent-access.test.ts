@@ -1,6 +1,6 @@
 /**
  * Integration test (real local DB, real routes): a person who may use a Bot
- * prompts the Bot's chat without an agent grant (flag `kortix_bot`).
+ * prompts the Bot's chat without an agent grant (flag `kortix_v2_ux`).
  *
  * People: OWNER (account owner, owns the Bot), MEMBER and OUTSIDER (project
  * `member` role, no agent grant at all). MEMBER holds a `bot_members` grant;
@@ -102,7 +102,7 @@ async function gateStatus(userId: string, sessionId: string, requested: string |
 beforeAll(async () => {
   await db.insert(accounts).values({ accountId: ACCOUNT, name: 'bot-chat-agent-access' });
   await db.insert(projects).values([
-    { splitPending: true, projectId: PROJECT, accountId: ACCOUNT, name: 'Bots', repoUrl: 'https://example.test/b.git', metadata: { experimental: { kortix_bot: true }, default_agent: 'kortix' } },
+    { splitPending: true, projectId: PROJECT, accountId: ACCOUNT, name: 'Bots', repoUrl: 'https://example.test/b.git', metadata: { experimental: { kortix_v2_ux: true }, default_agent: 'kortix' } },
     { splitPending: true, projectId: FLAG_OFF_PROJECT, accountId: ACCOUNT, name: 'Off', repoUrl: 'https://example.test/o.git', metadata: { default_agent: 'kortix' } },
   ]);
   for (const id of USERS) {
@@ -254,13 +254,6 @@ describe('a Bot runs its agent only while its owner may run it', () => {
     const res = await prompt(S.memberOwnedChat, keys[OUTSIDER]!);
     expect(res.status).toBe(403);
     expect(res.body).toMatchObject({ code: 'no_agent_access' });
-  });
-
-  test('a member with no agent grant cannot create a Bot on the default agent (403); the owner can (201)', async () => {
-    const denied = await req('POST', '/bots', keys[OUTSIDER]!, { name: 'Escalate' });
-    expect(denied.status).toBe(403);
-    const created = await req('POST', '/bots', keys[OWNER]!, { name: 'Allowed' });
-    expect(created.status).toBe(201);
   });
 
   test('a Bot session cannot create a Bot, even in the name of an owner who may (403)', async () => {

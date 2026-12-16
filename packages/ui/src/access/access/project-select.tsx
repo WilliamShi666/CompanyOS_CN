@@ -70,7 +70,7 @@ export interface ProjectSelectProps {
   id?: string;
   className?: string;
   /** Trigger height: `md` matches the dialog's other md fields. */
-  size?: 'sm' | 'md';
+  size?: 'md' | 'lg';
 }
 
 export function ProjectSelect({
@@ -131,7 +131,7 @@ export function ProjectSelect({
   );
 
   if (projectsQuery.isLoading) {
-    return <Skeleton className={cn(size === 'md' ? 'h-10' : 'h-9', 'w-full rounded-md', className)} />;
+    return <Skeleton className={cn(size === 'lg' ? 'h-10' : 'h-9', 'w-full rounded-lg', className)} />;
   }
 
   if (candidates.length === 0 && !allOptionLabel) {
@@ -139,7 +139,7 @@ export function ProjectSelect({
     const message =
       all.length === 0 ? copy.none : eligible.length === 0 ? copy.noneEligible : copy.allExcluded;
     return (
-      <p className="bg-popover text-muted-foreground rounded-md border px-3 py-2.5 text-xs">
+      <p className="bg-popover text-muted-foreground rounded-lg border px-3 py-2.5 text-xs">
         {message}
       </p>
     );

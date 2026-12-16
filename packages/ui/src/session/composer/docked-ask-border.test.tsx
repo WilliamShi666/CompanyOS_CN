@@ -72,7 +72,7 @@ describe('a docked ask is an enclosed tray (KRTX-5394)', () => {
   test('the strip that holds the ask draws its top and sides, open toward the card', () => {
     const strip = classOf(render(null), 'data-composer-strip="true"');
     expect(borderedEdges(strip)).toEqual(['top', 'right', 'left']);
-    expect(strip).toContain('rounded-t-xl');
+    expect(strip).toContain('rounded-t-2xl');
   });
 
   test('a notice between the ask and the card continues the sides only', () => {
@@ -83,7 +83,7 @@ describe('a docked ask is an enclosed tray (KRTX-5394)', () => {
   test('the tray around the card closes the sides and the bottom', () => {
     const bottom = COMPOSER_DOCK_TRAY_BOTTOM_CLASS.split(/\s+/);
     expect(borderedEdges(bottom)).toEqual(['right', 'bottom', 'left']);
-    expect(bottom).toContain('rounded-b-xl');
+    expect(bottom).toContain('rounded-b-2xl');
   });
 
   test('the inbox deck tray, ask and card in one box, draws all four edges', () => {

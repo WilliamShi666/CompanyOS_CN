@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { AgentGrant } from '@kortix/db';
 import type { Policy } from '../connectors/policy';
 import type { Operation } from '../shared/operation-registry';
-import { agentListAllows, decideKortixOperation, decideListOnly } from './kortix-rules';
+import { agentListAllows, decideAgentBoundary, decideKortixOperation, decideListOnly } from './kortix-rules';
 
 const op = (id: string, action: string, exposure: Operation['exposure'] = 'agent', method = 'POST'): Operation => ({
   id,
@@ -84,15 +84,16 @@ describe('decideKortixOperation', () => {
     expect(decide(null, false)).toBe('block');
   });
 
-  test("the agent's policy set on kortix replaces its list; a missing set blocks", () => {
-    const g = grant([]);
+  test("the agent's policy set on kortix decides inside its Kortix API access; a missing set blocks", () => {
     const set: Policy[] = [{ match: 'secrets.*', action: 'always_run' }];
-    expect(decideKortixOperation({ operation: secretsSet, grant: g, projectPolicies: [], setPolicies: set })).toEqual({
+    expect(decideKortixOperation({ operation: secretsSet, grant: grant('all'), projectPolicies: [], setPolicies: set })).toEqual({
       action: 'always_run',
       source: 'policy_set',
       rule: set[0],
     });
-    expect(decideKortixOperation({ operation: secretsSet, grant: g, projectPolicies: [], setPolicies: null }).action).toBe('block');
+    // Kortix API off: the set does not turn it on.
+    expect(decideKortixOperation({ operation: secretsSet, grant: grant([]), projectPolicies: [], setPolicies: set }).action).toBe('block');
+    expect(decideKortixOperation({ operation: secretsSet, grant: grant('all'), projectPolicies: [], setPolicies: null }).action).toBe('block');
   });
 
   test("the connector's base rules decide when nothing above did", () => {
@@ -253,5 +254,184 @@ describe('governance writes: an agent never loosens the rules that govern it una
   });
   test('the kill switch refuses them rather than asking', () => {
     expect(decideListOnly(setRules, grant('all'))).toEqual({ action: 'block', source: 'exposure' });
+  });
+});
+
+describe('the agent boundary: a write that names an agent is decided by whose it is', () => {
+  const setConfig = op('agents.config.set', 'project.agent.write', 'agent', 'PUT');
+  const decide = (targets: string[], setPolicies?: Policy[], projectPolicies: Policy[] = []) =>
+    decideKortixOperation({ operation: setConfig, grant: grant('all'), projectPolicies, setPolicies, boundary: { caller: 'worker', targets } });
+
+  test('its own config runs by default; another agent\'s is refused', () => {
+    expect(decide(['worker'])).toEqual({ action: 'always_run', source: 'boundary' });
+    expect(decide(['sales'])).toEqual({ action: 'block', source: 'boundary' });
+    expect(decide(['worker', 'sales']).action).toBe('block');
+    // `*`: a write that may change any agent (kortix.yaml on the default branch).
+    expect(decide(['*']).action).toBe('block');
+  });
+
+  test('its own config runs where admin writes ask by default; its list and a rule on the operation still decide', () => {
+    const adminWrite = op('agents.update', 'project.write', 'agent', 'PATCH');
+    const own = (input: Partial<Parameters<typeof decideKortixOperation>[0]>) =>
+      decideKortixOperation({ operation: adminWrite, grant: grant('all'), projectPolicies: [], boundary: { caller: 'worker', targets: ['worker'] }, ...input });
+    expect(decideKortixOperation({ operation: adminWrite, grant: grant('all'), projectPolicies: [] }).action).toBe('require_approval');
+    expect(own({}).action).toBe('always_run');
+    expect(own({ operation: setConfig, grant: grant(['project.session.read']) })).toMatchObject({ action: 'block', source: 'agent_permissions' });
+    expect(own({ connectorPolicies: [{ match: 'agents.update', action: 'require_approval' }] }).action).toBe('require_approval');
+  });
+
+  test('the agent\'s own settings: Configure itself, Configure other agents, one agent by name', () => {
+    expect(decide(['worker'], [{ match: '@self', action: 'block' }])).toEqual({ action: 'block', source: 'boundary' });
+    expect(decide(['sales'], [{ match: '@agents', action: 'always_run' }]).action).toBe('always_run');
+    expect(decide(['sales'], [{ match: '@agents', action: 'block' }, { match: '@agents.sales', action: 'always_run' }]).action).toBe('always_run');
+    expect(decide(['support'], [{ match: '@agents', action: 'block' }, { match: '@agents.sales', action: 'always_run' }]).action).toBe('block');
+  });
+
+  test('a workspace rule only tightens; the agent\'s set decides before the base rules', () => {
+    expect(decide(['sales'], [{ match: '@agents', action: 'always_run' }], [{ match: 'kortix.@agents', action: 'block' }]).action).toBe('block');
+    expect(decide(['sales'], [{ match: 'kortix.@agents', action: 'always_run' }]).action).toBe('block');
+    expect(decide(['sales'], [{ match: '@agents', action: 'always_run' }], [{ match: 'kortix.@agents', action: 'require_approval' }]).action).toBe('require_approval');
+    const withBase = (set: Policy[] | undefined, base: Policy[]) =>
+      decideKortixOperation({ operation: setConfig, grant: grant('all'), projectPolicies: [], setPolicies: set, connectorPolicies: base, boundary: { caller: 'worker', targets: ['sales'] } }).action;
+    expect(withBase(undefined, [{ match: '@agents', action: 'block' }])).toBe('block');
+    expect(withBase([{ match: '@agents.sales', action: 'always_run' }], [{ match: '@agents', action: 'block' }])).toBe('always_run');
+    expect(decide(['worker'], undefined, [{ match: 'kortix.agents.config.set', action: 'require_approval' }]).action).toBe('require_approval');
+  });
+
+  test('no boundary without a caller agent or a target', () => {
+    expect(decideKortixOperation({ operation: setConfig, grant: null, projectPolicies: [] }).action).toBe('always_run');
+    expect(decideKortixOperation({ operation: setConfig, grant: grant('all'), projectPolicies: [], boundary: { caller: 'worker', targets: [] } }).action).toBe('always_run');
+  });
+});
+
+describe('the call boundary: which agents an agent may start, prompt or wake', () => {
+  const create = op('sessions.create', 'project.session.start');
+  const decide = (targets: string[], setPolicies?: Policy[], projectPolicies: Policy[] = []) =>
+    decideKortixOperation({ operation: create, grant: grant('all'), projectPolicies, setPolicies, boundary: { caller: 'worker', kind: 'call', targets } });
+
+  test('it may call itself and, by default, any other agent', () => {
+    expect(decide(['worker']).action).toBe('always_run');
+    expect(decide(['sales']).action).toBe('always_run');
+    expect(decide(['*']).action).toBe('always_run');
+  });
+
+  test('Call other agents, one agent by name: the agent by name decides first', () => {
+    expect(decide(['sales'], [{ match: '@call', action: 'block' }])).toEqual({ action: 'block', source: 'boundary' });
+    expect(decide(['sales'], [{ match: '@call', action: 'require_approval' }]).action).toBe('require_approval');
+    expect(decide(['sales'], [{ match: '@call', action: 'block' }, { match: '@call.sales', action: 'always_run' }]).action).toBe('always_run');
+    expect(decide(['support'], [{ match: '@call', action: 'block' }, { match: '@call.sales', action: 'always_run' }]).action).toBe('block');
+    // `*` (an event any trigger may hear) reads the rule for every agent.
+    expect(decide(['*'], [{ match: '@call', action: 'block' }, { match: '@call.sales', action: 'always_run' }]).action).toBe('block');
+    // A blocked call never stops it from calling itself.
+    expect(decide(['worker'], [{ match: '@call', action: 'block' }]).action).toBe('always_run');
+  });
+
+  test('calling and configuring are separate settings', () => {
+    expect(decide(['sales'], [{ match: '@agents', action: 'block' }]).action).toBe('always_run');
+    const configure = decideKortixOperation({
+      operation: op('agents.config.set', 'project.agent.write', 'agent', 'PUT'),
+      grant: grant('all'),
+      projectPolicies: [],
+      setPolicies: [{ match: '@call', action: 'always_run' }],
+      boundary: { caller: 'worker', targets: ['sales'] },
+    });
+    expect(configure.action).toBe('block');
+  });
+
+  test('a workspace rule only tightens', () => {
+    expect(decide(['sales'], undefined, [{ match: 'kortix.@call.sales', action: 'block' }]).action).toBe('block');
+    expect(decide(['sales'], [{ match: '@call', action: 'block' }], [{ match: 'kortix.@call', action: 'always_run' }]).action).toBe('block');
+  });
+
+  test('an allowed call never passes the ask default of an administration write', () => {
+    const adminWrite = op('agents.update', 'project.write', 'agent', 'PATCH');
+    const decided = decideKortixOperation({ operation: adminWrite, grant: grant('all'), projectPolicies: [], boundary: { caller: 'worker', kind: 'call', targets: ['sales'] } });
+    expect(decided.action).toBe('require_approval');
+  });
+});
+
+describe('the Kortix API setting is the ceiling a rule set works inside', () => {
+  const setConfig = op('agents.config.set', 'project.agent.write', 'agent', 'PUT');
+  test('Off (an empty list): a rule set that allows the action does not turn it on', () => {
+    const decided = decideKortixOperation({ operation: setConfig, grant: grant([]), projectPolicies: [], setPolicies: [{ match: 'agents.config.set', action: 'always_run' }] });
+    expect(decided).toEqual({ action: 'block', source: 'agent_permissions' });
+  });
+
+  test('a list: the set decides inside it, and never runs what the list leaves out', () => {
+    const listed = grant(['project.agent.write']);
+    expect(decideKortixOperation({ operation: setConfig, grant: listed, projectPolicies: [], setPolicies: [{ match: 'agents.config.set', action: 'require_approval' }] }).action).toBe('require_approval');
+    const create = op('sessions.create', 'project.session.start');
+    expect(decideKortixOperation({ operation: create, grant: listed, projectPolicies: [], setPolicies: [{ match: 'sessions.create', action: 'always_run' }] }).action).toBe('block');
+  });
+
+  test('On (every action): the set decides', () => {
+    expect(decideKortixOperation({ operation: setConfig, grant: grant('all'), projectPolicies: [], setPolicies: [{ match: 'agents.config.set', action: 'block' }] }).action).toBe('block');
+    expect(decideKortixOperation({ operation: setConfig, grant: grant('all'), projectPolicies: [], setPolicies: [] }).action).toBe('always_run');
+  });
+});
+
+describe('a target the boundary cannot place is any agent', () => {
+  test('a per-agent Block holds for it, in the rule set and in kortix.yaml', () => {
+    const call = { caller: 'worker', targets: ['*'], kind: 'call' as const };
+    expect(decideAgentBoundary({ projectPolicies: [], setPolicies: [{ match: '@call.sales', action: 'block' }], boundary: call })?.action).toBe('block');
+    expect(decideAgentBoundary({ projectPolicies: [{ match: 'kortix.@call.sales', action: 'block' }], boundary: call })?.action).toBe('block');
+    expect(decideAgentBoundary({ projectPolicies: [], setPolicies: [], boundary: call })?.action).toBe('always_run');
+    // A rule about the caller itself is not another agent.
+    expect(decideAgentBoundary({ projectPolicies: [], setPolicies: [{ match: '@call.worker', action: 'block' }], boundary: call })?.action).toBe('always_run');
+  });
+});
+
+test('My Kortix acts as its person: the agent boundary does not decide for it', () => {
+  expect(decideAgentBoundary({ projectPolicies: [], boundary: { caller: 'mykortix', targets: ['*'] } })).toBeNull();
+  expect(decideAgentBoundary({ projectPolicies: [], boundary: { caller: 'worker', targets: ['*'] } })?.action).toBe('block');
+});
+
+describe('a seeded Drive-style workspace: a config level write passes the list, its grants decide (A2.3, T9)', () => {
+  const changes = op('config.changes.create', 'project.file.write');
+  const restore = op('config.restore', 'project.file.write');
+  const revert = op('config.versions.revert', 'project.file.write');
+  const setConfig = op('agents.config.set', 'project.agent.write', 'agent', 'PUT');
+  const skillCreate = op('skills.create', 'project.skill.write');
+  const secretsGrant = op('secrets.grant', 'project.agent.write');
+  const agentAccessSet = op('connectors.agent_access.set', 'project.agent.write', 'agent', 'PUT');
+  const reads = grant(['project.file.read']);
+  const decide = (input: Partial<Parameters<typeof decideKortixOperation>[0]>) =>
+    decideKortixOperation({ operation: changes, grant: reads, projectPolicies: [], pathWritesByLevel: true, ...input });
+
+  test('a list without the action: the config change, the restore and the revert run (the handler decides by the path level)', () => {
+    expect(decide({})).toEqual({ action: 'always_run', source: 'agent_permissions' });
+    expect(decide({ operation: restore }).action).toBe('always_run');
+    expect(decide({ operation: revert }).action).toBe('always_run');
+  });
+
+  test('every other operation with a config write action keeps the list: secrets.grant, connectors.agent_access.set, agents.config.set, skills.create', () => {
+    for (const operation of [secretsGrant, agentAccessSet, setConfig, skillCreate]) {
+      expect(decide({ operation, boundary: { caller: 'worker', targets: ['worker'] } })).toEqual({ action: 'block', source: 'agent_permissions' });
+    }
+    // A config write grant changes nothing for them either: the list holds no project.agent.write.
+    expect(decide({ operation: secretsGrant, grant: grant(['project.file.write', 'project.skill.write']) }).action).toBe('block');
+  });
+
+  test('not seeded: the same list blocks the config level writes, as before', () => {
+    for (const operation of [changes, restore, revert]) {
+      expect(decideKortixOperation({ operation, grant: reads, projectPolicies: [] })).toEqual({ action: 'block', source: 'agent_permissions' });
+    }
+  });
+
+  test('an Off list still blocks; an action that is no config write still needs the list', () => {
+    expect(decide({ grant: grant([]) })).toEqual({ action: 'block', source: 'agent_permissions' });
+    expect(decide({ operation: secretsSet })).toEqual({ action: 'block', source: 'agent_permissions' });
+    expect(decide({ operation: op('sessions.create', 'project.session.start') }).action).toBe('block');
+  });
+
+  test("the @agents boundary, a workspace rule and the agent's rule set still decide", () => {
+    expect(decide({ boundary: { caller: 'worker', targets: ['sales'] } })).toEqual({ action: 'block', source: 'boundary' });
+    expect(decide({ projectPolicies: [{ match: 'kortix.*', action: 'block' }] }).action).toBe('block');
+    expect(decide({ projectPolicies: [{ match: 'kortix.config.*', action: 'require_approval' }] }).action).toBe('require_approval');
+    expect(decide({ connectorPolicies: [{ match: 'config.changes.create', action: 'block' }] }).action).toBe('block');
+  });
+
+  test('the kill switch (KORTIX_AGENT_RULES off) reads only the list, as before', () => {
+    expect(decideListOnly(changes, reads)).toEqual({ action: 'block', source: 'agent_permissions' });
   });
 });

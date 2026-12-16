@@ -171,7 +171,7 @@ export function RuntimeTriggers({ projectId, agentName = null }: { projectId: st
         <Label>{t.raw('text41bec5c0977c')}</Label>
         <p className="text-muted-foreground text-xs">{t.raw('text8898c02a816e')}</p>
       </div>
-      <ul className="bg-card border-border flex flex-col rounded-lg border p-1">
+      <ul className="bg-card border-border flex flex-col rounded-xl border p-1">
         {rows.map((a) => {
           const updating = triggers.update.isPending && triggers.update.variables?.triggerId === a.id;
           const running = triggers.run.isPending && triggers.run.variables?.triggerId === a.id;
@@ -206,7 +206,7 @@ export function RuntimeTriggers({ projectId, agentName = null }: { projectId: st
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon"
                     aria-label={`${t.raw('textf8d46c2570e7')}: ${name}`}
                     className="text-muted-foreground shrink-0"
                   >

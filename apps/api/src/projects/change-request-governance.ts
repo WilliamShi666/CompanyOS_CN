@@ -9,7 +9,7 @@
 
 import type { AgentGrantMap } from '../iam/agent-grant-map';
 import { grantsOfManifestText } from './agents/grants';
-import { requiredManifestActions } from './change-request-policy';
+import { agentsChangedByConfig, manifestAgentNames, requiredManifestActions } from './change-request-policy';
 import { validateRef } from './git-ref';
 import { blobIdsOfChanges, DIFF_BLOB_FETCH_MAX_BYTES, parseRawDiff, type RawChange } from './git/commits';
 import { readManifestFromRepo } from './git/files';
@@ -61,6 +61,8 @@ export interface MergeClassification {
   grantsAfter: AgentGrantMap;
   /** What the change's commits add that looks like a secret; `unscanned` when it could not read them all. */
   secrets: SecretScan;
+  /** The agents the merge configures (`agentsChangedByConfig`); null when it could not tell. */
+  agentsChanged: string[] | null;
 }
 
 /**
@@ -80,6 +82,7 @@ export interface MergeClassification {
 export async function classifyMerge(
   project: GitBackedProject,
   cr: { baseRef: string; headRef: string },
+  options?: { computeAgentBoundary?: boolean },
 ): Promise<MergeClassification> {
   validateRef(cr.baseRef);
   validateRef(cr.headRef);
@@ -95,7 +98,12 @@ export async function classifyMerge(
   const resolve = async (ref: string) =>
     (await runGit(['rev-parse', '--verify', `refs/heads/${ref}^{commit}`], repoPath, false)).stdout.trim();
   const [headSha, baseSha] = await Promise.all([resolve(cr.headRef), resolve(cr.baseRef)]);
-  return classifyCommits(project, repoPath, { baseRef: cr.baseRef, baseSha, headSha });
+  return classifyCommits(project, repoPath, {
+    baseRef: cr.baseRef,
+    baseSha,
+    headSha,
+    computeAgentBoundary: options?.computeAgentBoundary,
+  });
 }
 
 /** Precomputed commit list + merge-commit bases for `scanSecrets` to avoid redundant git spawns. */
@@ -153,7 +161,7 @@ async function manifestCandidateBlobIds(repoPath: string, revs: readonly string[
 export async function classifyCommits(
   project: GitBackedProject,
   repoPath: string,
-  input: { baseRef: string; baseSha: string; headSha: string },
+  input: { baseRef: string; baseSha: string; headSha: string; computeAgentBoundary?: boolean },
 ): Promise<MergeClassification> {
   const { baseSha, headSha } = input;
   const cr = { baseRef: input.baseRef };
@@ -219,12 +227,17 @@ export async function classifyCommits(
   const landed = landedMerge?.commitSha ?? null;
   const mergeBase = landed ? baseSha : rawMergeBase;
   const manifestRef = landed ?? headSha;
-  const [before, after, secrets] = await Promise.all([
+  const [before, after, secrets, changedPaths] = await Promise.all([
     // git-only: the git merge at commit shas; a served workspace refuses a merge that changes config (`mergeBranches`).
     readManifestFromRepo(project, candidates, mergeBase ?? baseSha, { strictRef: true }),
     // git-only: the landed git commit (or the head commit) of the same merge.
     readManifestFromRepo(project, candidates, manifestRef, { strictRef: true }),
     scanSecrets(repoPath, { baseRef: cr.baseRef, baseSha, headSha, landed }, scanPlan, scanBlobsTooLarge),
+    // `-z`: raw paths, NUL-separated. Without it git C-quotes a path with
+    // unusual bytes (`"skills/\303\251/SKILL.md"`), which no registry matches.
+    runGit(['diff', '--name-only', '-z', '--no-renames', mergeBase ?? baseSha, manifestRef], repoPath, false)
+      .then((r) => r.stdout.split('\0').filter(Boolean))
+      .catch(() => null),
   ]);
   const baseText = before?.content ?? null;
   const headText = after?.content ?? null;
@@ -233,10 +246,14 @@ export async function classifyCommits(
     baseSha,
     manifestRef,
     mergeTreeSha: landedMerge?.treeSha ?? null,
-    required: requiredManifestActions(baseText, headText),
+    required: requiredManifestActions(baseText, headText, after?.path ?? before?.path ?? null),
     grantsBefore: grantsOfManifestText(baseText),
     grantsAfter: grantsOfManifestText(headText),
     secrets,
+    agentsChanged:
+      input.computeAgentBoundary && changedPaths
+        ? await agentsChangedWithClosure(project, repoPath, [mergeBase ?? baseSha, manifestRef], baseText, headText, changedPaths)
+        : null,
   };
 }
 
@@ -254,6 +271,51 @@ async function collectSecretScanBlobIds(repoPath: string, range: string, plan: S
     for (const pair of pairs) await listChanges(['diff', ...pair]);
   }
   return blobIdsOfChanges(changes);
+}
+
+/**
+ * The agents a merge configures (`agentsChangedByConfig`). When nothing already
+ * counts for every agent, the files an agent's release ships at either side
+ * (`agentReleaseClosure`, such as a file a skill links to) count too. A side
+ * whose closure cannot be built answers null: the merge fails closed.
+ */
+async function agentsChangedWithClosure(
+  project: GitBackedProject,
+  repoPath: string,
+  commits: readonly string[],
+  baseText: string | null,
+  headText: string | null,
+  changedPaths: readonly string[],
+): Promise<string[] | null> {
+  const first = agentsChangedByConfig(baseText, headText, changedPaths, project.manifestPath);
+  if (first === null || first.includes('*') || changedPaths.length === 0) return first;
+  try {
+    const { agentReleaseClosure } = await import('../config-releases/builder');
+    const closure = new Set<string>();
+    for (const commit of new Set(commits)) for (const path of await agentReleaseClosure(project, repoPath, commit)) closure.add(path);
+    const named = agentsChangedByConfig(baseText, headText, changedPaths, project.manifestPath, closure);
+    if (named === null || named.includes('*')) return named;
+    // A file one agent's registry entry owns can ship in another agent's
+    // release too (a skill that links into it): each agent whose own release
+    // lists a changed file is configured by the merge.
+    const changed = new Set(named);
+    // kortix.yaml ships in every release; its changes are read entry by entry above.
+    const manifestFile = (project.manifestPath ?? 'kortix.yaml').replace(/^\.?\//, '');
+    const wanted = new Set(changedPaths.map((path) => path.replace(/^\.?\//, '')).filter((path) => path !== manifestFile));
+    if (wanted.size === 0) return named;
+    for (const agent of manifestAgentNames(baseText, headText)) {
+      if (changed.has(agent)) continue;
+      for (const commit of new Set(commits)) {
+        if ((await agentReleaseClosure(project, repoPath, commit, agent)).some((path) => wanted.has(path))) {
+          changed.add(agent);
+          break;
+        }
+      }
+    }
+    return [...changed].sort();
+  } catch {
+    return null;
+  }
 }
 
 /**

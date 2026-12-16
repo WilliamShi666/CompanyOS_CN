@@ -107,7 +107,7 @@ async function hiddenAgentsFor(
 ): Promise<(name: string) => boolean> {
   const hidden =
     use === 'read'
-      ? await hiddenResourcesForRequest({ actor: loaded.actor, projectId })
+      ? await hiddenResourcesForRequest({ actor: loaded.actor, projectId, row: loaded.row })
       : await hiddenResourcesForWrite({ actor: loaded.actor, projectId, row: loaded.row }, use.write);
   return hidden ? hidden.agent : () => false;
 }

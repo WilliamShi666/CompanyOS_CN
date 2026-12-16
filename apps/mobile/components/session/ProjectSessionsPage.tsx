@@ -61,6 +61,9 @@
  * sandbox, Stop, Delete), opened through `openSessionActions` on `ProjectRouteValue` — the
  * same sheet instance the thread's `···` and the drawer's session-row long
  * press use (COR-140 Task 5, `components/session/SessionActionsSheet.tsx`).
+ * iOS with the native module: the long press opens the system context menu
+ * instead (`NativeContextMenu`, the drawer rows' menu: `useSessionContextMenu`),
+ * and the row lifts out of its tile.
  *
  * The list is always newest activity first (no sort control). Title, status,
  * grouping, relative time, search and status filtering all come from
@@ -93,7 +96,7 @@ import { SearchListHeader } from '@/components/kortix/search-list-header';
 import { BottomSearchBar, useBottomSearchInset, usesBottomSearch } from '@/components/kortix/bottom-search-bar';
 import { SettingsGroup, SettingsGroupItem, SettingsRow } from '@/components/kortix/settings-list';
 import { KortixBottomSheetModal } from '@/components/kortix/sheet';
-import { useCoveringRoute, useProjectRoute } from '@/components/session/ProjectRoutes';
+import { useCoveringRoute, useProjectDrawerOpen, useProjectRoute } from '@/components/session/ProjectRoutes';
 import { SessionStatusMark } from '@/components/session/SessionStatusMark';
 import {
   CONNECTOR_STROKE,
@@ -104,6 +107,8 @@ import {
 } from '@/components/session/SessionSubsessionTree';
 import { ExpandControl, SessionChildren, StarterLabel } from '@/components/session/SessionTreeParts';
 import { useSessionStarterOf } from '@/components/session/DrawerSessionRows';
+import { useSessionContextMenu } from '@/components/session/use-session-actions';
+import { NativeContextMenu } from '@/modules/kortix-context-menu';
 import { haptics } from '@/lib/haptics';
 import { useProjectSessionsPaged } from '@/lib/projects/hooks';
 import { sessionListState, shouldLoadMoreSessions } from '@/lib/session/session-pages';
@@ -223,6 +228,9 @@ const SessionRow = React.memo(function SessionRow({
     (childId: string) => onOpen(session, childId),
     [onOpen, session]
   );
+  // iOS: the system context menu owns the long press; the row drops its own.
+  const nativeMenu = useSessionContextMenu(session);
+  const nativeOn = NativeContextMenu != null && nativeMenu != null;
   const accessibilityLabel = [
     title,
     nested ? t('session.sessionsPage.subAgentSession', 'sub-agent session') : null,
@@ -234,7 +242,7 @@ const SessionRow = React.memo(function SessionRow({
     .filter(Boolean)
     .join(', ');
 
-  const row = (
+  const settingsRow = (
     <SettingsRow
       leading={
         nested ? (
@@ -279,12 +287,26 @@ const SessionRow = React.memo(function SessionRow({
         ) : null
       }
       onPress={() => onOpen(session)}
-      onLongPress={() => onActions(session)}
-      longPressLabel={t('session.sessionsPage.sessionActions', 'Session actions')}
+      onLongPress={nativeOn ? undefined : () => onActions(session)}
+      longPressLabel={nativeOn ? undefined : t('session.sessionsPage.sessionActions', 'Session actions')}
+      // The native menu has no screen-reader long press: its actions are the
+      // row's named actions instead (Rename, Share, Delete, …).
+      namedActions={nativeOn ? nativeMenu?.accessibilityActions : undefined}
+      onNamedAction={nativeOn ? nativeMenu?.runAccessibilityAction : undefined}
       accessibilityLabel={accessibilityLabel}
       accessibilityHint={t('session.sessionsPage.opensSessionHint', 'Opens the session')}
     />
   );
+  // Only the row lifts, not its children or sub-session tree; the tile's
+  // outer corners are 16pt (`rounded-2xl`).
+  const row =
+    nativeOn && NativeContextMenu ? (
+      <NativeContextMenu actions={nativeMenu.actions} previewCornerRadius={16} onPressAction={nativeMenu.onPressAction}>
+        {settingsRow}
+      </NativeContextMenu>
+    ) : (
+      settingsRow
+    );
   if (subsessionCount === 0 && !(expanded && childRows)) return row;
   return (
     <View>
@@ -355,7 +377,8 @@ export interface ProjectSessionsPageProps {
 }
 
 export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessionsPageProps = {}) {
-  const { projectId, openDrawer, newSession, openSessionActions, isDrawerOpen } = useProjectRoute();
+  const { projectId, openDrawer, newSession, openSessionActions } = useProjectRoute();
+  const isDrawerOpen = useProjectDrawerOpen();
   // Opens a row's session once; also replaces this page with the view when a
   // session opens without a row tap (drawer row, notification, deep link).
   const openSession = useCoveringRoute();

@@ -81,7 +81,7 @@ describe('PoliciesPanel source guard — no unguarded query.data.policies.map', 
 
 // The panel is rendered inside the Global rules sheet and the customize
 // Connectors section, so it has to speak the design-system dialect: hand-composed
-// `bg-popover rounded-md border` panels, `kortix-*` accents, named toast helpers.
+// `bg-popover rounded-lg border` panels, `kortix-*` accents, named toast helpers.
 // Each assertion below pins a primitive that the panel was previously built from
 // and that a copy-paste from an older screen would quietly reintroduce.
 describe('PoliciesPanel source guard — design-system primitives', () => {
@@ -109,9 +109,9 @@ describe('PoliciesPanel source guard — design-system primitives', () => {
     expect(panelSource).not.toContain('dark:text-');
   });
 
-  test('panels are rounded-md — never the rounded-2xl the old cards used', () => {
+  test('panels are rounded-lg — never the rounded-3xl the old cards used', () => {
+    expect(panelSource).not.toContain('rounded-3xl');
     expect(panelSource).not.toContain('rounded-2xl');
-    expect(panelSource).not.toContain('rounded-xl');
   });
 
   // The trigger used to render label + description ("Ask first · Pause for human

@@ -19,7 +19,7 @@ import {
 import { SessionSharedIcon } from '../projects/session-shared-icon';
 import { Button } from '../../primitives/button';
 import { CountBadge } from '../../primitives/count-badge';
-import { Disclosure, DisclosureContent, DisclosureTrigger } from '../../primitives/disclosure';
+import { DISCLOSURE_TRANSITION, Disclosure, DisclosureContent, DisclosureTrigger } from '../../primitives/disclosure';
 import {
   DropdownMenu,
   DropdownMenuSeparator,
@@ -71,6 +71,7 @@ import {
   SessionBriefCardHost,
   SessionBriefHoverCard,
   SubagentHoverCard,
+  type SessionGoalInfo,
 } from './session-brief-hover-card';
 import { SessionFilterMenu } from './session-filter-menu';
 import {
@@ -141,7 +142,7 @@ import {
   useSessionChildren,
   useFeatureFlag,
   useProjectSessionGroups,
-  useSessionGoal,
+  useWorkspaceGoals,
 } from '@kortix/sdk/react';
 import {
   ArchiveIcon,
@@ -171,6 +172,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { createPortal } from 'react-dom';
 import { useSessionListActions } from '../../session/actions/use-session-list-actions';
 import { CaretRightSolidIcon } from '../../icons/caret-right-solid';
+import { useMountAfterOpen } from '../../hooks/use-lazy-dialog';
 
 interface ProjectSessionListProps {
   /** The spaces are drawn elsewhere (the icon rail, `sidebar_rail`): no Spaces block here. */
@@ -210,6 +212,7 @@ const SESSION_MENU_TRIGGER_TOUCH_CLASS = cn(
 
 /** The Pinned section's id in the collapsed-sections store: open unless closed. */
 const PINNED_SECTION_ID = 'section:pinned';
+const SPACES_SECTION_ID = 'section:spaces';
 /** The whole Sessions list, collapsed from its header (same store as the sections). */
 const SESSIONS_SECTION_ID = 'section:sessions';
 
@@ -235,7 +238,66 @@ function ProjectSessionListSkeleton() {
   );
 }
 
-export function ProjectSessionList({ projectId, secondary = false, hideSpaces = false, spacesOnly = false, filterSlot, agent }: ProjectSessionListProps) {
+const SPACE_ID_MARK = '__KORTIX_SPACE_ID__';
+
+export function spaceIdFromPath(pathname: string | null | undefined, projectId: string): string | null {
+  const build = uiRoutes().sessionSpace;
+  if (!pathname || !build) return null;
+  const template = build(projectId, SPACE_ID_MARK);
+  if (!template || !template.includes(SPACE_ID_MARK)) return null;
+  const [prefix, suffix = ''] = template.split(SPACE_ID_MARK);
+  if (!prefix) return null;
+  const at = pathname.indexOf(prefix);
+  if (at < 0) return null;
+  const rest = pathname.slice(at + prefix.length);
+  const raw = rest.split(/[/?#]/)[0];
+  if (!raw || (suffix && !rest.slice(raw.length).startsWith(suffix))) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export const ProjectSessionList = memo(function ProjectSessionList(props: ProjectSessionListProps) {
+  const pathname = useUiPathname();
+  const searchParams = useUiSearchParams();
+  const activeSessionId = sessionIdFromPath(pathname, props.projectId);
+  const activeRuntimeSessionId = activeSessionId ? readRuntimeSessionParam(searchParams) : null;
+  const firstChatActive =
+    pathname === uiRoutes().project(props.projectId) && isFirstChatRequested(searchParams);
+  const activeSpaceId = spaceIdFromPath(pathname, props.projectId);
+
+  return (
+    <ProjectSessionListInner
+      {...props}
+      activeSessionId={activeSessionId}
+      activeRuntimeSessionId={activeRuntimeSessionId}
+      firstChatActive={firstChatActive}
+      activeSpaceId={activeSpaceId}
+    />
+  );
+});
+
+interface ProjectSessionListInnerProps extends ProjectSessionListProps {
+  activeSessionId: string | null;
+  activeRuntimeSessionId: string | null;
+  firstChatActive: boolean;
+  activeSpaceId: string | null;
+}
+
+const ProjectSessionListInner = memo(function ProjectSessionListInner({
+  projectId,
+  secondary = false,
+  hideSpaces = false,
+  spacesOnly = false,
+  filterSlot,
+  agent,
+  activeSessionId,
+  activeRuntimeSessionId,
+  firstChatActive,
+  activeSpaceId,
+}: ProjectSessionListInnerProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const t = useTranslations('sidebar');
   const tPinArchive = useTranslations('sidebar.pinArchive');
@@ -243,12 +305,8 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
   const canShowSessionHoverCard = useMediaQuery(
     '(min-width: 768px) and (hover: hover) and (pointer: fine)',
   );
-  const pathname = useUiPathname();
   const router = useUiRouter();
-  const searchParams = useUiSearchParams();
   const firstChatPending = useFirstChatPending(projectId);
-  const activeRuntimeSessionId = readRuntimeSessionParam(searchParams);
-  const activeSessionId = sessionIdFromPath(pathname, projectId);
   const switchingToSessionId = useSessionSwitchStore((state) => state.targetSessionId);
   const beginSessionSwitch = useSessionSwitchStore((state) => state.beginSwitch);
   const cancelSessionSwitch = useSessionSwitchStore((state) => state.cancelSwitch);
@@ -414,8 +472,40 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
       listChangeRequests(projectId, undefined, { limit: SIDEBAR_CHANGE_REQUEST_LIMIT }),
     staleTime: 5_000,
     refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
+
+  // Hoist workspace goals into one query observer + O(G) lookup map for the whole
+  // session list instead of 2N `useSessionGoal` observers + O(2·N·G) scans per render.
+  const goalsFlag = useFeatureFlag(projectId, 'goals');
+  const workspaceGoalsQuery = useWorkspaceGoals(goalsFlag.enabled ? projectId : null);
+  const goalBySessionId = useMemo(() => {
+    const map = new Map<string, SessionGoalInfo>();
+    const all = workspaceGoalsQuery.data;
+    if (!all || all.length === 0) return map;
+    // Matches `useSessionGoal` priority: open coordinator > closed coordinator > listed session.
+    for (const goal of all) {
+      if (goal.coordinatorSessionId && goal.health.state !== 'closed' && !map.has(goal.coordinatorSessionId)) {
+        map.set(goal.coordinatorSessionId, { goal, role: 'coordinator' });
+      }
+    }
+    for (const goal of all) {
+      if (goal.coordinatorSessionId && !map.has(goal.coordinatorSessionId)) {
+        map.set(goal.coordinatorSessionId, { goal, role: 'coordinator' });
+      }
+    }
+    for (const goal of all) {
+      const members = goal.goal?.sessions;
+      if (!members) continue;
+      for (const member of members) {
+        if (member.id && !map.has(member.id)) {
+          map.set(member.id, { goal, role: member.role ?? null });
+        }
+      }
+    }
+    return map;
+  }, [workspaceGoalsQuery.data]);
 
   // What waits on the viewer, by session: the Review Center inbox (the same
   // summary the footer "Review" pill reads) plus open agent questions and
@@ -492,17 +582,32 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
   // Filtering itself lives in the nested `⋯` menu (SessionFilterMenu, mounted
   // both on the Sessions header and on every section header below); this list
   // only applies the two ANDed multi-select facets from the store.
-  const passesFacets = (session: ProjectSession) =>
-    matchesStatusFilters(session, statusFilters) &&
-    matchesSourceFilters(session, sourceFilters, tI18nComplete) &&
-    matchesHarnessFilters(session, harnessFilters);
-  const visiblePinned = pinnedQuery.sessions.filter(passesFacets);
+  const passesFacets = useCallback(
+    (session: ProjectSession) =>
+      matchesStatusFilters(session, statusFilters) &&
+      matchesSourceFilters(session, sourceFilters, tI18nComplete) &&
+      matchesHarnessFilters(session, harnessFilters),
+    [statusFilters, sourceFilters, harnessFilters, tI18nComplete],
+  );
+  const visiblePinned = useMemo(
+    () => pinnedQuery.sessions.filter(passesFacets),
+    [pinnedQuery.sessions, passesFacets],
+  );
   // A row filed into a group a moment ago leaves these lists before their refetch lands.
-  const unpinned = (session: ProjectSession) =>
-    !session.pinned_at && !(groupsEnabled && session.group_id) && passesFacets(session);
-  const visibleSessions = sessions.filter(unpinned);
-  const visibleShared = sharedQuery.sessions.filter(unpinned);
-  const visibleAutomated = automatedQuery.sessions.filter(unpinned);
+  const unpinned = useCallback(
+    (session: ProjectSession) =>
+      !session.pinned_at && !(groupsEnabled && session.group_id) && passesFacets(session),
+    [groupsEnabled, passesFacets],
+  );
+  const visibleSessions = useMemo(() => sessions.filter(unpinned), [sessions, unpinned]);
+  const visibleShared = useMemo(
+    () => sharedQuery.sessions.filter(unpinned),
+    [sharedQuery.sessions, unpinned],
+  );
+  const visibleAutomated = useMemo(
+    () => automatedQuery.sessions.filter(unpinned),
+    [automatedQuery.sessions, unpinned],
+  );
   const otherCount =
     sharedQuery.sessions.length + automatedQuery.sessions.length + pinnedQuery.sessions.length;
   const visibleOtherCount = visibleShared.length + visibleAutomated.length + visiblePinned.length;
@@ -525,6 +630,37 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
       ? 'content'
       : resolvedViewState;
 
+  const ownerYouLabel = t('filter.ownerValue.you');
+  const ownerUnknownLabel = t('filter.ownerValue.unknown');
+  const shouldGroupSessions = viewState === 'content' || viewState === 'more';
+  const grouped = useMemo(
+    () =>
+      shouldGroupSessions
+        ? groupSessions(
+            visibleSessions,
+            {
+              mode: groupMode,
+              order: orderMode,
+              reviewCountBySession: needsYouBySession,
+              hiddenSections,
+              ownerLabels: { you: ownerYouLabel, unknown: ownerUnknownLabel },
+            },
+            tI18nComplete,
+          )
+        : null,
+    [
+      shouldGroupSessions,
+      visibleSessions,
+      groupMode,
+      orderMode,
+      needsYouBySession,
+      hiddenSections,
+      ownerYouLabel,
+      ownerUnknownLabel,
+      tI18nComplete,
+    ],
+  );
+
   // One session row, its opencode sub-sessions, and (top-level rows only) the
   // sessions it spawned, loaded when the row opens. `nested` marks a spawned
   // row: the connector already carries the link, and it has no children of its
@@ -543,19 +679,20 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
   });
   const renderSessionNode = (session: ProjectSession, nested: boolean, inSharedGroup = false) => {
     const href = uiRoutes().session(session.project_id, session.session_id);
-    const isActive = sessionIdFromPath(pathname, session.project_id) === session.session_id;
+    const isActive = activeSessionId === session.session_id;
     const isSwitchTarget = switchingToSessionId === session.session_id;
     const children = directSubsessions(session);
     const spawnedCount = nested ? 0 : (session.child_count ?? 0);
     // Sub-agents and spawned sessions share the viewer's one saved toggle.
     const childRunsOpen =
       children.length + spawnedCount > 0 && expandedIdSet.has(session.session_id);
+    const sessionGoal = goalBySessionId.get(session.session_id) ?? null;
     return (
       <div key={session.session_id} className="space-y-px">
         <ProjectSessionRowMemo
           session={session}
           href={href}
-          isActive={!!isActive && !activeRuntimeSessionId}
+          isActive={isActive && !activeRuntimeSessionId}
           isSwitching={isSwitchTarget}
           onNavigate={(event) => {
             const now = act.current;
@@ -579,6 +716,7 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
           reviewCount={needsYouBySession[session.session_id] ?? 0}
           awaitingAnswer={awaitingAnswer.has(session.session_id)}
           changeRequests={changeRequestsBySession.get(session.session_id) ?? NO_CHANGE_REQUESTS}
+          sessionGoal={sessionGoal}
           canShowHoverCard={canShowSessionHoverCard}
           onDelete={(id, label) => setSessionToDelete({ id, label })}
           onPin={(id, pinned) => void act.current.listActions.setPinned(id, pinned)}
@@ -672,7 +810,7 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
               {message}
             </p>
           )}
-          <Button variant="outline" size="xs" onClick={() => refetch()}>
+          <Button variant="outline" onClick={() => refetch()}>
             {t('retry')}
           </Button>
         </div>
@@ -683,7 +821,7 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
       return firstChatPending ? (
         <FirstChatRow
           projectId={projectId}
-          isActive={pathname === uiRoutes().project(projectId) && isFirstChatRequested(searchParams)}
+          isActive={firstChatActive}
         />
       ) : (
         <SessionsEmptyState className="flex-1 pb-16" />
@@ -698,27 +836,12 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
       );
     }
 
-    // Below the early returns: grouping is only ever read by the content state,
-    // and computing it above meant every loading/error/empty render paid for a
-    // result it threw away.
-    const grouped = groupSessions(
-      visibleSessions,
-      {
-        mode: groupMode,
-        order: orderMode,
-        reviewCountBySession: needsYouBySession,
-        hiddenSections,
-        ownerLabels: { you: t('filter.ownerValue.you'), unknown: t('filter.ownerValue.unknown') },
-      },
-      tI18nComplete,
-    );
-
     // `resolveSessionListViewState` only sees counts before filtering by
     // `hiddenSections` — it has no way to know every section got hidden. Catch
     // that case here instead of letting `FadedScrollArea` render nothing with
     // no explanation.
     // `more`: no row yet, but a list has a next page. Its Load more renders below.
-    if (viewState !== 'more' && grouped.sections.length === 0 && visibleOtherCount === 0) {
+    if (!grouped || (viewState !== 'more' && grouped.sections.length === 0 && visibleOtherCount === 0)) {
       return (
         <div className="text-muted-foreground px-2 pt-1 pb-2 text-xs">{t('allSectionsHidden')}</div>
       );
@@ -788,12 +911,54 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
           !automatedQuery.hasNextPage && (
             <FirstChatRow
               projectId={projectId}
-              isActive={pathname === uiRoutes().project(projectId) && isFirstChatRequested(searchParams)}
+              isActive={firstChatActive}
             />
           )}
       </>
     );
   }
+
+  // The spaces and a space being named: under the Spaces heading, or bare in the Spaces panel.
+  const spacesBody = (
+    <>
+      {!hideSpaces && groups.length > 0 && (
+        <SessionGroupSections
+          projectId={projectId}
+          groups={groups}
+          activeSpaceId={activeSpaceId}
+          labels={labels}
+          collapsedSectionIds={collapsedSectionIds}
+          onToggleSection={(sectionId) => toggleSectionCollapsed(projectId, sectionId)}
+          passesFacets={passesFacets}
+          renderNode={(session) => renderSessionNode(session, false)}
+          actions={groupActions}
+          onRename={setGroupToRename}
+          onNewGroup={() => setGroupCreate({ fileSessionId: null })}
+          onCollapseOthers={(groupId) => {
+            // A space's id in the set means open: keep every other section's state, and only this space open.
+            const spaceIds = new Set(groups.map((group) => sessionGroupSectionId(group.group_id)));
+            collapseAllSections(projectId, [
+              ...Array.from(collapsedSectionIds).filter((id) => !spaceIds.has(id)),
+              sessionGroupSectionId(groupId),
+            ]);
+          }}
+        />
+      )}
+      {groupsEnabled && groupCreate && (
+        // A new group is named in place, at the end of the groups: no dialog.
+        <NewSessionGroupRow
+          projectId={projectId}
+          defaultName={nextSessionGroupName(groups, tGroups('newGroup'))}
+          onDone={(group) => {
+            const fileSessionId = groupCreate.fileSessionId;
+            setGroupCreate(null);
+            // The row whose "New group…" opened it goes in.
+            if (group && fileSessionId) void groupActions.move(fileSessionId, group.group_id);
+          }}
+        />
+      )}
+    </>
+  );
 
   return (
     <div
@@ -809,43 +974,17 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
       {listsReady && (spacesOnly || pinnedQuery.sessions.length > 0 || pinnedQuery.hasNextPage || groupsEnabled || (!hideSpaces && groups.length > 0) || groupCreate) && (
         <div className={cn('min-h-0 space-y-px overflow-y-auto', spacesOnly ? 'flex-1' : 'max-h-[50%] shrink-0')}>
           {/* Spaces only: the panel's title row carries Spaces, All spaces and New space. */}
-          {groupsEnabled && !spacesOnly && (
-            <SpacesHeading projectId={projectId} onNew={() => setGroupCreate({ fileSessionId: null })} />
-          )}
-          {!hideSpaces && groups.length > 0 && (
-            <SessionGroupSections
+          {groupsEnabled && !spacesOnly ? (
+            <SpacesHeading
               projectId={projectId}
-              groups={groups}
-              labels={labels}
-              collapsedSectionIds={collapsedSectionIds}
-              onToggleSection={(sectionId) => toggleSectionCollapsed(projectId, sectionId)}
-              passesFacets={passesFacets}
-              renderNode={(session) => renderSessionNode(session, false)}
-              actions={groupActions}
-              onRename={setGroupToRename}
-              onNewGroup={() => setGroupCreate({ fileSessionId: null })}
-              onCollapseOthers={(groupId) => {
-                // A space's id in the set means open: keep every other section's state, and only this space open.
-                const spaceIds = new Set(groups.map((group) => sessionGroupSectionId(group.group_id)));
-                collapseAllSections(projectId, [
-                  ...Array.from(collapsedSectionIds).filter((id) => !spaceIds.has(id)),
-                  sessionGroupSectionId(groupId),
-                ]);
-              }}
-            />
-          )}
-          {groupsEnabled && groupCreate && (
-            // A new group is named in place, at the end of the groups: no dialog.
-            <NewSessionGroupRow
-              projectId={projectId}
-              defaultName={nextSessionGroupName(groups, tGroups('newGroup'))}
-              onDone={(group) => {
-                const fileSessionId = groupCreate.fileSessionId;
-                setGroupCreate(null);
-                // The row whose "New group…" opened it goes in.
-                if (group && fileSessionId) void groupActions.move(fileSessionId, group.group_id);
-              }}
-            />
+              open={!collapsedSectionIds.has(SPACES_SECTION_ID)}
+              onToggle={() => toggleSectionCollapsed(projectId, SPACES_SECTION_ID)}
+              onNew={() => setGroupCreate({ fileSessionId: null })}
+            >
+              {spacesBody}
+            </SpacesHeading>
+          ) : (
+            spacesBody
           )}
           {spacesOnly ? null : (
           <StarterSection
@@ -868,7 +1007,7 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
         open={listOpen}
         onOpenChange={toggleListOpen}
         className="group/sessions flex min-h-0 flex-1 flex-col space-y-px"
-        transition={{ duration: 0.15, ease: 'easeOut' }}
+        transition={DISCLOSURE_TRANSITION}
       >
         <SessionListHeader
           projectId={projectId}
@@ -931,7 +1070,7 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
       {canShowSessionHoverCard && <SessionBriefCardHost />}
     </div>
   );
-}
+});
 
 /** The `Sessions` row above the list. Lives here — not in `project-sidebar.tsx`
  *  — because everything it needs (the session list, the review summary, the
@@ -963,6 +1102,15 @@ function SessionListHeader({
   const t = useTranslations('sidebar');
   const tGroups = useTranslations('sidebar.sessionGroups');
   const { isMobile, setOpenMobile } = useSidebar();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuMounted = useMountAfterOpen(menuOpen);
+  const handleMenuOpenChange = useCallback(
+    (next: boolean) => {
+      setMenuOpen(next);
+      onMenuOpenChange(next);
+    },
+    [onMenuOpenChange],
+  );
   // Secondary: the header's controls show on hover or focus only, as the Channels header's `+`.
   const controlClass = cn(
     SESSION_MENU_TRIGGER_CLASS,
@@ -970,15 +1118,17 @@ function SessionListHeader({
       'opacity-0 group-focus-within/sessions-header:opacity-100 group-hover/sessions-header:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100',
   );
   const filterMenu = (
-    <DropdownMenu onOpenChange={onMenuOpenChange}>
-      <SessionFilterMenu
-        projectId={projectId}
-        sessions={sessions}
-        reviewCountBySession={reviewCountBySession}
-        // In the panel's title row the button sits at the right edge: the menu opens below it.
-        side={filterSlot ? 'bottom' : undefined}
-        align={filterSlot ? 'end' : 'start'}
-      />
+    <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>
+      {menuMounted && (
+        <SessionFilterMenu
+          projectId={projectId}
+          sessions={sessions}
+          reviewCountBySession={reviewCountBySession}
+          // In the panel's title row the button sits at the right edge: the menu opens below it.
+          side={filterSlot ? 'bottom' : undefined}
+          align={filterSlot ? 'end' : 'start'}
+        />
+      )}
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -995,7 +1145,7 @@ function SessionListHeader({
   return (
     <div
       className={cn(
-        'group/sessions-header hover:bg-sidebar-row flex w-full shrink-0 flex-row items-center gap-1 rounded-md px-2 transition-colors',
+        'group/sessions-header hover:bg-sidebar-row flex w-full shrink-0 flex-row items-center gap-1 rounded-lg px-2 transition-colors',
         SESSION_ROW_HEIGHT_CLASS,
       )}
     >
@@ -1124,7 +1274,7 @@ function SessionListSection({
       <DisclosureTrigger>
         <div
           className={cn(
-            'group/section-header text-muted-foreground flex items-center gap-1 px-2 text-sm font-medium',
+            'group/section-header text-muted-foreground hover:bg-sidebar-row hover:text-sidebar-foreground flex cursor-pointer items-center gap-1 rounded-lg px-2 text-sm font-medium transition-colors',
             SESSION_ROW_HEIGHT_CLASS,
           )}
         >
@@ -1196,12 +1346,14 @@ function SessionSectionMenu({
           <FunnelSimpleIcon className="size-4" />
         </Button>
       </DropdownMenuTrigger>
-      <SessionFilterMenu
-        projectId={projectId}
-        sessions={sessions}
-        reviewCountBySession={reviewCountBySession}
-        align="start"
-      />
+      {open && (
+        <SessionFilterMenu
+          projectId={projectId}
+          sessions={sessions}
+          reviewCountBySession={reviewCountBySession}
+          align="start"
+        />
+      )}
     </DropdownMenu>
   );
 }
@@ -1240,7 +1392,7 @@ function ChildRunsToggle({
         if (event.key === 'Enter' || event.key === ' ') toggle(event);
       }}
       className={cn(
-        'flex shrink-0 items-center gap-0.5 rounded-sm',
+        'flex shrink-0 items-center gap-0.5 rounded-md',
         open ? 'text-sidebar-foreground' : 'text-muted-foreground hover:text-sidebar-foreground',
         'focus-visible:ring-kortix-base focus-visible:ring-[0.6px] focus-visible:outline-none',
         // At rest the count ends on the row's edge, the column every badge,
@@ -1298,7 +1450,7 @@ function StarterSection({
       <DisclosureTrigger>
         <div
           className={cn(
-            'group/section-header text-muted-foreground flex items-center gap-1 px-2 text-sm font-medium',
+            'group/section-header text-muted-foreground hover:bg-sidebar-row hover:text-sidebar-foreground flex cursor-pointer items-center gap-1 rounded-lg px-2 text-sm font-medium transition-colors',
             SESSION_ROW_HEIGHT_CLASS,
           )}
         >
@@ -1483,6 +1635,7 @@ interface ProjectSessionRowProps {
   /** An agent question or permission is open: `needs-you` waits on an answer. */
   awaitingAnswer?: boolean;
   changeRequests: readonly ChangeRequest[];
+  sessionGoal: SessionGoalInfo | null;
   canShowHoverCard: boolean;
   /** The row sits under the Shared group header, which already says it: no share icon. */
   inSharedGroup?: boolean;
@@ -1495,12 +1648,15 @@ const NO_CHANGE_REQUESTS: ProjectSessionRowProps['changeRequests'] = [];
 const ProjectSessionRowMemo = memo(function ProjectSessionRowMemo(props: ProjectSessionRowProps) {
   return <ProjectSessionRow {...props} />;
 }, (a, b) => {
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof ProjectSessionRowProps>;
-  for (const key of keys) {
-    const x = a[key];
-    const y = b[key];
+  for (const key in a) {
+    const k = key as keyof ProjectSessionRowProps;
+    const x = a[k];
+    const y = b[k];
     if (typeof x === 'function' && typeof y === 'function') continue;
     if (x !== y) return false;
+  }
+  for (const key in b) {
+    if (!(key in a)) return false;
   }
   return true;
 });
@@ -1537,6 +1693,7 @@ function ProjectSessionRow({
   reviewCount = 0,
   awaitingAnswer = false,
   changeRequests,
+  sessionGoal,
   canShowHoverCard,
   inSharedGroup = false,
 }: ProjectSessionRowProps) {
@@ -1545,6 +1702,7 @@ function ProjectSessionRow({
   const tPinArchive = useTranslations('sidebar.pinArchive');
   const tGroups = useTranslations('sidebar.sessionGroups');
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuMounted = useMountAfterOpen(menuOpen);
   const descriptionId = useId();
   // Start the session's open read (snapshot + row) on intent, so the click
   // lands on a read that is already on the wire. See `session-open-intent.ts`.
@@ -1594,7 +1752,7 @@ function ProjectSessionRow({
       // in 23 with 1 spawned session. The count toggle names itself.
       aria-label={displayTitle}
       aria-describedby={descriptionId}
-      className="focus-visible:ring-kortix-base flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-md py-1 focus-visible:ring-[0.6px] focus-visible:outline-none"
+      className="focus-visible:ring-kortix-base flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg py-1 focus-visible:ring-[0.6px] focus-visible:outline-none"
     >
       <div className="size-4 shrink-0">
         <SessionLeadingMark
@@ -1604,6 +1762,7 @@ function ProjectSessionRow({
           reviewCount={reviewCount}
           waitingOn={waitingOn}
           changeRequests={changeRequests}
+          sessionGoal={sessionGoal}
         />
       </div>
 
@@ -1698,7 +1857,7 @@ function ProjectSessionRow({
           // fill ease for 150ms while the fade snapped, which read as a flicker.
           // Paint with the variable (not bg-card + a different surface token) so
           // the end fade can never disagree with the row fill.
-          'relative flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 transition-none',
+          'relative flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 transition-none',
           isActive
             ? 'text-sidebar-foreground bg-(--session-row-surface) font-medium [--session-row-surface:var(--sidebar-row)]'
             : 'text-muted-foreground hover:text-sidebar-foreground bg-(--session-row-surface) [--session-row-surface:var(--background)] hover:[--session-row-surface:var(--sidebar-row)]',
@@ -1723,6 +1882,7 @@ function ProjectSessionRow({
             spawnedCount={spawnedCount}
             labels={session.labels}
             projectId={session.project_id}
+            sessionGoal={sessionGoal}
           >
             {sessionLink}
           </SessionBriefHoverCard>
@@ -1739,6 +1899,7 @@ function ProjectSessionRow({
           source={source}
           changeRequests={changeRequests}
           waitingOn={waitingOn}
+          sessionGoal={sessionGoal}
         />
 
         {/* Out of flow on purpose. This trigger is a sibling of the link (which
@@ -1749,8 +1910,8 @@ function ProjectSessionRow({
             flex item, so it (and the timestamp slot it once held) ate width the
             title needed.
 
-            `right-2` matches the row's own `px-2`, so the 24px square spans
-            `[W-32, W-8]` and the 16px glyph `[W-28, W-12]` — the exact geometry
+            `right-2` matches the row's own `px-2`, so the 24px `icon` square
+            ends at `W-8` — the exact geometry
             the Sessions header and every section header use. All three `⋯`
             glyphs stay on one vertical axis.
 
@@ -1783,145 +1944,147 @@ function ProjectSessionRow({
               <DotsThreeIcon className="size-4" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="right" className="w-44" onCloseAutoFocus={keepFocusForNewGroup}>
-            <DropdownMenuItem
-              className="cursor-pointer"
-              onSelect={() => deferAfterClose(() => onRename(session.session_id, displayTitle))}
-            >
-              <PencilSimpleIcon />
-              {tI18nComplete.raw('text3064d79a295c')}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              className="cursor-pointer"
-              onSelect={() => deferAfterClose(() => onEditLabels(session))}
-            >
-              <TagIcon />
-              {t('labels.menu')}
-            </DropdownMenuItem>
-            {groups && onMoveToGroup && (
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger className="cursor-pointer">
-                  <FolderSimpleIcon />
-                  {tGroups('moveTo')}
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-48">
-                  {groups.map((group) => {
-                    const current = session.group_id === group.group_id;
-                    return (
+          {menuMounted && (
+            <DropdownMenuContent align="start" side="right" className="w-44" onCloseAutoFocus={keepFocusForNewGroup}>
+              <DropdownMenuItem
+                className="cursor-pointer"
+                onSelect={() => deferAfterClose(() => onRename(session.session_id, displayTitle))}
+              >
+                <PencilSimpleIcon />
+                {tI18nComplete.raw('text3064d79a295c')}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="cursor-pointer"
+                onSelect={() => deferAfterClose(() => onEditLabels(session))}
+              >
+                <TagIcon />
+                {t('labels.menu')}
+              </DropdownMenuItem>
+              {groups && onMoveToGroup && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="cursor-pointer">
+                    <FolderSimpleIcon />
+                    {tGroups('moveTo')}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-48">
+                    {groups.map((group) => {
+                      const current = session.group_id === group.group_id;
+                      return (
+                        <DropdownMenuItem
+                          key={group.group_id}
+                          className="cursor-pointer"
+                          disabled={current}
+                          onSelect={() => deferAfterClose(() => onMoveToGroup(session.session_id, group.group_id))}
+                        >
+                          {/* The space's own icon and name, as the sidebar's Spaces section draws them. */}
+                          <SpaceIconBare space={group} />
+                          <span className="min-w-0 flex-1 truncate first-letter:uppercase">{group.name}</span>
+                          {current ? <CheckIcon className="text-muted-foreground ml-auto" /> : null}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                    {groups.length > 0 && <DropdownMenuSeparator />}
+                    {onNewGroupFor && (
                       <DropdownMenuItem
-                        key={group.group_id}
                         className="cursor-pointer"
-                        disabled={current}
-                        onSelect={() => deferAfterClose(() => onMoveToGroup(session.session_id, group.group_id))}
+                        onSelect={() => {
+                          markNewGroupFocus();
+                          deferAfterClose(() => onNewGroupFor(session.session_id));
+                        }}
                       >
-                        {/* The space's own icon and name, as the sidebar's Spaces section draws them. */}
-                        <SpaceIconBare space={group} />
-                        <span className="min-w-0 flex-1 truncate first-letter:uppercase">{group.name}</span>
-                        {current ? <CheckIcon className="text-muted-foreground ml-auto" /> : null}
+                        <PlusIcon />
+                        {tGroups('newGroupFromMenu')}
                       </DropdownMenuItem>
-                    );
-                  })}
-                  {groups.length > 0 && <DropdownMenuSeparator />}
-                  {onNewGroupFor && (
-                    <DropdownMenuItem
-                      className="cursor-pointer"
-                      onSelect={() => {
-                        markNewGroupFocus();
-                        deferAfterClose(() => onNewGroupFor(session.session_id));
-                      }}
-                    >
-                      <PlusIcon />
-                      {tGroups('newGroupFromMenu')}
-                    </DropdownMenuItem>
-                  )}
-                  {session.group_id && (
-                    <DropdownMenuItem
-                      className="cursor-pointer"
-                      onSelect={() => deferAfterClose(() => onMoveToGroup(session.session_id, null))}
-                    >
-                      <FolderSimpleMinusIcon />
-                      {tGroups('removeFromGroup')}
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            )}
-            {/* Shown to everyone who can open the session: the owner
-                changes access here, everyone else reads who has it. */}
-            <DropdownMenuItem
-              className="cursor-pointer"
-              onSelect={() => deferAfterClose(() => onShare(session))}
-            >
-              <Share />
-              {session.can_manage_sharing !== false
-                ? 'Share'
-                : tI18nComplete.raw('textadc01d813da0')}
-            </DropdownMenuItem>
-            {/* The viewer's own list, so anyone who can open the session.
-                Absent `pinned_at` = no list state for this caller. */}
-            {session.pinned_at !== undefined && (
-              <>
+                    )}
+                    {session.group_id && (
+                      <DropdownMenuItem
+                        className="cursor-pointer"
+                        onSelect={() => deferAfterClose(() => onMoveToGroup(session.session_id, null))}
+                      >
+                        <FolderSimpleMinusIcon />
+                        {tGroups('removeFromGroup')}
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
+              {/* Shown to everyone who can open the session: the owner
+                  changes access here, everyone else reads who has it. */}
+              <DropdownMenuItem
+                className="cursor-pointer"
+                onSelect={() => deferAfterClose(() => onShare(session))}
+              >
+                <Share />
+                {session.can_manage_sharing !== false
+                  ? 'Share'
+                  : tI18nComplete.raw('textadc01d813da0')}
+              </DropdownMenuItem>
+              {/* The viewer's own list, so anyone who can open the session.
+                  Absent `pinned_at` = no list state for this caller. */}
+              {session.pinned_at !== undefined && (
+                <>
+                  <DropdownMenuItem
+                    className="cursor-pointer"
+                    onSelect={() => deferAfterClose(() => onPin(session.session_id, !session.pinned_at))}
+                  >
+                    {session.pinned_at ? <PushPinSlashIcon /> : <PushPinIcon />}
+                    {tPinArchive(session.pinned_at ? 'unpin' : 'pin')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="cursor-pointer"
+                    onSelect={() =>
+                      deferAfterClose(() => onArchive(session.session_id, !session.archived_at))
+                    }
+                  >
+                    <ArchiveIcon />
+                    {tPinArchive(session.archived_at ? 'unarchive' : 'archive')}
+                  </DropdownMenuItem>
+                </>
+              )}
+              {/* Lifecycle, not sharing: a project manager keeps Restart, Stop
+                  and Delete on a session they did not create, and a member who
+                  did not create it gets none of them (the server answers 403). */}
+              {session.can_manage_lifecycle !== false && (
                 <DropdownMenuItem
                   className="cursor-pointer"
-                  onSelect={() => deferAfterClose(() => onPin(session.session_id, !session.pinned_at))}
+                  disabled={isRestarting}
+                  onSelect={() => deferAfterClose(() => onRestart(session.session_id, displayTitle))}
                 >
-                  {session.pinned_at ? <PushPinSlashIcon /> : <PushPinIcon />}
-                  {tPinArchive(session.pinned_at ? 'unpin' : 'pin')}
+                  {isRestarting ? <Loading className="size-4 shrink-0" /> : <RotateCcw />}
+                  {tI18nComplete.raw('text6b983a81e5e8')}
                 </DropdownMenuItem>
+              )}
+              {sessionCanBeStopped(session) && session.can_manage_lifecycle !== false && (
                 <DropdownMenuItem
                   className="cursor-pointer"
-                  onSelect={() =>
-                    deferAfterClose(() => onArchive(session.session_id, !session.archived_at))
-                  }
+                  disabled={isStopping}
+                  onSelect={() => deferAfterClose(() => onStop(session.session_id, displayTitle))}
                 >
-                  <ArchiveIcon />
-                  {tPinArchive(session.archived_at ? 'unarchive' : 'archive')}
+                  {isStopping ? <Loading className="size-4 shrink-0" /> : <Square />}
+                  {tI18nComplete.raw('textcae7d57bc067')}
                 </DropdownMenuItem>
-              </>
-            )}
-            {/* Lifecycle, not sharing: a project manager keeps Restart, Stop
-                and Delete on a session they did not create, and a member who
-                did not create it gets none of them (the server answers 403). */}
-            {session.can_manage_lifecycle !== false && (
-              <DropdownMenuItem
-                className="cursor-pointer"
-                disabled={isRestarting}
-                onSelect={() => deferAfterClose(() => onRestart(session.session_id, displayTitle))}
-              >
-                {isRestarting ? <Loading className="size-4 shrink-0" /> : <RotateCcw />}
-                {tI18nComplete.raw('text6b983a81e5e8')}
-              </DropdownMenuItem>
-            )}
-            {sessionCanBeStopped(session) && session.can_manage_lifecycle !== false && (
-              <DropdownMenuItem
-                className="cursor-pointer"
-                disabled={isStopping}
-                onSelect={() => deferAfterClose(() => onStop(session.session_id, displayTitle))}
-              >
-                {isStopping ? <Loading className="size-4 shrink-0" /> : <Square />}
-                {tI18nComplete.raw('textcae7d57bc067')}
-              </DropdownMenuItem>
-            )}
-            {canFork && runtimeRootId && (
-              <DropdownMenuItem
-                className="cursor-pointer"
-                disabled={isForking}
-                onSelect={() => deferAfterClose(() => onFork(runtimeRootId, href))}
-              >
-                {isForking ? <Loading className="size-4 shrink-0" /> : <GitForkIcon />}
-                {tI18nComplete.raw('text0e5f7f6732e0')}
-              </DropdownMenuItem>
-            )}
-            {session.can_manage_lifecycle !== false && (
-              <DropdownMenuItem
-                className="cursor-pointer"
-                onSelect={() => deferAfterClose(() => onDelete(session.session_id, displayTitle))}
-              >
-                <TrashIcon />
-                {tI18nComplete.raw('texte2d0a54968ea')}
-              </DropdownMenuItem>
-            )}
-          </DropdownMenuContent>
+              )}
+              {canFork && runtimeRootId && (
+                <DropdownMenuItem
+                  className="cursor-pointer"
+                  disabled={isForking}
+                  onSelect={() => deferAfterClose(() => onFork(runtimeRootId, href))}
+                >
+                  {isForking ? <Loading className="size-4 shrink-0" /> : <GitForkIcon />}
+                  {tI18nComplete.raw('text0e5f7f6732e0')}
+                </DropdownMenuItem>
+              )}
+              {session.can_manage_lifecycle !== false && (
+                <DropdownMenuItem
+                  className="cursor-pointer"
+                  onSelect={() => deferAfterClose(() => onDelete(session.session_id, displayTitle))}
+                >
+                  <TrashIcon />
+                  {tI18nComplete.raw('texte2d0a54968ea')}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          )}
         </DropdownMenu>
       </div>
     </div>
@@ -1945,7 +2108,7 @@ function FirstChatRow({ projectId, isActive }: { projectId: string; isActive: bo
       href={firstChatHref(projectId)}
       aria-current={isActive ? 'page' : undefined}
       className={cn(
-        'flex h-8 items-center gap-2 rounded-md px-2 transition-none',
+        'flex h-8 items-center gap-2 rounded-lg px-2 transition-none',
         'focus-visible:ring-kortix-base focus-visible:ring-[0.6px] focus-visible:outline-none',
         isActive
           ? 'bg-sidebar-row text-sidebar-foreground'
@@ -1978,7 +2141,7 @@ function SubAgentConnector() {
   return (
     <span
       aria-hidden
-      className="border-border pointer-events-none absolute top-0 left-0 h-4 rounded-bl-md border-b-2 border-l-2"
+      className="border-border pointer-events-none absolute top-0 left-0 h-4 rounded-bl-lg border-b-2 border-l-2"
       style={{ width: SUB_AGENT_CONNECTOR_RUN }}
     />
   );
@@ -2010,7 +2173,7 @@ function ProjectSubsessionRow({
       <HoverPrefetchLink href={href} className="block">
         <div
           className={cn(
-            'flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2 text-sm',
+            'flex h-8 cursor-pointer items-center gap-2 rounded-xl px-2 text-sm',
             isActive ? 'bg-sidebar-accent text-sidebar-foreground font-medium' : '',
           )}
         >
@@ -2049,6 +2212,7 @@ function SessionLeadingMark({
   reviewCount,
   waitingOn,
   changeRequests,
+  sessionGoal,
 }: {
   session: ProjectSession;
   spawned: boolean;
@@ -2056,10 +2220,11 @@ function SessionLeadingMark({
   reviewCount: number;
   waitingOn: 'answer' | 'review';
   changeRequests: readonly ChangeRequest[];
+  sessionGoal: SessionGoalInfo | null;
 }) {
   const tGoals = useTranslations('goals');
-  const flag = useFeatureFlag(session.project_id, 'goals');
-  const { goal, role } = useSessionGoal(flag.enabled ? session.project_id : null, session.session_id);
+  const goal = sessionGoal?.goal ?? null;
+  const role = sessionGoal?.role ?? null;
   const live = isLiveStatus(displayStatus);
 
   if (role && (spawned || role === 'coordinator')) {

@@ -60,24 +60,45 @@ describe('API image sandbox runtime artifacts', () => {
 
   test('copies every migration runner dependency into the self-host image', () => {
     const dockerfile = readFileSync(resolve(repoRoot, 'apps/api/Dockerfile'), 'utf8');
+    const depsStage = dockerfile.slice(
+      dockerfile.indexOf('AS deps'),
+      dockerfile.lastIndexOf('\nFROM '),
+    );
+    const runtime = dockerfile.slice(dockerfile.lastIndexOf('\nFROM '));
+    expect(depsStage).toContain('COPY packages/db ./packages/db');
+
     const scriptsDir = resolve(repoRoot, 'packages/db/scripts');
     const pending = ['migrate.ts'];
     const runnerFiles = new Set<string>();
+    const dbRelativeAssets = new Set<string>();
     while (pending.length > 0) {
       const file = pending.pop() as string;
       if (runnerFiles.has(file)) continue;
       runnerFiles.add(file);
       const source = readFileSync(resolve(scriptsDir, file), 'utf8');
-      for (const match of source.matchAll(/from '\.\/([\w-]+)'/g)) {
+      for (const match of source.matchAll(/from ['"]\.\/([\w-]+?)(?:\.ts)?['"]/g)) {
         pending.push(`${match[1]}.ts`);
+      }
+      for (const match of source.matchAll(/join\(\s*import\.meta\.dir\s*,\s*(['"]\.\.['"](?:\s*,\s*['"][^'"]+['"])+)\s*\)/g)) {
+        const segments = [...match[1]!.matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]!);
+        if (segments[0] === '..' && segments[1] !== '..') {
+          dbRelativeAssets.add(`packages/db/${segments.slice(1).join('/')}`);
+        }
       }
     }
 
     expect(runnerFiles.size).toBeGreaterThan(1);
     for (const file of runnerFiles) {
-      expect(dockerfile).toContain(
+      expect(runtime).toContain(
         `COPY --from=deps /app/packages/db/scripts/${file} ./packages/db/scripts/${file}`,
       );
+    }
+
+    expect(dbRelativeAssets).toContain('packages/db/migrations');
+    expect(dbRelativeAssets).toContain('packages/db/drizzle/0000_bootstrap.sql');
+    expect(dbRelativeAssets).toContain('packages/db/upstream-sync-compat.sha256');
+    for (const asset of dbRelativeAssets) {
+      expect(runtime).toContain(`COPY --from=deps /app/${asset} ./${asset}`);
     }
   });
 

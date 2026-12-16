@@ -1,5 +1,7 @@
 /** The connector lists: the gateway catalog a principal can use (listCatalog) and the admin dashboard list (listConnectors). */
 import { kortixAgentServiceForUrl, shownConnectorName } from './kortix-agent/host';
+import { KORTIX_CONNECTOR_SLUG } from '../iam/kortix-rules';
+import { ensurePlatformConnectors, lacksKortixConnector } from './kortix-agent/ensure';
 import { unannotatedActionRisk } from './action-risk';
 import { likelyToolRisk } from './policy-templates';
 import type { Risk } from './types';
@@ -317,12 +319,15 @@ export async function listConnectors(
   options: { includeSchemas?: boolean } = {},
 ): Promise<AdminConnectorView[]> {
   await ensureProjectComputer(projectId, actingUserId ?? null);
+  let rows = await db.select().from(connectors).where(eq(connectors.projectId, projectId));
+  // `kortix` is in every project: one with no row yet gets it here
+  // (`kortix-agent/ensure.ts`); the connector sweep never makes it.
+  if (lacksKortixConnector(rows)) {
+    await ensurePlatformConnectors(projectId, [KORTIX_CONNECTOR_SLUG]);
+    rows = await db.select().from(connectors).where(eq(connectors.projectId, projectId));
+  }
   const conns = await hideMachinelessComputers(
-    hideSupersededSlack(
-      (await db.select().from(connectors).where(eq(connectors.projectId, projectId))).filter(
-        (row) => !isRetiredProvider(row.providerType),
-      ),
-    ),
+    hideSupersededSlack(rows.filter((row) => !isRetiredProvider(row.providerType))),
   );
   if (conns.length === 0) return [];
 

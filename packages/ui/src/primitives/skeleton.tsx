@@ -6,7 +6,7 @@ function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>)
     <div
       {...props}
       className={cn(
-        'bg-primary/10 relative animate-pulse overflow-hidden rounded-md py-4',
+        'bg-primary/10 relative animate-pulse overflow-hidden rounded-lg py-4',
         className,
       )}
     />

@@ -396,7 +396,7 @@ export function AuditTab({
           title={tI18nComplete.raw('text73a3f2fca157')}
           description={(query.error as Error)?.message}
           action={
-            <Button variant="outline" size="sm" onClick={() => query.refetch()}>
+            <Button variant="outline" onClick={() => query.refetch()}>
               {tI18nComplete.raw('text942087cc2d41')}
             </Button>
           }
@@ -407,7 +407,7 @@ export function AuditTab({
         <div className="space-y-2">
           {Array.from({ length: 8 }).map((_, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: fixed-length placeholder
-            <Skeleton key={index} className="h-8 w-full rounded-md" />
+            <Skeleton key={index} className="h-8 w-full rounded-lg" />
           ))}
         </div>
       ) : null}
@@ -662,7 +662,7 @@ function FilterMenu({
         <DropdownMenuTrigger asChild>
           <Button
             variant={active ? 'secondary' : 'outline'}
-            size="icon-md"
+            size="icon"
             aria-label={tI18nComplete.raw('text638e249f4a15')}
           >
             <FunnelIcon />
@@ -968,7 +968,7 @@ function EventCard({
   const [showRaw, setShowRaw] = useState(false);
 
   return (
-    <aside className="bg-popover border-border w-full shrink-0 space-y-5 rounded-md border p-4 lg:sticky lg:top-4 lg:w-80">
+    <aside className="bg-popover border-border w-full shrink-0 space-y-5 rounded-lg border p-4 lg:sticky lg:top-4 lg:w-80">
       <header className="flex items-start gap-3">
         <span className="mt-0.5">
           <ActorAvatar actor={actor} />
@@ -981,7 +981,7 @@ function EventCard({
         </div>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           onClick={onClose}
           aria-label={tI18nComplete.raw('text7d9eb7acb13e')}
           className="-mt-1 -mr-1"
@@ -995,7 +995,7 @@ function EventCard({
           <p className="text-muted-foreground text-xs font-medium">
             {tI18nComplete.raw('textbbd4b6a86bc6')}
           </p>
-          <ul className="bg-muted/40 space-y-1.5 rounded-md p-3">
+          <ul className="bg-muted/40 space-y-1.5 rounded-lg p-3">
             {changes.slice(0, CHANGE_LIMIT).map((change) => (
               <li key={change.key} className="text-sm [overflow-wrap:anywhere]">
                 <span className="text-muted-foreground">{humanKey(change.key)}: </span>
@@ -1045,7 +1045,6 @@ function EventCard({
       <div className="space-y-2">
         <Button
           variant="ghost"
-          size="sm"
           className="text-muted-foreground -ml-2"
           aria-expanded={showRaw}
           onClick={() => setShowRaw((value) => !value)}
@@ -1094,7 +1093,7 @@ function OutcomeBadge({
 function JsonPane({ data }: { data: unknown }) {
   const code = JSON.stringify(data, null, 2);
   return (
-    <div className="border-border bg-background overflow-hidden rounded-md border">
+    <div className="border-border bg-background overflow-hidden rounded-lg border">
       <CopyOverlay code={code}>
         {/* `HighlightedCode` hardcodes its own text size on its `<code>`; the
             `[&_code]:` selector is one specificity step above it. */}

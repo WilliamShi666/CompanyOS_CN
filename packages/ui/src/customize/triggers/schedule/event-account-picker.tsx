@@ -59,7 +59,6 @@ function ConnectAnotherAccount({
       <Button
         type="button"
         variant="ghost"
-        size="sm"
         className="w-fit gap-1.5"
         onClick={() => setOpen(true)}
       >
@@ -98,7 +97,6 @@ function ConnectAnotherAccount({
         />
         <Button
           type="submit"
-          size="sm"
           className="shrink-0 gap-1.5"
           disabled={!trimmed || taken || connect.isPending}
         >
@@ -107,8 +105,7 @@ function ConnectAnotherAccount({
         </Button>
         <Button
           type="button"
-          size="sm"
-          variant="outline-ghost"
+          variant="outline"
           disabled={connect.isPending}
           onClick={() => setOpen(false)}
         >

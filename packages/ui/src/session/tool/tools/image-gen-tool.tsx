@@ -62,6 +62,16 @@ function BusyLabel({ seed, label, startedAt }: { seed: string; label: string; st
   );
 }
 
+const retryRtfFormatters = new Map<string, Intl.RelativeTimeFormat>();
+function getRetryRtf(locale: string): Intl.RelativeTimeFormat {
+  let formatter = retryRtfFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'always' });
+    retryRtfFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /** "Try again in 2 hours." in the viewer's language. */
 function useRetryLine(seconds: number | undefined): string | null {
   const t = useTranslations('imageGen');
@@ -69,7 +79,7 @@ function useRetryLine(seconds: number | undefined): string | null {
   if (seconds === undefined) return null;
   const { value, unit } = imageGenRetryDelay(seconds);
   // The Serbian catalog is Latin; Intl's `sr` is Cyrillic.
-  const when = new Intl.RelativeTimeFormat(locale === 'sr' ? 'sr-Latn' : locale, { numeric: 'always' }).format(value, unit);
+  const when = getRetryRtf(locale === 'sr' ? 'sr-Latn' : locale).format(value, unit);
   return t('retry', { when });
 }
 
@@ -93,7 +103,7 @@ function ConnectModelAction() {
   return (
     <>
       {modal}
-      <Button size="sm" className="mt-1 active:scale-[0.96]" onClick={() => openConnectProvider('providers')}>
+      <Button className="mt-1 active:scale-[0.96]" onClick={() => openConnectProvider('providers')}>
         {t('connectModel')}
       </Button>
     </>
@@ -125,7 +135,7 @@ function FailureNote({ error, action, fill = false }: { error: ImageGenView['err
   return (
     <div
       className={cn(
-        'bg-muted flex flex-col items-start gap-1 rounded-md px-3 py-2.5 text-xs',
+        'bg-muted flex flex-col items-start gap-1 rounded-lg px-3 py-2.5 text-xs',
         // In a tile: the slot's box, scrolling a long message inside it.
         fill && 'h-full overflow-y-auto',
       )}
@@ -180,7 +190,7 @@ function ImageGenFrame({
   if (image.imagePath && !filePath && !image.directUrl) {
     // A path the file API cannot read: name it, as the old card did, instead of loading forever.
     return (
-      <div className={cn('bg-muted text-muted-foreground rounded-md px-3 py-2.5 font-mono text-xs break-all', fill && 'h-full overflow-y-auto')}>
+      <div className={cn('bg-muted text-muted-foreground rounded-lg px-3 py-2.5 font-mono text-xs break-all', fill && 'h-full overflow-y-auto')}>
         {image.imagePath}
       </div>
     );
@@ -228,7 +238,7 @@ function ImageGenFrame({
         <span
           data-image-gen-expand=""
           aria-hidden="true"
-          className="bg-popover text-foreground pointer-events-none absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-md opacity-0 shadow-xs transition-opacity duration-fast group-focus-within:opacity-100 group-hover:opacity-100"
+          className="bg-popover text-foreground pointer-events-none absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-lg opacity-0 shadow-xs transition-opacity duration-fast group-focus-within:opacity-100 group-hover:opacity-100"
         >
           <ArrowsOutSimpleIcon className="size-3.5" />
         </span>

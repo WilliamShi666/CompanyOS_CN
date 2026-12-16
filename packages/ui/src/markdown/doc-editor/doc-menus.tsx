@@ -64,7 +64,7 @@ function MenuButton({
     <Hint label={label} side="top" sideOffset={6}>
       <Button
         type="button"
-        size="icon-sm"
+        size="icon"
         variant="ghost"
         aria-label={label}
         aria-pressed={active}
@@ -81,7 +81,7 @@ function MenuButton({
   );
 }
 
-const MENU = 'bg-popover text-popover-foreground flex items-center gap-0.5 rounded-lg border p-1 shadow-md';
+const MENU = 'bg-popover text-popover-foreground flex items-center gap-0.5 rounded-xl border p-1 shadow-md';
 
 export function DocMenus({
   editor,

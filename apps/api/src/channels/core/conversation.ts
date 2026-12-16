@@ -53,6 +53,7 @@ import {
   releaseThreadCreate,
   touchChatThread,
 } from './threads';
+import { checkUploadType, UPLOAD_SNIFF_BYTES } from '../../shared/upload-type-policy';
 
 type CreateError = NonNullable<Awaited<ReturnType<typeof createSession>>['error']>;
 
@@ -616,6 +617,18 @@ async function readMessageFiles(target: ChannelTarget, files: readonly ChannelFi
       read.notes.push(bytes === 'too_large'
         ? `The ${file.kind} was not attached: a chat message brings at most ${CAP_MB} MB of files. Tell the sender, and ask for a smaller file or the text.`
         : `The ${file.kind} was not attached: Kortix could not download it. Ask the sender to send it again.`);
+      continue;
+    }
+    // The shared upload type policy: a refused file stays out of the prompt, and the agent learns why.
+    const typed = checkUploadType({ surface: 'channel_message', filename: file.name ?? fileName(file, mime), mime: file.mime, head: bytes.subarray(0, UPLOAD_SNIFF_BYTES) });
+    if (!typed.ok) {
+      read.notes.push(
+        typed.code === 'upload_type_blocked'
+          ? `The ${file.kind} was not attached: Kortix does not accept programs or installers. Tell the sender.`
+          : typed.code === 'upload_content_mismatch'
+            ? `The ${file.kind} was not attached: its contents do not match its file type. Tell the sender.`
+            : `The ${file.kind} was not attached: Kortix does not accept this file type. Tell the sender.`,
+      );
       continue;
     }
     room -= bytes.byteLength;

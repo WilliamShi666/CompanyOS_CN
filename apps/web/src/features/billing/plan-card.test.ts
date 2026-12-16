@@ -163,6 +163,17 @@ describe('describePlanChange', () => {
     }
   });
 
+  test('during a trial every valid amount, the current one too, converts to paid now (KRTX-5730)', () => {
+    for (const nextUsd of [50, 100, 500]) {
+      expect(describePlanChange({ currentUsd: 50, nextUsd, hasSubscription: true, trialing: true })).toBe(
+        'convert',
+      );
+    }
+    expect(describePlanChange({ currentUsd: 50, nextUsd: 49, hasSubscription: true, trialing: true })).toBe(
+      'invalid',
+    );
+  });
+
   test('a live subscription with no known amount counts as a raise, not a new checkout', () => {
     expect(describePlanChange({ currentUsd: null, nextUsd: 100, hasSubscription: true })).toBe(
       'raise',
@@ -310,5 +321,11 @@ describe('recommendedPlanUsd', () => {
 
   test('the top tier stays the top tier', () => {
     expect(recommendedPlanUsd(subscriber(10_000, 80_000))).toBe(10_000);
+  });
+
+  test('a trial out of credits: its own plan, which converts now (KRTX-5730)', () => {
+    const trial = subscriber(50, 5);
+    trial.subscription = { ...trial.subscription, status: 'trialing' };
+    expect(recommendedPlanUsd(trial)).toBe(50);
   });
 });

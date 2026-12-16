@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { IntlTestProvider } from '../../../test-utils/intl';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { createFilesStore, FilesStoreProvider } from '../../../internal/stores/files-store';
 
 import { DriveNewMenu, DriveNewMenuItems, DrivePathBar, hasWriteActions } from './drive-toolbar';
 
@@ -73,6 +74,20 @@ describe('DrivePathBar', () => {
    * say, and a bordered bar carrying one word is exactly the chrome this
    * redesign removed. `/workspace` IS the root.
    */
+  test('named Drive crumbs keep their parent and do not display storage identifiers', () => {
+    const store = createFilesStore();
+    store.setState({ rootPath: '/', currentPath: 'Spaces/synthetic-id/Notes' });
+    const html = render(
+      <FilesStoreProvider store={{ ...store, getInitialState: store.getState }}>
+        <DrivePathBar as="row" rootLabel="All files" labelPath={(path) => path === '/Spaces/synthetic-id' ? 'Design space' : undefined} />
+      </FilesStoreProvider>,
+    );
+    expect(html).toContain('All files');
+    expect(html).toContain('Design space');
+    expect(html).toContain('Notes');
+    expect(html).not.toContain('synthetic-id');
+  });
+
   test('row mode renders nothing at the root', () => {
     expect(render(<DrivePathBar as="row" />)).toBe('');
   });

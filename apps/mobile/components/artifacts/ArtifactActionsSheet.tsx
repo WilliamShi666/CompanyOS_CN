@@ -279,7 +279,7 @@ export const ArtifactActionsSheet = React.forwardRef<ArtifactActionsSheetRef, Ar
       haptics.warning();
       closeThen(() =>
         confirm({
-          title: t('artifacts.removeTitle'),
+          title: t('artifacts.removeTitle', { name: target.title }),
           description: t('artifacts.removeHint'),
           confirmLabel: t('artifacts.remove'),
           cancelLabel: t('artifacts.cancel'),

@@ -52,6 +52,7 @@ import { logger } from '../../lib/logger';
 import { isRepositoryDisconnectedError } from '../../shared/repository-health';
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { workspaceIdParam } from '../../shared/route-params';
+import { assertConfigWriteGate, closedToPerson, configTreeOf } from '../lib/config-write-gate';
 
 /** Longest name/description the route accepts. Bounds one line of YAML. */
 const SKILL_NAME_MAX = 100;
@@ -132,10 +133,12 @@ export function registerProjectSkillsRoutes(): void {
     if (!projectId) return c.json({ error: 'Not found' }, 404);
     const loaded = await loadProjectForUser(c, projectId, 'read');
     if (!loaded) return c.json({ error: 'Not found' }, 404);
-    await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
-    for (const action of [PROJECT_ACTIONS.PROJECT_SKILL_WRITE, PROJECT_ACTIONS.PROJECT_AGENT_WRITE]) {
-      await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, action);
-    }
+    await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
+    // `project.skill.write` and `project.agent.write`; with `path_access` on, read on the skill folder (config-write-gate.ts).
+    await assertConfigWriteGate(c, loaded, 'skill_remove', async () => {
+      const removal = RemoveSkillSchema.safeParse(await c.req.json().catch(() => null));
+      return removal.success ? [configTreeOf(loaded.row, `${removal.data.folder}/SKILL.md`)] : null;
+    });
     const body = RemoveSkillSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: 'Explicit confirmation of whole-folder removal is required' }, 400);
     // A workspace served from its config volume saves this removal there,
@@ -154,16 +157,12 @@ export function registerProjectSkillsRoutes(): void {
       if (!manifest || manifest.commit !== commit || manifest.revision === undefined) {
         return c.json({ error: 'A readable committed manifest is required; refresh and retry' }, 409);
       }
-      // A skill outside the caller's scope is not removed: its folder answers as one no skill registers. The plan reads an
-      // empty registry then, so it throws the unknown-folder error and nothing is written.
       const folder = body.data.folder;
-      const hidden = await hiddenResourcesForWrite({ actor: loaded.actor, projectId, row: loaded.row }, manifest);
-      const registry = isRecord(manifest.raw.skills) ? manifest.raw.skills : {};
-      const hiddenFolder = !!hidden && Object.entries(registry).some(([name, path]) => path === folder && hidden.skill(skillId({ name, path: `${folder}/SKILL.md` })));
+      const scoped = await scopedRemovalManifest(loaded, projectId, manifest, folder);
       let plan;
       try {
         // git-only: the files of the git commit this removal deletes from.
-        plan = planSkillRemoval(hiddenFolder ? { ...manifest.raw, skills: {} } : manifest.raw, (await listRepoFiles(project, commit)).map((file) => file.path), folder);
+        plan = planSkillRemoval(scoped, (await listRepoFiles(project, commit)).map((file) => file.path), folder);
       } catch (error) {
         rethrowDatabaseError(error);
         return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
@@ -235,14 +234,12 @@ export function registerProjectSkillsRoutes(): void {
     // A session whose workspace denies repository access must not reach the
     // repo, even with project.skill.write — the same gate every other
     // repo-writing route folds in before its capability check.
-    await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
-    await assertProjectCapability(
-      c,
-      loaded.userId,
-      loaded.row.accountId,
-      projectId,
-      PROJECT_ACTIONS.PROJECT_SKILL_WRITE,
-    );
+    await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId, loaded.row);
+    // `project.skill.write`; with `path_access` on, read on the new skill's folder (config-write-gate.ts).
+    await assertConfigWriteGate(c, loaded, 'skill', async () => {
+      const create = CreateSkillSchema.safeParse(await c.req.json().catch(() => null));
+      return create.success ? [configTreeOf(loaded.row, `skills/${slugifySlug(create.data.name, 'skill')}/SKILL.md`)] : null;
+    });
 
     const parsed = CreateSkillSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -388,10 +385,14 @@ async function createSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, sk
   const manifest = await manifestForVolumeSkillWrite(c, loaded, writer);
   if (manifest instanceof Response) return manifest;
   if (!isVolumeVersion(manifest.commit)) return c.json({ error: 'A readable committed manifest is required; refresh and retry' }, 409);
+  // A folder nobody shared with the person: the save refuses the create, and no answer before it tells that the name is taken.
+  const closed = await closedToPerson(loaded.actor, loaded.row, path);
   const reader = await configReaderAt(loaded.row, manifest.commit);
   try {
-    await reader.readFile(path);
-    return c.json({ error: `A skill named "${slug}" already exists`, code: 'skill_exists' }, 409);
+    if (!closed) {
+      await reader.readFile(path);
+      return c.json({ error: `A skill named "${slug}" already exists`, code: 'skill_exists' }, 409);
+    }
   } catch (err) {
     rethrowDatabaseError(err);
     rethrowConfigVolumeUnavailable(err);
@@ -400,8 +401,8 @@ async function createSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, sk
     }
   }
   const registered = registerSkill(manifest, slug);
-  if ('status' in registered) return c.json(registered.body, registered.status);
-  manifest.raw = registered.raw;
+  if (!('status' in registered)) manifest.raw = registered.raw;
+  else if (!closed || registered.body.code !== 'skill_exists') return c.json(registered.body, registered.status);
   const writes = manifestWrites(manifest);
   const saved = await saveConfigChange(writer, loaded.row, {
     files: [...writes.files, { path, content: renderSkillMarkdown(skill) }],
@@ -409,6 +410,7 @@ async function createSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, sk
     base: manifest.commit,
     message: `feat: add skill ${slug}`,
     heldRead: manifest.held ?? null,
+    named: [path],
   }, manifest.path || loaded.row.manifestPath || 'kortix.yaml');
   // Held for a person (P4.4): nothing was saved.
   if (saved.held) return c.json({ ok: true as const, slug, path, ...saved.body }, 202);
@@ -418,19 +420,35 @@ async function createSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, sk
 }
 
 /**
+ * The manifest a skill removal plans from, on either store: `manifest.raw`,
+ * or `manifest.raw` with an empty skill registry when a skill registered at
+ * `folder` is outside the caller's write scope (`hiddenResourcesForWrite`).
+ * The plan then throws the unknown-folder error, so a hidden skill answers as
+ * a folder no skill registers, and nothing is written.
+ */
+async function scopedRemovalManifest(loaded: LoadedProject, projectId: string, manifest: { raw: Record<string, unknown> }, folder: string): Promise<Record<string, unknown>> {
+  const hidden = await hiddenResourcesForWrite({ actor: loaded.actor, projectId, row: loaded.row }, manifest);
+  const registry = isRecord(manifest.raw.skills) ? manifest.raw.skills : {};
+  const hiddenFolder = !!hidden && Object.entries(registry).some(([name, path]) => path === folder && hidden.skill(skillId({ name, path: `${folder}/SKILL.md` })));
+  return hiddenFolder ? { ...manifest.raw, skills: {} } : manifest.raw;
+}
+
+/**
  * A skill removal on a workspace served from its config volume: the plan is
  * made from the files of the version the manifest was read at, and saved on
- * it (`saveConfigChange`). `commitSha` is the new version id.
+ * it (`saveConfigChange`). `commitSha` is the new version id. A skill outside
+ * the caller's write scope answers as on git (`scopedRemovalManifest`).
  */
 async function removeSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, folder: string) {
   const writer = requestConfigWriter(c, loaded.row.accountId);
   const manifest = await manifestForVolumeSkillWrite(c, loaded, writer);
   if (manifest instanceof Response) return manifest;
   if (!isVolumeVersion(manifest.commit)) return c.json({ error: 'A readable committed manifest is required; refresh and retry' }, 409);
+  const scoped = await scopedRemovalManifest(loaded, loaded.row.projectId, manifest, folder);
   const files = await (await configReaderAt(loaded.row, manifest.commit)).listFiles();
   let plan;
   try {
-    plan = planSkillRemoval(manifest.raw, files.map((file) => file.path), folder);
+    plan = planSkillRemoval(scoped, files.map((file) => file.path), folder);
   } catch (error) {
     return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
   }

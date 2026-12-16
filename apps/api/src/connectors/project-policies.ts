@@ -5,10 +5,14 @@
  * loads only this.
  */
 import { requestMemo } from '../lib/request-context';
-import { connectorPolicies, connectorPolicySets, connectorProjectPolicies, connectors } from '@kortix/db';
-import { and, eq } from 'drizzle-orm';
+import { agentConnectorAccess, connectorPolicies, connectorPolicySets, connectorProjectPolicies, connectors } from '@kortix/db';
+import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '../shared/db';
 import { type Policy, type PolicyAction, parseStoredConditions } from './policy';
+import { config } from '../config';
+import type { AgentGrant } from '@kortix/db';
+import { agentPolicySet } from '../iam/agent-scope';
+import { KORTIX_CONNECTOR_SLUG, decideAgentBoundary, isKortixPolicy, type KortixRuleDecision } from '../iam/kortix-rules';
 
 export function toPolicy(r: { match: string; action: PolicyAction; position: number; conditions: unknown }): Policy {
   return {
@@ -59,14 +63,31 @@ export const projectPoliciesMemoKey = (projectId: string) => `connector_project_
 export async function loadPlatformConnectorRules(
   projectId: string,
   slug: string,
-  setName: string | null,
+  manifestSetName: string | null,
+  /** The calling agent: its access row on this connector, when it has one, names the set. */
+  agentName?: string | null,
 ): Promise<{ connectorPolicies: Policy[]; setPolicies: Policy[] | null | undefined }> {
   const [row] = await db
     .select({ id: connectors.connectorId })
     .from(connectors)
     .where(and(eq(connectors.projectId, projectId), eq(connectors.slug, slug)))
     .limit(1);
-  if (!row) return { connectorPolicies: [], setPolicies: setName ? null : undefined };
+  if (!row) return { connectorPolicies: [], setPolicies: manifestSetName ? null : undefined };
+  const [access] = agentName
+    ? await db
+        .select({ policySet: agentConnectorAccess.policySet })
+        .from(agentConnectorAccess)
+        .where(
+          and(
+            eq(agentConnectorAccess.projectId, projectId),
+            eq(agentConnectorAccess.agentName, agentName),
+            eq(agentConnectorAccess.connectorId, row.id),
+            isNull(agentConnectorAccess.connectionId),
+          ),
+        )
+        .limit(1)
+    : [];
+  const setName = access ? access.policySet : manifestSetName;
   const [rules, set] = await Promise.all([
     db.select().from(connectorPolicies).where(eq(connectorPolicies.connectorId, row.id)),
     setName
@@ -81,4 +102,33 @@ export async function loadPlatformConnectorRules(
     connectorPolicies: rules.map((r) => toPolicy({ ...r, action: r.action as PolicyAction })),
     setPolicies: set === null ? undefined : set[0] ? policiesOfStoredSet(set[0].policies) : null,
   };
+}
+
+/**
+ * May the agent `grant` names configure (or, with `call`, call) `targets`
+ * (agent names)? The agent boundary outside the gate: a change-request merge
+ * and a push to the default branch, which change agents through git, and the
+ * session handlers' backstop for a call. Reads the rules the gate reads.
+ * Runs (`always_run`) for a person, an empty list, and with the rules off.
+ */
+export async function decideAgentBoundaryFor(
+  projectId: string,
+  grant: AgentGrant | null,
+  targets: string[],
+  call?: { unattended: boolean },
+): Promise<KortixRuleDecision> {
+  const run: KortixRuleDecision = { action: 'always_run', source: 'default' };
+  if (!grant?.agent || targets.length === 0 || config.KORTIX_AGENT_RULES === false) return run;
+  const [stored, own] = await Promise.all([
+    loadProjectPoliciesFor(projectId),
+    loadPlatformConnectorRules(projectId, KORTIX_CONNECTOR_SLUG, agentPolicySet(grant, KORTIX_CONNECTOR_SLUG), grant.agent),
+  ]);
+  return (
+    decideAgentBoundary({
+      projectPolicies: stored.filter(isKortixPolicy),
+      setPolicies: own.setPolicies,
+      connectorPolicies: own.connectorPolicies,
+      boundary: { caller: grant.agent, targets, ...(call ? { kind: 'call' as const, unattended: call.unattended } : {}) },
+    }) ?? run
+  );
 }

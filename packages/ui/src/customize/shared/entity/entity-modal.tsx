@@ -182,7 +182,7 @@ function EntityModalSkeleton({ kind }: { kind: EntityKind }) {
         <ModalTitle className="sr-only">
           {tI18nComplete.raw('textdc380888c4e2')} {kind}
         </ModalTitle>
-        <Skeleton className="h-5 w-48 rounded-sm" aria-hidden />
+        <Skeleton className="h-5 w-48 rounded-md" aria-hidden />
       </ModalHeader>
 
       <ModalBody className="max-h-[70vh] overflow-hidden p-0">
@@ -192,13 +192,13 @@ function EntityModalSkeleton({ kind }: { kind: EntityKind }) {
           {OWNS_ITS_DIRECTORY[kind] ? (
             <div className="border-border shrink-0 space-y-1.5 border-b p-2 lg:h-full lg:w-64 lg:border-r lg:border-b-0">
               {[0, 1, 2].map((i) => (
-                <Skeleton key={i} className="h-7 w-full rounded-md" />
+                <Skeleton key={i} className="h-7 w-full rounded-lg" />
               ))}
             </div>
           ) : null}
           <div className="min-w-0 flex-1 space-y-3 p-4">
-            <Skeleton className="h-4 w-32 rounded-sm" />
-            <Skeleton className="h-40 w-full rounded-md" />
+            <Skeleton className="h-4 w-32 rounded-md" />
+            <Skeleton className="h-40 w-full rounded-lg" />
           </div>
         </div>
       </ModalBody>
@@ -359,7 +359,10 @@ function EntityModalBody({
       </ModalHeader>
 
       <ModalBody className="max-h-[70vh] overflow-hidden p-0">
-        <div className="flex min-h-0 flex-col overflow-y-auto lg:h-[70vh] lg:flex-row lg:overflow-hidden">
+        {/* Below `lg` this column is the scroller, so it needs its own height
+            bound: without `max-h-[70vh]` it grows to the content, the body's
+            `overflow-hidden` clips it, and the bottom sheet cannot scroll. */}
+        <div className="flex max-h-[70vh] min-h-0 flex-col overflow-y-auto overscroll-contain lg:h-[70vh] lg:flex-row lg:overflow-hidden">
           {hasFileRail ? fileRail : null}
 
           {/* Left — the entity's settings, when it has any. Scrolls itself so a
@@ -440,7 +443,7 @@ export function EntityFilePane({
               error instanceof Error ? error.message : tI18nComplete.raw('text553d1ec7c9e6')
             }
             action={
-              <Button variant="outline" size="sm" onClick={onRetry}>
+              <Button variant="outline" onClick={onRetry}>
                 {tI18nComplete.raw('text942087cc2d41')}
               </Button>
             }
@@ -469,7 +472,7 @@ export function EntityFilePane({
 function EntityEditButton({ pending, onEdit }: { pending: boolean; onEdit: () => void }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   return (
-    <Button variant="secondary" size="sm" className="w-full justify-start border" disabled={pending} onClick={onEdit}>
+    <Button variant="secondary" className="w-full justify-start border" disabled={pending} onClick={onEdit}>
       {pending ? (
         <Loading className="text-foreground size-3.5 shrink-0" />
       ) : (

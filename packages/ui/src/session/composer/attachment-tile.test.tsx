@@ -48,7 +48,7 @@ describe('AttachmentTile', () => {
     expect(html).toContain('font-medium');
     expect(html).toContain(TILE_SURFACE);
     expect(html).toContain('size-28');
-    expect(html).toContain('rounded-md');
+    expect(html).toContain('rounded-lg');
     expect(html).not.toContain('<svg'); // no leading icon — the badge says what it is
   });
 
@@ -171,8 +171,8 @@ describe('AttachmentTile preview (a pasted-text tile)', () => {
 
   test('is the size of every tile, with a folded corner', () => {
     expect(markup).toContain(TILE_SURFACE);
-    expect(markup).toContain('rounded-tr-xl');
-    expect(markup).toMatch(/aria-hidden="true" class="[^"]*size-5[^"]*rounded-bl-sm/);
+    expect(markup).toContain('rounded-tr-2xl');
+    expect(markup).toMatch(/aria-hidden="true" class="[^"]*size-5[^"]*rounded-bl-md/);
   });
 
   test('its first line reads as the title, and it shows no count', () => {

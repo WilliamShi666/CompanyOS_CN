@@ -5,7 +5,7 @@
  * copies it to `tools/scrape_webpage.ts` for the project to own and change;
  * the copy runs unchanged on every harness.
  *
- * A call is Kortix Toolbox's `scrape` through the connector gateway, with the
+ * A call is Kortix Toolbox's `scrape_webpage` through the connector gateway, with the
  * session token (`KORTIX_API_URL`, `KORTIX_TOKEN`): the workspace's rules,
  * approvals, call log and credits apply. A
  * box with no Kortix API calls Firecrawl itself with `FIRECRAWL_API_KEY`.
@@ -139,7 +139,7 @@ export default {
       const chunks: string[][] = []
       for (let i = 0; i < urls.length; i += TOOLBOX_PAGES_PER_CALL) chunks.push(urls.slice(i, i + TOOLBOX_PAGES_PER_CALL))
       const answers = await Promise.all(
-        chunks.map((chunk) => toolbox(target.api, target.key, 'scrape', { urls: chunk, include_html: args.include_html === true }, timeout)),
+        chunks.map((chunk) => toolbox(target.api, target.key, 'scrape_webpage', { urls: chunk, include_html: args.include_html === true }, timeout)),
       )
       results = answers.flatMap((answer) => (answer.pages ?? []) as ScrapeResult[])
     } else {

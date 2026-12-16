@@ -95,7 +95,7 @@ describe('ExperimentalTabView', () => {
   test('flags sit under their group heading, A–Z inside it, with the on-count once', () => {
     const goals = { ...betaFeature, key: 'goals', name: 'Alpha Goals', wip: true, enabled: false } as FeatureFlagView;
     const vault = { ...betaFeature, key: 'agent_vault', name: 'Kortix Vault', enabled: false } as FeatureFlagView;
-    const tabs = { ...betaFeature, key: 'desktop_tabs', name: 'Desktop tabs', enabled: false } as FeatureFlagView;
+    const tabs = { ...betaFeature, key: 'review_swipe', name: 'Review cards', enabled: false } as FeatureFlagView;
     const out = renderToStaticMarkup(
       <ExperimentalTabView
         features={[experimentalFeature, goals, vault, betaFeature, tabs]}
@@ -103,8 +103,8 @@ describe('ExperimentalTabView', () => {
       />,
     );
     const at = (text: string) => out.indexOf(text);
-    expect(at('>Experience<')).toBeLessThan(at('Desktop tabs'));
-    expect(at('Desktop tabs')).toBeLessThan(at('>Agent identity<'));
+    expect(at('>Experience<')).toBeLessThan(at('Review cards'));
+    expect(at('Review cards')).toBeLessThan(at('>Agent identity<'));
     expect(at('>Agent identity<')).toBeLessThan(at('Kortix Vault'));
     expect(at('Kortix Vault')).toBeLessThan(at('>Automation<'));
     expect(at('>Automation<')).toBeLessThan(at('Alpha Goals'));

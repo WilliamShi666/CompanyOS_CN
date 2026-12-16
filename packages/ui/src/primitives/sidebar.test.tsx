@@ -71,7 +71,7 @@ describe('Sidebar offcanvas peek styling', () => {
     );
     const cls = slotClass(collapsed, 'sidebar-container');
     expect(cls).toContain('bg-sidebar');
-    expect(cls).toContain('rounded-lg');
+    expect(cls).toContain('rounded-xl');
     // Never `overflow-hidden` here — that would clip the card's own shadow.
     expect(cls).not.toContain('overflow-hidden');
   });
@@ -213,7 +213,7 @@ describe('Sidebar motion contract', () => {
     // docked chrome and no radius/shadow appears mid-flight.
     const source = readFileSync(new URL('./sidebar-panel.tsx', import.meta.url), 'utf8');
     expect(source).toContain(
-      "flyout && 'border-border overflow-hidden rounded-lg border shadow-md'",
+      "flyout && 'border-border overflow-hidden rounded-xl border shadow-md'",
     );
   });
 

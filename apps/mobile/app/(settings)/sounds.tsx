@@ -15,14 +15,16 @@ import {
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Switch } from '@/components/kortix/switch';
-import { SettingsGroup, SettingsPage, SettingsRow } from '@/components/kortix/settings-list';
+import { SettingsGroup, SettingsPage, SettingsRow, SettingsSelectRow } from '@/components/kortix/settings-list';
+import type { NativeSelectOption } from '@/components/kortix/native-select';
 import { haptics } from '@/lib/haptics';
 import { previewSound } from '@/lib/sounds';
 import { useSoundStore, type SoundEvent, type SoundPack } from '@/stores/sound-store';
 
-const PACKS: { id: SoundPack; labelKey: string; defaultLabel: string; icon: typeof Volume2 }[] = [
-  { id: 'off', labelKey: 'sounds.off', defaultLabel: 'Off', icon: CircleOff },
-  { id: 'kortix', labelKey: 'sounds.default', defaultLabel: 'Default', icon: Volume2 },
+/** The sound pack is one row whose value opens the native dropdown (Off · Default). */
+const PACKS: { value: SoundPack; labelKey: string; defaultLabel: string; systemImage: NativeSelectOption<SoundPack>['systemImage'] }[] = [
+  { value: 'off', labelKey: 'sounds.off', defaultLabel: 'Off', systemImage: 'speaker.slash' },
+  { value: 'kortix', labelKey: 'sounds.default', defaultLabel: 'Default', systemImage: 'speaker.wave.2' },
 ];
 
 const EVENTS: { id: SoundEvent; labelKey: string; defaultLabel: string; icon: typeof Volume2 }[] = [
@@ -40,14 +42,6 @@ export default function SoundsScreen() {
   const setHapticsEnabled = useSoundStore((s) => s.setHapticsEnabled);
 
   const isOff = preferences.pack === 'off';
-
-  const handlePackSelect = React.useCallback(
-    (pack: SoundPack) => {
-      haptics.selection();
-      setPack(pack);
-    },
-    [setPack]
-  );
 
   const handleEventToggle = React.useCallback(
     (event: SoundEvent, enabled: boolean) => {
@@ -75,19 +69,26 @@ export default function SoundsScreen() {
     [setHapticsEnabled]
   );
 
+  const packOptions = React.useMemo<NativeSelectOption<SoundPack>[]>(
+    () =>
+      PACKS.map((pack) => ({
+        value: pack.value,
+        label: t(pack.labelKey, pack.defaultLabel),
+        systemImage: pack.systemImage,
+      })),
+    [t]
+  );
+
   return (
     <SettingsPage>
-      <SettingsGroup title={t('sounds.soundPack', 'Sound pack')}>
-        {PACKS.map((pack) => (
-          <SettingsRow
-            key={pack.id}
-            icon={pack.icon}
-            label={t(pack.labelKey, pack.defaultLabel)}
-            onPress={() => handlePackSelect(pack.id)}
-            checked={preferences.pack === pack.id}
-            right={null}
-          />
-        ))}
+      <SettingsGroup>
+        <SettingsSelectRow
+          icon={isOff ? CircleOff : Volume2}
+          label={t('sounds.soundPack', 'Sound pack')}
+          value={preferences.pack}
+          options={packOptions}
+          onChange={setPack}
+        />
       </SettingsGroup>
 
       {!isOff && (
@@ -115,6 +116,7 @@ export default function SoundsScreen() {
                     <Switch
                       checked={preferences.events[event.id] !== false}
                       onCheckedChange={(v) => handleEventToggle(event.id, v)}
+                      accessibilityLabel={eventLabel}
                     />
                   </View>
                 }
@@ -129,7 +131,11 @@ export default function SoundsScreen() {
           icon={Vibrate}
           label={t('sounds.haptics', 'Haptic feedback')}
           right={
-            <Switch checked={preferences.hapticsEnabled} onCheckedChange={handleHapticsToggle} />
+            <Switch
+              checked={preferences.hapticsEnabled}
+              onCheckedChange={handleHapticsToggle}
+              accessibilityLabel={t('sounds.haptics', 'Haptic feedback')}
+            />
           }
         />
       </SettingsGroup>

@@ -24,7 +24,6 @@ import { useTranslations } from '../../i18n';
 
 import { HighlightedCode } from '../../markdown/code';
 import { MarkdownWithFrontmatter } from '../../markdown/markdown-frontmatter';
-import { ButtonGroup } from '../../primitives/button-group';
 import { ImageRenderer } from '../renderers/image-renderer';
 import { MermaidDiagram } from '../renderers/mermaid/mermaid-diagram';
 import { isMermaidFile } from '../renderers/mermaid/mermaid-utils';
@@ -135,7 +134,7 @@ export function FileViewer({
   return (
     <div className={cn('flex h-full min-h-0 min-w-0 flex-col', className)}>
       <div className={cn(SESSION_BAR_CLASS, 'gap-1 px-2.5')}>
-        <DetailSidebarToggle className="size-7" />
+        <DetailSidebarToggle />
         {/* Same actions in the same place for every file — they never move.
             Text is the one kind whose content a clipboard can hold, so `Copy`
             here copies the file itself. */}
@@ -182,23 +181,21 @@ export function FileViewer({
           />
         </ViewerPathPill>
 
-        {/* `*:size-8`: every member matches the `h-8` path pill beside it. The
-            shared buttons default to `size-7` for the shorter app and detail
-            headers. */}
-        <ButtonGroup className="shrink-0 *:size-8">
+        {/* Plain ghost `icon` buttons, as in the artifact header: one 29px row with the pill. */}
+        <div className="flex shrink-0 items-center gap-0.5">
           {/* Download stays the raw `.md`; Save as PDF is the rendered page. */}
           {markdown && (
             <SaveAsPdfButton
-              variant="secondary"
+              variant="ghost"
               fileName={fileName}
               content={content}
               iconClassName="size-3.5"
             />
           )}
-          <ViewerDownloadAction download={path ? { path, fileName } : undefined} />
-          <PanelWidthButton isMobile={isMobile} />
-          {onClose && <CloseButton onClose={onClose} />}
-        </ButtonGroup>
+          <ViewerDownloadAction variant="ghost" download={path ? { path, fileName } : undefined} />
+          <PanelWidthButton variant="ghost" isMobile={isMobile} />
+          {onClose && <CloseButton variant="ghost" onClose={onClose} />}
+        </div>
       </div>
 
       {/* Only scrolling and sizing live here. Padding belongs to each view (see
@@ -380,7 +377,7 @@ function ViewSwitchButton({
       aria-label={label}
       onClick={onSelect}
       className={cn(
-        'flex size-6 items-center justify-center rounded-sm transition-colors',
+        'flex size-6 items-center justify-center rounded-md transition-colors',
         'focus-visible:ring-ring outline-none focus-visible:ring-2',
         active
           ? 'bg-background text-foreground shadow-xs'

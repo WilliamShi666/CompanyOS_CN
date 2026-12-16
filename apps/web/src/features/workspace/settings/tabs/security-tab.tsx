@@ -24,7 +24,13 @@ import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
 import { SessionDotMatrix } from '@kortix/ui/dot-matrix/session-dot-matrix';
 import Hint from '@kortix/ui/hint';
 import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription, AlertActions as BannerAlertActions, AlertMedia as BannerAlertMedia } from '@kortix/ui/alert';
-import { inputSurfaceClasses, inputTransitionClasses } from '@kortix/ui/input';
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSeparator,
+  InputOTPSlot,
+  REGEXP_ONLY_DIGITS,
+} from '@kortix/ui/input-otp';
 import Loading from '@kortix/ui/loading';
 import { Modal, ModalContent, ModalDescription, ModalTitle } from '@kortix/ui/modal';
 import { SettingsRow, SettingsRowGroup } from '@kortix/ui/settings-row';
@@ -80,7 +86,7 @@ export function FactorRow({
   return (
     <div className="flex items-center justify-between gap-3 px-4 py-3">
       <div className="flex min-w-0 items-center gap-3">
-        <span className="bg-muted flex size-8 shrink-0 items-center justify-center rounded-sm">
+        <span className="bg-muted flex size-8 shrink-0 items-center justify-center rounded-md">
           <Icon className="text-muted-foreground size-4" />
         </span>
         <div className="min-w-0">
@@ -97,7 +103,7 @@ export function FactorRow({
         {/* A verified factor is the normal case and needs no label; only an
             unfinished one is called out. */}
         {factor.status === 'verified' ? null : (
-          <Badge variant="outline" size="xs">
+          <Badge variant="outline">
             {factor.status === 'unverified' ? copy.unverified : factor.status}
           </Badge>
         )}
@@ -115,6 +121,8 @@ export function FactorRow({
 }
 
 const CODE_LENGTH = 6;
+/** QR codes must stay dark-on-white in both themes so camera scanners can read them. */
+const QR_SURFACE_CLASS = 'bg-white';
 
 /** Groups a TOTP secret in fours, the way authenticator apps print it,
  *  four groups to a line so a 32-character key splits into two even rows. */
@@ -149,7 +157,7 @@ function EnrollDialog({
         // modal.tsx centres only from `lg`. From `sm` (640px, every tablet in
         // portrait) this is the same centred two-column window as desktop;
         // phones keep the bottom sheet.
-        className="overflow-hidden border-0 sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:h-auto sm:w-[calc(100%-3rem)] sm:max-w-[46rem] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl lg:h-auto lg:max-w-[46rem]"
+        className="overflow-hidden border-0 sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:h-auto sm:w-[calc(100%-3rem)] sm:max-w-[46rem] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl lg:h-auto lg:max-w-[46rem]"
         modalClassName="space-y-0"
       >
         {enrolling ? (
@@ -164,7 +172,10 @@ function EnrollDialog({
               <img
                 src={totpQrSrc(enrolling.qr)}
                 alt={copy.qrAlt}
-                className="aspect-square w-full max-w-64 self-center rounded-lg bg-white p-3 sm:max-w-none"
+                className={cn(
+                  'aspect-square w-full max-w-64 self-center rounded-xl p-3 sm:max-w-none',
+                  QR_SURFACE_CLASS,
+                )}
               />
             </div>
 
@@ -176,45 +187,35 @@ function EnrollDialog({
                 <ModalDescription className="text-pretty">{copy.codeDescription}</ModalDescription>
               </div>
 
-              <label className="group relative flex items-center justify-between gap-2 sm:gap-0">
-                <span className="sr-only">{copy.codeTitle}</span>
-                {Array.from({ length: CODE_LENGTH }, (_, i) => (
-                  <span
-                    key={i}
-                    aria-hidden
-                    className={cn(
-                      inputSurfaceClasses,
-                      inputTransitionClasses,
-                      'text-foreground flex h-14 w-[15%] items-center justify-center font-mono text-2xl font-medium tracking-tight',
-                      // The real input is invisible; the cell it is typing into
-                      // wears the Input focus treatment while the field has focus.
-                      i === Math.min(code.length, CODE_LENGTH - 1) &&
-                        'group-focus-within:border-ring group-focus-within:ring-ring/15 group-focus-within:ring-3',
-                    )}
-                  >
-                    {code[i] ?? ''}
-                  </span>
-                ))}
-                <input
-                  value={code}
-                  onChange={(e) =>
-                    onCodeChange(e.target.value.replace(/\D/g, '').slice(0, CODE_LENGTH))
-                  }
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={CODE_LENGTH}
-                  disabled={isVerifying}
-                  autoFocus
-                  className="absolute inset-0 cursor-text opacity-0"
-                />
-              </label>
+              <InputOTP
+                aria-label={copy.codeTitle}
+                maxLength={CODE_LENGTH}
+                pattern={REGEXP_ONLY_DIGITS}
+                value={code}
+                onChange={onCodeChange}
+                disabled={isVerifying}
+                autoFocus
+                containerClassName="gap-2"
+              >
+                <InputOTPGroup>
+                  {[0, 1, 2].map((i) => (
+                    <InputOTPSlot key={i} index={i} />
+                  ))}
+                </InputOTPGroup>
+                <InputOTPSeparator />
+                <InputOTPGroup>
+                  {[3, 4, 5].map((i) => (
+                    <InputOTPSlot key={i} index={i} />
+                  ))}
+                </InputOTPGroup>
+              </InputOTP>
 
               {enrolling.secret ? (
                 <div className="border-border flex-1 space-y-2 border-t pt-5">
                   <div className="text-muted-foreground text-xs font-medium">
                     {copy.manualSecret}
                   </div>
-                  <div className="border-border bg-muted/40 flex min-h-10 items-center justify-between gap-2 rounded-md border py-1.5 ps-3 pe-1">
+                  <div className="border-border bg-muted/40 flex min-h-10 items-center justify-between gap-2 rounded-lg border py-1.5 ps-3 pe-1">
                     <code className="min-w-0 font-mono text-xs leading-5 font-medium tracking-tight whitespace-pre-line">
                       {formatSecret(enrolling.secret)}
                     </code>
@@ -442,7 +443,6 @@ export function SecurityTabView({
           >
             {enrolling ? null : (
               <Button
-                size="sm"
                 variant="secondary"
                 onClick={onStartEnroll}
                 disabled={isStartingEnroll}
@@ -458,7 +458,7 @@ export function SecurityTabView({
               factor row, so the group does not jump when the answer lands. */}
           {factorsLoading ? (
             <div className="px-4 py-3">
-              <Skeleton className="h-8 w-full rounded-sm" />
+              <Skeleton className="h-8 w-full rounded-md" />
             </div>
           ) : factorsError ? null : (
             factors.map((f) => (
@@ -478,7 +478,7 @@ export function SecurityTabView({
         {!factorsLoading && factorsError ? (
           <BannerAlert variant="destructive" ><BannerAlertMedia><Warning /></BannerAlertMedia><BannerAlertTitle>{copy.factorsLoadFailed}</BannerAlertTitle><BannerAlertDescription>
             {copy.factorsUnchanged}
-          </BannerAlertDescription><BannerAlertActions>{<Button variant="outline" size="sm" onClick={onRetryFactors}>
+          </BannerAlertDescription><BannerAlertActions>{<Button variant="outline" onClick={onRetryFactors}>
                 {copy.retry}
               </Button>}</BannerAlertActions></BannerAlert>
         ) : !factorsLoading && factors.length === 0 && !enrolling ? (
@@ -561,7 +561,7 @@ export function DevicesSection({
             lands — same answer as the factor list above. */}
         {devicesLoading ? (
           <div className="px-4 py-3">
-            <Skeleton className="h-8 w-full rounded-sm" />
+            <Skeleton className="h-8 w-full rounded-md" />
           </div>
         ) : (
           devices.map((device) => {
@@ -574,7 +574,7 @@ export function DevicesSection({
                       corner badge. Its ring takes the group's fill, so it reads as a
                       cut-out, not an outline. */}
                   <span className="relative inline-flex shrink-0">
-                    <span className="bg-muted flex size-8 items-center justify-center rounded-sm">
+                    <span className="bg-muted flex size-8 items-center justify-center rounded-md">
                       <DeviceIcon className="text-muted-foreground size-4" />
                     </span>
                     {BrandMark ? (
@@ -587,11 +587,11 @@ export function DevicesSection({
                       >
                         <span
                           data-device-brand={device.brand}
-                          className="ring-popover absolute -right-1.5 -bottom-1.5 inline-flex rounded-sm ring-1"
+                          className="ring-popover absolute -right-1.5 -bottom-1.5 inline-flex rounded-md ring-1"
                         >
                           {/* size-5 around a size-3.5 mark: clear on every side, so a
                               round logo never meets the border. */}
-                          <span className="border-border bg-background flex size-5 items-center justify-center rounded-sm border">
+                          <span className="border-border bg-background flex size-5 items-center justify-center rounded-md border">
                             <BrandMark className="size-3.5 shrink-0" />
                           </span>
                         </span>
@@ -619,12 +619,11 @@ export function DevicesSection({
                   </div>
                 </div>
                 {device.current ? (
-                  <Badge variant="success" size="xs">
+                  <Badge variant="success">
                     {copy.currentDevice}
                   </Badge>
                 ) : (
                   <Button
-                    size="sm"
                     variant="ghost"
                     onClick={() => onSignOutDevice(device.id)}
                     disabled={signingOutDeviceId !== null}
@@ -644,7 +643,6 @@ export function DevicesSection({
           description={copy.signOutOtherDevicesDescription}
         >
           <Button
-            size="sm"
             variant="secondary"
             onClick={onSignOutOtherDevices}
             disabled={isSigningOutOtherDevices}
@@ -667,7 +665,7 @@ export function DevicesSection({
           size="sm"
           title={copy.devicesLoadFailed}
           action={
-            <Button variant="outline" size="sm" onClick={onRetryDevices}>
+            <Button variant="outline" onClick={onRetryDevices}>
               {copy.retry}
             </Button>
           }
@@ -684,8 +682,8 @@ export function DevicesSection({
 export function SecurityTab() {
   const t = useTranslations('settings.security');
   const locale = useLocale();
-  const copy = localizedCopy(DEFAULT_SECURITY_TAB_COPY, t);
-  const supabase = createClient();
+  const copy = useMemo(() => localizedCopy(DEFAULT_SECURITY_TAB_COPY, t), [t]);
+  const supabase = useMemo(() => createClient(), []);
   const mfa = useMfa();
 
   const queryClient = useQueryClient();
@@ -705,22 +703,26 @@ export function SecurityTab() {
     () => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }),
     [locale],
   );
-  const devices: DeviceRow[] = (deviceQuery.data ?? []).map((device) => {
-    const { browser, os, mobile, brand } = describeUserAgent(device.user_agent);
-    const label = deviceLabel({ browser, os }, t);
-    const when = device.current
-      ? t('deviceSignedInAt', { date: dateFormat.format(new Date(device.signed_in_at)) })
-      : t('deviceLastActive', { date: dateTimeFormat.format(new Date(device.last_active_at)) });
-    return {
-      id: device.session_id,
-      label,
-      detail: when,
-      ip: device.ip,
-      mobile,
-      brand,
-      current: device.current,
-    };
-  });
+  const devices: DeviceRow[] = useMemo(
+    () =>
+      (deviceQuery.data ?? []).map((device) => {
+        const { browser, os, mobile, brand } = describeUserAgent(device.user_agent);
+        const label = deviceLabel({ browser, os }, t);
+        const when = device.current
+          ? t('deviceSignedInAt', { date: dateFormat.format(new Date(device.signed_in_at)) })
+          : t('deviceLastActive', { date: dateTimeFormat.format(new Date(device.last_active_at)) });
+        return {
+          id: device.session_id,
+          label,
+          detail: when,
+          ip: device.ip,
+          mobile,
+          brand,
+          current: device.current,
+        };
+      }),
+    [deviceQuery.data, t, dateFormat, dateTimeFormat],
+  );
   const refreshDevices = () =>
     queryClient.invalidateQueries({ queryKey: ['auth-signed-in-devices'] });
 

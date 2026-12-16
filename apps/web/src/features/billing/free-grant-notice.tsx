@@ -23,6 +23,8 @@ import { useTranslations } from '@/i18n/use-translations';
 export function showsFreeGrantNotice(state: AccountState | null | undefined): boolean {
   if (!state) return false;
   if (state.credits?.free_grant?.eligible !== false) return false;
+  // The signup trial offer replaces the line: the trial is how this workspace gets credits.
+  if (state.signup_trial) return false;
   if (state.plan_comp) return false;
   if (state.has_active_subscription) return false;
   return (state.plan?.family ?? 'free') === 'free';
@@ -30,6 +32,9 @@ export function showsFreeGrantNotice(state: AccountState | null | undefined): bo
 
 export function FreeGrantNotice({ state, className }: { state: AccountState | null | undefined; className?: string }) {
   if (!showsFreeGrantNotice(state)) return null;
+  // The person's first workspace, made while the signup trial was on: it never
+  // had Free credits, so the "first workspace only" rule does not explain it.
+  if (state?.credits?.free_grant?.here) return <FreeGrantLine here className={className} />;
   const claimedId = state?.credits?.free_grant?.claimed_workspace_id ?? null;
   // The workspace read needs a query client: only a line that names a
   // workspace mounts it, so a presentational view of any other plan does not.
@@ -41,11 +46,11 @@ function NamedFreeGrantLine({ workspaceId, className }: { workspaceId: string; c
   return <FreeGrantLine name={claimed.data?.name?.trim() || null} className={className} />;
 }
 
-function FreeGrantLine({ name, className }: { name?: string | null; className?: string }) {
+function FreeGrantLine({ name, here, className }: { name?: string | null; here?: boolean; className?: string }) {
   const t = useTranslations('billing.freeGrant');
   return (
     <p className={cn('text-muted-foreground text-xs text-pretty', className)} data-testid="free-grant-notice">
-      {name ? t('elsewhere', { workspace: name }) : t('firstOnly')} {t('action')}
+      {here ? t('here') : name ? t('elsewhere', { workspace: name }) : t('firstOnly')} {t('action')}
     </p>
   );
 }

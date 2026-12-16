@@ -12,6 +12,13 @@ export function mockConfigModule(
       isProviderEnabled: () => false,
       isPlatinumEnabled: () => false,
       getDefaultProvider: () => 'platinum',
+      // The real helpers' answers for a box provider (Managed PI is not configured here).
+      runsProvider(this: { ALLOWED_SANDBOX_PROVIDERS: string[] }, name: string) {
+        return this.ALLOWED_SANDBOX_PROVIDERS.includes(name);
+      },
+      canRemoveOnProvider(this: { ALLOWED_SANDBOX_PROVIDERS: string[] }, name: string) {
+        return this.ALLOWED_SANDBOX_PROVIDERS.includes(name);
+      },
       ...overrides,
     },
     SANDBOX_VERSION: 'test',

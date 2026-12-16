@@ -31,6 +31,10 @@ globalThis.ResizeObserver = class {
   disconnect() {}
   unobserve() {}
 } as typeof ResizeObserver;
+const { qk } = await import('@kortix/sdk/react');
+const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+const { renderToStaticMarkup } = await import('react-dom/server');
+const { GrantRequestsSection } = await import('../../access/grant-requests/grant-requests-section');
 const { ReviewCenter } = await import('./review-center');
 const ask: SessionAsk = {
   id: 'question:synthetic',
@@ -44,7 +48,7 @@ const ask: SessionAsk = {
   expires_at: null,
 };
 
-test('an open question appears in Needs you when there are no review items', async () => {
+test('an open question sits in the Questions tab, not in Needs you', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -66,10 +70,17 @@ test('an open question appears in Needs you when there are no review items', asy
         </IntlTestProvider>,
       ),
     );
+    // Needs you holds review items only.
+    expect(host.querySelectorAll('[data-testid="review-ask-row"]').length).toBe(0);
+    const tab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.startsWith('Questions'));
+    expect(tab?.textContent).toContain('1');
+    await act(async () => {
+      tab!.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      (tab as HTMLButtonElement).click();
+    });
     const rows = host.querySelectorAll('[data-testid="review-ask-row"]');
     expect(rows.length).toBe(1);
     expect(rows[0]?.textContent).toContain(ask.title);
-    expect(host.textContent?.includes('Nothing here')).toBe(false);
     await act(async () => (rows[0] as HTMLButtonElement).click());
     expect(selected).toBe(ask.id);
   } finally {
@@ -152,4 +163,60 @@ test('the session filter counts questions without review items', async () => {
     act(() => root.unmount());
     host.remove();
   }
+});
+
+test("a person's access request, which no session carries, shows at the top of Needs you", async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlTestProvider>
+          <TestUiHost>
+            <ReviewCenter initialItems={[]} sessionAsks={[]} needsYouRequests={<div data-testid="access-requests">1 access request</div>} />
+          </TestUiHost>
+        </IntlTestProvider>,
+      ),
+    );
+    expect(host.querySelector('[data-testid="access-requests"]')?.textContent).toBe('1 access request');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+function renderRequests(viewerId: string) {
+  const client = new QueryClient();
+  client.setQueryData(qk.project.grantRequests('workspace'), {
+    requests: [{
+      request_id: 'request',
+      requester_type: 'user',
+      requester_user_id: 'alice',
+      resource_type: 'app',
+      resource_id: 'sales',
+      status: 'open',
+      asked_at: new Date().toISOString(),
+      session_id: null,
+    }],
+  });
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <IntlTestProvider>
+        <TestUiHost viewerId={viewerId}>
+          <GrantRequestsSection workspaceId="workspace" sessionlessOnly />
+        </TestUiHost>
+      </IntlTestProvider>
+    </QueryClientProvider>,
+  );
+}
+
+test('Review shows the requester a waiting status and a different reviewer the decision controls', () => {
+  const own = renderRequests('alice');
+  expect(own).toContain('You · App sales');
+  expect(own).toContain('Waiting for a decision');
+  expect(own).not.toContain('<button');
+  const other = renderRequests('bob');
+  expect(other).toContain('Approve');
+  expect(other).toContain('Deny');
 });

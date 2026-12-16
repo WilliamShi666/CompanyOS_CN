@@ -38,6 +38,8 @@
  * library and React load for `kortix tui` and for no other subcommand.
  */
 
+import { applyTerminalThemeMode, themeFromEnvironment } from './theme.ts';
+
 import { createCliRenderer } from '@opentui/core';
 import { createRoot } from '@opentui/react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
@@ -432,6 +434,12 @@ export async function runTui(options: RunTuiOptions): Promise<number> {
     // whatever was clicked, which took the keyboard from the input with no way back.
     autoFocus: false,
   });
+  // The theme follows the terminal when the environment does not decide it.
+  // Ghostty answers in a few ms; a terminal that never answers costs the cap.
+  if (!themeFromEnvironment()) {
+    const THEME_QUERY_MS = 120;
+    applyTerminalThemeMode(await renderer.waitForThemeMode(THEME_QUERY_MS).catch(() => null));
+  }
   const root = createRoot(renderer);
   const version = options.version?.trim() || 'dev';
 

@@ -41,7 +41,7 @@ export function CostSortHeader({ label, direction, align = 'left', onSort }: Cos
         type="button"
         onClick={onSort}
         className={cn(
-          'group/sort hover:text-foreground focus-visible:ring-ring/50 -my-2 inline-flex cursor-pointer items-center gap-1 rounded-sm py-2 outline-none focus-visible:ring-2',
+          'group/sort hover:text-foreground focus-visible:ring-ring/50 -my-2 inline-flex cursor-pointer items-center gap-1 rounded-md py-2 outline-none focus-visible:ring-2',
           // The indicator sits on the inboard side of a right-aligned column,
           // so the LABEL's right edge stays flush with the numbers below it.
           // Reversing the flex direction rather than floating the icon keeps

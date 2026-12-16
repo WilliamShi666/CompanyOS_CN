@@ -162,7 +162,7 @@ export function ModelChip({
   return (
     <span
       className={cn(
-        'bg-secondary text-secondary-foreground inline-flex h-8 max-w-full min-w-0 items-center gap-2 rounded-lg pl-2.5 text-sm',
+        'bg-secondary text-secondary-foreground inline-flex h-9 max-w-full min-w-0 items-center gap-2 rounded-lg pl-2.5 text-sm',
         onRemove ? 'pr-1' : 'pr-3',
       )}
     >
@@ -172,7 +172,7 @@ export function ModelChip({
       {onRemove ? (
         <Button
           type="button"
-          size="icon-xs"
+          size="icon"
           variant="ghost"
           aria-label={t('removeModel', { model: label })}
           className="text-muted-foreground hover:text-foreground shrink-0"
@@ -287,7 +287,6 @@ export function ModelPickerButton({
     <Button
       type="button"
       variant="secondary"
-      size="sm"
       className={cn('max-w-full min-w-0 gap-2', className)}
       {...props}
     >
@@ -309,7 +308,6 @@ export function AddModelButton({
     <Button
       type="button"
       variant="ghost"
-      size="sm"
       className={cn(
         'border-border text-muted-foreground hover:text-foreground border border-dashed',
         className,
@@ -340,7 +338,6 @@ export function ConditionSelect({
     >
       <SelectTrigger
         className="w-auto"
-        size="sm"
         aria-label={tI18nComplete.raw('text5970362b52d5')}
       >
         <SelectValue />

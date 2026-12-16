@@ -76,13 +76,13 @@ export function SessionsToolbar({
                 closeSearch();
               }
             }}
-            size="xs"
+            size="sm"
             placeholder={tI18nComplete.raw('textb65a63353da6')}
             aria-label={tI18nComplete.raw('text8cb650539ec8')}
           />
           {search ? <InputGroupSearchClear onClick={() => onSearchChange('')} /> : null}
         </InputGroupSearch>
-        <Button type="button" variant="ghost" size="sm" onClick={closeSearch}>
+        <Button type="button" variant="ghost" onClick={closeSearch}>
           {tI18nComplete.raw('text19766ed6ccb2')}
         </Button>
       </div>
@@ -98,7 +98,7 @@ export function SessionsToolbar({
           size="icon"
           aria-label={tI18nComplete.raw('text8cb650539ec8')}
           onClick={() => onSearchOpenChange(true)}
-          className="size-8 transition-[scale] duration-normal active:scale-[0.96]"
+          className="transition-[scale] duration-normal active:scale-[0.96]"
         >
           <MagnifyingGlassIcon className="size-4 shrink-0" />
         </Button>
@@ -120,7 +120,6 @@ export function SessionsToolbar({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 aria-label={tI18nComplete.raw('text6c03b504d991')}
                 className="transition-[scale] duration-normal active:scale-[0.96]"
               >
@@ -145,9 +144,8 @@ export function SessionsToolbar({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           onClick={onEnterSelectMode}
-          className="h-8 transition-[scale] duration-normal active:scale-[0.96]"
+          className="transition-[scale] duration-normal active:scale-[0.96]"
         >
           {tI18nComplete.raw('text2a78025de6aa')}
         </Button>
@@ -160,24 +158,22 @@ export function SessionsToolbar({
       {!showNewSession ? null : creatingSession ? (
         <Button
           type="button"
-          size="sm"
           variant="secondary"
-          className={cn('h-8 gap-1.5 transition-[scale] duration-normal active:scale-[0.96]')}
+          className="transition-[scale] duration-normal active:scale-[0.96]"
           disabled
           aria-busy
         >
-          <Loading className="size-4 shrink-0" />
+          <Loading />
           {tI18nComplete.raw('text18fdd549b2ed')}
         </Button>
       ) : (
         <Button
           asChild
-          size="sm"
           variant="secondary"
-          className={cn('h-8 gap-1.5 transition-[scale] duration-normal active:scale-[0.96]')}
+          className="transition-[scale] duration-normal active:scale-[0.96]"
         >
           <Link href={newSessionHref(projectId)} prefetch onClick={onNewSession}>
-            <PlusIcon className="size-4 shrink-0" />
+            <PlusIcon />
             {tI18nComplete.raw('text18fdd549b2ed')}
           </Link>
         </Button>

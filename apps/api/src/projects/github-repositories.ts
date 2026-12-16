@@ -238,7 +238,9 @@ export async function createRepo(input: CreateRepoInput): Promise<GitHubRepo> {
       }, input.auth);
     } catch (error) {
       if (!recoverable || !(error instanceof GitHubApiError)) throw error;
-      const transient = [502, 503, 504].includes(error.status);
+      // 500 counts: GitHub answers 500 to an org create that still committed
+      // the repository (managed org, 2026-12-10); the read below adopts it.
+      const transient = [500, 502, 503, 504].includes(error.status);
       const collision = ambiguous && error.status === 422 && [error.message, ...error.validationMessages].some(message => /already exists/i.test(message));
       if (!transient && !collision) throw error;
       ambiguous = true;

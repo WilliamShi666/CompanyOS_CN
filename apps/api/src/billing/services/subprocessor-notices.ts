@@ -144,87 +144,10 @@ export async function runSubprocessorNoticeSweep(
       .from(chatEventDedup)
       .where(like(chatEventDedup.eventId, claimKey.account(notice, '%')))
       .limit(1);
-    // Claim each account not yet covered, then group the claimed workspaces
-    // by recipient inbox: one email per person, not one per project (KRTX-4819).
-    const claimed: { accountId: string; accountName: string; emails: string[] }[] = [];
-    for (const { accountId } of paid) {
-      const claim = claimKey.account(notice, accountId);
-      if (!(await claimOnce(claim))) continue;
-      try {
-        const { emails, accountName } = await billingManagers(accountId);
-        // Nobody to email yet: release the claim so a later sweep retries the account.
-        if (emails.length === 0) await release(claim);
-        else claimed.push({ accountId, accountName, emails });
-      } catch (err) {
-        logger.warn('[subprocessor-notices] notice failed', { accountId, error: (err as Error).message });
-        await release(claim);
-      }
-    }
-    const inboxes = new Map<string, string[]>();
-    for (const { accountName, emails } of claimed) {
-      for (const to of emails) inboxes.set(to, [...(inboxes.get(to) ?? []), accountName]);
-    }
-    // Only a delivered row means that inbox has the notice. A send still in
-    // flight in a concurrent sweep may fail: its accounts are retried.
-    const sentNow = new Set<string>();
-    const sentBefore = new Set<string>();
-    const retry = new Set<string>();
-    for (const [to, workspaces] of inboxes) {
-      if (await isHeld(claimKey.delivered(notice, to))) {
-        sentBefore.add(to);
-        continue;
-      }
-      const claim = claimKey.person(notice, to);
-      if (!(await claimSend(claim))) {
-        retry.add(to);
-        continue;
-      }
-      const result = await sendAlertEmail({ ...compose(notice, workspaceScope(workspaces, paid.length)), to: [to] });
-      if (result.ok) {
-        await claimOnce(claimKey.delivered(notice, to));
-        sentNow.add(to);
-        continue;
-      }
-      await release(claim);
-      // Only the transport's own refusal of a reserved address is final. A
-      // provider status (a 422 included) does not prove the address is bad, so
-      // every provider failure is retried by the next sweep.
-      const final = 'reason' in result && result.reason === 'reserved_recipient';
-      if (!final) retry.add(to);
-      logger.warn('[subprocessor-notices] notice failed', { claim, final, error: 'error' in result ? result.error : result.reason });
-    }
-    // Evidence: one audit event per account. An account with a temporary
-    // failure, or a send still in flight in another sweep, is released
-    // instead: the next sweep retries that inbox, and the delivered rows keep
-    // everyone else from a second email.
-    let covered = 0;
-    for (const { accountId, emails } of claimed) {
-      if (emails.some((to) => retry.has(to))) {
-        await release(claimKey.account(notice, accountId));
-        continue;
-      }
-      const recipients = emails.filter((to) => sentNow.has(to) || sentBefore.has(to)).length;
-      if (recipients > 0) covered++;
-      try {
-        await recordAuditEvent({
-          accountId,
-          actorType: 'system',
-          action: 'legal.subprocessor_notice.sent',
-          resourceType: 'subprocessor_notice',
-          resourceId: notice.addedOn,
-          outputSummary: {
-            recipients,
-            previously_notified: emails.filter((to) => sentBefore.has(to)).length,
-            undelivered: emails.length - recipients,
-            effective_date: notice.effectiveDate,
-            subprocessors: notice.rows.map((row) => row.name),
-          },
-        });
-      } catch (err) {
-        logger.warn('[subprocessor-notices] audit failed', { accountId, error: (err as Error).message });
-      }
-    }
-    if (!started && sentNow.size > 0) {
+    const claimed = await claimNoticeAccounts(notice, paid);
+    const outcomes = await deliverNoticeInboxes(notice, claimed, paid.length);
+    const covered = await recordNoticeCoverage(notice, claimed, outcomes);
+    if (!started && [...outcomes.values()].includes('delivered-now')) {
       await db
         .insert(chatEventDedup)
         .values({ eventId: claimKey.reportDue(notice), expiresAt: new Date(now.getTime() + REPORT_DUE_TTL_MS) })
@@ -235,7 +158,91 @@ export async function runSubprocessorNoticeSweep(
   }
   return { accountsNotified };
 }
-
+type NoticeAccount = { accountId: string; accountName: string; emails: string[] };
+type InboxOutcome = 'delivered-now' | 'delivered-before' | 'retry' | 'reserved-refusal';
+async function claimNoticeAccounts(notice: SubprocessorNotice, paid: { accountId: string }[]): Promise<NoticeAccount[]> {
+  // Claim each account not yet covered, then group the claimed workspaces
+  // by recipient inbox: one email per person, not one per project (KRTX-4819).
+  const claimed: NoticeAccount[] = [];
+  for (const { accountId } of paid) {
+    const claim = claimKey.account(notice, accountId);
+    if (!(await claimOnce(claim))) continue;
+    try {
+      const { emails, accountName } = await billingManagers(accountId);
+      // Nobody to email yet: release the claim so a later sweep retries the account.
+      if (emails.length === 0) await release(claim);
+      else claimed.push({ accountId, accountName, emails });
+    } catch (err) {
+      logger.warn('[subprocessor-notices] notice failed', { accountId, error: (err as Error).message });
+      await release(claim);
+    }
+  }
+  return claimed;
+}
+async function deliverNoticeInboxes(notice: SubprocessorNotice, claimed: NoticeAccount[], paidTotal: number): Promise<Map<string, InboxOutcome>> {
+  const inboxes = new Map<string, string[]>();
+  for (const { accountName, emails } of claimed) {
+    for (const to of emails) inboxes.set(to, [...(inboxes.get(to) ?? []), accountName]);
+  }
+  // Only a delivered row means that inbox has the notice. A send still in
+  // flight in a concurrent sweep may fail: its accounts are retried.
+  const outcomes = new Map<string, InboxOutcome>();
+  for (const [to, workspaces] of inboxes) {
+    const delivered = await isHeld(claimKey.delivered(notice, to));
+    outcomes.set(to, delivered ? 'delivered-before' : 'retry');
+    if (delivered) continue;
+    const claim = claimKey.person(notice, to);
+    if (!(await claimSend(claim))) continue;
+    const result = await sendAlertEmail({ ...compose(notice, workspaceScope(workspaces, paidTotal)), to: [to] });
+    if (result.ok) {
+      await claimOnce(claimKey.delivered(notice, to));
+      outcomes.set(to, 'delivered-now');
+      continue;
+    }
+    await release(claim);
+    // Only the transport's own refusal of a reserved address is final. A
+    // provider status (a 422 included) does not prove the address is bad, so
+    // every provider failure is retried by the next sweep.
+    const final = 'reason' in result && result.reason === 'reserved_recipient';
+    outcomes.set(to, final ? 'reserved-refusal' : 'retry');
+    logger.warn('[subprocessor-notices] notice failed', { claim, final, error: 'error' in result ? result.error : result.reason });
+  }
+  return outcomes;
+}
+async function recordNoticeCoverage(notice: SubprocessorNotice, claimed: NoticeAccount[], outcomes: Map<string, InboxOutcome>): Promise<number> {
+  // Evidence: one audit event per account. An account with a temporary
+  // failure, or a send still in flight in another sweep, is released
+  // instead: the next sweep retries that inbox, and the delivered rows keep
+  // everyone else from a second email.
+  let covered = 0;
+  for (const { accountId, emails } of claimed) {
+    if (emails.some((to) => outcomes.get(to) === 'retry')) {
+      await release(claimKey.account(notice, accountId));
+      continue;
+    }
+    const recipients = emails.filter((to) => outcomes.get(to)?.startsWith('delivered-')).length;
+    if (recipients > 0) covered++;
+    try {
+      await recordAuditEvent({
+        accountId,
+        actorType: 'system',
+        action: 'legal.subprocessor_notice.sent',
+        resourceType: 'subprocessor_notice',
+        resourceId: notice.addedOn,
+        outputSummary: {
+          recipients,
+          previously_notified: emails.filter((to) => outcomes.get(to) === 'delivered-before').length,
+          undelivered: emails.length - recipients,
+          effective_date: notice.effectiveDate,
+          subprocessors: notice.rows.map((row) => row.name),
+        },
+      });
+    } catch (err) {
+      logger.warn('[subprocessor-notices] audit failed', { accountId, error: (err as Error).message });
+    }
+  }
+  return covered;
+}
 /**
  * One privacy@ record per notice, for the sweep that started its coverage
  * (`covered`: its account count). A failed report is retried by later sweeps

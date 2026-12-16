@@ -327,7 +327,7 @@ function SheetPanel({
               <SplitSheetClose asChild>
                 <Button
                   variant="ghost"
-                  size="icon-base"
+                  size="icon"
                   aria-label={t.raw('text7d9eb7acb13e')}
                   className="text-muted-foreground -mr-1.5 shrink-0"
                 >
@@ -345,7 +345,7 @@ function SheetPanel({
             type="underline"
             underlineSize="md"
             size="sm"
-            className="h-8 justify-start gap-5 border-b-0"
+            className="justify-start gap-5 border-b-0"
           >
             <TabsTrigger value="runs" className="flex-none px-0 text-xs font-medium">
               {t.raw('text848f54e89660')}
@@ -357,11 +357,10 @@ function SheetPanel({
 
           {controls.canFire || controls.canUpdate || controls.canDelete ? (
             // One group, as the user asked: Pause or Resume, Test with payload
-            // (webhooks), ⋯, Run now; one variant (`secondary`) at one height (`h-7`).
+            // (webhooks), ⋯, Run now; one variant (`secondary`) at the tab line's height (`sm`, `h-8`).
             <ButtonGroup className="mb-1.5">
               {projectPaused && onResumeAll ? (
                 <Button
-                  size="xs"
                   variant="secondary"
                   className="gap-1.5 text-xs"
                   onClick={onResumeAll}
@@ -372,7 +371,6 @@ function SheetPanel({
                 </Button>
               ) : controls.canUpdate ? (
                 <Button
-                  size="xs"
                   variant="secondary"
                   className="gap-1.5 text-xs"
                   onClick={() => toggle.mutate(!active)}
@@ -384,7 +382,6 @@ function SheetPanel({
               ) : null}
               {controls.canFire && trigger.type === 'webhook' ? (
                 <Button
-                  size="xs"
                   variant="secondary"
                   className="text-xs"
                   onClick={() => setTestOpen(true)}
@@ -396,7 +393,7 @@ function SheetPanel({
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
-                      size="icon-sm"
+                      size="icon"
                       variant="secondary"
                       aria-label={t.raw('textf8d46c2570e7')}
                     >
@@ -426,7 +423,6 @@ function SheetPanel({
               ) : null}
               {controls.canFire ? (
                 <Button
-                  size="xs"
                   variant="secondary"
                   className="gap-1.5 text-xs"
                   onClick={onRun}
@@ -483,8 +479,8 @@ function SheetPanel({
         <TabsContent value="settings" forceMount className="data-[state=inactive]:hidden">
           {loading ? (
             <div className="space-y-2">
-              <Skeleton className="h-16 rounded-md" />
-              <Skeleton className="h-28 rounded-md" />
+              <Skeleton className="h-16 rounded-lg" />
+              <Skeleton className="h-28 rounded-lg" />
             </div>
           ) : (
             <SheetForm
@@ -822,10 +818,10 @@ function SaveBar({
         'border-border sticky bottom-0 z-10 -mx-4 mt-auto flex items-center justify-end gap-2 border-t px-4 py-3',
       )}
     >
-      <Button variant="outline-ghost" size="sm" disabled={pending} onClick={onDiscard}>
+      <Button variant="outline" disabled={pending} onClick={onDiscard}>
         {t.raw('texteb1a70e39274')}
       </Button>
-      <Button size="sm" className="gap-1.5" disabled={pending} onClick={onSave}>
+      <Button className="gap-1.5" disabled={pending} onClick={onSave}>
         {pending ? <Loading className="size-3.5 shrink-0" /> : null}
         {t.raw('textdd0ae7a5cbcf')}
       </Button>

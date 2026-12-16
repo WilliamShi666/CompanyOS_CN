@@ -17,8 +17,10 @@ npm i @kortix/sdk          # in every App that mints or checks a token
 - **Lifetime:** 15 minutes. Clients fetch a new one before it expires.
 - **Claims:** `sub` (Kortix user id), `email`, `name`, `picture`, `groups`
   (Kortix group names in the workspace), `group_ids`, `role` (the workspace
-  role: `owner`, `admin` or `member`), `account_id`, `project_id`. An agent's token
-  has `kind: "agent"`, `sub` = its service account id, no groups and no role.
+  role: `owner`, `admin` or `member`), `account_id`, `project_id`. A token an
+  agent got names the agent (`sub` = its service account) and has `kind:
+  "agent"` and `act` (`agent` = its name, `session_id`, `on_behalf_of` = who
+  asked). See "An agent calling your App".
 
 Verifier metadata: `kortix apps show <app> --json` → `auth.issuer`, `auth.audience` (App id), `auth.jwks_uri`.
 
@@ -27,11 +29,55 @@ Verifier metadata: `kortix apps show <app> --json` → `auth.issuer`, `auth.audi
 | Caller | How | Notes |
 | --- | --- | --- |
 | A person in an App | `kortixToken({ audience: "<slug>" })` in the browser. It calls `GET /_kortix/token?audience=<slug or id>` on the App's own origin. | The audience is the App itself (the default) or an App it uses (bindings.md). Needs a signed-in viewer: access `private`, `project` or `restricted`, and `--viewer` not `off`. |
-| You (an agent), a script, the CLI | `kortix apps token <app>` · `POST /v1/projects/<project_id>/apps/<app_id>/token` | A person's own credential: names that person, with groups and role. An agent session: names the agent (`kind: "agent"`), never the person who started the session. |
+| You (an agent), a script, the CLI | `kortix apps token <app>` · `POST /v1/projects/<project_id>/apps/<app_id>/token` · `/_kortix/token` with your session token | A person's own credential: names that person, with groups and role. An agent session: names the agent itself, with `act.on_behalf_of` = the person who asked. |
 | Admin tooling on a Convex backend App | `npx convex run --identity '{"subject":"…","issuer":"<KORTIX_AUTH_ISSUER>","groups":["Finance"]}' fn args` | Admin credentials only. Use it to test auth rules. |
 
-Agents never impersonate their launcher: the session token at `/_kortix/token` gets `403 agent_viewer`.
 To test as a member, open `kortix apps access-link` in a browser; its cookie names the link's user.
+
+## An agent calling your App
+
+An agent is a principal of its own, like a person. Kortix names the agent to
+the App, never the person who asked it; that person is recorded as
+`on_behalf_of`. The App admits the agent by the access the agent holds, so it
+needs no key, no service account and no login of its own:
+
+| Caller | `sub`, profile, `role`, `groups` | Agent (`act` in a token, `agent` in the header and `/_kortix/viewer`) | `readKortixMember(...).agent` |
+| --- | --- | --- | --- |
+| A person | the person | none | absent |
+| An agent (any session, attended or not) or an agent key | the agent's service account; no role, no groups | the agent and `on_behalf_of` | `{ name, serviceAccountId, sessionId, onBehalfOf, actsForPerson: false }` |
+| My Kortix (a person's own assistant) | that person | the session | `{ ..., actsForPerson: true }` |
+
+- Kortix decides whether the agent gets in at all, by the agent's own access
+  to the App (its `apps` grant and the App's access mode). An agent without
+  it asks for it; a person who manages the App approves.
+- An agent never gets a person's viewer token (`x-kortix-app-viewer-token`,
+  `access_token`).
+- Admit an agent by its name or its id where it may act, and refuse it
+  elsewhere. Refuse every agent where only a person may act (payments,
+  deleting data, sending as someone) with `humanOnly`:
+
+```ts
+// The outreach agent may add leads; only a person may delete one.
+export const addLead = mutation({ handler: async (ctx) => {
+  const me = await requireMember(ctx);
+  if (me.agent && me.agent.name !== "outreach") throw new KortixMemberError("forbidden", "Not this agent.");
+  /* … */
+} });
+export const removeLead = mutation({ handler: async (ctx) => { await requireMember(ctx, { humanOnly: true }); /* … */ } });
+```
+
+- Record who did it: store `me.userId` as the author and `me.agent?.onBehalfOf`
+  as "asked by" on rows an agent writes. An agent's `sub` is its service
+  account id, stable for the agent's life.
+- `/_kortix/token` and `/_kortix/viewer` answer an agent's own session token
+  (`Authorization` or `X-Kortix-App-Authorization`) with the same identity.
+- An agent that runs one of your App's connector actions
+  (`kortix connectors call <app> <action>`) reaches your server with the same
+  signed header. `write` and `destructive` actions ask a person first by
+  default; the approved run carries `approval` (`executionId`, `approvedBy`):
+  `readAppViewer(request).approval`, or `caller.approval` in the connector
+  template's `run(input, account, caller)`. Ask first, then run as the person:
+  no key and no second login.
 
 The token proves who the member is, not what they may do. Every person any
 App admits can get a token for every App that App uses, even when they cannot
@@ -155,7 +201,8 @@ export const removeCompany = mutation({
 ```
 
 `requireKortixMember` throws `KortixMemberError`: `unauthenticated` (no member),
-`forbidden` (wrong groups/roles). Lists match any entry; empty lists deny all.
+`forbidden` (wrong groups/roles, or an agent under `humanOnly`). Lists match
+any entry; empty lists deny all.
 
 Rules that work:
 
@@ -265,7 +312,6 @@ Call the route the App calls, from the App's origin, and read the code:
 | Answer from `/_kortix/token` | Cause | Fix |
 | --- | --- | --- |
 | `401 no_viewer_identity` | No Kortix session on the request, a `password` App, or a `public` App whose viewer lost access | Open the App through Kortix or an access link; set access `private`, `project` or `restricted`. |
-| `403 agent_viewer` | An agent session's own token | `kortix apps token <app>`. |
 | `403 app_not_linked` | The App does not use the audience App (a new App uses none) | `kortix apps link <app> --uses <slug>`, or `uses: [<slug>]` in the App's `kortix.yaml` block. |
 | `404 viewer_disabled` | The App's viewer is `off` | `kortix apps access <app> --viewer identity`. |
 | `200`, but `getUserIdentity()` is `null` | `convex/auth.config.ts` is not deployed, or its env names are wrong | Deploy `auth.config.ts` as above; `npx convex env list --names-only` must list the three `KORTIX_AUTH_*` names. |
@@ -369,7 +415,7 @@ BUILD=$(cd /workspace && kortix apps stage backend) && cd "$BUILD"   # the build
 ISS=$(npx convex env get KORTIX_AUTH_ISSUER)
 npx convex run tasks:list '{}'      # admin, no identity → your function must reject
 npx convex run --identity "{\"subject\":\"u1\",\"issuer\":\"$ISS\",\"email\":\"a@example.com\",\"name\":\"A\",\"groups\":[\"Finance\"]}" tasks:create '{"title":"x"}'
-kortix apps token backend           # a real token; in a session it names the agent (no groups, no role)
+kortix apps token backend           # a real token; in a session it names your person with `act` = the agent
 ```
 
 `--identity` without `"issuer"` uses `https://convex.test`, which

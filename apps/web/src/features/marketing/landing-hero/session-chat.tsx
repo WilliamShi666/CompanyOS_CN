@@ -264,8 +264,8 @@ function ConnectCard({
   const tMarketing = useTranslations('hardcodedUi.i18nComplete');
 
   return (
-    <div className={cn('bg-card flex items-center gap-3.5 rounded-lg border p-4', className)}>
-      <span className={`flex size-10 shrink-0 items-center justify-center rounded-md border ${LOGO_TILE}`}>
+    <div className={cn('bg-card flex items-center gap-3.5 rounded-xl border p-4', className)}>
+      <span className={`flex size-10 shrink-0 items-center justify-center rounded-lg border ${LOGO_TILE}`}>
         <BrandGlyph slug="hubspot" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -275,7 +275,7 @@ function ConnectCard({
         </span>
       </span>
       {state === 'idle' ? (
-        <Button size="sm" tabIndex={-1}>
+        <Button tabIndex={-1}>
           {tMarketing('text1a2303ede074')}
         </Button>
       ) : state === 'connecting' ? (
@@ -317,9 +317,9 @@ function ApprovalCard({
     );
   }
   return (
-    <div className={cn('bg-card overflow-hidden rounded-lg border', className)}>
+    <div className={cn('bg-card overflow-hidden rounded-xl border', className)}>
       <div className="flex items-start gap-3 p-4">
-        <span className="bg-kortix-orange/15 text-kortix-orange flex size-8 shrink-0 items-center justify-center rounded-md">
+        <span className="bg-kortix-orange/15 text-kortix-orange flex size-8 shrink-0 items-center justify-center rounded-lg">
           <ShieldWarningIcon className="size-4" aria-hidden />
         </span>
         <span className="flex min-w-0 flex-col gap-1">
@@ -332,13 +332,13 @@ function ApprovalCard({
         </span>
       </div>
       <div className="bg-muted/40 flex items-center justify-end gap-2 border-t px-4 py-2.5">
-        <Button size="xs" variant="ghost" className="mr-auto" tabIndex={-1}>
+        <Button variant="ghost" className="mr-auto" tabIndex={-1}>
           {tMarketing('text05a2d7332eb9')}
         </Button>
-        <Button size="xs" variant="outline" tabIndex={-1}>
+        <Button variant="outline" tabIndex={-1}>
           {tMarketing('text168511d24d9e')}
         </Button>
-        <Button size="xs" tabIndex={-1}>
+        <Button tabIndex={-1}>
           {state === 'allowing' ? <Loading className="size-3" /> : null}
           {tMarketing('textec9f8a9109ec')}
         </Button>
@@ -374,7 +374,7 @@ function Automate({ at, enter }: { at: At; enter?: string }) {
         <Prompt
           className={enter}
           above={
-            <span className="text-muted-foreground flex h-6 items-center gap-1.5 rounded-md border px-2 text-xs">
+            <span className="text-muted-foreground flex h-6 items-center gap-1.5 rounded-lg border px-2 text-xs">
               <ClockIcon className="size-3.5" aria-hidden />
               {tMarketing('textc6ea096aec0c')}
               <span className="text-foreground">{tMarketing('text1a9d4ff40228')}</span>
@@ -404,9 +404,9 @@ function TriggerCard({ className }: { className?: string }) {
   const tMarketing = useTranslations('hardcodedUi.i18nComplete');
 
   return (
-    <div className={cn('bg-card divide-y rounded-lg border', className)}>
+    <div className={cn('bg-card divide-y rounded-xl border', className)}>
       <div className="flex items-center gap-3 px-4 py-3">
-        <span className="bg-muted text-muted-foreground flex size-8 items-center justify-center rounded-md">
+        <span className="bg-muted text-muted-foreground flex size-8 items-center justify-center rounded-lg">
           <ClockIcon className="size-4" aria-hidden />
         </span>
         <span className="flex flex-col">
@@ -489,13 +489,13 @@ function SharePanel() {
   const tMarketing = useTranslations('hardcodedUi.i18nComplete');
 
   return (
-    <div className="bg-popover absolute top-13 right-5 z-10 flex w-80 flex-col gap-3 rounded-xl border p-4 shadow-md">
+    <div className="bg-popover absolute top-13 right-5 z-10 flex w-80 flex-col gap-3 rounded-2xl border p-4 shadow-md">
       <div className="flex flex-col gap-0.5">
         <p className="text-sm font-medium">{tMarketing('textbc9424d3f527')}</p>
         <p className="text-muted-foreground text-xs">{tMarketing('text5afaa091082e')}</p>
       </div>
-      <div className="bg-muted flex items-center gap-2.5 rounded-lg px-2 py-1.5">
-        <span className="bg-background text-muted-foreground flex size-6 items-center justify-center rounded-md">
+      <div className="bg-muted flex items-center gap-2.5 rounded-xl px-2 py-1.5">
+        <span className="bg-background text-muted-foreground flex size-6 items-center justify-center rounded-lg">
           <UsersIcon className="size-3.5" aria-hidden />
         </span>
         <span className="flex-1 text-sm">
@@ -504,7 +504,7 @@ function SharePanel() {
         </span>
         <CheckIcon className="size-4" aria-hidden />
       </div>
-      <Button size="sm" className="self-end" tabIndex={-1}>
+      <Button className="self-end" tabIndex={-1}>
         {tMarketing('text29887a5ff984')}
       </Button>
     </div>
@@ -526,7 +526,7 @@ function Prompt({
   return (
     <div className={cn('flex flex-col items-end gap-1.5', className)}>
       {above}
-      <p className="bg-secondary max-w-122 rounded-lg px-4 py-3 text-sm leading-relaxed">
+      <p className="bg-secondary max-w-122 rounded-xl px-4 py-3 text-sm leading-relaxed">
         {children}
       </p>
     </div>

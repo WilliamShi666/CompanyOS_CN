@@ -17,10 +17,15 @@ import { readJsonObject } from '../../shared/http-body';
 import { hiddenSpaceIds } from '../../shared/space-access';
 import { callerKortixSessionId } from '../../middleware/caller-session';
 import { AnyObject, projectsApp } from '../lib/app';
-import { loadProjectForUser } from '../lib/access';
+import { loadProjectForUser, projectCapabilityAllowed } from '../lib/access';
+import { PROJECT_ACTIONS } from '../../iam';
+import { askListable } from '../lib/needs-you/items';
 import { approvalCallerOf } from '../lib/http-approval-caller';
+import { projectReadView } from '../lib/project-read-view';
 import { listOpenAsks, parseAskId } from '../lib/session-asks';
 import { getColleagueAccessAsk } from '../lib/colleague-access';
+import { decideGrantRequest, getGrantRequest } from '../lib/grant-requests';
+import { credentialHeadersOf, grantDeciderOf } from '../lib/http-grant-decider';
 import { ASK_SESSION_NOT_VISIBLE, askSessionVisible, visibleAskSessionIds, type AskVisibilityCaller } from '../lib/ask-visibility';
 import { answerColleagueAccessAsk } from '../lib/colleague-access-answer';
 import { readAskSessions } from '../lib/session-ask-sessions';
@@ -42,6 +47,23 @@ import { workspaceIdParam } from '../../shared/route-params';
 /** The caller's credential for the visibility reads, as every session route passes it. */
 function visibilityCallerOf(c: Context<AppEnv>): AskVisibilityCaller {
   return { callerSessionId: c.get('sessionId') ?? null, boundCredentialSessionId: callerKortixSessionId(c) };
+}
+
+/**
+ * Of the sessions of connector approvals, those whose work the caller's Review
+ * read filter admits (`projectReadView.visibleSessionIds`). Empty without
+ * `project.review.read`.
+ */
+async function reviewVisibleSessions(
+  c: Context<AppEnv>,
+  loaded: NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>,
+  projectId: string,
+  sessionIds: string[],
+): Promise<ReadonlySet<string>> {
+  if (sessionIds.length === 0) return new Set();
+  const reviewRead = await projectCapabilityAllowed(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_REVIEW_READ);
+  if (!reviewRead) return new Set();
+  return (await projectReadView(c, loaded)).visibleSessionIds(sessionIds);
 }
 
 export function registerSessionAsksRoutes(): void {
@@ -72,25 +94,31 @@ export function registerSessionAsksRoutes(): void {
       if (!loaded) return c.json({ error: 'Not found' }, 404);
       const surface = c.req.query('surface_session_id')?.trim() || undefined;
       const limit = Number.parseInt(c.req.query('limit') ?? '', 10);
-      const asks = await listOpenAsks({ projectId, surfaceSessionId: surface, limit: Number.isFinite(limit) ? limit : undefined });
+      const asks = await listOpenAsks({ projectId, surfaceSessionId: surface, limit: Number.isFinite(limit) ? limit : undefined, projectMetadata: loaded.row.metadata });
       if (asks.length === 0) return c.json({ asks: [], total: 0 });
 
       const caller = await approvalCallerOf(c, loaded, projectId);
       const ids = asks.flatMap((a) => [a.session_id, a.surface_session_id]);
-      const [sessions, hidden, openable] = await Promise.all([
+      const approvalIds = asks.flatMap((ask) => (ask.kind === 'approval' ? [ask.session_id] : []));
+      const [sessions, hidden, openable, reviewVisible] = await Promise.all([
         readAskSessions(projectId, ids),
         hiddenSpaceIds(projectId, loaded.userId, callerKortixSessionId(c)),
         visibleAskSessionIds(loaded, ids, visibilityCallerOf(c)),
+        reviewVisibleSessions(c, loaded, projectId, approvalIds),
       ]);
       const visible = asks.filter((ask) => {
         const surfaceRow = sessions.get(ask.surface_session_id) ?? sessions.get(ask.session_id);
         if (surfaceRow?.spaceId && hidden.has(surfaceRow.spaceId)) return false;
-        // Only asks of a session the caller may open (lib/ask-visibility.ts).
-        if (!openable.has(ask.session_id) && !openable.has(ask.surface_session_id)) return false;
-        return mayDecide(caller, sessions, ask);
+        // Only asks of a session the caller may open (lib/ask-visibility.ts) and may decide.
+        // A connector approval takes the resolve route's rule on its own session, as Needs you does.
+        return askListable(ask, { openable, reviewVisible, mayDecide: (pair) => mayDecide(caller, sessions, pair), mayGrant: caller.isManager });
       });
       return c.json({
-        asks: visible.map((ask) => ({ ...ask, session_title: sessions.get(ask.surface_session_id)?.title ?? null })),
+        // A title only of a session the caller may open: an approval listed through Review can show on one they may not.
+        asks: visible.map((ask) => ({
+          ...ask,
+          session_title: openable.has(ask.surface_session_id) ? (sessions.get(ask.surface_session_id)?.title ?? null) : null,
+        })),
         total: visible.length,
       });
     },
@@ -165,6 +193,26 @@ export function registerSessionAsksRoutes(): void {
           deliver,
         });
         return c.json(answer.body, answer.status);
+      }
+
+      if (parsed.kind === 'grant') {
+        const row = await getGrantRequest(projectId, parsed.id);
+        if (!row || !row.sessionId) return c.json({ error: 'Not found' }, 404);
+        const decision = body.decision;
+        if (decision !== 'allow' && decision !== 'deny') {
+          return c.json({ error: "decision must be 'allow' or 'deny'" }, 400);
+        }
+        const ask = { session_id: row.sessionId, surface_session_id: row.surfaceSessionId ?? row.sessionId, sessionId: row.sessionId, surfaceSessionId: row.surfaceSessionId };
+        const sessions = await readAskSessions(projectId, [row.sessionId, row.surfaceSessionId ?? row.sessionId]);
+        if (askInHiddenSpace(sessions, ask, await hiddenSpaceIds(projectId, loaded.userId, callerKortixSessionId(c)))) {
+          return c.json({ error: 'Not found' }, 404);
+        }
+        // Who may allow is who may grant, whatever session asked: the granting
+        // route decides, run as this person (lib/grant-requests.ts).
+        const deliver = decision === 'allow' || (await mayRunSessionAgent(c, loaded, projectId, row.sessionId));
+        const mayDecide = grantDeciderOf(c, loaded, projectId);
+        const answer = await decideGrantRequest({ row, decision, decidedBy: loaded.userId, credentialHeaders: credentialHeadersOf(c), deliver, mayDecide: () => mayDecide(row) });
+        return c.json(answer.body, answer.status as 200 | 403 | 404 | 409);
       }
 
       if (parsed.kind === 'permission') {

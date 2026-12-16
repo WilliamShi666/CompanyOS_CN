@@ -218,7 +218,7 @@ export function TriggerOptions({
                 label={tI18nComplete.raw('textd90c143bf007')}
                 hint={tI18nComplete.raw('textbed03adbb73f')}
               >
-                <div className="bg-card flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
+                <div className="bg-card flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
                   <Label htmlFor="trigger-start-active" className="text-sm font-normal">
                     {draft.startActive ? 'Active' : 'Paused'}
                   </Label>

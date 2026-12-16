@@ -270,8 +270,7 @@ export function InstallDialog({
                 {t('installNextStep', { name: appName })}
                 <Button
                   type="button"
-                  variant="text"
-                  size="sm"
+                  variant="link"
                   className="h-auto px-0"
                   onClick={() => setRenaming(true)}
                   disabled={pending}
@@ -462,7 +461,7 @@ export function InstallDialog({
             ) : null}
           </ModalBody>
           <ModalFooter className="sm:justify-between">
-            <Button type="button" variant="outline-ghost" onClick={() => onOpenChange(false)} disabled={pending}>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
               {tI18nComplete.raw('text19766ed6ccb2')}
             </Button>
             <Button type="submit" disabled={!valid || pending}>

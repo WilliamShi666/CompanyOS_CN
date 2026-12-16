@@ -45,6 +45,9 @@ export function personTerminalEnv(env: Env = process.env): Env {
   if (existsSync(join(shims, 'xdg-open'))) {
     front.push(shims)
     out.BROWSER = join(shims, 'xdg-open')
+    // The env file (`agent-env-file.ts`) puts the shims back first on PATH
+    // after a login profile resets it.
+    out.KORTIX_TERMINAL_SHIM_DIR = shims
   }
   const claude = claudeBinary(env)
   const gateway = claudeGateway(env)

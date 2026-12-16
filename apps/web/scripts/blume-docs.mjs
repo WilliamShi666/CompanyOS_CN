@@ -22,10 +22,12 @@ const CONTENT_DOCS = path.join(WEB_ROOT, 'content', 'docs');
 const BLUME_CONFIG = path.join(WEB_ROOT, 'blume.config.ts');
 // The custom components Blume renders (components.ts registers them), so a
 // sidebar change rebuilds the docs too. <SetupPrompt /> renders the prompt
-// from @kortix/shared, so a change to its words rebuilds them as well.
+// from @kortix/shared, so a change to its words rebuilds them as well. The
+// docs fonts are inputs too.
 const BLUME_COMPONENTS = [
   path.join(WEB_ROOT, 'components.ts'),
   path.join(WEB_ROOT, 'blume-components'),
+  path.join(WEB_ROOT, 'docs-fonts'),
   path.join(WEB_ROOT, '..', '..', 'packages', 'shared', 'src', 'setup-guide.ts'),
 ];
 

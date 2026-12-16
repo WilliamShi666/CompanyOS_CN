@@ -26,7 +26,7 @@
  *     </ModalHeader>
  *     <ModalBody>{children}</ModalBody>
  *     <ModalFooter>
- *       <Button variant="outline-ghost">Cancel</Button>
+ *       <Button variant="outline">Cancel</Button>
  *       <Button>Confirm</Button>
  *     </ModalFooter>
  *   </ModalContent>
@@ -115,7 +115,7 @@ ModalOverlay.displayName = 'ModalOverlay';
 const ModalVariants = cva(
   cn(
     'fixed gap-0 border p-0 shadow-md overflow-y-auto',
-    'lg:top-[50%] lg:left-[50%] lg:grid lg:w-full lg:max-w-lg lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-xl',
+    'lg:top-[50%] lg:left-[50%] lg:grid lg:w-full lg:max-w-lg lg:-translate-x-1/2 lg:-translate-y-1/2 lg:rounded-2xl',
     'lg:flex lg:h-full lg:flex-col space-y-4',
   ),
   {
@@ -126,10 +126,10 @@ const ModalVariants = cva(
         transparent: 'bg-transparent border-none p-0',
       },
       side: {
-        top: 'inset-x-0 top-0 border-b rounded-b-xl max-h-[90%] lg:h-fit',
-        bottom: 'inset-x-0 bottom-0 lg:bottom-auto border-t lg:h-auto max-h-[90%] rounded-t-xl',
-        left: 'inset-y-0 left-0 h-full lg:h-fit w-3/4 border-r rounded-r-xl sm:max-w-sm',
-        right: 'inset-y-0 right-0 h-full lg:h-fit w-3/4 border-l rounded-l-xl sm:max-w-sm',
+        top: 'inset-x-0 top-0 border-b rounded-b-2xl max-h-[90%] lg:h-fit',
+        bottom: 'inset-x-0 bottom-0 lg:bottom-auto border-t lg:h-auto max-h-[90%] rounded-t-2xl',
+        left: 'inset-y-0 left-0 h-full lg:h-fit w-3/4 border-r rounded-r-2xl sm:max-w-sm',
+        right: 'inset-y-0 right-0 h-full lg:h-fit w-3/4 border-l rounded-l-2xl sm:max-w-sm',
         fullscreen: 'inset-0 bg-black/60 dark:bg-black/85',
       },
       animation: {
@@ -260,7 +260,7 @@ const ModalContentInner = React.forwardRef<HTMLDivElement, ModalContentProps>(
         className={cn(
           ModalVariants({ side, animation, className: modalClassName, variant }),
           className,
-          'rounded-xl rounded-b-none lg:rounded-b-xl',
+          'rounded-2xl rounded-b-none lg:rounded-b-2xl',
         )}
         style={{ zIndex: dialogContentZ(depth), ...style }}
         onInteractOutside={handleInteractOutside}
@@ -313,7 +313,7 @@ ModalHeader.displayName = 'ModalHeader';
 const ModalFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      'flex flex-col-reverse items-center justify-end gap-y-2 rounded-b-none px-5 sm:flex-row sm:justify-end sm:space-x-2 sm:gap-y-0 md:rounded-b-xl md:px-5 lg:rounded-b-xl',
+      'flex flex-col-reverse items-center justify-end gap-y-2 rounded-b-none px-5 sm:flex-row sm:justify-end sm:space-x-2 sm:gap-y-0 md:rounded-b-2xl md:px-5 lg:rounded-b-2xl',
 
       className,
     )}

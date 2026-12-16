@@ -282,6 +282,8 @@ export function AppDetailModal({
               app={viewedChild}
               url={childAccess.session.data?.url ?? null}
               accessError={viewedChild.viewer_can_access === false || childAccess.session.isError}
+              accessCause={childAccess.session.error}
+              workspaceId={projectId}
               interactive
               className="absolute inset-0 size-full"
             />
@@ -301,6 +303,8 @@ export function AppDetailModal({
               app={app}
               url={access.session.data?.url ?? null}
               accessError={!canAccess || access.session.isError}
+              accessCause={access.session.error}
+              workspaceId={projectId}
               interactive
               className="absolute inset-0 size-full"
             />
@@ -417,7 +421,6 @@ export function AppDetailModal({
                   description={status.label}
                 >
                   <Button
-                    size="sm"
                     variant="secondary"
                     disabled={busy || !status.deployed}
                     onClick={() => lifecycle(running ? 'stop' : 'start')}
@@ -474,7 +477,7 @@ export function AppDetailModal({
                   label={tI18nComplete.raw('text407951d1c2e0')}
                   description={appCopy.access[app.access_mode].label}
                 >
-                  <Button size="sm" variant="secondary" onClick={() => setOverlay('access')}>
+                  <Button variant="secondary" onClick={() => setOverlay('access')}>
                     {tI18nComplete.raw('text5a23444828db')}
                   </Button>
                 </SettingsRow>
@@ -483,7 +486,6 @@ export function AppDetailModal({
               {app.external_url || !canDeploy ? null : (
                 <SettingsRow label={tI18nComplete.raw('text401dc1a55cb9')}>
                   <Button
-                    size="sm"
                     variant="secondary"
                     onClick={() => {
                       setOverlay(null);
@@ -497,7 +499,7 @@ export function AppDetailModal({
               {/* Capability rows: only the Apps that offer them list them. */}
               {appCan(app, 'member_tokens') ? (
                 <SettingsRow label={tI18nComplete.raw('text1a2303ede074')}>
-                  <Button size="sm" variant="secondary" onClick={() => setOverlay('connect')}>
+                  <Button variant="secondary" onClick={() => setOverlay('connect')}>
                     {tI18nComplete.raw('text0df6f1cad36c')}
                   </Button>
                 </SettingsRow>
@@ -508,7 +510,7 @@ export function AppDetailModal({
                   // Active domains only: a pending one is not served yet.
                   description={app.custom_domains?.length ? app.custom_domains.join(', ') : undefined}
                 >
-                  <Button size="sm" variant="secondary" onClick={() => setOverlay('domains')} data-testid="app-domains-open">
+                  <Button variant="secondary" onClick={() => setOverlay('domains')} data-testid="app-domains-open">
                     {tDomains('settingsManage')}
                   </Button>
                 </SettingsRow>
@@ -517,7 +519,7 @@ export function AppDetailModal({
             {canWrite ? (
               <SettingsRowGroup>
                 <SettingsRow label={tI18nComplete.raw('textd1b0a6e3985a')}>
-                  <Button size="sm" variant="destructive" onClick={() => setOverlay('delete')}>
+                  <Button variant="destructive" onClick={() => setOverlay('delete')}>
                     <TrashIcon className="size-3.5 shrink-0" />
                     {tI18nComplete.raw('texte2d0a54968ea')}
                   </Button>
@@ -704,7 +706,7 @@ export function AppTitleBar({
       <ButtonGroup className="shrink-0">
         {openUrl ? (
           <Hint label={tI18nComplete('text06ce842278f6', { value0: openUrl.host })} side="bottom">
-            <Button asChild variant="secondary" size="icon-sm" className="active:scale-[0.96]">
+            <Button asChild variant="secondary" size="icon" className="active:scale-[0.96]">
               <a
                 href={openUrl.href}
                 target="_blank"

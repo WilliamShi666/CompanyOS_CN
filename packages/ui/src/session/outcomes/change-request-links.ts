@@ -11,11 +11,10 @@ const CR_LINK = /[?&]id=cr(?::|%3A)([A-Za-z0-9_-]+)/gi;
 
 export function linkedChangeRequestIds(text: string | null | undefined): string[] {
   if (!text) return [];
-  const ids: string[] = [];
+  const ids = new Set<string>();
   for (const match of text.matchAll(CR_LINK)) {
-    const id = match[1]!;
-    if (!ids.includes(id)) ids.push(id);
-    if (ids.length === MAX_LINKED_CHANGE_REQUESTS) break;
+    ids.add(match[1]!);
+    if (ids.size === MAX_LINKED_CHANGE_REQUESTS) break;
   }
-  return ids;
+  return [...ids];
 }

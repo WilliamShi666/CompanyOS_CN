@@ -13,7 +13,7 @@ import { RobotIcon, SparkleIcon, TerminalIcon, type Icon } from '@phosphor-icons
  */
 export function CapabilitiesTab({ projectId }: { projectId: string }) {
   const config = useProjectConfig(projectId);
-  if (!config) return <Skeleton className="h-40 rounded-xl" />;
+  if (!config) return <Skeleton className="h-40 rounded-2xl" />;
 
   return (
     <div className="space-y-4">

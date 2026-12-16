@@ -182,6 +182,13 @@ function chord(key: string, modifiers: Omit<Chord, 'key'> = {}): Chord {
 export const KEYMAP: readonly Binding[] = [
   // — global —
   {
+    id: 'suspend',
+    scope: 'global',
+    chords: [chord('z', { ctrl: true })],
+    description:
+      'Suspend to the shell, as any terminal program does; `fg` brings it back. Inside the terminal panel Ctrl+Z belongs to the shell.',
+  },
+  {
     id: 'quit',
     scope: 'global',
     chords: [chord('c', { ctrl: true }), chord('q', { ctrl: true })],
@@ -240,18 +247,6 @@ export const KEYMAP: readonly Binding[] = [
       'as the panel. Alt+J returns. Same as /terminal full.',
   },
   {
-    id: 'panel.sidebar',
-    scope: 'global',
-    chords: [chord('b', { alt: true })],
-    description: 'Show or hide the sidebar. Same as /sidebar; the choice is remembered.',
-  },
-  {
-    id: 'panel.info',
-    scope: 'global',
-    chords: [chord('i', { alt: true })],
-    description: 'Show or hide the info panel. Same as /info.',
-  },
-  {
     id: 'tabs.prev',
     scope: 'global',
     chords: [chord('[', { alt: true }), chord('pageup', { ctrl: true })],
@@ -281,7 +276,7 @@ export const KEYMAP: readonly Binding[] = [
     id: 'screen.files',
     scope: 'global',
     chords: [chord('f', { alt: true })],
-    description: 'Open the files screen.',
+    description: 'Open the files screen. Not in the input: there Option+→ (Alt+F) moves one word forward.',
   },
   {
     id: 'screen.review',
@@ -463,6 +458,9 @@ export function altPressed(event: KeyEvent): boolean {
  * chord was dead on a stock Mac (reported). Option+E, I, N, U and ` are dead
  * keys there: they send nothing until the next key, so no app can see them —
  * those chords have a slash command (`/effort`, `/info`, `/account`).
+ *
+ * Only outside a text input: in the composer an Option character is typed
+ * (`app-keys.ts` → `isComposerText`).
  */
 export const MAC_OPTION_KEYS: Readonly<Record<string, string>> = {
   å: 'a',

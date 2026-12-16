@@ -91,7 +91,7 @@ export function AgentSetupCta({ source }: { source: AgentSetupSource }) {
             </ModalDescription>
           </ModalHeader>
           <ModalBody>
-            <pre className="bg-muted text-foreground rounded-md p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
+            <pre className="bg-muted text-foreground rounded-lg p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
               {prompt}
             </pre>
             <ol className="text-muted-foreground list-decimal space-y-1.5 pl-5 text-sm marker:tabular-nums">

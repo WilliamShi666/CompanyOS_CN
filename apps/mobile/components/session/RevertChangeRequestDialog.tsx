@@ -4,7 +4,8 @@
  * Revert adds one commit to the base branch that takes back what the merge
  * brought in; later commits stay. A refused revert (409: not merged, already
  * reverted, a conflict with later commits, a secret; 403: no merge permission)
- * keeps the dialog open with the server's message in place of the question.
+ * shows the server's message in place of the question (`PendingConfirmDialog`:
+ * the native alert again on iOS, the open dialog on Android).
  * A success closes it with a toast; the hook refetches the session's change
  * requests, so the row then reads "Reverted in commit …".
  */
@@ -70,7 +71,7 @@ export function RevertChangeRequestDialog({ projectId, cr, onClose }: RevertChan
         (cr
           ? t('session.revertCr.description', {
               baseRef: cr.base_ref,
-              defaultValue: 'A new commit on {{baseRef}} takes back what this change request merged. Later commits stay.',
+              defaultValue: 'A new commit on {{baseRef}} takes back its changes.',
             })
           : '')
       }

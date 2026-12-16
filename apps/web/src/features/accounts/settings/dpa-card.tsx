@@ -45,7 +45,7 @@ export function DpaCard() {
         label={t('rowLabel')}
         description={DPA_SIGN_URL ? t('rowDescription') : t('emailDescription')}
       >
-        <Button asChild variant="outline" size="sm" className="gap-1.5">
+        <Button asChild variant="outline" className="gap-1.5">
           {DPA_SIGN_URL ? (
             <a href={DPA_SIGN_URL} target="_blank" rel="noopener noreferrer">
               <ArrowSquareOutIcon className="size-3.5" />

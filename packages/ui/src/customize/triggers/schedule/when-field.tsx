@@ -237,7 +237,7 @@ export function WhenField({
         loop
         value={activeKey}
         onValueChange={setActive}
-        className="border-border h-auto rounded-md border"
+        className="border-border h-auto rounded-lg border"
       >
         <CommandInput
           compact
@@ -250,7 +250,7 @@ export function WhenField({
           leftElement={<MagnifyingGlassIcon className="text-muted-foreground size-4 shrink-0" />}
           rightElement={
             previous ? (
-              <Button type="button" variant="ghost" size="xs" onClick={keep}>
+              <Button type="button" variant="ghost" onClick={keep}>
                 {t('whenKeep')}
               </Button>
             ) : null
@@ -392,7 +392,7 @@ function PickedWhen({
     <div className="space-y-1.5">
       <div
         className={cn(
-          'bg-popover border-border flex min-h-10 items-center gap-3 rounded-md border py-1 pl-3',
+          'bg-popover border-border flex min-h-10 items-center gap-3 rounded-lg border py-1 pl-3',
           onChange ? 'pr-1' : 'pr-3',
         )}
       >
@@ -400,7 +400,7 @@ function PickedWhen({
         <span className="text-foreground min-w-0 flex-1 truncate text-sm">{title}</span>
         <OriginLabel>{label}</OriginLabel>
         {onChange ? (
-          <Button ref={changeRef} type="button" variant="ghost" size="sm" onClick={onChange}>
+          <Button ref={changeRef} type="button" variant="ghost" onClick={onChange}>
             {t('change')}
           </Button>
         ) : null}

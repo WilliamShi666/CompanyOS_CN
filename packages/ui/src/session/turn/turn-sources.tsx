@@ -48,7 +48,7 @@ export function TurnSourcesButton({ turnId, sources }: { turnId: string; sources
     return (
       <Popover>
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="xs" className={BUTTON}>
+          <Button variant="ghost" className={BUTTON}>
             {face}
           </Button>
         </PopoverTrigger>
@@ -65,7 +65,6 @@ export function TurnSourcesButton({ turnId, sources }: { turnId: string; sources
   return (
     <Button
       variant="ghost"
-      size="xs"
       aria-pressed={open}
       data-testid="turn-sources"
       onClick={() => (open ? panel.closeDetail() : panel.openDetail(sourcesDetail(key, t('sourcesTitle'), sources)))}
@@ -76,7 +75,7 @@ export function TurnSourcesButton({ turnId, sources }: { turnId: string; sources
   );
 }
 
-const BUTTON = 'text-muted-foreground hover:text-foreground gap-1.5 text-xs font-normal';
+const BUTTON = 'text-muted-foreground hover:text-foreground gap-1.5 px-1.5 text-xs font-normal';
 
 function SourcesFace({ sources, label }: { sources: TurnSource[]; label: string }) {
   // One favicon per site: three results from one domain show its mark once.
@@ -106,7 +105,7 @@ export function SourceList({ sources }: { sources: TurnSource[] }) {
             href={s.url}
             target="_blank"
             rel="noreferrer noopener"
-            className="hover:bg-hover focus-visible:ring-ring flex flex-col gap-1 rounded-md px-2.5 py-2 transition-colors duration-fast outline-none focus-visible:ring-2"
+            className="hover:bg-hover focus-visible:ring-ring flex flex-col gap-1 rounded-lg px-2.5 py-2 transition-colors duration-fast outline-none focus-visible:ring-2"
           >
             <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
               <FaviconAvatar value={s.url} size="2xs" className="shrink-0 rounded-none" />

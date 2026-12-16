@@ -3,7 +3,7 @@
 import { ApiError, type ProjectSessionGroup } from '@kortix/sdk';
 import { useSetWorkspaceSessionGroupSharing } from '@kortix/sdk/react';
 import { LockSimpleIcon, TrashIcon, UsersThreeIcon } from '@phosphor-icons/react';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import {
   SHARE_GROUP,
@@ -22,6 +22,10 @@ import { ConfirmDialog } from '../../primitives/confirm-dialog';
 import { Modal, ModalBody, ModalContent, ModalHeader, ModalTitle } from '../../primitives/modal';
 import { errorToast, successToast } from '../../primitives/toast';
 import { spacePeople, useWorkspacePeople, type WorkspacePerson } from './space-people';
+
+const subscribeNoop = () => () => {};
+const getBrowserOrigin = () => window.location.origin;
+const getServerOrigin = () => '';
 
 type Sharing = { visibility: 'private' | 'project'; member_ids: string[] };
 
@@ -118,8 +122,9 @@ export function SpaceSharePanel({ projectId, space, enabled }: { projectId: stri
     [creator, sharing.member_ids],
   );
 
+  const origin = useSyncExternalStore(subscribeNoop, getBrowserOrigin, getServerOrigin);
   const href = uiRoutes().sessionSpace?.(projectId, space.group_id);
-  const link = href && typeof window !== 'undefined' ? `${window.location.origin}${href}` : null;
+  const link = href && origin ? `${origin}${href}` : null;
   const copy = async () => {
     if (!link) return;
     try {

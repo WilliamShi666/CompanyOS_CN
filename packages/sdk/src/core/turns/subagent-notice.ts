@@ -43,7 +43,7 @@ export interface SubagentNotice {
 
 /**
  * A background task's notice, which the session's own box posts (`POST /task-notices`): a Monitor's
- * event lines, or its end. Written by kortixd `harness/pi/freehand/monitor.ts`:
+ * event lines, or its end. Written by kortixd `harness/pi/kortix-harness/monitor.ts`:
  *
  *   This message is from the platform, not from the user.
  *   Monitor <task id> (<description>):

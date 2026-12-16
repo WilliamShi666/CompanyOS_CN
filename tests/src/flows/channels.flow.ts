@@ -987,7 +987,7 @@ flow(
       conversation_id: body.conversation_id,
       service_url: "https://attacker.azurewebsites.net/",
       filename: "note.png",
-      content_base64: Buffer.from("png-bytes").toString("base64"),
+      content_base64: Buffer.from("\x89PNG\r\n\x1a\n", "latin1").toString("base64"),
     };
     await ctx.step("MEMBER without connector.write cannot upload a file → 403 at the floor", async () => {
       const r = await ctx.client

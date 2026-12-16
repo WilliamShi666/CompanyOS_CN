@@ -46,13 +46,13 @@ export function AgentApprovalRules({
           .join(' ');
   return (
     <div className="space-y-5">
-      <div className="bg-popover flex items-center gap-3 rounded-lg px-4 py-3">
+      <div className="bg-popover flex items-center gap-3 rounded-xl px-4 py-3">
         <ShieldIcon className="text-muted-foreground size-4 shrink-0" />
         <div className="min-w-0 flex-1">
           <p className="text-foreground text-sm font-medium">{t('approvalTitle')}</p>
           <p className="text-muted-foreground text-xs text-pretty">{sentence}</p>
         </div>
-        <Button variant="secondary" size="sm" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <Button variant="secondary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
           {open ? t('hideRules') : t('editRules')}
         </Button>
       </div>

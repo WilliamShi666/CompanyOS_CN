@@ -35,9 +35,14 @@ const RESERVED_IDS = new Set(['kortix', 'codex', 'auto', 'aicodewith']);
 
 export const CustomLlmProviderInputSchema = z.object({
   name: z.string().trim().min(1).max(100),
+  // The refine runs after a failed .url() check too, so it must not throw.
   base_url: z.string().trim().url().max(2048).refine((value) => {
-    const url = new URL(value);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password;
+    try {
+      const url = new URL(value);
+      return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password;
+    } catch {
+      return false;
+    }
   }, 'Base URL must be http(s) and carry no credentials'),
   models: z.array(z.object({
     id: z.string().trim().min(1).max(200).regex(/^\S+$/, 'Model ids have no whitespace'),

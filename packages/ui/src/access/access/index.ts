@@ -11,6 +11,8 @@ export * from './access-dialog';
 export * from './access-row';
 export * from './access-shared';
 export * from './account-role-editor';
+export * from './agent-role';
+export * from './agent-role-dialog';
 export * from './copy-row';
 export * from './principal-picker';
 export * from './project-select';

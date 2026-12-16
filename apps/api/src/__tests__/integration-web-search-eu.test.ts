@@ -132,14 +132,12 @@ const call = (token: string, path: string, body: unknown, headers: Record<string
 
 const hosts = () => sent.map((request) => request.host);
 
-test('the EU web search date is the Staan subprocessor row: 2026-12-07 plus 37 days', () => {
-  expect(EU_WEB_SEARCH_FROM).toBe('2027-01-13');
-  const dayBefore = new Date('2027-01-12T23:59:59Z');
-  const effectiveDay = new Date('2027-01-13T00:00:00Z');
-  expect(euWebSearchState(dayBefore, 'prod', 'key')).toBe('before_date');
-  expect(euWebSearchState(effectiveDay, 'prod', 'key')).toBe('live');
-  expect(euWebSearchState(effectiveDay, 'prod', '')).toBe('no_key');
-  for (const env of ['dev', 'staging', 'preview']) expect(euWebSearchState(dayBefore, env, 'key')).toBe('live');
+test('with no Staan subprocessor row, prod never searches on Staan; other deployments do with a key', () => {
+  expect(EU_WEB_SEARCH_FROM).toBe('9999-12-31');
+  const day = new Date('2027-01-13T00:00:00Z');
+  expect(euWebSearchState(day, 'prod', 'key')).toBe('no_key');
+  expect(euWebSearchState(day, 'prod', '')).toBe('no_key');
+  for (const env of ['dev', 'staging', 'preview']) expect(euWebSearchState(day, env, 'key')).toBe('live');
 });
 
 test('a boundary account searches on Staan, in Tavily\'s shape; nothing reaches Tavily', async () => {
@@ -238,7 +236,7 @@ test('Kortix Toolbox follows the boundary too: search on Staan, pages read by Ko
   expect(hosts()).toEqual(['staan.test']);
 
   sent = [];
-  const scrape = await toolbox(eu, 'scrape', { url: PAGE });
+  const scrape = await toolbox(eu, 'scrape_webpage', { url: PAGE });
   expect(scrape.structuredContent.pages[0]).toMatchObject({ url: PAGE, success: true, title: 'An EU page' });
   expect(scrape.structuredContent.pages[0].content).toContain('Read from Frankfurt.');
   expect(hosts()).toEqual(['1.1.1.1']);
@@ -247,9 +245,6 @@ test('Kortix Toolbox follows the boundary too: search on Staan, pages read by Ko
   const images = await toolbox(eu, 'image_search', { query: 'eu map' });
   expect(images.isError).toBe(true);
   expect(images.content[0]!.text).toContain('Image search is off in this workspace');
-  const map = await toolbox(eu, 'map', { url: PAGE });
-  expect(map.isError).toBe(true);
-  expect(map.content[0]!.text).toContain('Mapping a website is off in this workspace');
   expect(sent).toEqual([]);
 
   const plainSearch = await toolbox(plain, 'search', { query: 'eu cloud regions' });

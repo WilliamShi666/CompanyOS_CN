@@ -41,6 +41,13 @@ return HTTP 429 with `Retry-After` before calling Stripe. Billing reads and
 signed webhooks are not charged to this budget. This bounds runaway callers;
 it is not a fleet-wide quota and does not retry failed money operations.
 
+For cancelling or reactivating a subscription, a workspace agent can request
+approval. It cannot change billing directly. The held call runs once in its
+own workspace after a person approves it; the person must still hold
+`billing.write` when it runs. The same account request budget applies. Other
+billing writes retain their existing caller requirements, and Stripe Checkout
+and customer portal links stay on person-facing routes.
+
 ## Billing plan
 
 | | Free | Credits |
@@ -144,9 +151,22 @@ the first workspace a person creates (Workspaces, 2026-11-05).
 
 ### Signup trial (KRTX-5516)
 
-A person's first workspace can start a card-backed trial of the smallest
-plan instead of staying on Free. Off until `KORTIX_SIGNUP_TRIAL_ENABLED` is
-true; off, nothing below runs and new workspaces stay on Free.
+A person's first workspace starts a card-backed trial of the smallest
+plan. Off until `KORTIX_SIGNUP_TRIAL_ENABLED` is true; off, nothing below
+runs and new workspaces stay on Free.
+
+- Card required: with the flag on, `createOwnedAccount` still claims the
+  person's `free_credit_claims` row but initializes the workspace with
+  `freeCredits: false`. It gets no Free credits, no monthly grant and no
+  repair: the trial is the only way to credits without paying. A workspace
+  already on Free before the flag keeps its 500 a month.
+- `GET /v1/billing/account-state` reports the offer as `signup_trial:
+  {days, credits, monthly_usd}` (null when not eligible, or for a caller
+  without billing.write), and `credits.free_grant.here: true` on the
+  claim's own workspace. The web billing modal (`SignupTrialModal`) leads
+  with the trial while `signup_trial` is set; `FreeGrantNotice` stays hidden.
+- `subscription.current_period_end` of a trialing subscription is the trial
+  end (its billing-cycle anchor), the day of the first charge.
 
 - Who: the workspace that holds the caller's `free_credit_claims` row (so
   once per person), on Free, with no Stripe subscription ever. A cancelled
@@ -155,8 +175,10 @@ true; off, nothing below runs and new workspaces stay on Free.
 - What: hosted Checkout (`startSignupTrial`, billing.write) for the $50 plan
   with `trial_period_days: 7` (`SIGNUP_TRIAL` in `tiers.ts`), the card
   required, subscription metadata `signup_trial: "true"`, and the terms on
-  the pay button ("No charge today. After 7 days, $50 a month until you
-  cancel."). A retry from any page or locale reuses the account's open trial
+  the pay button ("No charge today. The trial includes 500 credits. After 7
+  days, $50 a month for 5,000 credits a month until you cancel."). The line
+  item is the plan the trial renews into (quantity 5,000), so the terms name
+  the trial's own 500 credits apart from it. A retry from any page or locale reuses the account's open trial
   Checkout (Stripe expires an open one after 24 h), so a second tab or a
   retry after a cancel never opens a second subscription.
 - While it trials (`status: trialing`, the marker set): the plan is
@@ -174,14 +196,62 @@ true; off, nothing below runs and new workspaces stay on Free.
   leftover, the usual one-month rollover). A cancel during the trial ends
   the subscription at its end and the account reverts to Free; a failed
   first charge follows the usual past-due path.
+- Converting early (KRTX-5730): during the trial, every amount
+  `POST /v1/billing/plan` takes, the trial's own $50 included, ends the
+  trial now (`trial_end: 'now'`, `pending_if_incomplete`, idempotency key
+  `trial-convert:<sub>:<amount>:<the latest invoice it replaces>`, so a
+  superseded or expired attempt never replays its voided payment; a pick
+  of the amount already pending returns that pending payment instead of a
+  new update). Stripe charges that amount in full and
+  starts the monthly cycle today; a declined card leaves the trial as it
+  was (`payment_pending`). The paid invoice (`subscription_update`, a
+  full-period line that starts at or after the trial's end; a $0 update
+  inside a running trial starts before it and grants nothing) grants like
+  a renewal (`grantPaidPeriod`), from the plan lines that invoice billed,
+  not the live subscription (the plan amount stays with `setPlan` and the
+  subscription sync), keyed on the invoice (a later period already
+  granted also skips it; the period start alone does not, since activation
+  records the trial's unpaid start), so `setPlan` and `invoice.paid` grant
+  once between them. No plan pick stays inside the trial, so a trial never gets
+  a larger tier for $0. `POST /v1/billing/plan/preview` answers `change:
+  "converted"` with the full amount due now. The Plan card reads "500 trial
+  credits, then 5,000 credits / month" and offers "Upgrade now · pay $50"
+  with the terms before the click, also in the out-of-credits modal.
 - The customer sees it: `subscription.status: "trialing"` and
   `current_period_end` (the first charge); the Plan card reads "Free trial ·
   first charge <date>".
-- The web: the chooser of a person with no workspace and no invite creates
-  the workspace with no click, then opens this Checkout when it is offered.
-  The return (`?signup_trial=<account>`) fires confetti, waits for the trial
-  on the server, then opens one onboarding chat (a session id derived from
-  the workspace, so a replay opens the same chat) with the kickoff sent.
+- The web: the card is the last step of the setup, not the first. The
+  chooser of a person with no workspace and no invite asks two questions
+  (`SignupQuestions`) and creates the workspace behind the first answer. The
+  workspace then opens on its setup wizard (`workspace-onboarding-wizard.tsx`)
+  with `onboardingCheckout`: every step can be skipped, no step asks for a
+  model (the trial's credits run Kortix models, and the first chat offers the
+  ChatGPT and Claude plans), and the last button is "Start free trial", which
+  opens this Checkout instead of stamping the workspace onboarded.
+- Before the card nothing costs money or leaves the workspace: an unpaid
+  workspace has 0 credits, so no session starts, and teammates named on the
+  invite step wait in the browser (`onboarding-draft.ts`) until the trial
+  runs. Leaving Checkout comes back to the step the person left, unstamped.
+- The return (`?signup_trial=<account>`) fires confetti, waits for the trial
+  on the server, stamps the workspace, sends the waiting invites, then opens
+  one onboarding chat (a session id derived from the workspace, so a replay
+  opens the same chat) with the kickoff sent.
+- With no trial for this person (flag off, or used before) the wizard ends on
+  "Open workspace", as for every other new workspace.
+- A create by a person whose claim account is still unused provisions into
+  that account (`unusedTrialAccount`, `new-workspace.ts`), so a person who
+  left at the card keeps the trial. `POST /v1/workspaces/trial` (an account,
+  a Checkout and no repository) stays for open tabs and SDK callers; the web
+  no longer calls it.
+
+### Leaving a billing-gate offer
+
+An unsubscribed person who dismisses a billing-gate subscribe, top-up or signup-trial
+modal gets one exit confirmation. Continue preserves the chosen amount and view;
+Leave closes without buying or changing billing admission. The optional Contact the
+team link opens the existing `/contact` page in a separate tab. Voluntary billing
+visits, including the sidebar, command palette and Free onboarding pitch, dismiss
+unchanged. A live subscription or successful programmatic close never prompts.
 
 ### Paying (the rule every surface reads)
 
@@ -361,7 +431,9 @@ allowance; there is no paid-seat denominator.
 The sidebar warns while an account can run when its USD wallet falls below
 the smaller of $5 and 10% of its positive recurring monthly grant. The
 account-state API exposes that grant in USD as `tier.monthly_credits`.
-Responses without a positive recurring grant use the existing lifetime-funded
+The grant counts at most the account's lifetime funding (grants plus
+purchases), so a signup trial's $5 sets the line, not the $50 plan it renews
+into. Responses without a positive recurring grant use the existing lifetime-funded
 threshold (20% of grants plus purchases, capped at $5); absent funding uses $5. Blocked wallets
 continue to use `billing_state`, independently of this soft warning.
 

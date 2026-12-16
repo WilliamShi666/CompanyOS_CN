@@ -124,6 +124,7 @@ interface DrivePathBarProps {
    * above it, so `Users/<name>` never shows.
    */
   base?: { path: string; label: string; icon?: ReactNode };
+  labelPath?: (path: string) => string | undefined;
   className?: string;
 }
 
@@ -138,6 +139,7 @@ export function DrivePathBar({
   rootIcon: hostRootIcon,
   as = 'inline',
   base,
+  labelPath,
   className,
 }: DrivePathBarProps) {
   const tHardcodedUi = useTranslations('hardcodedUi');
@@ -240,7 +242,7 @@ export function DrivePathBar({
         }}
         onBlur={() => setIsEditing(false)}
         className={cn(
-          'bg-card focus:ring-primary/50 h-8 min-w-0 rounded-md border px-3 font-mono text-sm outline-none focus:ring-2',
+          'bg-card focus:ring-primary/50 h-8 min-w-0 rounded-lg border px-3 font-mono text-sm outline-none focus:ring-2',
           // In `row` mode the parent is a COLUMN, so `flex-1` would stretch the
           // input vertically instead of filling the row.
           isRow ? 'mx-2 my-0.5 w-auto shrink-0' : 'flex-1',
@@ -262,7 +264,6 @@ export function DrivePathBar({
       <Button
         onClick={() => navigateToPath(homePath)}
         variant="ghost"
-        size="xs"
         className={cn(
           'shrink-0 gap-1.5 text-sm',
           // Inside a folder the root is a way back, so it steps down to muted.
@@ -287,6 +288,7 @@ export function DrivePathBar({
               // First crumb of an outside-home path anchors the absolute chain
               const isAbsoluteAnchor = outsideHome && index === 0;
               const pathKey = segments.slice(0, index + 1).join('/');
+              const absolutePath = '/' + allSegments.slice(0, index + 1 + rootSegments.length).join('/');
 
               return (
                 <div key={pathKey} className="flex shrink-0 items-center gap-0.5">
@@ -300,14 +302,13 @@ export function DrivePathBar({
                   <Button
                     onClick={() => handleSegmentClick(index)}
                     variant="ghost"
-                    size="xs"
                     className={cn(
                       'max-w-[140px] shrink-0 truncate text-sm sm:max-w-[200px]',
                       isLast ? 'text-foreground font-medium' : 'text-muted-foreground',
                       isAbsoluteAnchor && 'font-mono',
                     )}
                   >
-                    {isAbsoluteAnchor ? `/${segment}` : segment}
+                    {labelPath?.(absolutePath) ?? (isAbsoluteAnchor ? `/${segment}` : segment)}
                   </Button>
                 </div>
               );
@@ -356,6 +357,8 @@ export interface DriveViewMenuProps {
   sortDisabled?: boolean;
   /** `secondary` when the trigger sits in a button group with New. */
   variant?: 'ghost' | 'secondary';
+  /** The trigger's Button size: `icon`, the one icon-button size. */
+  size?: 'icon';
   /** Show the trigger, inert (a session explorer whose computer is booting). */
   disabled?: boolean;
 }
@@ -375,6 +378,7 @@ export function DriveViewMenu({
   showHiddenToggle = false,
   sortDisabled = false,
   variant = 'ghost',
+  size = 'icon',
   disabled,
 }: DriveViewMenuProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
@@ -394,8 +398,7 @@ export function DriveViewMenu({
         <DropdownMenuTrigger asChild disabled={disabled}>
           <Button
             variant={variant}
-            // In the button group it matches New and Share: 32px, not 28px.
-            size={variant === 'secondary' ? 'icon-base' : 'icon-sm'}
+            size={size}
             aria-label={tI18nComplete.raw('text1d55ff7c387c')}
             className={cn(
               'active:scale-[0.96]',
@@ -608,7 +611,7 @@ export function DriveNewMenu({
         {compact ? (
           <Button
             variant="secondary"
-            size="icon-base"
+            size="icon"
             aria-label={tI18nComplete.raw('text18fdd549b2ed')}
             className="active:scale-[0.96]"
           >
@@ -619,7 +622,6 @@ export function DriveNewMenu({
           // into the title. The accessible name stays.
           <Button
             variant="secondary"
-            size="sm"
             aria-label={tI18nComplete.raw('text18fdd549b2ed')}
             className="gap-1.5 active:scale-[0.96]"
           >

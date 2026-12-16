@@ -420,11 +420,20 @@ export async function reopenComputeForSandbox(
   sessionId?: string | null,
   actorUserId?: string | null,
   provider?: ProviderName,
+  /**
+   * The size the provider just resized the box to (`metadata.resizedSize`,
+   * projects/session-resize). The window bills it instead of the last
+   * window's size, which is the size before the resize.
+   */
+  resizedTo?: { cpu: number; memoryGb: number; diskGb: number } | null,
 ): Promise<string | null> {
   const last = await getLatestComputeSession(sandboxId);
-  const spec: SandboxSpec = last
+  const lastSpec: SandboxSpec = last
     ? { cpuCores: last.cpuCores, memoryGb: last.memoryGb, diskGb: last.diskGb, gpuCount: last.gpuCount }
     : { cpuCores: 2, memoryGb: 4, diskGb: 20, gpuCount: 0 };
+  const spec: SandboxSpec = resizedTo
+    ? { cpuCores: resizedTo.cpu, memoryGb: resizedTo.memoryGb, diskGb: resizedTo.diskGb, gpuCount: lastSpec.gpuCount }
+    : lastSpec;
   return startComputeSession({
     sandboxId,
     accountId,
@@ -434,6 +443,17 @@ export async function reopenComputeForSandbox(
     provider: (last && isProviderName(last.provider) ? last.provider : undefined) ?? provider ?? 'platinum',
     spec,
   });
+}
+
+/**
+ * The size of the sandbox's newest compute window: the size its box was
+ * created or last resized at. Null when it never had one.
+ */
+export async function latestComputeSize(
+  sandboxId: string,
+): Promise<{ cpu: number; memoryGb: number; diskGb: number } | null> {
+  const last = await getLatestComputeSession(sandboxId);
+  return last ? { cpu: Number(last.cpuCores), memoryGb: Number(last.memoryGb), diskGb: Number(last.diskGb) } : null;
 }
 
 /**

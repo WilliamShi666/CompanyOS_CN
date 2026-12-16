@@ -376,8 +376,9 @@ describe('a compiled config over 128 KiB', () => {
     // The set also compiles OpenCode's build/plan/general/explore as `disable: true` entries.
     expect(Object.keys(delivered.agent).filter((name) => !delivered.agent[name].disable)).toHaveLength(17);
     expect(delivered.agent['worker-14']).toMatchObject({ mode: 'all', model: 'kortix/test-model', variant: 'high', prompt: prose(14) });
-    // `permission: allow` compiles to explicit rules; the omitted skills and subagents grants deny skill and task.
-    expect(delivered.agent['worker-14'].permission).toMatchObject({ bash: 'allow', edit: 'allow', skill: 'deny', task: 'deny' });
+    // `permission: allow` compiles to explicit rules; the omitted skills grant denies skill. No `task` rule: calls are the API's.
+    expect(delivered.agent['worker-14'].permission).toMatchObject({ bash: 'allow', edit: 'allow', skill: 'deny' });
+    expect(delivered.agent['worker-14'].permission.task).not.toBe('deny');
   });
 });
 
@@ -462,7 +463,7 @@ describe('compileAgentConfig — a denied bash/edit also denies the tools that d
 
   test('bash: deny and edit: deny deny pty_* and memory', () => {
     const permission = compileNoEdit({ edit: 'deny', bash: 'deny' });
-    expect(permission).toMatchObject({ edit: 'deny', bash: 'deny', task: 'deny', memory: 'deny' });
+    expect(permission).toMatchObject({ edit: 'deny', bash: 'deny', memory: 'deny' });
     for (const tool of ['pty_spawn', 'pty_write', 'pty_read', 'pty_kill', 'pty_list']) {
       expect(permission[tool]).toBe('deny');
     }
@@ -508,7 +509,6 @@ agents:
     mode: primary
     prompt: Lead.
     skills: all
-    subagents: all
     commands: [weekly, summarize]
     extensions: all
     codemode: only
@@ -553,7 +553,7 @@ agents:
     });
   });
 
-  test('permission defaults to allow, and the skills and subagents grants own skill and task', () => {
+  test('permission defaults to allow, the skills grant owns skill, and no grant compiles a task rule', () => {
     const { lead, researcher, quiet } = compile().agent;
     const allSkills = Object.fromEntries([...KORTIX_SKILL_NAMES, 'pdf', 'triage'].map((name) => [name, 'allow']));
     expect(lead!.permission).toMatchObject({
@@ -561,20 +561,22 @@ agents:
       bash: 'allow',
       external_directory: 'allow',
       skill: { ...allSkills, '*': 'deny' },
-      task: { researcher: 'allow', quiet: 'allow', '*': 'deny' },
     });
-    expect(researcher!.permission).toEqual({ edit: 'deny', memory: 'deny', skill: { triage: 'allow', 'kortix-system': 'allow', '*': 'deny' }, task: 'deny' });
+    // `task` keeps the agent's own permission: which agents it calls is the API's `@call` rule.
+    expect((lead!.permission as Record<string, unknown>).task).toBe('allow');
+    expect(researcher!.permission).toMatchObject({ edit: 'deny', memory: 'deny', skill: { triage: 'allow', 'kortix-system': 'allow', '*': 'deny' } });
+    expect((researcher!.permission as Record<string, unknown>).task).not.toBe('deny');
     expect((quiet!.permission as Record<string, unknown>).bash).toBe('deny');
     expect((quiet!.permission as Record<string, unknown>).skill).toBe('deny');
   });
 
-  test('mode restricts nothing: a primary agent is in the Task pool, a subagent can be the default', () => {
+  test('mode restricts nothing: a subagent can be the default; a deprecated subagents line compiles no task rule', () => {
     const set = compileAgentConfig({
       default_agent: 'helper',
-      agents: { lead: { mode: 'primary', prompt: 'Lead.' }, helper: { mode: 'subagent', prompt: 'Help.', subagents: 'all' } },
+      agents: { lead: { mode: 'primary', prompt: 'Lead.' }, helper: { mode: 'subagent', prompt: 'Help.', subagents: ['lead'] } },
     })!;
     expect(set.default_agent).toBe('helper');
-    expect((set.agent.helper!.permission as Record<string, unknown>).task).toEqual({ lead: 'allow', '*': 'deny' });
+    expect((set.agent.helper!.permission as Record<string, unknown>).task).toBe('allow');
   });
 
   test('the compiled `mode` is visibility only: `primary` for `primary: true` or `mode: primary`, `all` otherwise; `hidden` is dropped', () => {
@@ -601,12 +603,12 @@ agents:
     expect(declared.agent.general!.prompt).toBe('Quiet.');
   });
 
-  test('a selected agent keeps its subagents and only the commands they run', () => {
+  test('a selected agent compiles alone, with only the commands it runs: another agent it calls has its own session', () => {
     const selected = compileSelectedAgentConfig(parseYaml(MANIFEST), 'researcher', FILES);
     expect(Object.keys(selected.agent).filter((name) => !selected.agent[name]!.disable).sort()).toEqual(['researcher']);
     expect(selected.commands).toEqual({ summarize: { template: 'Summarize $ARGUMENTS.', agents: ['researcher'] } });
-    const lead = compileSelectedAgentConfig(parseYaml(MANIFEST), 'lead', FILES);
-    expect(Object.keys(lead.agent).filter((name) => !lead.agent[name]!.disable).sort()).toEqual(['lead', 'quiet', 'researcher']);
+    const lead = compileSelectedAgentConfig(parseYaml(MANIFEST.replace('    skills: all\n', '    skills: all\n    subagents: [researcher, quiet]\n')), 'lead', FILES);
+    expect(Object.keys(lead.agent).filter((name) => !lead.agent[name]!.disable).sort()).toEqual(['lead']);
   });
 
   test('skills { exclude } allows every skill but the named ones, including skills added later', () => {
@@ -689,10 +691,9 @@ describe('a compile at a commit compiled before', () => {
 
 describe('allowlist rules put * first: OpenCode applies the last matching rule', () => {
   // `{ worker: allow, '*': deny }` resolves every name to deny on OpenCode, which then drops the tool.
-  test('subagents and skills allowlists start with *', () => {
-    const set = compileAgentConfig({ default_agent: 'lead', skills: { probe: 'skills/probe' }, agents: { lead: { mode: 'primary', prompt: 'x', skills: ['probe'], subagents: ['worker'] }, worker: { mode: 'subagent', prompt: 'y' } } });
+  test('skills allowlists start with *', () => {
+    const set = compileAgentConfig({ default_agent: 'lead', skills: { probe: 'skills/probe' }, agents: { lead: { mode: 'primary', prompt: 'x', skills: ['probe'] }, worker: { mode: 'subagent', prompt: 'y' } } });
     const permission = set.agent.lead!.permission as Record<string, Record<string, string>>;
-    expect(Object.entries(permission.task!)).toEqual([['*', 'deny'], ['worker', 'allow']]);
     expect(Object.entries(permission.skill!)).toEqual([['*', 'deny'], ['probe', 'allow']]);
   });
 });

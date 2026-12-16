@@ -75,7 +75,7 @@ export default function DebugThinkingPage() {
               type="text"
               value={statusText}
               onChange={(e) => setStatusText(e.target.value)}
-              className="border-border bg-background text-foreground w-full rounded-lg border px-3 py-2 text-sm"
+              className="border-border bg-background text-foreground w-full rounded-xl border px-3 py-2 text-sm"
             />
             <SessionBusyIndicator ambient statusText={statusText} />
           </div>

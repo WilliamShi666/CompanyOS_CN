@@ -16,7 +16,7 @@ import { accountDeletionRequests, projectTriggerRuntime } from '@kortix/db';
 import { reminderPromptText as sharedReminderPromptText } from '@kortix/shared';
 import { formatDurationSeconds, parseDurationSeconds } from '@kortix/manifest-schema';
 import { Cron } from 'croner';
-import { and, asc, count, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { REMINDER_ID_PREFIX } from '../../notifications/push-payload';
 import { db, withDbTransaction } from '../../shared/db';
 import {
@@ -566,4 +566,104 @@ export async function repinSessionReminder(projectId: string, id: string, sessio
       updatedAt: now,
     })
     .where(and(eq(projectTriggerRuntime.projectId, projectId), eq(projectTriggerRuntime.slug, id), isReminderRow));
+}
+
+/**
+ * The active reminders of `sessionIds` (enabled and able to fire), earliest next fire first, at most
+ * {@link REMINDER_MAX_ACTIVE_PER_PROJECT} (a project's cap). One query on the project's key prefix.
+ */
+export async function listActiveRemindersOfSessions(projectId: string, sessionIds: readonly string[]): Promise<RuntimeRow[]> {
+  if (sessionIds.length === 0) return [];
+  return db
+    .select()
+    .from(projectTriggerRuntime)
+    .where(and(eq(projectTriggerRuntime.projectId, projectId), inArray(projectTriggerRuntime.sessionId, [...new Set(sessionIds)]), ...activeReminder))
+    .orderBy(sql`${projectTriggerRuntime.nextFireAt} asc nulls last`, asc(projectTriggerRuntime.slug))
+    .limit(REMINDER_MAX_ACTIVE_PER_PROJECT);
+}
+
+/**
+ * The one-shot reminders of `sessionIds` that fired at or after `since`, newest fire first, at most
+ * `limit`. A fired one-shot keeps its row and never fires again.
+ */
+export async function listFiredRemindersOfSessions(projectId: string, sessionIds: readonly string[], since: Date, limit: number): Promise<RuntimeRow[]> {
+  if (sessionIds.length === 0) return [];
+  return db
+    .select()
+    .from(projectTriggerRuntime)
+    .where(
+      and(
+        eq(projectTriggerRuntime.projectId, projectId),
+        inArray(projectTriggerRuntime.sessionId, [...new Set(sessionIds)]),
+        isReminderRow,
+        sql`${projectTriggerRuntime.scheduleSpec} ->> 'runAt' is not null`,
+        isNotNull(projectTriggerRuntime.lastScheduledFor),
+        gte(projectTriggerRuntime.lastFiredAt, since),
+      ),
+    )
+    .orderBy(desc(projectTriggerRuntime.lastFiredAt), asc(projectTriggerRuntime.slug))
+    .limit(limit);
+}
+
+/**
+ * Switch off every active reminder of `sessionId` (a Bot task marked done or archived). Each keeps its
+ * `next_fire_at`, and `updated_at` is the close time `now`, so a re-open turns back on exactly these
+ * (`rearmSessionReminders`). A disabled row never fires. Returns how many.
+ */
+export async function disableActiveSessionReminders(projectId: string, sessionId: string, now: Date): Promise<number> {
+  const rows = await db
+    .update(projectTriggerRuntime)
+    .set({ enabled: false, updatedAt: now })
+    .where(and(eq(projectTriggerRuntime.projectId, projectId), eq(projectTriggerRuntime.sessionId, sessionId), ...activeReminder))
+    .returning({ slug: projectTriggerRuntime.slug });
+  return rows.length;
+}
+
+/**
+ * Turn back on the reminders of `sessionId` that a close switched off (`disableActiveSessionReminders` at one
+ * of `closedAt`) and that nothing changed since, with the next fire they had (a slot that passed meanwhile
+ * fires once). Returns how many.
+ */
+export async function rearmSessionReminders(projectId: string, sessionId: string, closedAt: readonly Date[], now: Date): Promise<number> {
+  if (closedAt.length === 0) return 0;
+  const rows = await db
+    .update(projectTriggerRuntime)
+    .set({ enabled: true, updatedAt: now })
+    .where(
+      and(
+        eq(projectTriggerRuntime.projectId, projectId),
+        eq(projectTriggerRuntime.sessionId, sessionId),
+        eq(projectTriggerRuntime.enabled, false),
+        isNotNull(projectTriggerRuntime.nextFireAt),
+        inArray(projectTriggerRuntime.updatedAt, [...closedAt]),
+        isReminderRow,
+      ),
+    )
+    .returning({ slug: projectTriggerRuntime.slug });
+  return rows.length;
+}
+
+/**
+ * Move every active reminder of `fromSessionId` to `toSessionId` (a Bot chat that rotated to a new
+ * session). Each keeps its schedule, `enabled` and `next_fire_at`: the move never re-arms or fires
+ * a reminder. Paused and done reminders stay with the old session. Returns how many moved.
+ */
+export async function moveActiveSessionReminders(
+  projectId: string,
+  fromSessionId: string,
+  toSessionId: string,
+  now: Date,
+  q: Pick<typeof db, 'update'> = db,
+): Promise<number> {
+  if (fromSessionId === toSessionId) return 0;
+  const rows = await q
+    .update(projectTriggerRuntime)
+    .set({
+      sessionId: toSessionId,
+      scheduleSpec: sql`jsonb_set(${projectTriggerRuntime.scheduleSpec}, '{pinnedSessionId}', to_jsonb(${toSessionId}::text))`,
+      updatedAt: now,
+    })
+    .where(and(eq(projectTriggerRuntime.projectId, projectId), eq(projectTriggerRuntime.sessionId, fromSessionId), ...activeReminder))
+    .returning({ slug: projectTriggerRuntime.slug });
+  return rows.length;
 }

@@ -99,7 +99,7 @@ function ProviderLogo({ id }: { id: ProviderGuide['id'] }) {
   return (
     <span
       className={cn(
-        'flex size-8 shrink-0 items-center justify-center rounded-md border',
+        'flex size-8 shrink-0 items-center justify-center rounded-lg border',
         LOGO_TILE_CLASS,
       )}
     >
@@ -214,7 +214,7 @@ function InstructionText({ text }: { text: string }) {
         LITERAL_VALUE.test(part) ? (
           <code
             key={`q${offset}`}
-            className="bg-muted/60 text-foreground rounded-sm px-1 py-0.5 font-mono text-xs"
+            className="bg-muted/60 text-foreground rounded-md px-1 py-0.5 font-mono text-xs"
           >
             {part}
           </code>
@@ -242,7 +242,7 @@ function InstructionText({ text }: { text: string }) {
  */
 function SchematicPanel({ schematic }: { schematic: StepSchematic }) {
   return (
-    <div className="border-border bg-popover w-full overflow-hidden rounded-md border">
+    <div className="border-border bg-popover w-full overflow-hidden rounded-lg border">
       <div className="border-border bg-muted/30 border-b px-3 py-2">
         <p className="text-muted-foreground truncate text-xs font-medium">{schematic.title}</p>
       </div>
@@ -254,7 +254,7 @@ function SchematicPanel({ schematic }: { schematic: StepSchematic }) {
           >
             <span className="text-muted-foreground min-w-0 truncate text-xs">{row.label}</span>
             {row.as === 'button' ? (
-              <span className="border-border bg-secondary text-foreground shrink-0 rounded-sm px-2 py-0.5 text-xs font-medium">
+              <span className="border-border bg-secondary text-foreground shrink-0 rounded-md px-2 py-0.5 text-xs font-medium">
                 {row.value ?? row.label}
               </span>
             ) : row.as === 'badge' ? (
@@ -262,7 +262,7 @@ function SchematicPanel({ schematic }: { schematic: StepSchematic }) {
                 {row.value ?? row.label}
               </Badge>
             ) : row.value ? (
-              <code className="bg-muted/50 max-w-[60%] min-w-0 truncate rounded-sm px-1.5 py-0.5 font-mono text-xs">
+              <code className="bg-muted/50 max-w-[60%] min-w-0 truncate rounded-md px-1.5 py-0.5 font-mono text-xs">
                 {row.value}
               </code>
             ) : null}
@@ -298,7 +298,7 @@ function StepFigure({
         schematic ? (
           <SchematicPanel schematic={schematic} />
         ) : (
-          <div className="border-border bg-muted/30 text-muted-foreground flex aspect-video w-full flex-col items-center justify-center gap-1 rounded-md border border-dashed px-4 text-center text-xs">
+          <div className="border-border bg-muted/30 text-muted-foreground flex aspect-video w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-4 text-center text-xs">
             <span className="font-medium">{tI18nComplete.raw('textefff9994c52b')}</span>
             <span className="text-muted-foreground">{alt}</span>
           </div>
@@ -309,7 +309,7 @@ function StepFigure({
           alt={alt}
           loading="lazy"
           onError={() => setMissing(true)}
-          className="border-border w-full rounded-md border"
+          className="border-border w-full rounded-lg border"
         />
       )}
     </figure>
@@ -322,7 +322,7 @@ function CopyRow({ label, value }: { label: string; value: string }) {
     <div className="space-y-1.5">
       <Label className="text-xs">{label}</Label>
       <div className="flex items-center gap-2">
-        <code className="border-border bg-muted/30 min-w-0 flex-1 truncate rounded-md border px-3 py-2 font-mono text-xs">
+        <code className="border-border bg-muted/30 min-w-0 flex-1 truncate rounded-lg border px-3 py-2 font-mono text-xs">
           {value}
         </code>
         <Button
@@ -355,7 +355,7 @@ function ClaimsTable({
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   return (
-    <div className="border-border bg-popover overflow-hidden rounded-md border">
+    <div className="border-border bg-popover overflow-hidden rounded-lg border">
       <div className="border-border text-muted-foreground grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 border-b px-4 py-2 text-xs font-medium">
         <span>{tI18nComplete.raw('textdcd1d5223f73')}</span>
         <span>{tI18nComplete.raw('text20f25bdb24b4')}</span>
@@ -376,7 +376,7 @@ function ClaimsTable({
               <Button
                 variant="ghost"
                 size="icon"
-                className="size-6 shrink-0"
+                className="shrink-0"
                 aria-label={tI18nComplete('textd5ff152d9a54', { value0: row.name })}
                 onClick={() =>
                   copyValue(
@@ -395,7 +395,7 @@ function ClaimsTable({
               <Button
                 variant="ghost"
                 size="icon"
-                className="size-6 shrink-0"
+                className="shrink-0"
                 aria-label={tI18nComplete('text9b5549456e23', { value0: row.source })}
                 onClick={() =>
                   copyValue(
@@ -446,7 +446,7 @@ function SpValueRows({
   const entityRow = <CopyRow label={entityIdLabel} value={urls.entityId} />;
   const acsRow = <CopyRow label={acsLabel} value={urls.acsUrl} />;
   return (
-    <div className="border-border bg-popover space-y-3 rounded-md border p-4">
+    <div className="border-border bg-popover space-y-3 rounded-lg border p-4">
       {acsFirst ? acsRow : entityRow}
       {acsFirst ? entityRow : acsRow}
       {includeSignOnUrl && signOnUrl && (
@@ -491,7 +491,7 @@ function ProviderSelect({
         <div className="mt-6">
           <BannerAlert variant="default" ><BannerAlertTitle>{tI18nComplete.raw('text65716e73a7c3')}</BannerAlertTitle><BannerAlertDescription>
             {tI18nComplete.raw('text88f8c1416b7d')}
-          </BannerAlertDescription><BannerAlertActions>{<Button asChild variant="outline" size="sm">
+          </BannerAlertDescription><BannerAlertActions>{<Button asChild variant="outline">
                 <HubLink to={hubTarget(accountId, { tab: 'identity', setup: 'sso' })}>
                   {tI18nComplete.raw('text8bf926d1ef32')}
                 </HubLink>
@@ -513,7 +513,7 @@ function ProviderSelect({
         />
         {query ? <InputGroupSearchClear onClick={() => setQuery('')} /> : null}
       </InputGroupSearch>
-      <div className="bg-popover border-border/60 mt-3 overflow-hidden rounded-lg border">
+      <div className="bg-popover border-border/60 mt-3 overflow-hidden rounded-xl border">
         {guides.length === 0 ? (
           <p className="text-muted-foreground px-4 py-6 text-center text-sm">
             {tI18nComplete.raw('text1f97b1d85d84')}
@@ -620,7 +620,7 @@ function MetadataInputStep({
               onClick={() => setMode(m)}
               aria-pressed={mode === m}
               className={cn(
-                'rounded-md border px-4 py-3 text-left transition-colors',
+                'rounded-lg border px-4 py-3 text-left transition-colors',
                 mode === m
                   ? 'border-foreground bg-popover'
                   : 'border-border bg-card hover:border-border text-muted-foreground',
@@ -635,7 +635,7 @@ function MetadataInputStep({
         }
       </div>
 
-      <div className="border-border bg-popover space-y-1.5 rounded-md border p-4">
+      <div className="border-border bg-popover space-y-1.5 rounded-lg border p-4">
         <Label htmlFor="sso-idp-metadata">
           {mode === 'url'
             ? tI18nComplete.raw('text98b2093683f0')
@@ -662,12 +662,12 @@ function MetadataInputStep({
             }}
             placeholder={tI18nComplete.raw('textb76700893c7c')}
             rows={5}
-            className="border-border bg-background focus-visible:ring-ring w-full resize-y rounded-md border px-3 py-2 font-mono text-xs outline-none focus-visible:ring-1"
+            className="border-border bg-background focus-visible:ring-ring w-full resize-y rounded-lg border px-3 py-2 font-mono text-xs outline-none focus-visible:ring-1"
           />
         )}
       </div>
 
-      <div className="border-border bg-popover flex items-center justify-between gap-3 rounded-md border py-3 pr-3 pl-4">
+      <div className="border-border bg-popover flex items-center justify-between gap-3 rounded-lg border py-3 pr-3 pl-4">
         <span className="flex min-w-0 items-center gap-2.5">
           <span
             className={cn(
@@ -826,7 +826,7 @@ function ImportForm({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <Label htmlFor="entra-federation-metadata">{tI18nComplete.raw('text57daca724d75')}</Label>
-          <div className="border-border inline-flex overflow-hidden rounded-md border">
+          <div className="border-border inline-flex overflow-hidden rounded-lg border">
             {(
               [
                 ['url', tI18nComplete.raw('text8d71559c9817')],
@@ -866,7 +866,7 @@ function ImportForm({
             placeholder={tI18nComplete.raw('textb76700893c7c')}
             disabled={mutation.isPending}
             rows={5}
-            className="border-border bg-background focus-visible:ring-ring w-full resize-y rounded-md border px-3 py-2 font-mono text-xs outline-none focus-visible:ring-1"
+            className="border-border bg-background focus-visible:ring-ring w-full resize-y rounded-lg border px-3 py-2 font-mono text-xs outline-none focus-visible:ring-1"
           />
         )}
       </div>
@@ -1027,13 +1027,13 @@ function ScimTokenStep({
 
   return (
     <div className="space-y-4">
-      <div className="border-border bg-popover space-y-3 rounded-md border p-4">
+      <div className="border-border bg-popover space-y-3 rounded-lg border p-4">
         <CopyRow label={tI18nComplete.raw('text097fe0b10cc3')} value={tenantUrl} />
         <p className="text-muted-foreground text-xs">{tI18nComplete.raw('text4755e88f3955')}</p>
       </div>
 
       {minted ? (
-        <div className="border-border bg-popover space-y-3 rounded-md border p-4">
+        <div className="border-border bg-popover space-y-3 rounded-lg border p-4">
           <CopyRow label={tI18nComplete.raw('textd1598dde2f63')} value={minted.secret} />
           <p className="text-muted-foreground text-xs">
             {tI18nComplete.raw('texta5d97cacb6f4')}
@@ -1132,7 +1132,7 @@ function ScimValuesPanel({
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   return (
-    <div className="border-border bg-popover space-y-3 rounded-md border p-4">
+    <div className="border-border bg-popover space-y-3 rounded-lg border p-4">
       <p className="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
         <KeyRound className="size-3.5 shrink-0" />
         {tI18nComplete.raw('textc09407a43df3')}
@@ -1194,7 +1194,7 @@ function SsoTestStatusPanel({
   );
 
   return (
-    <div className="border-border bg-popover space-y-3 rounded-md border p-4">
+    <div className="border-border bg-popover space-y-3 rounded-lg border p-4">
       <div className="flex items-center justify-between gap-2">
         <p className="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
           <span className="bg-kortix-green relative flex size-1.5 shrink-0 rounded-full">
@@ -1205,7 +1205,7 @@ function SsoTestStatusPanel({
         <Button
           variant="ghost"
           size="icon"
-          className="size-6"
+         
           aria-label={tI18nComplete.raw('text148677068467')}
           onClick={() => membersQuery.refetch()}
         >
@@ -1217,9 +1217,9 @@ function SsoTestStatusPanel({
         </Button>
       </div>
       {membersQuery.isLoading ? (
-        <Skeleton className="h-10 w-full rounded-md" />
+        <Skeleton className="h-10 w-full rounded-lg" />
       ) : arrived.length > 0 ? (
-        <div className="border-kortix-green/15 bg-kortix-green/15 flex items-start gap-2.5 rounded-md border p-3">
+        <div className="border-kortix-green/15 bg-kortix-green/15 flex items-start gap-2.5 rounded-lg border p-3">
           <Check className="text-kortix-green mt-0.5 size-4 shrink-0" />
           <div className="min-w-0 text-sm">
             <p className="text-foreground font-medium">
@@ -1284,7 +1284,7 @@ function ProvisionedStatusPanel({
   const freshness = scimSyncFreshness(lastSyncAt);
 
   return (
-    <div className="border-border bg-popover space-y-3 rounded-md border p-4">
+    <div className="border-border bg-popover space-y-3 rounded-lg border p-4">
       <div className="flex items-center justify-between gap-2">
         <p className="text-muted-foreground flex items-center gap-1.5 text-xs font-medium">
           <span className="bg-kortix-green relative flex size-1.5 shrink-0 rounded-full">
@@ -1295,7 +1295,7 @@ function ProvisionedStatusPanel({
         <Button
           variant="ghost"
           size="icon"
-          className="size-6"
+         
           aria-label={tI18nComplete.raw('text148677068467')}
           onClick={() => {
             membersQuery.refetch();
@@ -1331,10 +1331,10 @@ function ProvisionedStatusPanel({
         )}
       </div>
       {isLoading ? (
-        <Skeleton className="h-12 w-full rounded-md" />
+        <Skeleton className="h-12 w-full rounded-lg" />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="border-border bg-background flex items-center gap-3 rounded-md border p-3">
+          <div className="border-border bg-background flex items-center gap-3 rounded-lg border p-3">
             <Users className="text-muted-foreground size-4 shrink-0" />
             <div>
               <p className="text-foreground text-lg leading-none font-semibold tabular-nums">
@@ -1345,7 +1345,7 @@ function ProvisionedStatusPanel({
               </p>
             </div>
           </div>
-          <div className="border-border bg-background flex items-center gap-3 rounded-md border p-3">
+          <div className="border-border bg-background flex items-center gap-3 rounded-lg border p-3">
             <ShieldCheck className="text-muted-foreground size-4 shrink-0" />
             <div>
               <p className="text-foreground text-lg leading-none font-semibold tabular-nums">
@@ -1417,7 +1417,7 @@ function StepBody({
 
       {(step.where || step.menuPath) && (
         // Where the admin works this step: the console, then the path in it.
-        <div className="bg-muted/40 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-3 py-2 text-sm">
+        <div className="bg-muted/40 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-3 py-2 text-sm">
           {step.where && (
             <span className="text-foreground flex shrink-0 items-center gap-1.5 font-medium">
               {step.where === 'idp' ? (
@@ -1543,7 +1543,7 @@ function StepBody({
       ) : (
         // Vercel-style completion bar: the step's outcome as a checkable
         // statement + Continue.
-        <div className="border-border bg-popover flex items-center justify-between gap-3 rounded-md border py-3 pr-3 pl-4">
+        <div className="border-border bg-popover flex items-center justify-between gap-3 rounded-lg border py-3 pr-3 pl-4">
           <span className="flex min-w-0 items-center gap-2.5">
             <span className="bg-kortix-green/15 flex size-6 shrink-0 items-center justify-center rounded-full">
               <Check className="text-kortix-green size-3.5" />
@@ -1638,7 +1638,7 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
   }, [accountId, flow, providerId]);
 
   if (accountStateQuery.isLoading) {
-    return <Skeleton className="mx-auto h-96 w-full max-w-3xl rounded-md" />;
+    return <Skeleton className="mx-auto h-96 w-full max-w-3xl rounded-lg" />;
   }
   if (!entitled) {
     return (
@@ -1723,7 +1723,6 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
       {/* Back sits above the provider, where a person looks to leave. */}
       <Button
         variant="ghost"
-        size="sm"
         className="-ml-2 mb-3 gap-1.5"
         onClick={() => (hasProgress ? setConfirmAction('change') : goChangeProvider())}
       >
@@ -1742,7 +1741,6 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
         </div>
         <Button
           variant="ghost"
-          size="sm"
           onClick={() => (hasProgress ? setConfirmAction('reset') : startOver())}
           className="gap-1.5"
         >
@@ -1764,7 +1762,7 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
                 type="button"
                 onClick={() => setActiveStep(i)}
                 aria-current={isActive ? 'step' : undefined}
-                className="group hover:bg-muted/50 flex w-full items-start gap-3 rounded-md px-2 py-2 text-left transition-colors"
+                className="group hover:bg-muted/50 flex w-full items-start gap-3 rounded-lg px-2 py-2 text-left transition-colors"
               >
                 <span
                   className={cn(
@@ -1819,7 +1817,6 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
             {activeStep > 0 ? (
               <Button
                 variant="ghost"
-                size="sm"
                 className="gap-1.5"
                 onClick={() => setActiveStep(activeStep - 1)}
               >
@@ -1832,7 +1829,6 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
             {activeStep < guide.steps.length - 1 ? (
               <Button
                 variant="outline"
-                size="sm"
                 className="max-w-[70%] min-w-0"
                 onClick={() => setActiveStep(activeStep + 1)}
               >

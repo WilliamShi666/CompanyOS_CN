@@ -119,14 +119,14 @@ function DemoHeader({ step }: { step?: 0 | 1 }) {
   return (
     <div className="flex flex-col gap-5 px-6 pt-5">
       <div className="flex items-center gap-2.5">
-        <span className="bg-background text-foreground ring-border flex size-7 shrink-0 items-center justify-center rounded-md ring-1 ring-inset">
+        <span className="bg-background text-foreground ring-border flex size-7 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset">
           <KortixLogo variant="icon" size={14} />
         </span>
         <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
           {t('meetingTitle')}
         </span>
         <ModalClose asChild>
-          <Button variant="ghost" size="icon-base" className="-mr-2 shrink-0">
+          <Button variant="ghost" size="icon" className="-mr-2 shrink-0">
             <Close className="size-4 stroke-1" />
             <span className="sr-only">{t('close')}</span>
           </Button>
@@ -345,7 +345,7 @@ export function DemoQualifierModal({
           closeOnOutsideClick={false}
           className="gap-0 space-y-0 border-0 p-0 shadow-none drop-shadow-md lg:max-w-sm"
         >
-          <div className="bg-background rounded-t-xl pb-8" style={TICKET_TOP}>
+          <div className="bg-background rounded-t-2xl pb-8" style={TICKET_TOP}>
             <div className="flex items-center justify-between pt-4 pr-3 pl-5">
               <div className="flex items-center gap-1.5">
                 <SolidCheckIcon className="text-kortix-green size-4" />
@@ -354,7 +354,7 @@ export function DemoQualifierModal({
                 </ModalTitle>
               </div>
               <ModalClose asChild>
-                <Button variant="ghost" size="icon-base">
+                <Button variant="ghost" size="icon">
                   <Close className="size-4 stroke-1" />
                   <span className="sr-only">{t('close')}</span>
                 </Button>
@@ -363,7 +363,7 @@ export function DemoQualifierModal({
 
             <div className="flex items-center gap-4 px-5 pt-3">
               {slot && (
-                <div className="bg-muted flex w-16 shrink-0 flex-col items-center justify-center rounded-md py-2">
+                <div className="bg-muted flex w-16 shrink-0 flex-col items-center justify-center rounded-lg py-2">
                   <span className="text-muted-foreground text-xs font-medium">{slot.month}</span>
                   <span className="text-foreground text-2xl font-semibold tracking-tight tabular-nums">
                     {slot.day}
@@ -389,7 +389,7 @@ export function DemoQualifierModal({
             </div>
           </div>
 
-          <div className="bg-background relative -mt-px rounded-b-xl" style={TICKET_BOTTOM}>
+          <div className="bg-background relative -mt-px rounded-b-2xl" style={TICKET_BOTTOM}>
             <div className="border-border absolute inset-x-4 top-0 border-t-2 border-dashed" />
             <div className="flex flex-col gap-4 px-5 pt-6 pb-5">
               <ModalDescription asChild>
@@ -407,7 +407,7 @@ export function DemoQualifierModal({
                   </Button>
                 </ModalClose>
                 {booking?.uid && (
-                  <Button asChild variant="text" size="xs" className="text-xs">
+                  <Button asChild variant="link" className="text-xs">
                     <a
                       href={`https://cal.com/booking/${encodeURIComponent(booking.uid)}`}
                       target="_blank"

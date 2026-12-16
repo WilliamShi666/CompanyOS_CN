@@ -292,7 +292,7 @@
   },
   "src/billing/services/webhooks.ts": {
     "no-console": {
-      "count": 24
+      "count": 22
     }
   },
   "src/billing/wallet/index.ts": {
@@ -688,6 +688,9 @@
     }
   },
   "src/config-releases/routes.ts": {
+    "kortix-api/path-access-read-gate": {
+      "count": 2
+    },
     "kortix-api/projects-surface": {
       "count": 6
     },
@@ -714,6 +717,11 @@
   "src/config-releases/session-agent.ts": {
     "kortix-api/projects-surface": {
       "count": 1
+    }
+  },
+  "src/config-releases/view.ts": {
+    "kortix-api/path-access-read-gate": {
+      "count": 2
     }
   },
   "src/config.ts": {
@@ -854,6 +862,11 @@
       "count": 7
     }
   },
+  "src/connectors/routes/agent-access.ts": {
+    "kortix-api/path-access-decision": {
+      "count": 1
+    }
+  },
   "src/connectors/routes/catalogues.ts": {
     "no-restricted-syntax": {
       "count": 6
@@ -889,6 +902,22 @@
     },
     "no-console": {
       "count": 3
+    }
+  },
+  "src/drives/project-folder.ts": {
+    "kortix-api/path-access-decision": {
+      "count": 2
+    },
+    "kortix-api/path-access-read-gate": {
+      "count": 2
+    }
+  },
+  "src/drives/routes.ts": {
+    "kortix-api/path-access-decision": {
+      "count": 6
+    },
+    "kortix-api/path-access-read-gate": {
+      "count": 2
     }
   },
   "src/ensure-schema.ts": {
@@ -1367,6 +1396,11 @@
       "count": 1
     }
   },
+  "src/projects/config-share.ts": {
+    "kortix-api/path-access-read-gate": {
+      "count": 2
+    }
+  },
   "src/projects/git-backends/code-storage.ts": {
     "kortix-api/replica-local": {
       "count": 1
@@ -1450,6 +1484,11 @@
       "count": 1
     }
   },
+  "src/projects/lib/config-write-gate.ts": {
+    "kortix-api/path-access-read-gate": {
+      "count": 1
+    }
+  },
   "src/projects/lib/connector-approval-decision.ts": {
     "no-console": {
       "count": 2
@@ -1461,6 +1500,11 @@
     },
     "no-console": {
       "count": 2
+    }
+  },
+  "src/projects/lib/launcher-repository-access.ts": {
+    "kortix-api/path-access-read-gate": {
+      "count": 1
     }
   },
   "src/projects/lib/legacy-runtime-bootstrap-wiring.ts": {
@@ -1485,6 +1529,9 @@
     }
   },
   "src/projects/lib/project-detail-config.ts": {
+    "kortix-api/path-access-read-gate": {
+      "count": 1
+    },
     "no-console": {
       "count": 1
     }
@@ -1567,6 +1614,11 @@
       "count": 1
     }
   },
+  "src/projects/lib/session-workspace-access.ts": {
+    "kortix-api/path-access-decision": {
+      "count": 1
+    }
+  },
   "src/projects/lib/trigger-connector-sweep.ts": {
     "no-console": {
       "count": 3
@@ -1589,6 +1641,11 @@
   },
   "src/projects/lib/turn-start-convergence.ts": {
     "kortix-api/replica-local": {
+      "count": 1
+    }
+  },
+  "src/projects/lib/workspace-git-access.ts": {
+    "kortix-api/path-access-read-gate": {
       "count": 1
     }
   },
@@ -1718,6 +1775,9 @@
     }
   },
   "src/projects/routes/agent-config.ts": {
+    "kortix-api/path-access-decision": {
+      "count": 3
+    },
     "no-restricted-imports": {
       "count": 1
     }
@@ -1753,6 +1813,11 @@
       "count": 2
     }
   },
+  "src/projects/routes/config-versions.ts": {
+    "kortix-api/path-access-decision": {
+      "count": 3
+    }
+  },
   "src/projects/routes/connection-actions.ts": {
     "no-restricted-imports": {
       "count": 2
@@ -1764,6 +1829,11 @@
   "src/projects/routes/connections.ts": {
     "no-restricted-imports": {
       "count": 2
+    }
+  },
+  "src/projects/routes/evals.ts": {
+    "kortix-api/path-access-read-gate": {
+      "count": 1
     }
   },
   "src/projects/routes/gateway-logs.ts": {
@@ -1847,6 +1917,9 @@
   "src/projects/routes/project-skills.ts": {
     "kortix-api/git-config-read": {
       "count": 4
+    },
+    "kortix-api/path-access-decision": {
+      "count": 2
     }
   },
   "src/projects/routes/projects.ts": {

@@ -8,7 +8,9 @@ mock.module('../../config-releases/store', () => ({
 const realSnapshotStore = await import('../../git-proxy/project-snapshot-store');
 mock.module('../../git-proxy/project-snapshot-store', () => ({
   ...realSnapshotStore,
-  presignProjectSnapshotDownload: async () => ({ url: 'https://snapshots.kortix.test/s.tar?sig=1' }),
+  projectSnapshotProbeUrls: () => [
+    Promise.resolve('https://snapshots.kortix.test/s.tar?sig=1'),
+  ],
 }));
 const realLlmBaseUrl = await import('../../llm-gateway/sandbox-base-url');
 mock.module('../../llm-gateway/sandbox-base-url', () => ({

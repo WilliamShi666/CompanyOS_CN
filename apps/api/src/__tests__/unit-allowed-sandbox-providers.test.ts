@@ -19,8 +19,14 @@ afterEach(() => {
 });
 
 describe('parseAllowedProviders', () => {
-  test('platinum is the only known provider', () => {
-    expect([...KNOWN_PROVIDERS]).toEqual(['platinum']);
+  test('platinum and cn-e2b are the known assignable providers; managed_pi is excluded from balancing', () => {
+    expect([...KNOWN_PROVIDERS]).toEqual(['platinum', 'cn-e2b']);
+    expect(KNOWN_PROVIDERS as readonly string[]).not.toContain('managed_pi');
+    expect(parseAllowedProviders('platinum,cn-e2b')).toEqual(['platinum', 'cn-e2b']);
+    expect(parseAllowedProviders('platinum,managed_pi,cn-e2b')).toEqual(['platinum', 'cn-e2b']);
+    expect(parseAllowedProviders('managed_pi')).toEqual(['platinum']);
+    expect(parseAllowedProviders('managed_pi', [])).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   test('a leftover daytona entry is ignored with one warning; platinum stays', () => {

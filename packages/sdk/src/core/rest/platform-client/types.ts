@@ -29,6 +29,12 @@ export type SandboxProviderName =
   | 'platinum'
   | 'cn-e2b'
   /**
+   * Experimental (feature flag `managed_pi`): the session's runtime is a
+   * Platinum Managed PI session, not a sandbox. Its runtime routes answer the
+   * same contract.
+   */
+  | 'managed_pi'
+  /**
    * @deprecated Daytona was removed (2026-12-06). The API refuses it as an
    * input and returns it only on historical rows. Use `'platinum'`. Kept
    * permanently.

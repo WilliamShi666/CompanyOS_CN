@@ -101,7 +101,6 @@ const LAYER: Record<string, number> = {
 };
 
 const KNOWN_UPWARD: string[] = [
-  'access/access/agent-principals.ts -> customize/sections/view/agent-editor-catalog.ts',
   // Migrate repository (KRTX-5409) is one dialog for General › Compliance › Data boundary
   // and Workspace settings › Git; it composes the workspace repository picker.
   'access/iam/data-boundary-card.tsx -> workspace/git/migrate-git-dialog.tsx',

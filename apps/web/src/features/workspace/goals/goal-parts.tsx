@@ -25,7 +25,7 @@ function GoalFrame({ projectId, title, controls, children }: { projectId: string
         title={title}
         breadcrumb={
           <>
-            <Link href={listHref} className="text-muted-foreground hover:text-foreground focus-visible:ring-ring shrink-0 rounded-sm text-sm outline-none focus-visible:ring-2">
+            <Link href={listHref} className="text-muted-foreground hover:text-foreground focus-visible:ring-ring shrink-0 rounded-md text-sm outline-none focus-visible:ring-2">
               {t('title')}
             </Link>
             <CaretRightIcon className="text-muted-foreground size-3 shrink-0" aria-hidden />
@@ -44,9 +44,9 @@ function GoalFrame({ projectId, title, controls, children }: { projectId: string
 function GoalSkeleton() {
   return (
     <div className="flex max-w-2xl flex-col gap-3" aria-busy>
-      <Skeleton className="h-8 w-2/3 rounded-md" />
-      <Skeleton className="h-4 w-1/2 rounded-md" />
-      <Skeleton className="h-24 w-full rounded-md" />
+      <Skeleton className="h-8 w-2/3 rounded-lg" />
+      <Skeleton className="h-4 w-1/2 rounded-lg" />
+      <Skeleton className="h-24 w-full rounded-lg" />
     </div>
   );
 }
@@ -61,7 +61,7 @@ function GoalUnavailable({ projectId, kind }: { projectId: string; kind: 'notFou
       description={kind === 'notFound' ? t('notFoundHint') : t('noAccessHint')}
       action={
         listHref ? (
-          <Button asChild size="sm" variant="outline">
+          <Button asChild variant="outline">
             <Link href={listHref}>{t('back')}</Link>
           </Button>
         ) : undefined
@@ -128,7 +128,7 @@ function OpenFolderAction({ href, file }: { href: string; file: string }) {
   const t = useTranslations('goals');
   return (
     <Hint label={t('openInFiles')}>
-      <Button asChild variant="ghost" size="icon-xs" className="text-muted-foreground hover:text-foreground shrink-0">
+      <Button asChild variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground shrink-0">
         <Link href={href} aria-label={t('openFolderOf', { file })}>
           <FolderOpenIcon className="size-3.5" aria-hidden />
         </Link>

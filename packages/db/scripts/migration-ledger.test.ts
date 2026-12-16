@@ -19,6 +19,7 @@ import {
   ledgerExists,
   ledgerNames,
   reorderMigration,
+  reorderMigrationsAfter,
   reorderMigrationsBefore,
   renameMigration,
 } from './migration-ledger';
@@ -208,6 +209,38 @@ describe('reorderMigrationsBefore', () => {
     const { client } = recordingClient([{ rowCount: 0 }]);
     await expect(
       reorderMigrationsBefore(client, ['missing'], '2026-12-06T12:10:20.287Z'),
+    ).resolves.toBe(0);
+  });
+});
+
+describe('reorderMigrationsAfter', () => {
+  test('moves a block immediately after the named anchor in full Postgres microsecond precision', async () => {
+    const { client, queries } = recordingClient([{ rowCount: 2 }]);
+    await expect(
+      reorderMigrationsAfter(client, ['first', 'second'], '20261130162831188_anchor'),
+    ).resolves.toBe(2);
+    expect(queries).toEqual([
+      {
+        sql:
+          'update kortix_migrations.pgmigrations as target\n' +
+          '            set run_on = anchor.run_on\n' +
+          "              + ordered.seq * interval '1 microsecond'\n" +
+          '           from (\n' +
+          '             select run_on\n' +
+          '               from kortix_migrations.pgmigrations\n' +
+          '              where name = $2\n' +
+          '           ) as anchor,\n' +
+          '                unnest($1::text[]) with ordinality as ordered(name, seq)\n' +
+          '          where target.name = ordered.name',
+        params: [['first', 'second'], '20261130162831188_anchor'],
+      },
+    ]);
+  });
+
+  test('returns 0 when anchor or rows do not match', async () => {
+    const { client } = recordingClient([{ rowCount: 0 }]);
+    await expect(
+      reorderMigrationsAfter(client, ['missing'], 'absent_anchor'),
     ).resolves.toBe(0);
   });
 });

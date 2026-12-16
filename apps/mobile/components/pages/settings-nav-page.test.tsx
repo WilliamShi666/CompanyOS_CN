@@ -34,8 +34,20 @@ const project = {
   effective_project_role: 'member',
 };
 
+/** The confirms the page asked for (`useConfirmDialog().confirm`). */
+let confirms: Array<{ title: string; description?: string; confirmLabel: string; cancelLabel?: string; destructive?: boolean; onConfirm: () => void }> = [];
+
 const fakes: Record<string, Record<string, unknown>> = {
   'react-native': { View: host('View') },
+  // The typed-name sheet renders its body; the close-then slot is the real one.
+  '@/components/kortix/sheet': {
+    KortixBottomSheetModal: host('Sheet'),
+    useCloseThen: require('../kortix/use-close-then').useCloseThen,
+  },
+  '@/components/kortix/sheet-parts': { SheetView: host('SheetView') },
+  '@/components/kortix/confirm-dialog': {
+    useConfirmDialog: () => ({ confirm: (request: (typeof confirms)[number]) => confirms.push(request), dialog: null }),
+  },
   nativewind: { useColorScheme: () => ({ colorScheme: 'light' }) },
   'expo-router': { useRouter: () => ({ replace() {} }) },
   'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
@@ -126,6 +138,7 @@ afterEach(() => {
   tree = undefined;
   probes.length = 0;
   openedPages.length = 0;
+  confirms = [];
   configVolume = false;
 });
 
@@ -155,6 +168,35 @@ describe('project Settings controls', () => {
     for (const label of EDIT_ROWS) expect(editable(label)).toBe(true);
     expect(row('Add collaborator')).toBeTruthy();
     expect(row('Delete workspace')).toBeTruthy();
+  });
+
+  test('Delete workspace: the typed name, then one confirm once the sheet has closed', () => {
+    renderAs(MANAGER);
+    const sheet = () => tree.root.find((node: any) => node.type === 'Sheet' && node.props.title === 'Delete workspace');
+    const nameField = () => tree.root.find((node: any) => node.props.accessibilityLabel === 'Type the workspace name to confirm');
+    const continueButton = () => tree.root.find((node: any) => node.props.variant === 'destructive' && 'disabled' in node.props);
+    // A close without Continue (a swipe, the close button) asks nothing.
+    act(() => sheet().props.onDismiss());
+    expect(confirms).toHaveLength(0);
+    expect(continueButton().props.disabled).toBe(true);
+    act(() => nameField().props.onChangeText('Apollo'));
+    expect(continueButton().props.disabled).toBe(false);
+    act(() => continueButton().props.onPress());
+    // Not while the sheet is still closing: iOS shows no alert over a closing sheet.
+    expect(confirms).toHaveLength(0);
+    act(() => sheet().props.onDismiss());
+    expect(confirms).toHaveLength(1);
+    expect(confirms[0]).toMatchObject({
+      title: 'Delete “Apollo”?',
+      description: "This can't be undone.",
+      cancelLabel: 'Cancel',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    // The next close asks nothing more, and the field is empty again.
+    act(() => sheet().props.onDismiss());
+    expect(confirms).toHaveLength(1);
+    expect(nameField().props.value).toBe('');
   });
 
   test('a built-in member reads every field and edits none', () => {

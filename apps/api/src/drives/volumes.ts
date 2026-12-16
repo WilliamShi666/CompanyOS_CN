@@ -225,6 +225,15 @@ export async function makeVolumeFolder(volume: DriveVolume, path: string): Promi
   return getDriveStorageBackend(volume.backend).makeFolder(volume, path);
 }
 
+/**
+ * A new empty folder, with any missing parents: true when this call made it,
+ * false when something is at `path` already (`path_exists`). Storage decides,
+ * so of two calls at once one gets true.
+ */
+export async function createVolumeFolder(volume: DriveVolume, path: string): Promise<boolean> {
+  return getDriveStorageBackend(volume.backend).createFolder(volume, path);
+}
+
 export async function moveVolumeFile(volume: DriveVolume, src: string, dst: string): Promise<void> {
   return getDriveStorageBackend(volume.backend).moveFile(volume, src, dst);
 }

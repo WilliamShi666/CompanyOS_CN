@@ -322,7 +322,7 @@ describe("loadingToast — promise chaining", () => {
 });
 
 describe("toast options — actions, entity, compact", () => {
-  test("actions render as xs ghost buttons, with meta after them", () => {
+  test("actions render as sm ghost buttons, with meta after them", () => {
     reset();
     successToast("Trigger created", {
       actions: [

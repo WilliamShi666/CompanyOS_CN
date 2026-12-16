@@ -64,7 +64,7 @@ export function SessionMobileModal({
             </ModalTitle>
             {actions && <span className="flex shrink-0 items-center gap-1">{actions}</span>}
             <ModalClose asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={tCommon('close')}>
+              <Button variant="ghost" size="icon" aria-label={tCommon('close')}>
                 <Close />
               </Button>
             </ModalClose>

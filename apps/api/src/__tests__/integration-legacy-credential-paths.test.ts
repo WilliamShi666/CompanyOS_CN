@@ -57,9 +57,14 @@ let projectId: string;
 const login = (access: string) => JSON.stringify({ openai: { type: 'oauth', access, refresh: `${access}-refresh`, expires: Date.now() + 3_600_000 } });
 
 async function legacy(name: string, value: string, over: Partial<typeof projectSecrets.$inferInsert> = {}): Promise<string> {
+  // Written a second ago. The column default is Postgres now() (microseconds),
+  // and a setup link's mint time is Date.now() (milliseconds): a row written in
+  // the same millisecond as a later mint compared as written after it, so the
+  // link read as already used (409, flaky on Linux CI).
+  const before = new Date(Date.now() - 1_000);
   const [row] = await db.insert(projectSecrets).values({
     projectId, identifier: over.identifier ?? name, name, valueEnc: encryptProjectSecret(projectId, value),
-    strategy: 'broker', consumer: 'llm_gateway', createdBy: OWNER, ...over,
+    strategy: 'broker', consumer: 'llm_gateway', createdBy: OWNER, createdAt: before, updatedAt: before, ...over,
   }).returning({ secretId: projectSecrets.secretId });
   return row!.secretId;
 }

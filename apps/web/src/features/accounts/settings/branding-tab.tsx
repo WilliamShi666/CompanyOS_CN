@@ -110,8 +110,8 @@ export function BrandingTab({ accountId, canManage }: { accountId: string; canMa
   if (query.isLoading || !query.data) {
     return (
       <div className="space-y-3">
-        <Skeleton className="h-64 w-full rounded-md" />
-        <Skeleton className="h-16 w-full rounded-md" />
+        <Skeleton className="h-64 w-full rounded-lg" />
+        <Skeleton className="h-16 w-full rounded-lg" />
       </div>
     );
   }
@@ -323,7 +323,6 @@ function VariantCell({
         />
         <Button
           type="button"
-          size="sm"
           variant="secondary"
           disabled={!canManage || pending}
           onClick={() => inputRef.current?.click()}
@@ -383,7 +382,7 @@ function Preview({
   return (
     <div
       className={cn(
-        'flex shrink-0 items-center justify-center rounded-sm border',
+        'flex shrink-0 items-center justify-center rounded-md border',
         wide ? 'h-10 w-24' : 'size-10',
         dark
           ? 'border-zinc-700 bg-zinc-950 text-zinc-50'

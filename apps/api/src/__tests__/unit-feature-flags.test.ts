@@ -1,14 +1,19 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { FEATURE_FLAG_KEYS } from '@kortix/api-contract';
 
 import { config } from '../config';
 import { FEATURE_DISABLED_CODE, featureDisabledBody } from '../feature-flags/gate';
 import {
   REGISTERED_FEATURE_FLAGS,
+  RENAMED_FROM,
   buildFeatureFlagCatalog,
   configVolumesSwitch,
+  featureFlagWriteKey,
   isFeatureFlagKey,
   isOperatorOnlyFeatureFlag,
+  pathAccessFoldsIn,
+  pathAccessSwitch,
+  requiredFeatureFlag,
   resolveFeatureFlag,
   resolveFeatureFlags,
 } from '../feature-flags/registry';
@@ -213,6 +218,26 @@ describe('resolveFeatureFlag — explicit override wins', () => {
     expect(resolveFeatureFlag({ experimental: { sidebar_rail: false } }, 'sidebar_rail')).toBe(false);
   });
 
+  test('review_automation is an experimental, explicit opt-in flag enforced by its jobs: off by default, a stored true turns it on', () => {
+    expect(findCatalogFlag('review_automation')).toMatchObject({
+      name: 'Review reminders',
+      stability: 'experimental',
+      enabled: false,
+      operator_only: false,
+    });
+    const def = REGISTERED_FEATURE_FLAGS.find((f) => f.key === 'review_automation')!;
+    expect(def.enforcement).toBe('behavioral');
+    expect(def.platformDefault()).toBe(false);
+    expect(resolveFeatureFlag({}, 'review_automation')).toBe(false);
+    expect(resolveFeatureFlag({ experimental: { review_automation: true } }, 'review_automation')).toBe(true);
+    expect(resolveFeatureFlag({ experimental: { review_automation: false } }, 'review_automation')).toBe(false);
+  });
+
+  test('review_home graduated: it is no flag, and the project still sends true for older clients', () => {
+    expect(buildFeatureFlagCatalog({}).some((f) => (f.key as string) === 'review_home')).toBe(false);
+    expect(REGISTERED_FEATURE_FLAGS.some((f) => (f.key as string) === 'review_home')).toBe(false);
+  });
+
   test('agent_rail is an experimental, explicit opt-in flag: off by default, a stored true turns the agent rail on', () => {
     expect(findCatalogFlag('agent_rail')).toMatchObject({ name: 'Agent rail', stability: 'experimental', enabled: false, operator_only: false });
     const def = REGISTERED_FEATURE_FLAGS.find((f) => f.key === 'agent_rail')!;
@@ -233,10 +258,15 @@ describe('resolveFeatureFlag — explicit override wins', () => {
     }
   });
 
-  test('channels is an experimental, explicit opt-in flag offered everywhere, listed right before chat was', () => {
-    expect(findCatalogFlag('channels')).toMatchObject({ stability: 'experimental', enabled: false, operator_only: false });
+  test('channels (legacy, on Spaces) is hidden: off by default, listed read-only only while on, listed right before chat was', () => {
+    expect(buildFeatureFlagCatalog({}).map((f) => f.key)).not.toContain('channels');
     expect(resolveFeatureFlag({}, 'channels')).toBe(false);
     expect(resolveFeatureFlag({ experimental: { channels: true } }, 'channels')).toBe(true);
+    expect(buildFeatureFlagCatalog({ experimental: { channels: true } }).find((f) => f.key === 'channels')).toMatchObject({
+      stability: 'experimental',
+      enabled: true,
+      operator_only: true,
+    });
     const keys = REGISTERED_FEATURE_FLAGS.map((flag) => flag.key);
     expect(keys.indexOf('channels')).toBe(keys.indexOf('chat') - 1);
   });
@@ -425,17 +455,25 @@ describe('buildFeatureFlagCatalog', () => {
  * break (d) and take the operator lever with it.
  */
 describe('catalogHidden', () => {
-  test('three flags are hidden today: hiding one is a dated, reviewed decision', () => {
+  test('six flags are hidden today: hiding one is a dated, reviewed decision', () => {
     // `apps` graduated (2026-10-14), `session_log` (2026-10-22), `session_log_restore` (2026-11-05),
     // `workspace_volume` (2026-11-23) and `meta_agent` was removed (2026-11-02): none is a flag.
     // The Config Volume Plan adds `config_volume`, `change_request_automerge` and
     // `change_request_lifecycle`: operator-only until the plan graduates them.
-    expect([...HIDDEN_KEYS].sort()).toEqual(['change_request_automerge', 'change_request_lifecycle', 'config_volume']);
+    // The Drive-style Access Plan adds `path_access` until A8.5 folds it into `config_volume`.
+    // Managed PI adds `managed_pi` (2026-12-11): operator-only while sessions on Platinum's
+    // managed agents are experimental.
+    // Kortix core v2 hides the legacy `channels` (2026-12-15): Settings offers one switch, `kortix_v2_ux`;
+    // `channels` is deleted with Spaces.
+    expect([...HIDDEN_KEYS].sort()).toEqual(['change_request_automerge', 'change_request_lifecycle', 'channels', 'config_volume', 'managed_pi', 'path_access']);
   });
 
   for (const key of HIDDEN_KEYS) {
     const def = REGISTERED_FEATURE_FLAGS.find((f) => f.key === key);
     if (!def) throw new Error(`Missing registered flag: ${key}`);
+    // A flag that builds on another (`requires`) is checked with that one on.
+    const required = def.requires ? { [def.requires]: true } : {};
+    const requiredOn = def.requires ? resolveFeatureFlag({ experimental: required }, def.requires) : true;
 
     test(`${key}: (a) still resolves to its platform default`, () => {
       // Hidden means "not offered", never "forced off".
@@ -444,8 +482,8 @@ describe('catalogHidden', () => {
     });
 
     test(`${key}: (b) still honours an explicit project override`, () => {
-      expect(resolveFeatureFlag({ experimental: { [key]: false } }, key)).toBe(false);
-      expect(resolveFeatureFlag({ experimental: { [key]: true } }, key)).toBe(def.available());
+      expect(resolveFeatureFlag({ experimental: { ...required, [key]: false } }, key)).toBe(false);
+      expect(resolveFeatureFlag({ experimental: { ...required, [key]: true } }, key)).toBe(def.available() && requiredOn);
     });
 
     test(`${key}: (c) is absent from the catalog while off`, () => {
@@ -455,8 +493,8 @@ describe('catalogHidden', () => {
     });
 
     test(`${key}: (c2) is listed read-only (operator_only) while on, so agents see it`, () => {
-      const row = buildFeatureFlagCatalog({ experimental: { [key]: true } }).find((f) => f.key === key);
-      if (!def.available()) {
+      const row = buildFeatureFlagCatalog({ experimental: { ...required, [key]: true } }).find((f) => f.key === key);
+      if (!def.available() || !requiredOn) {
         // Unavailable on this host: it resolves off, so it stays unlisted.
         expect(row).toBeUndefined();
         return;
@@ -481,6 +519,85 @@ describe('catalogHidden', () => {
       expect(f.operator_only).toBe(hidden);
       expect(isOperatorOnlyFeatureFlag(f.key)).toBe(hidden);
     }
+  });
+});
+
+describe('path_access and KORTIX_PATH_ACCESS', () => {
+  const saved = { pathAccess: config.KORTIX_PATH_ACCESS, configVolumes: config.KORTIX_CONFIG_VOLUMES, platinumKey: config.PLATINUM_API_KEY };
+  beforeEach(() => {
+    // `config_volume` is available only with a Platinum key and without its kill switch.
+    config.PLATINUM_API_KEY = 'pt_synthetic_path_access';
+    config.KORTIX_CONFIG_VOLUMES = '';
+  });
+  afterEach(() => {
+    config.KORTIX_PATH_ACCESS = saved.pathAccess;
+    config.KORTIX_CONFIG_VOLUMES = saved.configVolumes;
+    config.PLATINUM_API_KEY = saved.platinumKey;
+  });
+  const withSwitch = (value: string | undefined, run: () => void) => {
+    config.KORTIX_PATH_ACCESS = value ?? '';
+    run();
+  };
+  const stored = (pathAccess: boolean | undefined, configVolume: boolean | undefined) => ({
+    experimental: {
+      ...(pathAccess === undefined ? {} : { path_access: pathAccess }),
+      ...(configVolume === undefined ? {} : { config_volume: configVolume }),
+    },
+  });
+
+  test('is an operator-only, hidden, experimental flag that builds on config_volume', () => {
+    const def = REGISTERED_FEATURE_FLAGS.find((f) => f.key === 'path_access')!;
+    expect(def.catalogHidden).toBe(true);
+    expect(def.stability).toBe('experimental');
+    expect(def.enforcement).toBe('behavioral');
+    expect(def.requires).toBe('config_volume');
+    expect(requiredFeatureFlag('path_access')).toBe('config_volume');
+    expect(requiredFeatureFlag('config_volume')).toBeNull();
+    expect(isOperatorOnlyFeatureFlag('path_access')).toBe(true);
+  });
+
+  test('unset: the project decides, default off; on only while config_volume is on', () => {
+    for (const value of [undefined, '', '  ', 'maybe']) {
+      withSwitch(value, () => {
+        expect(pathAccessSwitch()).toBeNull();
+        expect(resolveFeatureFlag({}, 'path_access')).toBe(false);
+        expect(resolveFeatureFlag(stored(true, true), 'path_access')).toBe(true);
+        expect(resolveFeatureFlag(stored(true, false), 'path_access')).toBe(false);
+        expect(resolveFeatureFlag(stored(true, undefined), 'path_access')).toBe(false);
+        expect(resolveFeatureFlag(stored(false, true), 'path_access')).toBe(false);
+        expect(resolveFeatureFlags(stored(true, true)).path_access).toBe(true);
+      });
+    }
+  });
+
+  test('the fold (A8.5): no `on` any more, never a default; a workspace switches with config_volume unless it stores false or the kill switch is off', () => {
+    for (const value of ['on', 'ON', ' on ', '1', 'true', 'yes', undefined]) {
+      withSwitch(value, () => {
+        expect(pathAccessSwitch()).toBeNull();
+        expect(resolveFeatureFlag(stored(undefined, true), 'path_access')).toBe(false);
+        expect(pathAccessFoldsIn(stored(undefined, true))).toBe(true);
+        expect(pathAccessFoldsIn(stored(true, true))).toBe(true);
+        expect(pathAccessFoldsIn(stored(false, true))).toBe(false);
+      });
+    }
+    withSwitch('off', () => expect(pathAccessFoldsIn(stored(undefined, true))).toBe(false));
+  });
+
+  test('off (or 0/false/no): the kill switch, off for every project whatever is stored', () => {
+    for (const value of ['off', 'OFF', '0', 'false', 'no']) {
+      withSwitch(value, () => {
+        expect(pathAccessSwitch()).toBe('off');
+        expect(resolveFeatureFlag(stored(true, true), 'path_access')).toBe(false);
+        expect(buildFeatureFlagCatalog(stored(true, true)).map((f) => f.key)).not.toContain('path_access');
+      });
+    }
+  });
+
+  test('the config_volume kill switch turns path_access off too', () => {
+    withSwitch(undefined, () => {
+      config.KORTIX_CONFIG_VOLUMES = 'off';
+      expect(resolveFeatureFlag(stored(true, true), 'path_access')).toBe(false);
+    });
   });
 });
 
@@ -647,22 +764,104 @@ describe('change_request_lifecycle', () => {
 });
 
 describe('featureDisabledBody', () => {
-  test('a chat-gated route points at Channels, the switch that exists', () => {
-    expect(featureDisabledBody('chat')).toMatchObject({ feature: 'channels', error: expect.stringContaining('Channels is not enabled') });
+  test('a chat-gated route points at the legacy channels, the switch that exists', () => {
+    expect(featureDisabledBody('chat')).toMatchObject({ feature: 'channels', error: expect.stringContaining('channels is not enabled') });
+  });
+
+  test('a route gated on kortix_bot points at v2 UX, the switch that exists', () => {
+    expect(featureDisabledBody('kortix_bot')).toMatchObject({ feature: 'kortix_v2_ux', error: expect.stringContaining('Workspace settings') });
   });
 
   test('carries the machine-readable code and the flag key; points at Settings, or at Kortix for a hidden flag', () => {
+    const withdrawnInto: Record<string, string> = { chat: 'channels', kortix_bot: 'kortix_v2_ux' };
     for (const key of FEATURE_FLAG_KEYS) {
       const body = featureDisabledBody(key);
       expect(body.code).toBe(FEATURE_DISABLED_CODE);
       expect(body.code).toBe('feature_disabled');
-      // A flag withdrawn into another names the switch a person turns on (`chat` -> `channels`).
-      expect(body.feature).toBe(key === 'chat' ? 'channels' : key);
+      // A flag withdrawn into another names the switch a person turns on (`chat` -> `channels`, `kortix_bot` -> `kortix_v2_ux`).
+      expect(body.feature).toBe((withdrawnInto[key] ?? key) as typeof body.feature);
       expect(typeof body.error).toBe('string');
       // A hidden flag has no toggle in Settings to point at. No message names an organization.
-      expect(body.error).toContain(HIDDEN_KEYS.includes(key) ? 'Contact Kortix' : 'Workspace settings');
+      expect(body.error).toContain(HIDDEN_KEYS.includes(body.feature) ? 'Contact Kortix' : 'Workspace settings');
       expect(body.error).not.toContain('organization');
     }
+  });
+});
+
+describe("kortix_v2_ux: one switch for the v2 UX; off equals today's product (Kortix core v2, rule 3)", () => {
+  const V2_KEYS = ['kortix_v2_ux', 'kortix_bot'];
+
+  test('no override: kortix_v2_ux and kortix_bot are both off', () => {
+    expect(resolveFeatureFlag({}, 'kortix_v2_ux')).toBe(false);
+    expect(resolveFeatureFlag({}, 'kortix_bot')).toBe(false);
+    expect(resolveFeatureFlags({})).toMatchObject({ kortix_v2_ux: false, kortix_bot: false });
+  });
+
+  test('off changes no other flag: every other flag resolves the same with the switch on, off or unset', () => {
+    for (const metadata of [{}, { experimental: { channels: true, goals: true, reminders: false } }]) {
+      const experimental = (metadata as { experimental?: Record<string, boolean> }).experimental ?? {};
+      const unset = resolveFeatureFlags(metadata);
+      const off = resolveFeatureFlags({ experimental: { ...experimental, kortix_v2_ux: false } });
+      const on = resolveFeatureFlags({ experimental: { ...experimental, kortix_v2_ux: true } });
+      for (const key of FEATURE_FLAG_KEYS) {
+        if (V2_KEYS.includes(key)) continue;
+        expect([key, off[key]]).toEqual([key, unset[key]]);
+        expect([key, on[key]]).toEqual([key, unset[key]]);
+      }
+    }
+  });
+
+  test('a project that stored kortix_bot on has both on; its own kortix_v2_ux choice wins', () => {
+    expect(resolveFeatureFlag({ experimental: { kortix_bot: true } }, 'kortix_v2_ux')).toBe(true);
+    expect(resolveFeatureFlag({ experimental: { kortix_bot: true } }, 'kortix_bot')).toBe(true);
+    expect(resolveFeatureFlag({ experimental: { kortix_bot: true, kortix_v2_ux: false } }, 'kortix_v2_ux')).toBe(false);
+    expect(resolveFeatureFlag({ experimental: { kortix_bot: true, kortix_v2_ux: false } }, 'kortix_bot')).toBe(false);
+    expect(resolveFeatureFlag({ experimental: { kortix_bot: false } }, 'kortix_v2_ux')).toBe(false);
+  });
+
+  test('a project that stored kortix_v2_ux on has kortix_bot on: released clients and boxes keep reading it', () => {
+    expect(resolveFeatureFlag({ experimental: { kortix_v2_ux: true } }, 'kortix_bot')).toBe(true);
+    expect(resolveFeatureFlags({ experimental: { kortix_v2_ux: true } })).toMatchObject({ kortix_v2_ux: true, kortix_bot: true });
+  });
+
+  test('the catalog lists kortix_v2_ux and never kortix_bot; it lists channels only while channels is on', () => {
+    const off = buildFeatureFlagCatalog({});
+    expect(off.map((f) => f.key)).not.toContain('kortix_bot');
+    expect(off.map((f) => f.key)).not.toContain('channels');
+    expect(off.find((f) => f.key === 'kortix_v2_ux')).toMatchObject({
+      name: 'v2 UX',
+      stability: 'experimental',
+      enabled: false,
+      overridden: false,
+      default_enabled: false,
+      operator_only: false,
+      wip: true,
+    });
+    const carried = buildFeatureFlagCatalog({ experimental: { kortix_bot: true } });
+    expect(carried.map((f) => f.key)).not.toContain('kortix_bot');
+    expect(carried.find((f) => f.key === 'kortix_v2_ux')).toMatchObject({ enabled: true, overridden: true });
+    const legacy = buildFeatureFlagCatalog({ experimental: { channels: true } });
+    expect(legacy.find((f) => f.key === 'channels')).toMatchObject({ enabled: true, operator_only: true });
+    expect(legacy.find((f) => f.key === 'kortix_v2_ux')).toMatchObject({ enabled: false });
+  });
+
+  test('a write of kortix_bot stores kortix_v2_ux; kortix_bot is kortix_v2_ux\'s earlier key', () => {
+    expect(featureFlagWriteKey('kortix_bot')).toBe('kortix_v2_ux');
+    expect(featureFlagWriteKey('chat')).toBe('channels');
+    expect(featureFlagWriteKey('kortix_v2_ux')).toBe('kortix_v2_ux');
+    expect(featureFlagWriteKey('goals')).toBe('goals');
+    // write.ts stores kortix_bot with every write of kortix_v2_ux (MIRRORED_EARLIER) and clears it on a reset
+    // (integration-feature-flag-toggle-http.test.ts reads the stored keys back).
+    expect(RENAMED_FROM.kortix_v2_ux).toEqual(['kortix_bot']);
+  });
+
+  test('channels: a project admin may turn it off or reset it; only an operator turns it on', () => {
+    expect(isOperatorOnlyFeatureFlag('channels', true)).toBe(true);
+    expect(isOperatorOnlyFeatureFlag('channels', false)).toBe(false);
+    expect(isOperatorOnlyFeatureFlag('channels', null)).toBe(false);
+    expect(isOperatorOnlyFeatureFlag('channels')).toBe(true);
+    expect(isOperatorOnlyFeatureFlag('config_volume', false)).toBe(true);
+    expect(isOperatorOnlyFeatureFlag('kortix_v2_ux', true)).toBe(false);
   });
 });
 

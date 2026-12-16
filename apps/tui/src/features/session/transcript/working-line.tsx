@@ -17,6 +17,7 @@
  * per second, and a spinner's 80ms frame is internal to `<Spinner/>`.
  */
 
+import { useSessionStreamConnected } from '@kortix/sdk/react';
 import { useEffect, useRef, useState } from 'react';
 
 import { formatElapsed } from '../../../lib/transcript-view.ts';
@@ -25,6 +26,12 @@ import { Spinner } from '../../../ui/index.ts';
 import { type BootInput, bootStatus } from './boot-status.ts';
 
 export interface WorkingLineProps {
+  /**
+   * The session's live connection has been down a few seconds while its box
+   * runs (`useStreamLost`): replies may not be showing. Shown over every other
+   * state but booting, so a silent stream never looks like an idle agent.
+   */
+  streamLost?: boolean;
   /** `session.working`. */
   working: { state: 'idle' | 'working'; since: number; pendingDelivery?: true };
   /** `session.isBusy`. */
@@ -44,6 +51,7 @@ export interface WorkingLineProps {
 }
 
 export function WorkingLine({
+  streamLost = false,
   working,
   isBusy,
   phase = 'ready',
@@ -106,6 +114,7 @@ export function WorkingLine({
     }
   }
 
+  if (streamLost) return <Spinner label="reconnecting to the session…" />;
   if (stage === 'stopped' && !active) return <text fg={theme.faint}>stopped · a message wakes it</text>;
   if (phase === 'error') return <text fg={theme.danger}>not running</text>;
   if (!active) return <text fg={theme.faint}>idle</text>;
@@ -113,4 +122,25 @@ export function WorkingLine({
   const elapsed = working.since > 0 ? formatElapsed(now() - working.since) : '0s';
   const what = working.pendingDelivery ? 'sending' : 'working';
   return <Spinner label={`${what} · ${elapsed}`} />;
+}
+
+/** Grace before a dropped stream is shown: a reconnect usually takes under a second. */
+export const STREAM_LOST_AFTER_MS = 4_000;
+
+/**
+ * True once the session's live connection (`useSessionStreamConnected`) has
+ * been down `STREAM_LOST_AFTER_MS` while the box runs (`switched`).
+ */
+export function useStreamLost(projectId: string | null, sessionId: string | null, switched: boolean): boolean {
+  const up = useSessionStreamConnected(projectId ?? '', sessionId ?? '');
+  const [lost, setLost] = useState(false);
+  useEffect(() => {
+    if (up || !switched) {
+      setLost(false);
+      return;
+    }
+    const timer = setTimeout(() => setLost(true), STREAM_LOST_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [up, switched]);
+  return lost;
 }

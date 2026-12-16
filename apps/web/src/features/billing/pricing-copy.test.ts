@@ -7,7 +7,7 @@ import { join } from 'node:path';
 
 import { PLAN_BONUS_STEPS } from '@kortix/ui/internal/billing/compute-pricing';
 
-import { PRICING_FEATURE_COUNTS, PRICING_PLANS } from './pricing-plans';
+import { FREE_PLAN, PRICING_FEATURE_COUNTS, PRICING_PLANS, SIGNUP_TRIAL_TERMS } from './pricing-plans';
 
 const root = join(import.meta.dir, '../../..');
 const locales = ['en', 'de', 'it', 'zh', 'ja', 'pt', 'fr', 'es', 'sr'] as const;
@@ -35,8 +35,8 @@ const pageSource = readFileSync(
 );
 
 describe('pricing copy', () => {
-  test('PRICING_PLANS (server-rendered SEO copy) equals the English catalog', () => {
-    for (const plan of PRICING_PLANS) {
+  test('PRICING_PLANS (server-rendered SEO copy) and the modal Free card equal the English catalog', () => {
+    for (const plan of [...PRICING_PLANS, FREE_PLAN]) {
       const entry = english.billing.pricing.plans[plan.id];
       expect(entry.name).toBe(plan.name);
       expect(entry.note).toBe(plan.note);
@@ -49,8 +49,19 @@ describe('pricing copy', () => {
     }
   });
 
-  test('there are three plans: free, credits, enterprise', () => {
-    expect(PRICING_PLANS.map((plan) => plan.id)).toEqual(['free', 'credits', 'enterprise']);
+  test('/pricing has three plans: the signup trial, credits, enterprise', () => {
+    expect(PRICING_PLANS.map((plan) => plan.id)).toEqual(['trial', 'credits', 'enterprise']);
+  });
+
+  // apps/api billing/services/tiers.ts SIGNUP_TRIAL: 7 days, $5 = 500 credits, then the $50 plan.
+  test('the trial card states the signup trial terms: its days, its credits, a card, the plan after it', () => {
+    const trial = PRICING_PLANS.find((plan) => plan.id === 'trial');
+    if (!trial) throw new Error('the trial card is missing from PRICING_PLANS');
+    const copy = [trial.note, trial.unit, ...trial.features].join(' ');
+    expect(copy).toContain(`${SIGNUP_TRIAL_TERMS.credits} credits for ${SIGNUP_TRIAL_TERMS.days} days`);
+    expect(copy).toContain('A card is required');
+    expect(copy).toContain(`$${SIGNUP_TRIAL_TERMS.monthlyUsd} a month on Credits`);
+    expect(copy).not.toMatch(/no card/i);
   });
 
   test('every FAQ id the page renders exists in every locale', () => {
@@ -72,17 +83,16 @@ describe('pricing copy', () => {
     }
   });
 
-  test('the Free answer states the first-workspace rule from the facts: no workspace cap, no managed models on Free', () => {
-    // Free has no workspace cap: only a person's first workspace gets the
-    // monthly credits (review finding 33). Free has no managed models
-    // (plan-catalog.ts: managedModels false on Free).
+  test('the trial answer states the trial from the facts: its days, its credits, a card, the plan after it', () => {
+    // KRTX-5516: a new workspace starts a card-backed trial; a workspace
+    // already on Free keeps its monthly credits.
     for (const locale of locales) {
-      expect(catalog(locale).billing.pricing.faq.free.answer).toContain('{freeCredits}');
+      const answer = catalog(locale).billing.pricing.faq.free.answer;
+      for (const token of ['{trialDays}', '{trialCredits}', '{minUsd}', '{freeCredits}']) expect(answer).toContain(token);
     }
     const answer = english.billing.pricing.faq.free.answer;
-    expect(answer).toContain('on your first workspace');
-    expect(answer).not.toMatch(/\b(1|one) workspace\b/i);
-    expect(answer.replace('Kortix-managed models need Credits', '')).not.toMatch(/managed models/i);
+    expect(answer).toContain('A card is required');
+    expect(answer).not.toMatch(/no card/i);
   });
 
   test('the credit rate is stated as 1 credit = $0.01', () => {
@@ -127,24 +137,23 @@ describe('pricing copy', () => {
   // resolve-billing.ts `paysForManagedModels`: the free family never gets managed
   // models, so the Free card must say what sending needs (KRTX-4494).
   test('the Free plan states models run on your own key, and managed models are paid', () => {
-    const free = PRICING_PLANS.find((plan) => plan.id === 'free');
-    if (!free) throw new Error('the Free plan card is missing from PRICING_PLANS');
-    const features = free.features.join(' ');
+    const features = FREE_PLAN.features.join(' ');
     expect(features).toContain('Models run on your own API key or ChatGPT subscription');
     expect(features).toContain('Managed models are on the Credits plan only');
     expect(features).not.toContain('premium model');
-    expect(english.billing.pricing.faq.free.answer).toContain('Kortix-managed models need Credits');
+    expect(english.billing.pricing.faq.free.answer).toContain('Use your own API key or your ChatGPT subscription');
   });
 
-  test('the compare table renders managed models off for Free, and names no retired model', () => {
+  // The trial is the Credits plan: resolve-billing.ts `paysForManagedModels` is true off the free family.
+  test('the compare table renders managed models on for the trial, and names no retired model', () => {
     const html = renderToStaticMarkup(createElement(CompareTable, { plans: PRICING_PLANS, locale: 'en' }));
-    // The row's three data cells read as the screen-reader marks, in plan order: Free, Credits, Enterprise.
+    // The row's three data cells read as the screen-reader marks, in plan order: trial, Credits, Enterprise.
     const row = html
       .split('<tr')
       .find((segment) => segment.includes('Managed models: DeepSeek, GLM'));
     if (!row) throw new Error('the Managed models row is missing from the rendered compare table');
     const marks = [...row.matchAll(/>(Included|Not included)</g)].map((m) => m[1]);
-    expect(marks).toEqual(['Not included', 'Included', 'Included']);
+    expect(marks).toEqual(['Included', 'Included', 'Included']);
     expect(html).not.toContain('Kimi');
   });
 

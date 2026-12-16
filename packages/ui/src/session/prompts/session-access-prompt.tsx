@@ -154,8 +154,8 @@ export function SessionAccessPrompt({
   if (!docked) return null;
   return (
     <>
-      <NeedsInputStatus />
-      <div className="bg-background w-full overflow-hidden rounded-lg border">
+      <NeedsInputStatus ask="access" />
+      <div className="bg-background w-full overflow-hidden rounded-xl border">
         <SessionAccessNotice
           asks={shown}
           current={deciding?.ask.id ?? current}
@@ -180,7 +180,7 @@ function catalogueMatch(
 }
 
 const ICON_BUTTON_CLASS =
-  'text-muted-foreground hover:text-foreground hover:bg-muted hit-area-2 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-30';
+  'text-muted-foreground hover:text-foreground hover:bg-muted hit-area-2 inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors disabled:pointer-events-none disabled:opacity-30';
 
 interface SessionAccessNoticeProps {
   /** Open `access` asks, oldest first. Empty: nothing renders. */
@@ -293,7 +293,7 @@ export function SessionAccessNotice({
       <div className="border-border flex flex-wrap items-center gap-2 border-t py-2 pr-2 pl-4">
         <p className="text-muted-foreground min-w-0 flex-1 text-xs text-pretty">{t('onlyThis')}</p>
         <div className="flex shrink-0 items-center gap-1.5">
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onDecide(ask, 'deny')}>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => onDecide(ask, 'deny')}>
             {deciding?.askId === ask.id && deciding.decision === 'deny' ? (
               <Loading className="size-4 shrink-0" />
             ) : null}
@@ -301,7 +301,6 @@ export function SessionAccessNotice({
           </Button>
           <Button
             type="button"
-            size="sm"
             className={NEEDS_INPUT_PRIMARY_BUTTON}
             disabled={busy}
             onClick={() => onDecide(ask, 'allow')}

@@ -178,7 +178,7 @@ export function MemoryBody({
         {!editing && !page.body.trim() ? <p className="text-muted-foreground text-sm">{t('emptyPage')}</p> : null}
         <EditorContent editor={editor} className={!editing && !page.body.trim() ? 'hidden' : undefined} />
         {editing && error === 'conflict' ? (
-          <BannerAlert variant="warning" ><BannerAlertMedia><WarningCircleIcon /></BannerAlertMedia><BannerAlertTitle>{t('editor.conflict')}</BannerAlertTitle><BannerAlertActions>{<Button type="button" variant="outline" size="toolbar" onClick={onReload}>
+          <BannerAlert variant="warning" ><BannerAlertMedia><WarningCircleIcon /></BannerAlertMedia><BannerAlertTitle>{t('editor.conflict')}</BannerAlertTitle><BannerAlertActions>{<Button type="button" variant="outline" onClick={onReload}>
                 {t('editor.reload')}
               </Button>}</BannerAlertActions></BannerAlert>
         ) : editing && error ? (
@@ -188,10 +188,10 @@ export function MemoryBody({
         ) : null}
         {editing ? (
           <div className="flex items-center justify-end gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={onDone} disabled={update.isPending}>
+            <Button type="button" variant="outline" onClick={onDone} disabled={update.isPending}>
               {t('editor.cancel')}
             </Button>
-            <Button type="submit" size="sm" disabled={update.isPending} aria-busy={update.isPending || undefined}>
+            <Button type="submit" disabled={update.isPending} aria-busy={update.isPending || undefined}>
               {update.isPending ? <Loading className="size-4 shrink-0" /> : null}
               {t('editor.save')}
             </Button>

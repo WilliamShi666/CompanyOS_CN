@@ -7,6 +7,9 @@
  * gateway marks it rejected; a tool error (`isError`) for a refused call,
  * and for every call while the workspace's flag for the service is off
  * (`agent_vault`, `agent_payments`, `platinum_browser`): however the connector was added, nothing stored is read.
+ * With `kortix_v2_ux` on, also for every call from a session whose agent's own
+ * capability list (`agent_profiles.capabilities`, ./agent-capabilities.ts)
+ * leaves the service out.
  *
  * Browser (`/browser`) keeps no state in its credential: its
  * Bearer is the gateway's signed per-call token (./browser/call-token.ts),
@@ -22,11 +25,14 @@ import { bearerToken } from '../../shared/bearer-token';
 import { logger } from '../../lib/logger';
 import { markTiming } from '../../lib/server-timing';
 import { kortixAgentTools, toolListing } from './catalog';
+import { TOOLBOX_RENAMED_TOOLS } from './toolbox';
 import { KORTIX_CALLER_HEADER, verifyCaller } from '../../shared/in-process-caller';
 import { KORTIX_CALLER_SESSION_HEADER, kortixAgentServiceForUrl, type KortixAgentService } from './host';
 import { readBrowserCallToken } from './browser/call-token';
 import { type AccountState, decodeAccountState, InvalidAccountToken, updateAccountState } from './state';
 import { type AgentTool, ToolInputError } from './tool';
+import { capabilityOfService } from './agent-capabilities';
+import { sessionMayUseCapability } from './agent-capabilities-db';
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 
@@ -51,6 +57,13 @@ let flagEnabled: (projectId: string, key: FeatureFlagKey) => Promise<boolean> = 
 /** Tests answer the flag; never called in production. */
 export function setKortixAgentFlagForTests(fn: ((projectId: string, key: FeatureFlagKey) => Promise<boolean>) | null): void {
   flagEnabled = fn ?? projectFeatureFlagEnabled;
+}
+
+type CapabilityCheck = typeof sessionMayUseCapability;
+let capabilityAllowed: CapabilityCheck = sessionMayUseCapability;
+/** Tests answer the per-agent capability check; never called in production. */
+export function setKortixAgentCapabilityForTests(fn: CapabilityCheck | null): void {
+  capabilityAllowed = fn ?? sessionMayUseCapability;
 }
 
 type Answer = { status: number; body: unknown; headers?: Record<string, string> };
@@ -94,12 +107,28 @@ type Caller = { sessionId: string | null; userId: string | null; actingAs?: bool
 async function callTool(service: KortixAgentService, rpc: Rpc, state: AccountState, caller: Caller | null, request: Request): Promise<Answer> {
   const name = rpc.params.name;
   if (typeof name !== 'string') return rpcError(rpc.id, -32602, 'Invalid params: name must be a tool name');
-  const tool = kortixAgentTools(service).find((t) => t.name === name) as AgentTool<Record<string, unknown>> | undefined;
+  // A renamed Toolbox tool answers to its old name too.
+  const toolName = service === 'toolbox' ? (TOOLBOX_RENAMED_TOOLS[name] ?? name) : name;
+  const tool = kortixAgentTools(service).find((t) => t.name === toolName) as AgentTool<Record<string, unknown>> | undefined;
   if (!tool) return rpcError(rpc.id, -32602, `Unknown tool: ${name}. tools/list names the ${SERVICE_TITLES[service]} tools.`);
   markTiming('mcp');
   const flag = SERVICE_FLAGS[service];
   if (flag && !(await flagEnabled(state.projectId, flag))) {
     return { status: 200, body: { jsonrpc: '2.0', id: rpc.id, result: toolError(featureDisabledBody(flag).error) } };
+  }
+  // The calling session's agent must hold the capability too (Bots, `kortix_v2_ux`). The Browser's
+  // signed token names its session; the gateway names it for the others, after every declared header.
+  const capability = capabilityOfService(service);
+  const callerSession = caller?.sessionId ?? (request.headers.get(KORTIX_CALLER_SESSION_HEADER) || null);
+  if (capability && !(await capabilityAllowed(state.projectId, callerSession, capability))) {
+    return {
+      status: 200,
+      body: {
+        jsonrpc: '2.0',
+        id: rpc.id,
+        result: toolError(`${SERVICE_TITLES[service]} is off for this agent. A person who configures the agent can turn it on in the agent's Capabilities.`),
+      },
+    };
   }
   const args = rpc.params.arguments && typeof rpc.params.arguments === 'object' ? (rpc.params.arguments as Record<string, unknown>) : {};
   let current = state;

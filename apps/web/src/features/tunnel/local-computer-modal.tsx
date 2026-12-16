@@ -317,7 +317,6 @@ function LocalComputerContent({ projectId, onClose }: { projectId: string; onClo
       <ModalFooter className="border-t py-3 sm:justify-between">
         <div className="flex w-full items-center gap-1 sm:w-auto">
           <Button
-            size="sm"
             variant="ghost"
             className="gap-1.5"
             onClick={() =>
@@ -327,14 +326,13 @@ function LocalComputerContent({ projectId, onClose }: { projectId: string; onClo
             <ScrollIcon className="size-3.5 shrink-0" />
             {t('showLogs')}
           </Button>
-          <Button size="sm" variant="ghost" asChild>
+          <Button variant="ghost" asChild>
             <Link href={connectorHref(projectId, manageSlug)} onClick={onClose}>
               {t('manageInProject')}
             </Link>
           </Button>
         </div>
         <Button
-          size="sm"
           variant="ghost"
           className="text-kortix-red hover:bg-kortix-red/15 hover:text-kortix-red w-full sm:w-auto"
           onClick={() => setConfirmDisconnect(true)}
@@ -498,13 +496,12 @@ function RemoteComputerContent({
         ) : null}
       </ModalBody>
       <ModalFooter className="border-t py-3 sm:justify-between">
-        <Button size="sm" variant="ghost" asChild>
+        <Button variant="ghost" asChild>
           <Link href={connectorHref(projectId, connectorAlias)} onClick={onClose}>
             {t('manageInProject')}
           </Link>
         </Button>
         <Button
-          size="sm"
           variant="ghost"
           className="text-kortix-red hover:bg-kortix-red/15 hover:text-kortix-red w-full sm:w-auto"
           onClick={() => setConfirmDisconnect(true)}
@@ -606,8 +603,10 @@ function ComputerSetup({ machine }: { machine: TunnelConnection | undefined }) {
   const grants = useComputerGrants();
   const [asked, setAsked] = useState(false);
   const missing = setupMissing(grants.data?.missing, machine);
+  const missingSet = new Set(missing);
+  const rawMissingSet = new Set(grants.data?.missing ?? []);
   // macOS gives the app a grant the agent process lacks: the agent predates it.
-  const agentBehind = missing.some((step) => step !== 'files' && !grants.data?.missing?.includes(step));
+  const agentBehind = missing.some((step) => step !== 'files' && !rawMissingSet.has(step));
   const request = useMutation({
     retry: false,
     mutationFn: () => desktopComputerRequestGrants({ restartAgent: agentBehind }),
@@ -618,13 +617,14 @@ function ComputerSetup({ machine }: { machine: TunnelConnection | undefined }) {
   // The steps shown: every one that was missing while this dialog was open, so
   // a step that turns green stays in view. Adjusted during render.
   const [steps, setSteps] = useState<readonly SetupStep[]>([]);
-  const added = missing.filter((step) => !steps.includes(step));
+  const stepSet = new Set(steps);
+  const added = missing.filter((step) => !stepSet.has(step));
   if (added.length > 0) setSteps([...steps, ...added]);
   if (steps.length === 0) return null;
   const done = missing.length === 0;
 
   return (
-    <section className="space-y-3 rounded-md border p-4">
+    <section className="space-y-3 rounded-lg border p-4">
       <div className="space-y-1">
         <p className="text-sm font-medium">{done ? t('setup.doneTitle') : t('setup.title')}</p>
         <p className="text-muted-foreground text-xs text-pretty">
@@ -632,11 +632,11 @@ function ComputerSetup({ machine }: { machine: TunnelConnection | undefined }) {
         </p>
       </div>
       <ul className="divide-border divide-y">
-        {SETUP_STEPS.filter(({ key }) => steps.includes(key)).map(({ key, icon: StepIcon }) => {
-          const allowed = !missing.includes(key);
+        {SETUP_STEPS.filter(({ key }) => stepSet.has(key)).map(({ key, icon: StepIcon }) => {
+          const allowed = !missingSet.has(key);
           return (
             <li key={key} className="flex items-center gap-3 py-2.5">
-              <span className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-sm">
+              <span className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
                 <StepIcon className="size-4" />
               </span>
               <div className="min-w-0 flex-1 space-y-0.5">
@@ -724,7 +724,6 @@ function AccessRequestBanner({ capability, update }: { capability: string; updat
       <div className="space-y-2.5">
         <p>{t('access.requestHint')}</p>
         <Button
-          size="sm"
           variant="outline"
           disabled={update.isPending}
           onClick={() => update.mutate({ deny: true })}
@@ -789,7 +788,6 @@ function AccessSection({
               {t('access.allowedUntil', { time: clock(grant) })}
             </span>
             <Button
-              size="xs"
               variant="ghost"
               disabled={update.isPending || unavailable !== null}
               onClick={() => update.mutate({ revoke: true })}

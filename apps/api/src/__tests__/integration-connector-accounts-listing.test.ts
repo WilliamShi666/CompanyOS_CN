@@ -14,7 +14,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { accounts, connectorConnections, connectors, projectSecrets, projects } from '@kortix/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 const { dbConnectorRouterDeps, makeDbGatewayDeps } = await import('../connectors/db-deps');
 const { db } = await import('../shared/db');
@@ -34,6 +34,9 @@ const PENDING_MINE = crypto.randomUUID();
 const PENDING_OTHER = crypto.randomUUID();
 const KEYED = crypto.randomUUID();
 const KEYED_SHARED = crypto.randomUUID();
+const GITHUB = crypto.randomUUID();
+const GITHUB_PENDING = crypto.randomUUID();
+const GITHUB_SIGNED_IN = crypto.randomUUID();
 
 function list(slug: string) {
   return dbConnectorRouterDeps.listConnectorAccounts!({
@@ -91,6 +94,15 @@ beforeAll(async () => {
       providerType: 'mcp',
       config: { url: 'https://keyed.example.test/mcp', auth: { type: 'api_key', in: 'header', name: 'X-Api-Key' } },
       authSecret: 'KEYED_API_KEY',
+    },
+    {
+      connectorId: GITHUB,
+      accountId: ACCOUNT,
+      projectId: PROJECT,
+      slug: 'github',
+      name: 'GitHub',
+      providerType: 'composio',
+      config: { app: 'github' },
     },
   ]);
   await writeSharedProjectSecret({ projectId: PROJECT, name: 'KEYED_API_KEY', value: 'synthetic-key', scope: 'connector' });
@@ -163,6 +175,28 @@ beforeAll(async () => {
       isDefault: true,
       metadata: { default_slot: 'project' },
     },
+    // A shared Composio account whose sign-in was started and never recorded:
+    // the gateway answers needs_auth for every call through it.
+    {
+      connectionId: GITHUB_PENDING,
+      accountId: ACCOUNT,
+      projectId: PROJECT,
+      connectorId: GITHUB,
+      ownerType: 'project',
+      ownerId: null,
+      label: 'GitHub (pending)',
+      metadata: { provider: 'composio', session_id: 'synthetic-session' },
+    },
+    {
+      connectionId: GITHUB_SIGNED_IN,
+      accountId: ACCOUNT,
+      projectId: PROJECT,
+      connectorId: GITHUB,
+      ownerType: 'project',
+      ownerId: null,
+      label: 'GitHub (signed in)',
+      metadata: { provider: 'composio', connected_account_id: 'ca_test_github' },
+    },
   ]);
 });
 
@@ -193,6 +227,23 @@ describe('connector accounts listing = the Settings → Connectors rule', () => 
   });
 });
 
+describe('a shared Composio account says what the gateway will do', () => {
+  test('an account with no recorded Composio sign-in is sign_in_not_finished, not connected', async () => {
+    const rows = await list('github');
+    expect(rows.map((row) => [row.connection_id, row.status])).toEqual([
+      [GITHUB_SIGNED_IN, 'connected'],
+      [GITHUB_PENDING, 'sign_in_not_finished'],
+    ]);
+  });
+
+  test('the agents view marks only the signed-in account as connected', async () => {
+    const reach = await dbConnectorRouterDeps.getConnectorAgentReach!(PROJECT, 'github', []);
+    const byId = new Map(reach!.accounts.map((account) => [account.connection_id, account.connected]));
+    expect(byId.get(GITHUB_SIGNED_IN)).toBe(true);
+    expect(byId.get(GITHUB_PENDING)).toBe(false);
+  });
+});
+
 describe('why a call found no account', () => {
   const explain = (slug: string) =>
     makeDbGatewayDeps({
@@ -205,7 +256,15 @@ describe('why a call found no account', () => {
     }).explainMissingConnector!(PROJECT, slug);
 
   test('a signed-in account the caller cannot reach is connector_not_shared, not a sign-in prompt', async () => {
+    // Another member's own account: no request reaches it, so its id is not named.
     expect(await explain('linear')).toBe('connector_not_shared');
+  });
+
+  test('a shared account limited to other people names itself, so the caller can ask for it', async () => {
+    await db.execute(sql`
+      insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id, object_type, object_id)
+      select ${ACCOUNT}, 'user', ${OTHER_MEMBER}, role_id, 'project', ${PROJECT}, 'connection', ${GITHUB_SIGNED_IN} from kortix.iam_roles where key = 'agent-user' and account_id is null`);
+    expect(await explain('github')).toEqual({ reason: 'connector_not_shared', connectionId: GITHUB_SIGNED_IN });
   });
 
   test('no signed-in account anywhere stays connector_not_connected', async () => {

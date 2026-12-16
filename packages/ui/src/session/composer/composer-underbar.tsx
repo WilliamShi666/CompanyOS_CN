@@ -18,6 +18,7 @@ import { ChatInputControl, type ChatInputControlProps } from './chat-input/chat-
 import { NO_AGENT_ACCESS_MESSAGE } from './composer-agent-access';
 import { HarnessSelector, type HarnessOptions } from './harness-selector';
 import { ReasoningEffortSelector } from './reasoning-effort-selector';
+import type { ContextUsage } from './context-usage';
 import { TokenProgress } from './token-progress';
 import { useUploadShortcut } from './use-upload-shortcut';
 import { useRef } from 'react';
@@ -41,8 +42,11 @@ const EMPTY_VARIANTS: string[] = [];
  * the matrix-row-18 regression test — the ring must never be hidden at a
  * breakpoint — would have had nothing to render. See `composer-underbar.test.tsx`.
  */
+const NO_UPLOAD = () => {};
+
 export interface ComposerUnderbarProps {
-  onAttachClick: () => void;
+  /** Unset: the host takes no device files (`SessionChatInputProps.hideUpload`): no upload control, no ⌘U. */
+  onAttachClick?: () => void;
   /** Categories the `+` menu offers; empty keeps the plain attach button. */
   mentionCategories?: readonly MentionCategoryId[];
   /** Types `@files:` into the editor so the scoped `@` list opens. */
@@ -81,7 +85,9 @@ export interface ComposerUnderbarProps {
   harnessLocked?: boolean;
   onStartNewWithHarness?: (harness: HarnessId) => void;
 
-  messages: SessionLogMessage[] | undefined;
+  messages?: SessionLogMessage[] | undefined;
+  /** Precomputed context usage so hosts can omit raw streaming `messages`. */
+  contextUsage?: ContextUsage;
   models: FlatModel[];
   modelsLoading?: boolean;
   onRetryModels?: () => void;
@@ -145,6 +151,7 @@ export function ComposerUnderbar({
   harnessLocked = false,
   onStartNewWithHarness,
   messages,
+  contextUsage,
   models,
   modelsLoading,
   onRetryModels,
@@ -215,7 +222,7 @@ export function ComposerUnderbar({
   const inline = variant === 'inline';
   // ⌘U / Ctrl+U opens this composer's file picker (`use-upload-shortcut.ts`).
   const rowRef = useRef<HTMLDivElement>(null);
-  useUploadShortcut(rowRef, onAttachClick, !hidden);
+  useUploadShortcut(rowRef, onAttachClick ?? NO_UPLOAD, !hidden && !!onAttachClick);
 
   return (
     // `kortix-composer-underbar` is not decoration — `styles/components.css` hangs the
@@ -231,7 +238,7 @@ export function ComposerUnderbar({
         inline
           ? // `shrink-0`: the model name truncates first (`ModelSelector`), never the agent.
             'kortix-composer-underbar flex shrink-0 items-center gap-1 [&_button]:rounded-full'
-          : 'kortix-composer-underbar flex items-center justify-between gap-2 px-px pt-1.5 pb-2 [&_button]:rounded-full',
+          : 'kortix-composer-underbar flex items-center justify-between gap-2 px-px pt-1.5 pb-1.5 [&_button]:rounded-full',
         hidden && 'invisible',
       )}
     >
@@ -242,7 +249,7 @@ export function ComposerUnderbar({
             onAttachClick={onAttachClick}
             onPickCategory={onMentionCategory}
           />
-        ) : (
+        ) : onAttachClick ? (
         <Hint side="top" label={t('attachFiles')}>
           <Button
             type="button"
@@ -254,7 +261,7 @@ export function ComposerUnderbar({
             <Paperclip className="size-4 shrink-0" />
           </Button>
         </Hint>
-        )}
+        ) : null}
 
         {hideAgentPicker ? null : chatInput ? (
           <ChatInputControl
@@ -324,9 +331,10 @@ export function ComposerUnderbar({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {(inline && !messages) || !contextMeterEnabled ? null : (
+        {(inline && !messages && !contextUsage) || !contextMeterEnabled ? null : (
           <TokenProgress
             messages={messages}
+            contextUsage={contextUsage}
             models={models}
             selectedModel={selectedModel}
             onContextClick={onContextClick}

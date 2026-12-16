@@ -1,9 +1,9 @@
 import { SESSION_LOG_MINOR, SESSION_LOG_SCHEMA, type SessionLogBlock, type SessionLogMessage } from '@kortix/sdk';
 import { describe, expect, test } from 'bun:test';
 
-import { BOT_HANDOFF_CLOSE, BOT_HANDOFF_OPEN, stampBotSender } from '@kortix/shared';
+import { BOT_HANDOFF_CLOSE, BOT_HANDOFF_OPEN, reminderPromptText, stampBotSender } from '@kortix/shared';
 
-import { bubbleCorners, conversationItems, conversationRows, GROUP_GAP_MS, lastPersonText, messageTime, parseReply, personText, REPLY_EXCERPT_MAX, replyExcerpt, showSender, sideOf, taskReports, taskTitle, withReply, withTasks, type ConversationItem } from './bot-conversation-items';
+import { bubbleCorners, conversationItems, reminderMessage, reminderSet, runPartCorners, conversationRows, failedTurnPrompt, failureIsTransient, learnSendIds, GROUP_GAP_MS, lastPersonText, messageTime, parseReply, personText, REPLY_EXCERPT_MAX, replyExcerpt, sendFailureIsTransient, showSender, sideOf, taskReports, taskTitle, withReply, withTasks, type ConversationItem } from './bot-conversation-items';
 
 function message(
   id: string,
@@ -200,7 +200,48 @@ describe('conversationItems', () => {
         error: { code: 'x', message: 'Synthetic failure' },
       }),
     ]);
-    expect(items).toEqual([{ kind: 'failed', key: 'a2:failed', at: '2026-01-01T00:00:30Z' }]);
+    expect(items).toEqual([{ kind: 'failed', key: 'a2:failed', at: '2026-01-01T00:00:30Z', error: { text: 'Synthetic failure', code: 'x', transient: true } }]);
+  });
+
+  test('a failed reply carries the gateway sentence and its fields, and an aborted one carries none', () => {
+    const body = JSON.stringify({ error: { message: 'Synthetic provider refused the key', code: 'provider_key_rejected', provider: 'synthetic' } });
+    const [failed] = conversationItems([message('a1', 'assistant', [], { status: 'error', error: { code: 'auth', message: `401: ${body}` } })]);
+    expect(failed?.kind === 'failed' && failed.error?.text).toBe('Synthetic provider refused the key');
+    expect(failed?.kind === 'failed' && failed.error?.details?.code).toBe('provider_key_rejected');
+    expect(failed?.kind === 'failed' && failed.error?.transient).toBe(false);
+    const [aborted] = conversationItems([message('a2', 'assistant', [], { status: 'error', error: { code: 'aborted', message: 'Aborted' } })]);
+    expect(aborted).toEqual({ kind: 'failed', key: 'a2:failed', at: '2026-01-01T00:00:30Z' });
+  });
+});
+
+describe('failureIsTransient', () => {
+  test('a rate limit, a timeout, an upstream 5xx and an unclassified error retry', () => {
+    expect(failureIsTransient({ code: 'rate_limit', text: 'Too many requests' })).toBe(true);
+    expect(failureIsTransient({ details: { upstreamStatus: 503 }, text: 'Upstream unavailable' })).toBe(true);
+    expect(failureIsTransient({ details: { upstreamStatus: 408 }, text: 'Timed out' })).toBe(true);
+    expect(failureIsTransient({ code: 'unknown', text: 'Connection reset' })).toBe(true);
+  });
+
+  test('a provider pool cooling down retries; a provider that needs setup does not', () => {
+    expect(failureIsTransient({ details: { code: 'provider_pool_rate_limited', upstreamStatus: 429 }, text: 'Your providers are cooling down.' })).toBe(true);
+    expect(failureIsTransient({ details: { code: 'provider_key_rejected' }, text: 'The provider refused the key' })).toBe(false);
+  });
+
+  test('a key, credits, a plan limit or a long message does not', () => {
+    expect(failureIsTransient({ code: 'auth', text: 'Unauthorized' })).toBe(false);
+    expect(failureIsTransient({ code: 'context_length', text: 'Too long' })).toBe(false);
+    expect(failureIsTransient({ details: { code: 'provider_not_connected' }, text: 'Connect a provider' })).toBe(false);
+    expect(failureIsTransient({ details: { upstreamStatus: 400 }, text: 'Bad request' })).toBe(false);
+    expect(failureIsTransient({ text: 'Payment Required: Insufficient credits. Balance: -6 credits' })).toBe(false);
+    expect(failureIsTransient({ text: 'Free usage exceeded, subscribe to Go' })).toBe(false);
+  });
+
+  test('a send: billing and a missing connector last, a runtime fault retries', () => {
+    expect(sendFailureIsTransient({ kind: 'billing', message: 'Insufficient credits' })).toBe(false);
+    expect(sendFailureIsTransient({ kind: 'connector', message: 'Connect Synthetic' })).toBe(false);
+    expect(sendFailureIsTransient({ kind: 'runtime-not-ready', message: 'The computer is starting' })).toBe(true);
+    expect(sendFailureIsTransient({ kind: 'runtime-error', message: 'Network error' })).toBe(true);
+    expect(sendFailureIsTransient({ kind: 'runtime-error', message: 'Refused', gateway: { code: 'provider_key_rejected' } })).toBe(false);
   });
 });
 
@@ -388,6 +429,138 @@ describe('lastPersonText', () => {
   });
 });
 
+describe('failedTurnPrompt', () => {
+  const jay = { id: 'u-jay', name: 'Jay' };
+  const sam = { id: 'u-sam', name: 'Sam' };
+  const target = { projectId: '00000000-0000-4000-8000-000000000001', sessionId: '00000000-0000-4000-8000-000000000002' };
+  // A reference the prompt route accepts for `target` (`parseSessionAttachmentRef`).
+  const saved = `kortix-attachment://${target.projectId}/${target.sessionId}/00000000-0000-4000-8000-000000000003`;
+
+  test('Retry sends the prompt the failed reply names, not a newer one above it', () => {
+    const items = conversationItems([
+      message('p1', 'user', [text('p1-t', stampBotSender('First ask', jay))]),
+      message('p2', 'user', [text('p2-t', stampBotSender('Second ask', jay))]),
+      message('a1', 'assistant', [], { status: 'error', reply_to: 'p1', error: { code: 'timeout', message: 'Upstream timed out' } }),
+    ]);
+    expect(failedTurnPrompt(items, 'a1:failed', target, jay.id, true)).toMatchObject({ text: 'First ask', files: [] });
+    // A reply that names a prompt the chat does not hold: nothing to retry.
+    const lost = conversationItems([
+      message('p2', 'user', [text('p2-t', stampBotSender('Second ask', jay))]),
+      message('a1', 'assistant', [], { status: 'error', reply_to: 'p1', error: { code: 'timeout', message: 'Upstream timed out' } }),
+    ]);
+    expect(failedTurnPrompt(lost, 'a1:failed', target, jay.id, true)).toBeNull();
+  });
+
+  test('Retry keeps the prompt\'s files and drops its sender line', () => {
+    const items = conversationItems([
+      message('p1', 'user', [
+        text('p1-t', stampBotSender('Read this <file path="/workspace/a.pdf" mime="application/pdf" filename="a.pdf">a.pdf</file>', jay)),
+        { type: 'attachment', id: 'p1-a', mime: 'image/png', name: 'shot.png', ref: saved },
+      ]),
+      message('a1', 'assistant', [], { status: 'error', reply_to: 'p1', error: { code: 'timeout', message: 'Upstream timed out' } }),
+    ]);
+    expect(failedTurnPrompt(items, 'a1:failed', target, jay.id, true)).toMatchObject({
+      label: 'Read this',
+      text: 'Read this <file path="/workspace/a.pdf" mime="application/pdf" filename="a.pdf">a.pdf</file>',
+      files: [{ type: 'file', mime: 'image/png', url: saved, filename: 'shot.png' }],
+    });
+    // A reference the route rejects: malformed, or saved in another session. The person attaches it again.
+    const elsewhere = saved.replace(target.sessionId, '00000000-0000-4000-8000-000000000009');
+    for (const ref of ['kortix-attachment://synthetic/shot.png', elsewhere]) {
+      const items = conversationItems([
+        message('p1', 'user', [text('p1-t', stampBotSender('Look', jay)), { type: 'attachment', id: 'p1-a', mime: 'image/png', name: 'shot.png', ref }]),
+        message('a1', 'assistant', [], { status: 'error', reply_to: 'p1', error: { code: 'timeout', message: 'Upstream timed out' } }),
+      ]);
+      expect(failedTurnPrompt(items, 'a1:failed', target, jay.id, true)).toBe('reattach');
+    }
+    // An attachment with no stored reference cannot be sent again: no Retry, the person attaches it again.
+    const bare = conversationItems([
+      message('p1', 'user', [text('p1-t', stampBotSender('Look', jay)), { type: 'attachment', id: 'p1-a', mime: 'image/png', name: 'shot.png' }]),
+      message('a1', 'assistant', [], { status: 'error', reply_to: 'p1', error: { code: 'timeout', message: 'Upstream timed out' } }),
+    ]);
+    expect(failedTurnPrompt(bare, 'a1:failed', target, jay.id, true)).toBe('reattach');
+  });
+
+  test('Retry gives way to "attach again" when a file is only a browser preview or never reached the runtime', () => {
+    const failed = message('a1', 'assistant', [], { status: 'error', reply_to: 'p1', error: { code: 'timeout', message: 'Upstream timed out' } });
+    // A `blob:` url is this tab's preview: the prompt route cannot send it again.
+    const preview = conversationItems([
+      message('p1', 'user', [text('p1-t', stampBotSender('Look', jay)), { type: 'attachment', id: 'p1-a', mime: 'image/png', name: 'shot.png', url: 'blob:http://localhost/1' }]),
+      failed,
+    ]);
+    expect(failedTurnPrompt(preview, 'a1:failed', target, jay.id, true)).toBe('reattach');
+    // A file the runtime never received: a Retry of the text alone would drop it.
+    const undelivered = conversationItems([
+      message('p1', 'user', [
+        text('p1-t', stampBotSender('Read this', jay)),
+        { type: 'harness', id: 'p1-h', harness: 'pi', kind: 'undelivered_file', data: { mime: 'application/pdf', filename: 'notes.pdf' }, model_visible: false },
+      ]),
+      failed,
+    ]);
+    expect(failedTurnPrompt(undelivered, 'a1:failed', target, jay.id, true)).toBe('reattach');
+  });
+
+  test('only the last failure with no later person message retries, and only the viewer\'s own sent prompt', () => {
+    const items: ConversationItem[] = [
+      { kind: 'person', key: 'p1', text: 'First ask', at: '2026-01-01T00:00:00Z', sender: jay },
+      { kind: 'failed', key: 'f1', at: '2026-01-01T00:00:01Z', prompt: 'p1' },
+      { kind: 'person', key: 'p2', text: 'From Sam', at: '2026-01-01T00:00:02Z', sender: sam },
+      { kind: 'failed', key: 'f2', at: '2026-01-01T00:00:03Z', prompt: 'p2' },
+    ];
+    // A later person message follows f1.
+    expect(failedTurnPrompt(items, 'f1', target, jay.id, true)).toBeNull();
+    // Someone else's message: the viewer has nothing to retry there.
+    expect(failedTurnPrompt(items, 'f2', target, jay.id, true)).toBeNull();
+    expect(failedTurnPrompt(items, 'f2', target, sam.id, true)).toMatchObject({ text: 'From Sam', files: [] });
+    expect(failedTurnPrompt(items, 'missing', target, jay.id, true)).toBeNull();
+    // A reply with no `reply_to` answers the nearest person message above it; an unsent one gives null.
+    const unsent: ConversationItem[] = [
+      { kind: 'person', key: 'p3', text: 'Never sent', at: '2026-01-01T00:00:04Z', sender: jay, unsent: null },
+      { kind: 'failed', key: 'f3', at: '2026-01-01T00:00:05Z' },
+    ];
+    expect(failedTurnPrompt(unsent, 'f3', target, jay.id, true)).toBeNull();
+  });
+});
+
+describe('learnSendIds', () => {
+  test('a send keeps every id it went under, after its rows leave the inbox', () => {
+    const queued = learnSendIds(new Map(), [{ client_message_id: 'c1', message_id: 'w1' }], []);
+    expect([...queued.get('c1')!]).toEqual(['w1']);
+    // The server re-mints at delivery; the `sent` row pairs the wire id with the log's id.
+    const delivered = learnSendIds(queued, [], [{ message_id: 'm1', wire_message_id: 'w1' }, { message_id: 'm2', wire_message_id: 'w9' }]);
+    expect([...delivered.get('c1')!].sort()).toEqual(['m1', 'w1']);
+    expect(delivered.size).toBe(1);
+    // The rows are gone: the pairing stays, and nothing new returns the same map.
+    expect(learnSendIds(delivered, [], [])).toBe(delivered);
+  });
+
+  test('a send first seen as delivered, or already in the log, still matches by the id it went under', () => {
+    const sends = [{ id: 'c1', wire: 'w1' }];
+    // No inbox row was ever seen: the send's own wire id is known from the start.
+    const known = learnSendIds(new Map(), [], [], sends);
+    expect([...known.get('c1')!]).toEqual(['w1']);
+    // The `sent` row is the first sign of it: its re-minted id joins the send.
+    const delivered = learnSendIds(new Map(), [], [{ message_id: 'm1', wire_message_id: 'w1' }], sends);
+    expect([...delivered.get('c1')!].sort()).toEqual(['m1', 'w1']);
+    expect(learnSendIds(delivered, [], [], sends)).toBe(delivered);
+  });
+
+  test('a send first seen after the log holds it under a re-minted id pairs by its client id', () => {
+    const sends = [{ id: 'c1', wire: 'w1' }];
+    // The log holds it, so `sent` is empty; the `paired` row names no wire id the view knows: only the client id links it.
+    const journaled = learnSendIds(new Map(), [], [], sends, [{ client_message_id: 'c1', message_id: 'm1', wire_message_id: null }]);
+    expect([...journaled.get('c1')!].sort()).toEqual(['m1', 'w1']);
+    expect(learnSendIds(journaled, [], [], sends, [{ client_message_id: 'c1', message_id: 'm1', wire_message_id: null }])).toBe(journaled);
+    // Another person's send: its pairing never enters this view.
+    expect(learnSendIds(journaled, [], [], sends, [{ client_message_id: 'c9', message_id: 'm9', wire_message_id: null }])).toBe(journaled);
+    // A `sent` row with the client id still pairs, before the log holds it.
+    const queued = learnSendIds(new Map(), [], [{ message_id: 'm1', wire_message_id: null, client_message_id: 'c1' }], sends);
+    expect([...queued.get('c1')!].sort()).toEqual(['m1', 'w1']);
+    // An older API sends no client id and no `paired`: nothing pairs, and nothing breaks.
+    expect([...learnSendIds(new Map(), [], [{ message_id: 'm2' }], sends).get('c1')!]).toEqual(['w1']);
+  });
+});
+
 describe('replies', () => {
   test('a reply parses into the quote and the person text', () => {
     expect(parseReply('<reply_context>Your flight is at 9.</reply_context>\nMove it to noon')).toEqual({
@@ -438,17 +611,85 @@ describe('replies', () => {
   });
 });
 
+describe('runPartCorners', () => {
+  const bot = (key: string): ConversationItem => ({ kind: 'bot', key, text: key, at: '2026-01-01T00:00:00Z', streaming: false });
+  const chip: ConversationItem = { kind: 'remind', key: 'c', at: '2026-01-01T00:00:00Z', text: 'Stretch', reminderId: 'reminder.0123456789ab' };
+  const fired: ConversationItem = { kind: 'reminder', key: 'r', at: '2026-01-01T00:00:00Z', text: 'Stretch', recurring: false };
+
+  test('a chip joins nothing: the bubble under it is round all over', () => {
+    expect(runPartCorners([chip, bot('b1')], 'start')).toEqual([[], ['rounded-2xl']]);
+  });
+
+  test('a reminder caption ends the run above it and starts the run under it', () => {
+    expect(runPartCorners([bot('b1'), bot('b2'), fired, bot('b3')], 'start')).toEqual([
+      ['rounded-2xl rounded-bl-md'],
+      ['rounded-2xl rounded-tl-md'],
+      [],
+      ['rounded-2xl'],
+    ]);
+  });
+
+  test('a run of bubbles alone is the bubble corners', () => {
+    expect(runPartCorners([bot('b1'), bot('b2'), bot('b3')], 'end')).toEqual([0, 1, 2].map((i) => [bubbleCorners(i, 3, 'end')]));
+    expect(runPartCorners([], 'start')).toEqual([]);
+  });
+});
+
+describe('a reminder the Bot set', () => {
+  const shell = (command: string, output: string, status: 'complete' | 'error' = 'complete'): SessionLogBlock => ({
+    type: 'tool_call',
+    id: 'c1',
+    call_id: 'c1',
+    name: 'bash',
+    kind: 'bash',
+    input: { command },
+    status,
+    result: { content: [{ type: 'text', text: output }], is_error: status === 'error' },
+    started_at: '2026-01-01T00:00:05Z',
+    ended_at: '2026-01-01T00:00:06Z',
+  });
+  const set = (command: string, output = '✓ Reminder set (reminder.0123456789ab): 2026-01-01 00:00:35 UTC.') => reminderSet(shell(command, output) as never);
+
+  test('reads the id from the answer and the text from the command', () => {
+    expect(set('kortix board remind "Time to stretch." --in 30s')).toEqual({ id: 'reminder.0123456789ab', text: 'Time to stretch.' });
+    expect(set("kortix board remind --every 1d 'Post the synthetic standup note'")).toEqual({ id: 'reminder.0123456789ab', text: 'Post the synthetic standup note' });
+    expect(set('cd /workspace && kortix board remind "Say \\"hi\\" to Ada" --at 2026-01-02T09:00:00Z --json | cat')).toMatchObject({ text: 'Say "hi" to Ada' });
+    expect(set('kortix board remind --in 5m -- "-1 on the synthetic plan"')).toMatchObject({ text: '-1 on the synthetic plan' });
+  });
+
+  test('reads the --json answer', () => {
+    expect(set('kortix board remind "$TEXT" --in 30s --json', '{"id":"reminder.0123456789ab","prompt":"Check the synthetic invoice"}')).toEqual({
+      id: 'reminder.0123456789ab',
+      text: 'Check the synthetic invoice',
+    });
+  });
+
+  test('a list, a cancel, a refused call and a paused workspace set nothing', () => {
+    expect(set('kortix board remind ls', 'reminder.0123456789ab  2026-01-01 00:00:35 UTC')).toBeNull();
+    expect(set('kortix board remind cancel reminder.0123456789ab', '✓ Reminder reminder.0123456789ab cancelled.')).toBeNull();
+    expect(set('kortix board remind "Stretch" --in 30s', '! Saved (reminder.0123456789ab), but triggers are paused for this workspace')).toBeNull();
+    expect(reminderSet(shell('kortix board remind "Stretch" --in 30s', 'Reminder set (reminder.0123456789ab)', 'error') as never)).toBeNull();
+    expect(set('echo "Reminder set (reminder.0123456789ab)"')).toBeNull();
+  });
+
+  test('the chat draws it as one chip above the line that confirms it', () => {
+    const items = conversationItems([
+      message('p', 'user', [text('t', 'remind me in 30 sec to stretch')]),
+      message('a', 'assistant', [text('t1', 'Setting it.'), shell('kortix board remind "Time to stretch." --in 30s', 'Reminder set (reminder.0123456789ab): soon.'), text('t2', "Set. I'll remind you in 30 seconds.")]),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual(['person', 'remind', 'bot']);
+    expect(items[1]).toEqual({ kind: 'remind', key: 'a:c1', at: '2026-01-01T00:00:05Z', text: 'Time to stretch.', reminderId: 'reminder.0123456789ab' });
+    expect(items[2]).toMatchObject({ text: "Set. I'll remind you in 30 seconds." });
+  });
+});
+
 describe('bubbleCorners', () => {
   test('a bubble on its own is round all over', () => {
-    expect(bubbleCorners(0, 1)).toBe('rounded-xl');
+    expect(bubbleCorners(0, 1, 'start')).toBe('rounded-2xl');
   });
-  test('a run keeps its outer corners round and its joins small', () => {
-    expect([0, 1, 2].map((i) => bubbleCorners(i, 3))).toEqual([
-      'rounded-t-xl rounded-b-sm',
-      'rounded-sm',
-      'rounded-t-sm rounded-b-xl',
-    ]);
-    expect([0, 1].map((i) => bubbleCorners(i, 2))).toEqual(['rounded-t-xl rounded-b-sm', 'rounded-t-sm rounded-b-xl']);
+  test('a run joins only on the side of its speaker', () => {
+    expect([0, 1, 2].map((i) => bubbleCorners(i, 3, 'start'))).toEqual(['rounded-2xl rounded-bl-md', 'rounded-2xl rounded-l-md', 'rounded-2xl rounded-tl-md']);
+    expect([0, 1].map((i) => bubbleCorners(i, 2, 'end'))).toEqual(['rounded-2xl rounded-br-md', 'rounded-2xl rounded-tr-md']);
   });
 });
 
@@ -589,10 +830,25 @@ describe('tasks the Bot handed off', () => {
   const person = (key: string, at: string): ConversationItem => ({ kind: 'person', key, text: key, at, sender: null });
   const bot = (key: string, at: string): ConversationItem => ({ kind: 'bot', key, text: key, at, streaming: false });
 
-  test('a task lands at the end of the reply that started it, before the next person message', () => {
+  test('a task lands in the reply that started it: above the line the Bot said after it, before the next person message', () => {
     const items = [person('p1', '2026-01-01T10:00:00Z'), bot('b1', '2026-01-01T10:00:20Z'), person('p2', '2026-01-01T10:05:00Z')];
     const out = withTasks(items, [run('r1', '2026-01-01T10:00:15Z')], 'chat-1');
-    expect(out.map((item) => item.key)).toEqual(['p1', 'b1', 'task:r1', 'p2']);
+    expect(out.map((item) => item.key)).toEqual(['p1', 'task:r1', 'b1', 'p2']);
+  });
+
+  test('the chip keeps its place when the line arrives after it', () => {
+    const task = [run('r1', '2026-01-01T10:00:15Z')];
+    expect(withTasks([person('p1', '2026-01-01T10:00:00Z')], task, 'chat-1').map((item) => item.key)).toEqual(['p1', 'task:r1']);
+    expect(withTasks([person('p1', '2026-01-01T10:00:00Z'), bot('b1', '2026-01-01T10:00:20Z')], task, 'chat-1').map((item) => item.key)).toEqual(['p1', 'task:r1', 'b1']);
+    // Two tasks from the Tasks panel, no person message between: each chip stays above its own outcome.
+    const two = [run('r1', '2026-01-01T10:00:15Z'), run('r2', '2026-01-01T10:05:00Z')];
+    const lines = [person('p1', '2026-01-01T10:00:00Z'), bot('b1', '2026-01-01T10:01:00Z'), bot('b2', '2026-01-01T10:06:00Z')];
+    expect(withTasks(lines, two, 'chat-1').map((item) => item.key)).toEqual(['p1', 'task:r1', 'b1', 'task:r2', 'b2']);
+  });
+
+  test('a task started long after the last line stays under that line', () => {
+    const items = [person('p1', '2026-01-01T10:00:00Z'), bot('b1', '2026-01-01T10:00:20Z')];
+    expect(withTasks(items, [run('r1', '2026-01-01T10:30:00Z')], 'chat-1').map((item) => item.key)).toEqual(['p1', 'b1', 'task:r1']);
   });
 
   test('only child runs of this chat session count; a later task goes last', () => {
@@ -655,5 +911,53 @@ describe('what a finished task delivered', () => {
     } as never;
     const [task] = withTasks([], [run], 'chat-1', new Map([['child-1', { title: 'Clone portfolio into HTML', files: ['/drives/bot/Files/clone.html'], ports: [] }]]));
     expect(task).toMatchObject({ kind: 'task', report: { title: 'Clone portfolio into HTML' } });
+  });
+});
+
+describe('a reminder that fired into the chat', () => {
+  const ada = { id: 'user-a', name: 'Synthetic Ada' };
+  const fired = (prompt: string, recurring = false) => reminderPromptText({ id: 'reminder.0123456789ab', recurring, prompt });
+
+  test('a fire is a reminder item with its text, never a person bubble', () => {
+    const items = conversationItems([message('r', 'user', [text('t', fired('Remind me about: the synthetic invoice'))])]);
+    expect(items).toEqual([{ kind: 'reminder', key: 'r', at: '2026-01-01T00:00:00Z', text: 'Remind me about: the synthetic invoice', recurring: false }]);
+  });
+
+  test("a person's reminder fires with their sender line: still a reminder, the sender line dropped", () => {
+    const message_ = message('r', 'user', [text('t', stampBotSender(fired('Check the synthetic report', true), ada))]);
+    expect(reminderMessage(message_)).toEqual({ text: 'Check the synthetic report', recurring: true });
+    expect(conversationItems([message_])).toMatchObject([{ kind: 'reminder', recurring: true }]);
+  });
+
+  test('a person message that only mentions a reminder stays a person message', () => {
+    const items = conversationItems([message('p', 'user', [text('t', 'remind me in 30 sec')])]);
+    expect(items).toMatchObject([{ kind: 'person', text: 'remind me in 30 sec' }]);
+    expect(reminderMessage(message('p', 'user', [text('t', 'remind me in 30 sec')]))).toBeNull();
+  });
+
+  test('a reminder starts a run: the reply above it stays apart, the answer to it joins it', () => {
+    const items: ConversationItem[] = [
+      { kind: 'bot', key: 'b1', text: 'b1', at: '2026-12-02T10:00:00Z', streaming: false },
+      { kind: 'reminder', key: 'r1', text: 'r1', at: '2026-12-02T10:01:00Z', recurring: false },
+      { kind: 'bot', key: 'b2', text: 'b2', at: '2026-12-02T10:01:10Z', streaming: false },
+    ];
+    const rows = conversationRows(items);
+    expect(rows.map((row) => (row.type === 'time' ? 'time' : `${row.side}:${row.items.map((item) => item.key).join(',')}`))).toEqual([
+      'time',
+      'bot:b1',
+      'bot:r1,b2',
+    ]);
+  });
+
+  test('a reply that failed after a reminder offers no Retry of an older person message', () => {
+    const items = conversationItems([
+      message('p', 'user', [text('t', 'Draft the synthetic note')]),
+      message('b', 'assistant', [text('t', 'Drafted.')], { completed_at: '2026-01-01T00:00:31Z' }),
+      message('r', 'user', [text('t', fired('Check the synthetic note'))], { created_at: '2026-01-01T00:10:00Z' }),
+      message('f', 'assistant', [], { status: 'error', created_at: '2026-01-01T00:10:01Z', completed_at: '2026-01-01T00:10:02Z' }),
+    ]);
+    const failed = items.find((item) => item.kind === 'failed');
+    expect(failed).toBeDefined();
+    expect(failedTurnPrompt(items, failed!.key, { projectId: 'p', sessionId: 's' })).toBeNull();
   });
 });

@@ -52,6 +52,9 @@ export LC_ALL
 
 zero=0000000000000000000000000000000000000000
 dir=packages/db/migrations
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+compat_manifest="$script_dir/../packages/db/upstream-sync-compat.sha256"
+compat_predecessor="$dir/20261130162831188_session_message_reactions_workspace_twin_fk.sql"
 mode=push
 case "${1:-}" in
   --staged) mode=staged ;;
@@ -148,6 +151,18 @@ newest_file() {
   done | sort | tail -n 1
 }
 
+# Pinned SHA-256 check for the 2026-12-16 custom/upstream historical divergence
+# window. Only files whose exact immutable blob digest matches the checked-in
+# manifest (and only when the base already carries the sync predecessor) may
+# cross the merge boundary; any other or modified older file fails closed.
+is_pinned_sync_compat() {
+  [ -r "$compat_manifest" ] || return 1
+  [ -n "$base" ] && git cat-file -e "$base:$compat_predecessor" 2>/dev/null || return 1
+  blob_hash=$(git cat-file blob "$1:$2" 2>/dev/null | (sha256sum 2>/dev/null || shasum -a 256 2>/dev/null) | awk '{print $1}')
+  [ -n "$blob_hash" ] || return 1
+  grep -Fxq "$blob_hash  $2" "$compat_manifest"
+}
+
 # The base: the commit whose migrations are already merged.
 base=""
 base_newest=""
@@ -158,7 +173,7 @@ if [ "$mode" = merged ]; then
   fi
   [ -z "$base" ] || base_newest=$(newest_file "$base")
 else
-  for ref in refs/remotes/origin/dev refs/remotes/upstream/dev; do
+  for ref in refs/remotes/custom/dev refs/remotes/origin/dev refs/remotes/upstream/dev; do
     sha=$(git rev-parse -q --verify "$ref") || continue
     f=$(newest_file "$sha")
     [ -n "$f" ] || continue
@@ -171,13 +186,21 @@ fi
 base_max=""
 [ -z "$base_newest" ] || base_max=$(stamp "$base_newest")
 
-# The migrations this commit, push or merge adds, one path per line.
+# The migrations this commit, push or merge adds, "<rev> <path>" per line.
 new_files() {
   case $mode in
-    staged) printf '%s\n' "$staged_new" ;;
+    staged)
+      printf '%s\n' "$staged_new" | while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        printf 'STAGED %s\n' "$f"
+      done
+      ;;
     merged)
       [ -z "$base" ] || git -c core.quotePath=true diff --no-renames --diff-filter=A --name-only "$base...HEAD" -- \
-        "$dir/*.sql" "$dir/*.concurrent.ts"
+        "$dir/*.sql" "$dir/*.concurrent.ts" | while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        printf 'HEAD %s\n' "$f"
+      done
       ;;
     push)
       while read -r _ local_sha remote_ref _; do
@@ -185,11 +208,17 @@ new_files() {
         [ "$remote_ref" != refs/heads/dev ] || continue
         if [ -n "$base" ]; then
           git -c core.quotePath=true diff --no-renames --diff-filter=A --name-only "$base...$local_sha" -- \
-            "$dir/*.sql" "$dir/*.concurrent.ts"
+            "$dir/*.sql" "$dir/*.concurrent.ts" | while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            printf '%s %s\n' "$local_sha" "$f"
+          done
         else
           # No dev ref to diff against: the commits on no remote are the new ones.
           git -c core.quotePath=true log --no-renames --diff-filter=A --name-only --format= \
-            "$local_sha" --not --remotes -- "$dir/*.sql" "$dir/*.concurrent.ts"
+            "$local_sha" --not --remotes -- "$dir/*.sql" "$dir/*.concurrent.ts" | while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            printf '%s %s\n' "$local_sha" "$f"
+          done
         fi
       done
       ;;
@@ -197,14 +226,19 @@ new_files() {
 }
 
 # "<kind> <seconds ahead> <file>" per finding, number first.
-found=$(new_files | sort -u | while IFS= read -r f; do
+found=$(new_files | sort -u | while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  rev=${line%% *}
+  f=${line#* }
   [ -n "$f" ] || continue
   valid_name "$f" || { printf 'invalid 0 %s\n' "$f"; continue; }
   # The base already runs this exact file (migrations are immutable): a merge of
   # dev, or a stage-fix branch that cherry-picks a dev fix, adds nothing new.
   if [ -n "$base" ] && git cat-file -e "$base:$f" 2>/dev/null; then continue; fi
   ts=$(stamp "$f")
-  [ "$mode" = staged ] || [ -z "$base_max" ] || [ "$ts" -gt "$base_max" ] || printf 'order 0 %s\n' "$f"
+  if [ "$mode" != staged ] && [ -n "$base_max" ] && [ "$ts" -le "$base_max" ]; then
+    is_pinned_sync_compat "$rev" "$f" || printf 'order 0 %s\n' "$f"
+  fi
   # --merged checks the clock on HEAD's whole tree below.
   [ "$mode" != merged ] || continue
   ahead=$(ahead_of_now "$ts" 2>/dev/null || true)

@@ -1,16 +1,13 @@
 /**
- * Sandbox file hooks. Reads and the rename/delete verbs go through the
- * `@kortix/sdk` file client, each call naming its sandbox with `baseUrl`. The
- * `{ uri }` multipart upload goes through the SDK's `uploadNativeFile`. The
- * download to disk streams natively (bytes never enter the JS heap) with the
- * SDK's `fileDownloadRequest` URL and headers.
+ * Sandbox file hooks. Reads go through the `@kortix/sdk` file client, each
+ * call naming its sandbox with `baseUrl`. The download to disk streams
+ * natively (bytes never enter the JS heap) with the SDK's `fileDownloadRequest`
+ * URL and headers.
  */
 
-import { useMutation, useQuery, useQueryClient, type UseMutationOptions, type UseQueryOptions } from '@tanstack/react-query';
+import { useQuery, type UseQueryOptions } from '@tanstack/react-query';
 import * as FileSystem from 'expo-file-system/legacy';
-import { deleteFile, fileDownloadRequest, listFiles, readBlob, readFile, renameFile, uploadNativeFile, type UploadResult } from '@kortix/sdk';
-import type { SandboxFile } from '@/api/types';
-import { normalizeFilenameToNFC } from './utils';
+import { fileDownloadRequest, readBlob, readFile } from '@kortix/sdk';
 
 // ============================================================================
 // Query Keys
@@ -27,31 +24,6 @@ export const fileKeys = {
 // ============================================================================
 // Reads
 // ============================================================================
-
-/** List a sandbox directory. */
-export function useSandboxFiles(
-  sandboxUrl: string | undefined,
-  path: string = '/workspace',
-  options?: Omit<UseQueryOptions<SandboxFile[], Error>, 'queryKey' | 'queryFn'>
-) {
-  return useQuery({
-    queryKey: fileKeys.list(sandboxUrl || '', path),
-    queryFn: async () => {
-      if (!sandboxUrl) throw new Error('No sandbox URL');
-      const nodes = await listFiles(path, sandboxUrl);
-      return nodes.map((node): SandboxFile => ({ name: node.name, path: node.path, type: node.type }));
-    },
-    enabled: !!sandboxUrl,
-    staleTime: 5_000,
-    gcTime: 2 * 60_000,
-    retry: (count, error) => {
-      const status = (error as { status?: number } | null)?.status;
-      if (status === 404 || status === 403) return false;
-      return count < 2;
-    },
-    ...options,
-  });
-}
 
 /** Read a file's text. A binary file comes back as its base64 string. */
 export function useSandboxFileContent(
@@ -133,92 +105,6 @@ export async function downloadSandboxFileForPreview(
   const uri = await downloadSandboxFileToCache(sandboxUrl, filePath, `preview-${Date.now()}-${previewSeq}-${safe}`);
   const info = await FileSystem.getInfoAsync(uri);
   return { uri, size: info.exists ? info.size : undefined };
-}
-
-/**
- * Upload a file from the device: POST {sandboxUrl}/file/upload with a `{ uri }` part.
- */
-export function useUploadSandboxFile(
-  options?: UseMutationOptions<
-    UploadResult[],
-    Error,
-    { sandboxUrl: string; file: { uri: string; name: string; type: string }; targetPath: string }
-  >
-) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ sandboxUrl, file, targetPath }) =>
-      uploadNativeFile(
-        { uri: file.uri, name: normalizeFilenameToNFC(file.name), type: file.type },
-        targetPath,
-        sandboxUrl,
-      ),
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: fileKeys.sandbox(variables.sandboxUrl),
-        refetchType: 'all',
-      });
-    },
-    ...options,
-  });
-}
-
-/**
- * Write (create or OVERWRITE) a text file.
- *
- * /file/upload never overwrites: it suffixes on collision. So the new content
- * goes up under a unique temp name in the same directory and is then renamed
- * onto the target. The rename overwrites atomically, so the file is never
- * missing; when the rename fails the temp upload is removed.
- */
-export function useWriteSandboxFile(
-  options?: UseMutationOptions<
-    { path: string },
-    Error,
-    { sandboxUrl: string; path: string; content: string }
-  >
-) {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({ sandboxUrl, path: fullPath, content }) => {
-      const slash = fullPath.lastIndexOf('/');
-      const dir = slash >= 0 ? fullPath.slice(0, slash) : '';
-      const name = slash >= 0 ? fullPath.slice(slash + 1) : fullPath;
-      const tempName = `${name}.ktx-save-${Date.now()}`;
-      const remoteTemp = dir ? `${dir}/${tempName}` : tempName;
-
-      // 1. Stage the new content as a local temp file (decoupled from the
-      //    multipart filename, which is what the server uses for the dest path).
-      const localUri = `${FileSystem.cacheDirectory}ktx-edit-${Date.now()}.tmp`;
-      await FileSystem.writeAsStringAsync(localUri, content);
-
-      try {
-        // 2. Upload to the unique temp name → lands exactly at {dir}/{tempName}.
-        await uploadNativeFile({ uri: localUri, name: tempName, type: 'text/plain' }, dir, sandboxUrl);
-
-        // 3. Rename temp → target (atomic overwrite).
-        try {
-          await renameFile(remoteTemp, fullPath, sandboxUrl);
-        } catch (error) {
-          // Best-effort: drop the orphaned temp so it doesn't litter the tree.
-          deleteFile(remoteTemp, sandboxUrl).catch(() => {});
-          throw error;
-        }
-        return { path: fullPath };
-      } finally {
-        FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
-      }
-    },
-    onSuccess: (_, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: fileKeys.sandbox(variables.sandboxUrl),
-        refetchType: 'all',
-      });
-    },
-    ...options,
-  });
 }
 
 // ============================================================================

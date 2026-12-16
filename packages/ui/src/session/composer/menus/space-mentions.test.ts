@@ -8,7 +8,7 @@ const source: SpaceMentionSource = {
     { userId: 'u2', name: 'Bo Chen', token: 'Bo Chen', secondary: 'Member' },
   ],
   agents: [
-    { name: 'mykortix', label: 'My Kortix', description: 'Routes each task' },
+    { name: 'mykortix', label: 'My Kortix', description: 'Does the work itself' },
     { name: 'worker', label: 'Worker', description: 'General-purpose' },
   ],
   labels: { people: 'People', agents: 'Agents' },
@@ -23,7 +23,7 @@ describe("a space's @ menu", () => {
       ['Bo Chen', 'Bo Chen', 'person'],
     ]);
     expect(sections[1]!.items.map((r) => [r.label, r.value, r.description])).toEqual([
-      ['My Kortix', 'mykortix', 'Routes each task'],
+      ['My Kortix', 'mykortix', 'Does the work itself'],
       ['Worker', 'worker', 'General-purpose'],
     ]);
     expect(sections.flatMap((s) => s.items).map((r) => r.index)).toEqual([0, 1, 2, 3]);

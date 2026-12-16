@@ -371,6 +371,17 @@ export interface CreateProjectSessionInput {
    * with 404 `group_not_found`.
    */
   group_id?: string | null;
+  /**
+   * Which of your own Files folder the session sees, as paths relative to it
+   * (`['plan.md', 'notes/']`): a picked folder mounts, a picked file arrives
+   * as a copy whose saves go back to Files. `[]`: none of your files. `null`:
+   * your whole folder. Your `Memory` folder stays in every scope. Omitted: your saved default for the agent
+   * (`setAgentFileScope`), else your whole folder. Only with the workspace's
+   * `path_access` flag on; off, the API refuses a list (400
+   * `file_scope_unavailable`) and `null` changes nothing. The session's metadata `file_scope.paths`
+   * reads it back.
+   */
+  file_scope?: string[] | null;
   base_ref?: string;
   agent_name?: string;
   /** Slug of the sandbox template to boot from. Defaults to "default". */
@@ -675,6 +686,7 @@ export async function setWorkspaceSessionSharing(
     await backendApi.put<ProjectSession>(
       `/workspaces/${projectId}/sessions/${sessionId}/sharing`,
       intent,
+      { deadlineCoversBody: true, showErrors: false },
     ),
   );
 }
@@ -1638,11 +1650,16 @@ export async function createSessionPrompt(
  * `initial_prompt`: it left the inbox at delivery and is in the log once the box journals it.
  * `message_id` is the id the log will hold it under. `prompt_id` is null for an
  * `initial_prompt`. Listed by `GET …/prompts` `sent` and the `kortix.control.queue` frame.
+ * It leaves the list as soon as the log holds `message_id`. To pair a send with its placed
+ * id after that, read `paired`.
  */
 export interface SessionSentPrompt {
+  /** The placed message id: the id the log holds (or will hold) the prompt under, after any re-mint. */
   message_id: string;
   /** The id the prompt was sent under (the host's optimistic message), when it differs. Absent from an older API. */
   wire_message_id?: string | null;
+  /** The id the host named the send with (`clientMessageId`). Null for an `initial_prompt`; absent from an older API. */
+  client_message_id?: string | null;
   prompt_id: string | null;
   text: string;
   attachments: Array<{ filename: string; mime: string }>;
@@ -1653,13 +1670,26 @@ export interface SessionSentPrompt {
 /** Every prompt this session still owes the user, oldest first. Delivered
  *  prompts are omitted — they are in the transcript. `observed_at` is the
  *  SERVER's clock captured BEFORE the read: the ordering stamp this snapshot
- *  ranks with against other server observations. Absent from older servers. */
+ *  ranks with against other server observations. Absent from older servers.
+ *  `paired`: each send delivered in the last 2 min under a `clientMessageId`,
+ *  with the id the log holds it under, held or not. Ids only: never drawn.
+ *  Absent from older servers. */
 export async function listSessionPrompts(
   projectId: string,
   sessionId: string,
-): Promise<{ prompts: SessionPrompt[]; sent?: SessionSentPrompt[]; observed_at?: string }> {
+): Promise<{
+  prompts: SessionPrompt[];
+  sent?: SessionSentPrompt[];
+  paired?: Array<{ client_message_id: string; message_id: string; wire_message_id: string | null }>;
+  observed_at?: string;
+}> {
   return unwrap(
-    await backendApi.get<{ prompts: SessionPrompt[]; sent?: SessionSentPrompt[]; observed_at?: string }>(
+    await backendApi.get<{
+      prompts: SessionPrompt[];
+      sent?: SessionSentPrompt[];
+      paired?: Array<{ client_message_id: string; message_id: string; wire_message_id: string | null }>;
+      observed_at?: string;
+    }>(
       `/workspaces/${projectId}/sessions/${sessionId}/prompts`,
       // A background poll: a failed tick must not toast every second.
       { showErrors: false },
@@ -1930,6 +1960,41 @@ export async function restartWorkspaceSession(
 
 /** @deprecated Use `restartWorkspaceSession`. Kept permanently. */
 export const restartProjectSession = restartWorkspaceSession;
+
+/** What `resizeWorkspaceSession` asks for: at least one field, whole numbers of at least 1. */
+export interface SessionResizeInput {
+  /** vCPU. */
+  cpu?: number;
+  /** Memory in GB. */
+  memory?: number;
+  /** Disk in GB. The disk only grows. */
+  disk?: number;
+}
+
+/** The answer of `resizeWorkspaceSession`. Memory and disk in GB. */
+export interface SessionResizeResult {
+  size: { cpu: number; memoryGb: number; diskGb: number };
+  /** `202`: the running computer restarts at `size`; /workspace is kept. */
+  restarting?: boolean;
+  /** `200` with `false`: nothing restarted (the same size, or no computer yet: its next one gets `size`). */
+  restarted?: boolean;
+}
+
+/**
+ * Give a session's computer another size. A running computer restarts at it:
+ * files in /workspace are kept, running processes stop, and a turn that ran
+ * continues after the restart. A refusal rejects with an `ApiError`: 400
+ * `invalid_session_size`, `session_size_over_max` (past 16 vCPU / 32 GB /
+ * 100 GB) or `disk_shrink_unsupported`; 403 `session_token_other_session` (a
+ * session token resizes only its own session) or `session_size_over_cap` (an
+ * agent past 8 vCPU / 16 GB / 100 GB, or the workspace default environment's
+ * size when larger); 409 `operation_in_progress`.
+ */
+export async function resizeWorkspaceSession(projectId: string, sessionId: string, input: SessionResizeInput) {
+  return unwrap(
+    await backendApi.post<SessionResizeResult>(`/workspaces/${projectId}/sessions/${sessionId}/resize`, input),
+  );
+}
 
 /** Manual pause: stops the running sandbox in place, resumable via start(). */
 export async function stopWorkspaceSession(projectId: string, sessionId: string) {

@@ -419,6 +419,10 @@ function getSubscriptionStatus(sub: CreditAccountRow, tierName: string, isAdmin:
  */
 function periodEndSeconds(sub: CreditAccountRow, tierName: string): number | null {
   if (tierName !== 'credits' || !sub?.stripeSubscriptionId || !sub.billingCycleAnchor) return null;
+  // A trial's anchor is its end, still ahead: the trial is the current period
+  // and the first charge falls on the anchor itself (KRTX-5516).
+  const anchorMs = new Date(sub.billingCycleAnchor).getTime();
+  if (anchorMs > Date.now()) return Math.floor(anchorMs / 1000);
   const start = currentPeriodStart(sub.billingCycleAnchor);
   if (!start) return null;
   // A period is at most 31 days, so 32 days past its start lands in the next one.

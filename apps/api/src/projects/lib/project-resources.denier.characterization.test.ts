@@ -69,7 +69,9 @@ const CONFIG = {
 
 /** The request's actor: a service account bearer, which IAM must see as one (never re-derived from a user id). */
 const ACTOR: Actor = { userId: USER, accountId: ACCOUNT, credential: { kind: 'service_account', serviceAccountId: USER }, ctx: {} };
-const CTX = { actor: ACTOR, projectId: PROJECT };
+/** The project row the request loaded: `path_access` off, so the scope is IAM's alone. */
+const ROW = { projectId: PROJECT, accountId: ACCOUNT, metadata: {}, manifestPath: null, defaultBranch: 'main' } as unknown as Parameters<typeof denierFromConfig>[1]['row'];
+const CTX = { actor: ACTOR, projectId: PROJECT, row: ROW };
 
 /** The files the default legacy OpenCode folders can hold the prompt of the agent `name` in. */
 const legacyFolderFiles = (name: string) => [

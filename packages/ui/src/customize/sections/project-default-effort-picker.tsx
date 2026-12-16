@@ -77,9 +77,8 @@ export function ProjectDefaultEffortPicker({ projectId }: { projectId: string })
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
-          // The model picker beside it is `secondary` `xs`: one height in the header.
+          // A page-header control: the default 33px, the height of the model picker beside it.
           variant="secondary"
-          size="xs"
           aria-label={label}
           title={label}
           disabled={projectQuery.isLoading || mutation.isPending}
@@ -87,7 +86,8 @@ export function ProjectDefaultEffortPicker({ projectId }: { projectId: string })
         >
           <EffortIcon value={current} />
           <span>{current ? effortLabel(current) : t('defaultEffortAutomatic')}</span>
-          <CaretDownIcon />
+          {/* The model picker's caret is 12px: the pair reads as one control. */}
+          <CaretDownIcon className="size-3" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">

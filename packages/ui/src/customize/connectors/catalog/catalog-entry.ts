@@ -188,6 +188,16 @@ export function connectedCatalogKeys(connectors: readonly AdminConnector[]): Rea
   return keys;
 }
 
+/** The workspace's connector a card stands for, by the same join as `connectedCatalogKeys`. */
+export function connectorForEntry<T extends Pick<AdminConnector, 'slug' | 'name' | 'status'>>(entry: CatalogEntry, connectors: readonly T[]): T | null {
+  const tokens = new Set([foldKey(entry.slug), foldKey(entry.name)]);
+  return (
+    connectors.find(
+      (c) => c.status !== 'needs_auth' && (tokens.has(foldKey(c.slug)) || (Boolean(c.name?.trim()) && tokens.has(foldKey(c.name)))),
+    ) ?? null
+  );
+}
+
 export function isCatalogEntryConnected(
   entry: CatalogEntry,
   connectedKeys: ReadonlySet<string>,

@@ -39,7 +39,7 @@ export function EventAppsStrip({
               type="button"
               disabled={disabled}
               onClick={() => onPick(app)}
-              className="hover:bg-accent/50 duration-fast flex w-full cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-left transition-colors disabled:cursor-default disabled:opacity-60"
+              className="hover:bg-accent/50 duration-fast flex w-full cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors disabled:cursor-default disabled:opacity-60"
             >
               <AppGlyphTile />
               <span className="min-w-0 flex-1">

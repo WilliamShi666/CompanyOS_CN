@@ -1,6 +1,10 @@
 #!/usr/bin/env bun
 import { loadFileSet } from './load-file-set';
 import { isMigrationFile } from './migration-files';
+import {
+  SYNC_WINDOW_PREDECESSOR,
+  verifiedUpstreamSyncMigrationFiles,
+} from './upstream-sync-ledger-compat';
 import { closeSync, openSync, readFileSync, readSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -515,12 +519,21 @@ export function lintMigration(filename: string, raw: string, options: LintOption
  * (incident #8846). db-migrations.yml checks this only after the merge; this is
  * the same rule in the local lint, the pre-merge gate.
  */
-export function lintMigrationSequence(local: string[], merged: string[]): string[] {
+export function lintMigrationSequence(
+  local: string[],
+  merged: string[],
+  verifiedCompatFiles?: ReadonlySet<string>,
+): string[] {
   const mergedSet = new Set(merged);
   const mergedMax = merged.map((f) => TS_RE.exec(f)?.[1]).filter(Boolean).sort().at(-1);
   if (!mergedMax) return [];
+  const allowKnownSyncCompat =
+    verifiedCompatFiles !== undefined &&
+    verifiedCompatFiles.size > 0 &&
+    mergedSet.has(`${SYNC_WINDOW_PREDECESSOR}.sql`);
   return local
     .filter((f) => !mergedSet.has(f))
+    .filter((f) => !(allowKnownSyncCompat && verifiedCompatFiles.has(f)))
     .filter((f) => (TS_RE.exec(f)?.[1] ?? '') <= mergedMax)
     .map(
       (f) =>
@@ -531,15 +544,26 @@ export function lintMigrationSequence(local: string[], merged: string[]): string
 /** Migration filenames on the trunk (the remote's default branch), or null when that ref is not available. */
 export function mergedMigrationFiles(opts: { repoRoot?: string } = {}): string[] | null {
   const repoRoot = opts.repoRoot ?? join(import.meta.dir, '..', '..', '..');
-  // A fresh clone sets refs/remotes/origin/HEAD to the remote's default branch
-  // (here origin/dev). Resolving that ref instead of naming a branch is what
-  // keeps this gate alive across trunk renames — the main → dev rename made the
-  // old origin/main literal a dead ref in every checkout (issue #9276, #8846).
-  const head = Bun.spawnSync(['git', 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], {
+  // In a multi-remote checkout where `custom` is this project's remote and
+  // `origin` points to upstream, prefer `custom/dev` as the project trunk.
+  // In a fresh clone of the project (or upstream), only `origin/HEAD` exists.
+  let ref: string | null = null;
+  const customDev = Bun.spawnSync(['git', 'rev-parse', '--quiet', '--verify', 'refs/remotes/custom/dev'], {
     cwd: repoRoot,
   });
-  if (head.exitCode !== 0) return null;
-  const ref = head.stdout.toString().trim();
+  if (customDev.exitCode === 0) {
+    ref = 'refs/remotes/custom/dev';
+  } else {
+    // A fresh clone sets refs/remotes/origin/HEAD to the remote's default branch
+    // (here origin/dev). Resolving that ref instead of naming a branch is what
+    // keeps this gate alive across trunk renames — the main → dev rename made the
+    // old origin/main literal a dead ref in every checkout (issue #9276, #8846).
+    const head = Bun.spawnSync(['git', 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], {
+      cwd: repoRoot,
+    });
+    if (head.exitCode !== 0) return null;
+    ref = head.stdout.toString().trim();
+  }
   const git = Bun.spawnSync(['git', 'ls-tree', '--name-only', ref, '--', 'packages/db/migrations/'], {
     cwd: repoRoot,
   });
@@ -573,7 +597,9 @@ function main(): void {
   const snapshots = readSnapshotLinks();
   errors.push(...snapshots.errors, ...lintSnapshotChain(snapshots.links));
   const merged = mergedMigrationFiles();
-  if (merged) errors.push(...lintMigrationSequence(files, merged));
+  if (merged) {
+    errors.push(...lintMigrationSequence(files, merged, verifiedUpstreamSyncMigrationFiles(DIR)));
+  }
 
   for (const w of warnings) console.log(`::warning::${w}`);
   for (const e of errors) console.error(`::error::${e}`);

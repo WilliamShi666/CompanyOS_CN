@@ -104,7 +104,6 @@ export function AgentModel({
             {explicit ? (
               <Button
                 variant="ghost"
-                size="sm"
                 onClick={() => {
                   void defaults.clearAgentDefault(agentName);
                   successToast(tI18nComplete('text86781ce4c5b4', { value0: agentName }));
@@ -238,7 +237,7 @@ function AgentScopeCard({
   if (!canManage) {
     return (
       <EditorSection title={tI18nComplete.raw('textec5ba0abb717')} bare>
-        <div className="bg-popover space-y-3 rounded-md border px-4 py-4">
+        <div className="bg-popover space-y-3 rounded-lg border px-4 py-4">
           <dl className="space-y-2">
             <ScopeRow label={tI18nComplete.raw('textd8707d411d99')} value={scope.env} />
             <ScopeRow label={tI18nComplete.raw('textc3d2e79ebdd0')} value={scope.connectors} />
@@ -254,7 +253,7 @@ function AgentScopeCard({
 
   return (
     <EditorSection title={tI18nComplete.raw('textec5ba0abb717')} bare>
-      <div className="bg-popover space-y-4 rounded-md border px-4 py-4">
+      <div className="bg-popover space-y-4 rounded-lg border px-4 py-4">
         <ScopeEditor
           key={`env-${editorNonce}`}
           label={tI18nComplete.raw('textd8707d411d99')}
@@ -283,7 +282,6 @@ function AgentScopeCard({
           <div className="border-border flex items-center justify-end gap-2 border-t pt-3">
             <Button
               variant="ghost"
-              size="sm"
               disabled={save.isPending}
               onClick={() => {
                 setEnv(scope.env);
@@ -293,7 +291,7 @@ function AgentScopeCard({
             >
               {tI18nComplete.raw('textdaee7606b339')}
             </Button>
-            <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
+            <Button disabled={save.isPending} onClick={() => save.mutate()}>
               {save.isPending && <Loading className="size-3.5 shrink-0" />}
               {tI18nComplete.raw('text1509f561f241')}
             </Button>
@@ -459,7 +457,7 @@ function ScopeEditor({
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-muted-foreground text-xs">{label}</span>
-        <div className="border-border inline-flex shrink-0 overflow-hidden rounded-md border">
+        <div className="border-border inline-flex shrink-0 overflow-hidden rounded-lg border">
           {(['all', 'specific', 'none'] as const).map((m) => (
             <button
               key={m}
@@ -486,7 +484,7 @@ function ScopeEditor({
         (rows.length === 0 ? (
           <p className="text-muted-foreground text-xs">{emptyLabel}</p>
         ) : (
-          <div className="border-border max-h-44 overflow-y-auto rounded-md border p-1">
+          <div className="border-border max-h-44 overflow-y-auto rounded-lg border p-1">
             {rows.map((o) => (
               <button
                 key={o.id}
@@ -494,13 +492,13 @@ function ScopeEditor({
                 aria-pressed={o.selected}
                 onClick={() => toggle(o.id)}
                 className={cn(
-                  'flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-xs transition-colors',
+                  'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors',
                   o.selected ? 'bg-secondary' : 'hover:bg-muted/50',
                 )}
               >
                 <span
                   className={cn(
-                    'flex size-4 shrink-0 items-center justify-center rounded-sm border',
+                    'flex size-4 shrink-0 items-center justify-center rounded-md border',
                     o.selected
                       ? 'border-foreground bg-foreground text-background'
                       : 'border-border',

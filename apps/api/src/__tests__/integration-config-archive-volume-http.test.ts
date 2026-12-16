@@ -33,6 +33,7 @@ const { __clearConfigReleaseCachesForTests, buildConfigRelease, TreeJobBusyError
 const { __clearVolumeTreesForTests, __setVolumeBuildBoundsForTests } = await import('../config-releases/volume-release');
 const { __resetCompiledAtCommitForTests } = await import('../projects/lib/compile-agent-config');
 const { MemoryConfigArchiveStore } = await import('../config-releases/__tests__/fakes');
+const archiveStore = await import('../config-releases/store');
 
 const V = (n: number) => `vc_${String(n).padStart(26, '0')}`;
 const MANIFEST = `default_agent: helper
@@ -54,6 +55,10 @@ const VERSION = {
 };
 
 const fake = fakePlatinum();
+// The route's store is a memory store: the real one resolves to AWS (test.env
+// names a bucket and no keys), and its credential lookup once held an archive
+// read past the 25 s request deadline on a CI runner.
+const routeStore = spyOn(archiveStore, 'getConfigArchiveStore').mockReturnValue(new MemoryConfigArchiveStore());
 const USER = crypto.randomUUID();
 let projectId = '';
 let sessionId = '';
@@ -87,7 +92,10 @@ beforeAll(async () => {
   await db.insert(sessionSandboxes).values({ sandboxId: sessionId, sessionId, accountId, projectId, externalId: `ext-${sessionId}`, status: 'active' });
   secret = (await createAccountToken({ accountId, userId: USER, projectId, name: 'config-archive-volume-http', agentGrant: null as never, sessionId })).secretKey;
 });
-afterAll(() => fake.uninstall());
+afterAll(() => {
+  routeStore.mockRestore();
+  fake.uninstall();
+});
 
 async function treeOf(variant: 'project' | `agent:${string}` | `repo-agent:${string}`): Promise<string> {
   const [row] = await db.select().from(projectsView).where(eq(projectsView.projectId, projectId));

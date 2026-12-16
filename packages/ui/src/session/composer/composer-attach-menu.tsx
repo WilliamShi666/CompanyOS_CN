@@ -13,7 +13,6 @@ import {
 } from '../../primitives/dropdown-menu';
 import Hint from '../../primitives/hint';
 import { Kbd } from '../../primitives/kbd';
-import { cn } from '../../lib/utils';
 import { IS_MAC } from './use-upload-shortcut';
 import type { MentionCategoryId } from './menus/mention-categories';
 import { MentionCategoryIcon, useMentionCategoryLabel } from './menus/mention-menu';
@@ -27,7 +26,6 @@ import { MentionCategoryIcon, useMentionCategoryLabel } from './menus/mention-me
  * editor has to take it after that.
  */
 /** A visible key cap: `Kbd` alone is bare muted text, which reads as a label in a menu row. */
-const KEY_CAP = 'bg-muted h-5 w-auto min-w-5 rounded-sm px-1.5';
 const UPLOAD_KEYS = IS_MAC ? '⌘U' : 'Ctrl+U';
 
 export function ComposerAttachMenu({
@@ -36,7 +34,8 @@ export function ComposerAttachMenu({
   onPickCategory,
 }: {
   categories: readonly MentionCategoryId[];
-  onAttachClick: () => void;
+  /** Unset: the host takes no device files, so the menu offers no Upload row. */
+  onAttachClick?: () => void;
   onPickCategory: (id: MentionCategoryId) => void;
 }) {
   const t = useTranslations('sessionUi.composerMenus');
@@ -57,13 +56,17 @@ export function ComposerAttachMenu({
         </DropdownMenuTrigger>
       </Hint>
       <DropdownMenuContent side="bottom" align="start" className="min-w-[12rem]">
-        <DropdownMenuItem onSelect={onAttachClick}>
-          <PaperclipIcon />
-          {t('uploadFiles')}
-          {/* The shortcut works anywhere in the composer: `use-upload-shortcut.ts`. */}
-          <Kbd className={cn(KEY_CAP, 'ml-auto')}>{UPLOAD_KEYS}</Kbd>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
+        {onAttachClick ? (
+          <>
+            <DropdownMenuItem onSelect={onAttachClick}>
+              <PaperclipIcon />
+              {t('uploadFiles')}
+              {/* The shortcut works anywhere in the composer: `use-upload-shortcut.ts`. */}
+              <Kbd className="ml-auto">{UPLOAD_KEYS}</Kbd>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
         {categories.map((id) => (
           <DropdownMenuItem key={id} onSelect={() => window.setTimeout(() => onPickCategory(id), 0)}>
             <MentionCategoryIcon id={id} className="size-4" />

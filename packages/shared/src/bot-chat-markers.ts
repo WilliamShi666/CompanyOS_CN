@@ -1,5 +1,5 @@
 /**
- * Markers in the text of a Bot chat (flag `kortix_bot`). One Bot chat is
+ * Markers in the text of a Bot chat (flag `kortix_v2_ux`). One Bot chat is
  * shared by every member of the Bot, so the API stamps each person's prompt
  * with a sender line, and the model and the clients read who wrote it. A
  * client cannot forge the line: the stamp removes every sender line the text

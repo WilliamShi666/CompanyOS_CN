@@ -79,7 +79,7 @@ export function ManifestCopyBlock({
       className={cn(
         // bg-secondary is the code surface; the hairline keeps its edge legible
         // in light mode, where --secondary sits close to the panel behind it.
-        'bg-secondary overflow-hidden rounded-md border',
+        'bg-secondary overflow-hidden rounded-lg border',
         className,
       )}
     >
@@ -108,9 +108,9 @@ export function ManifestCopyBlock({
       <div className="relative">
         {loading ? (
           <div className="space-y-1.5 px-3 py-2.5">
-            <Skeleton className="h-2 w-4/5 rounded-sm" />
-            <Skeleton className="h-2 w-3/5 rounded-sm" />
-            <Skeleton className="h-2 w-2/3 rounded-sm" />
+            <Skeleton className="h-2 w-4/5 rounded-md" />
+            <Skeleton className="h-2 w-3/5 rounded-md" />
+            <Skeleton className="h-2 w-2/3 rounded-md" />
           </div>
         ) : error ? (
           <p className="text-destructive px-3 py-2.5 text-xs leading-relaxed">{error}</p>

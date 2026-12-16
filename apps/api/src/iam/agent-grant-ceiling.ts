@@ -123,7 +123,7 @@ export async function assertNoGrantEscalationBy(
     throw buildDenialError(
       POLICY_SET_WRITE_PERMISSION,
       'agent_grant_escalation',
-      `Agent "${writer.agent}" cannot change the policy set of agent "${escalation.target}" on connector "${escalation.item}": changing policy_sets needs ${POLICY_SET_WRITE_PERMISSION}.`,
+      `Agent "${writer.agent}" cannot change the rule set of agent "${escalation.target}" on connector "${escalation.item}": a person picks the rules an agent runs under, on the connector's Access tab.`,
     );
   }
   const what = escalation.dimension === 'permissions' ? `"${escalation.item}"` : `${escalation.dimension} "${escalation.item}"`;

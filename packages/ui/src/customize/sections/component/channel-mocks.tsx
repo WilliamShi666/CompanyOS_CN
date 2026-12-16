@@ -65,9 +65,9 @@ export function EmailThreadMock() {
           </p>
           <p className="text-foreground text-pretty">{t('mockEmailAsk')}</p>
         </div>
-        <div className="bg-muted/40 space-y-1 rounded-md border px-3 py-2.5">
+        <div className="bg-muted/40 space-y-1 rounded-lg border px-3 py-2.5">
           <p className="flex items-center gap-2">
-            <span className="bg-background flex size-5 items-center justify-center rounded-sm border">
+            <span className="bg-background flex size-5 items-center justify-center rounded-md border">
               <Kortix className="size-3" />
             </span>
             <span className="text-foreground font-semibold">Kortix</span>
@@ -95,10 +95,10 @@ export function TelegramChatMock() {
         </div>
       </div>
       <div className="flex flex-1 flex-col justify-end gap-2.5 px-5 py-4 text-sm">
-        <p className="text-foreground ms-auto max-w-[80%] rounded-lg rounded-br-xs bg-(--telegram-bubble) px-3 py-2 text-pretty">
+        <p className="text-foreground ms-auto max-w-[80%] rounded-xl rounded-br-xs bg-(--telegram-bubble) px-3 py-2 text-pretty">
           {t('mockTelegramAsk')}
         </p>
-        <p className="text-foreground bg-muted max-w-[80%] rounded-lg rounded-bl-xs px-3 py-2 text-pretty">
+        <p className="text-foreground bg-muted max-w-[80%] rounded-xl rounded-bl-xs px-3 py-2 text-pretty">
           {t('mockTelegramReply')}
         </p>
       </div>
@@ -133,10 +133,10 @@ export function DiscordThreadMock() {
           <div className="min-w-0 space-y-0.5">
             <p className="text-foreground font-semibold">Maya</p>
             <p className="text-foreground text-pretty">
-              <span className="rounded-sm bg-(--discord-accent)/15 px-0.5 text-(--discord-accent)">{DISCORD_BOT_MENTION}</span> {t('mockDiscordAsk')}
+              <span className="rounded-md bg-(--discord-accent)/15 px-0.5 text-(--discord-accent)">{DISCORD_BOT_MENTION}</span> {t('mockDiscordAsk')}
             </p>
             {/* Kortix's own mark on the message: ⏳ while the agent works, ✅ once it answered. */}
-            <span className="mt-1 inline-flex items-center gap-1 rounded-md border border-(--discord-accent)/40 bg-(--discord-accent)/10 px-1.5 py-0.5 text-xs text-foreground">
+            <span className="mt-1 inline-flex items-center gap-1 rounded-lg border border-(--discord-accent)/40 bg-(--discord-accent)/10 px-1.5 py-0.5 text-xs text-foreground">
               <span aria-hidden>✅</span>1
             </span>
           </div>
@@ -290,8 +290,8 @@ export function PhoneTextMock() {
         </div>
       </div>
       <div className="flex flex-1 flex-col justify-end gap-2.5 px-5 py-4 text-sm">
-        <p className="text-foreground bg-muted max-w-[80%] rounded-lg rounded-bl-xs px-3 py-2 text-pretty">{t('mockPhoneAsk')}</p>
-        <p className="bg-primary text-primary-foreground ms-auto max-w-[80%] rounded-lg rounded-br-xs px-3 py-2 text-pretty">
+        <p className="text-foreground bg-muted max-w-[80%] rounded-xl rounded-bl-xs px-3 py-2 text-pretty">{t('mockPhoneAsk')}</p>
+        <p className="bg-primary text-primary-foreground ms-auto max-w-[80%] rounded-xl rounded-br-xs px-3 py-2 text-pretty">
           {t('mockPhoneReply')}
         </p>
       </div>

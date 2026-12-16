@@ -86,7 +86,7 @@ export function SpacePage({ projectId, slug }: { projectId: string; slug: string
             title={t('gone.title')}
             description={t('gone.hint')}
             action={
-              <Button asChild size="sm" variant="outline">
+              <Button asChild variant="outline">
                 <Link href={uiRoutes().project(projectId)}>{t('gone.back')}</Link>
               </Button>
             }
@@ -115,7 +115,7 @@ export function SpacePage({ projectId, slug }: { projectId: string; slug: string
           ))}
           {canWrite ? (
             <SpaceTabMenu projectId={projectId} space={space} onAdded={selectTab}>
-              <Button size="icon-xs" variant="ghost" aria-label={t('addTab')} className="ml-1 shrink-0">
+              <Button size="icon" variant="ghost" aria-label={t('addTab')} className="ml-1 shrink-0">
                 <PlusIcon />
               </Button>
             </SpaceTabMenu>
@@ -201,7 +201,7 @@ function SpaceAgents({ projectId, agents }: { projectId: string; agents: string[
   return (
     <span role="group" aria-label={t('agents')} className="flex items-center -space-x-1">
       {agents.slice(0, PILE).map((name) => (
-        <Link key={name} href={agentHref(projectId, name)} className="rounded-sm" aria-label={t('openAgent', { name })}>
+        <Link key={name} href={agentHref(projectId, name)} className="rounded-md" aria-label={t('openAgent', { name })}>
           <AgentMark slug={name} tile={22} className="ring-background ring-2" />
         </Link>
       ))}
@@ -212,7 +212,7 @@ function SpaceAgents({ projectId, agents }: { projectId: string; agents: string[
 
 function PileMore({ count }: { count: number }) {
   return (
-    <span className="bg-muted text-muted-foreground ring-background relative flex h-6 min-w-6 items-center justify-center rounded-sm px-1 text-xs tabular-nums ring-2">
+    <span className="bg-muted text-muted-foreground ring-background relative flex h-6 min-w-6 items-center justify-center rounded-md px-1 text-xs tabular-nums ring-2">
       +{count}
     </span>
   );
@@ -223,8 +223,9 @@ function SpaceNeedsYou({ projectId, agents }: { projectId: string; agents: strin
   const t = useTranslations('spaces');
   const summary = useSessionsNeedingInput(projectId, { enabled: agents.length > 0 });
   const { sessions } = useProjectSessions(projectId, { enabled: agents.length > 0 && !!summary.data?.total });
+  const agentSet = new Set(agents);
   const count = sessions
-    .filter((session) => session.agent_name && agents.includes(session.agent_name))
+    .filter((session) => session.agent_name && agentSet.has(session.agent_name))
     .reduce((sum, session) => sum + sessionNeedsInputCount(summary.data, session), 0);
   if (!count) return null;
   const href = uiRoutes().sessions(projectId);
@@ -235,7 +236,7 @@ function SpaceNeedsYou({ projectId, agents }: { projectId: string; agents: strin
     </>
   );
   return href ? (
-    <Link href={href} className="hover:bg-hover flex h-7 items-center gap-1.5 rounded-md px-1.5 transition-colors">
+    <Link href={href} className="hover:bg-hover flex h-7 items-center gap-1.5 rounded-lg px-1.5 transition-colors">
       {body}
     </Link>
   ) : (
@@ -249,7 +250,6 @@ function NewSessionInSpace({ projectId, slug }: { projectId: string; slug: strin
   const [, setActive] = useActiveSpace(projectId);
   return (
     <Button
-      size="sm"
       aria-label={t('newSession')}
       onClick={() => {
         // The project home with the space active: the composer starts only this space's agents.
@@ -269,7 +269,6 @@ function AskMyKortix({ projectId, space }: { projectId: string; space: ManifestS
   return (
     <>
       <Button
-        size="sm"
         variant="ghost"
         aria-label={t('askMyKortix')}
         disabled={configure.pending}

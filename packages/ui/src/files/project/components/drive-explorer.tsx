@@ -56,7 +56,6 @@ import { useFileExplorerSource } from '../explorer-source';
 import { buildGitStatusMap } from '../hooks';
 import {
   forEachLimit,
-  inFlightPaths,
   MAX_UPLOAD_BYTES,
   partitionUploadBatch,
   resolveUploadTarget,
@@ -134,8 +133,12 @@ export function DriveExplorer({
   rootIcon,
   location,
   pathBase,
+  pathLabel,
+  searchInToolbar,
   onOpenFolder,
   onTeamFolderCreated,
+  onShare,
+  canShare,
   listingAs,
   panels,
   children,
@@ -168,6 +171,9 @@ export function DriveExplorer({
    * and the path below it.
    */
   location?: DriveLocation;
+  /** Display label for a crumb, without changing its storage path. */
+  pathLabel?: (path: string) => string | undefined;
+  searchInToolbar?: boolean;
   /** A folder whose crumb stands in for the chain above it (see `DrivePathBar`). */
   pathBase?: { path: string; label: string; icon?: ReactNode };
   /**
@@ -180,6 +186,9 @@ export function DriveExplorer({
    * asks who can open it. Called once it exists.
    */
   onTeamFolderCreated?: (path: string, audience: FolderAudienceMode) => void;
+  /** Share one item: a Share entry in its menu, on the items `canShare` takes. */
+  onShare?: (path: string) => void;
+  canShare?: (path: string) => boolean;
   /**
    * Element type for the listing region.
    *
@@ -297,10 +306,29 @@ export function DriveExplorer({
   const [isDragOverPage, setIsDragOverPage] = useState(false);
   // Project-wide, so a batch keeps going (and its tray keeps reporting) after
   // this folder view unmounts. The tray itself is in the project shell.
-  const uploads = useDriveUploads((s) => s.uploads);
+  // Select only the joined in-flight path key so XHR progress `sent` ticks
+  // never re-render the explorer.
+  const inFlightUploadKey = useDriveUploads((s) => {
+    let key = '';
+    for (const u of s.uploads) {
+      if (u.status !== 'queued' && u.status !== 'uploading') continue;
+      const path = u.targetPath ? `${u.targetPath.replace(/\/+$/, '')}/${u.file.name}` : u.file.name;
+      key += key ? `\u0000${path}` : path;
+    }
+    return key;
+  });
   // Cards and rows still on their way up (an upload, or a New file not yet
   // created) show a spinner and defer their preview until the server has them.
-  const uploadingPaths = useMemo(() => inFlightPaths(uploads, pending), [uploads, pending]);
+  const uploadingPaths = useMemo(() => {
+    const paths = new Set<string>();
+    if (inFlightUploadKey) {
+      for (const path of inFlightUploadKey.split('\u0000')) paths.add(path);
+    }
+    for (const p of pending) {
+      if (p.node.type === 'file' && !('seen' in p)) paths.add(p.node.path);
+    }
+    return paths;
+  }, [inFlightUploadKey, pending]);
   const dragPageCounter = useRef(0);
 
   const [createKind, setCreateKind] = useState<DriveCreateKind | null>(null);
@@ -513,6 +541,8 @@ export function DriveExplorer({
     setHistoryPopoverPath(node.path);
   }, []);
 
+  const handleShare = useMemo(() => (onShare ? (node: FileNode) => onShare(node.path) : undefined), [onShare]);
+
   const handleCopy = useCallback(
     (node: FileNode) => {
       copyToClipboard(node.path, node.name, node.type);
@@ -589,7 +619,12 @@ export function DriveExplorer({
         ok = true;
         patch({ status: 'done', sent: upload.file.size });
       } catch (err) {
-        patch({ status: 'error', error: err instanceof Error ? err.message : undefined });
+        patch({
+          status: 'error',
+          error: err instanceof Error ? err.message : undefined,
+          // The upload type policy refused this file (415): the same file gets the same answer.
+          ...((err as { status?: unknown } | null)?.status === 415 ? { retry: undefined } : {}),
+        });
       } finally {
         if (shownIn !== null) settlePending(shownIn, upload.file.name, ok);
       }
@@ -663,7 +698,8 @@ export function DriveExplorer({
    * files were dropped ONTO; without it the batch lands in the folder in view.
    *
    * Oversized files are refused before any bytes move — see `upload-batch.ts`.
-   * One failed file never stops the rest; its tray row offers Retry.
+   * One failed file never stops the rest; its tray row offers Retry, unless
+   * the server refused the file's type.
    */
   const handleUploadFiles = useCallback(
     async (fileList: FileList | File[], targetDirPath?: string) => {
@@ -1335,7 +1371,7 @@ export function DriveExplorer({
           const viewMenu = (
             <DriveViewMenu
               variant="secondary"
-              showSearch={capabilities.search}
+              showSearch={capabilities.search && !searchInToolbar}
               showHiddenToggle={capabilities.hiddenToggle}
               onRefresh={() => refetchFiles()}
               isRefreshing={isFetching}
@@ -1362,7 +1398,7 @@ export function DriveExplorer({
       />
       )}
 
-      <DrivePathBar as="row" rootLabel={rootLabel} rootIcon={rootIcon} base={pathBase} />
+      <DrivePathBar as="row" rootLabel={rootLabel} rootIcon={rootIcon} base={pathBase} labelPath={pathLabel} />
 
       {/* Search overlay */}
       {capabilities.search && isSearchOpen && <FileSearch />}
@@ -1406,7 +1442,7 @@ export function DriveExplorer({
               <div
                 ref={marqueeBoxRef}
                 aria-hidden
-                className="border-kortix-base bg-kortix-base/15 pointer-events-none absolute top-0 left-0 z-20 hidden rounded-sm border"
+                className="border-kortix-base bg-kortix-base/15 pointer-events-none absolute top-0 left-0 z-20 hidden rounded-md border"
               />
               {isLoading && showSkeleton && <ListingSkeleton viewMode={viewMode} />}
 
@@ -1433,7 +1469,7 @@ export function DriveExplorer({
                         : tHardcodedUi.raw('i18nComplete.text27c2ccd962c2')
                     }
                     action={
-                      <Button variant="outline" size="sm" onClick={() => refetchFiles()}>
+                      <Button variant="outline" onClick={() => refetchFiles()}>
                         {tHardcodedUi.raw('i18nComplete.text942087cc2d41')}
                       </Button>
                     }
@@ -1466,7 +1502,7 @@ export function DriveExplorer({
                   // the toolbar menu.
                   action={
                     canWrite ? (
-                      <Button variant="outline" size="sm" className="gap-1.5" onClick={handleUpload}>
+                      <Button variant="outline" className="gap-1.5" onClick={handleUpload}>
                         <Upload className="size-3.5 shrink-0" />
                         {tHardcodedUi.raw('i18nComplete.text4118deee6e13')}
                       </Button>
@@ -1476,7 +1512,6 @@ export function DriveExplorer({
                     canWrite ? (
                       <Button
                         variant="outline"
-                        size="sm"
                         className="gap-1.5"
                         onClick={() => setCreateKind('folder')}
                       >
@@ -1502,6 +1537,8 @@ export function DriveExplorer({
                       onRename={handleRename}
                       onDelete={handleDelete}
                       onHistory={handleHistory}
+                      onShare={handleShare}
+                      canShare={canShare}
                       onCopy={handleCopy}
                       onCut={handleCut}
                       onDropMove={handleDropMove}
@@ -1528,6 +1565,8 @@ export function DriveExplorer({
                       onRename={handleRename}
                       onDelete={handleDelete}
                       onHistory={handleHistory}
+                      onShare={handleShare}
+                      canShare={canShare}
                       onCopy={handleCopy}
                       onCut={handleCut}
                       onDropMove={handleDropMove}
@@ -1586,7 +1625,7 @@ export function DriveExplorer({
         <div className="bg-background/85 pointer-events-none absolute inset-0 z-50 p-3 backdrop-blur-sm">
           {/* Blue is the border's alone; the centre reads like Drive's empty
               state: a muted glyph (the New menu's Upload glyph), then the words. */}
-          <div className="border-kortix-base flex h-full flex-col items-center justify-center gap-4 rounded-md border-2 border-dashed p-6 text-center">
+          <div className="border-kortix-base flex h-full flex-col items-center justify-center gap-4 rounded-lg border-2 border-dashed p-6 text-center">
             <UploadSimpleIcon className="text-muted-foreground size-10" />
             <div className="max-w-xs space-y-1.5">
               <p className="text-foreground text-sm font-semibold tracking-tight">
@@ -1683,7 +1722,7 @@ export function DriveExplorer({
 
       {/* History popover */}
       {historyPopoverPath && (
-        <div className="bg-popover border-border animate-in slide-in-from-bottom-4 fade-in-0 fixed right-4 bottom-4 z-50 overflow-hidden rounded-md border shadow-md duration-(--duration-moderate) motion-reduce:animate-none">
+        <div className="bg-popover border-border animate-in slide-in-from-bottom-4 fade-in-0 fixed right-4 bottom-4 z-50 overflow-hidden rounded-lg border shadow-md duration-(--duration-moderate) motion-reduce:animate-none">
           <FileHistoryPopoverContent
             filePath={historyPopoverPath}
             onClose={() => setHistoryPopoverPath(null)}

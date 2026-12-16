@@ -58,14 +58,23 @@ export function registerConfigImportRoutes(): void {
       description:
         'Copies the config paths at the default-branch tip into the config volume as one version (author Import, message `Import from git <sha>`). ' +
         'Idempotent: a tree equal to the volume head writes nothing and answers `already_imported`. ' +
-        'Refuses before any write, with a stable `code` and the `paths` it is about: 409 when the flag `config_volume` is on or stored on, ' +
+        '`dry_run=1` (or `true`) runs every check before the first Platinum call and answers `would_import`, writing nothing. ' +
+        'Refuses before any write, with a stable `code` and the `paths` it is about: 409 `config_volume_unexported` when the flag `config_volume` is on or stored on and the volume holds a version git does not have yet, ' +
         'when the manifest does not parse (with `git_sha`, `last_good_commit` and `parse_error`: format, kind, line, column; never the file text) or its imports do not resolve, ' +
         'when a path a reader needs lies under memory/ or apps/<slug>/, when a path a reader opens by name is a symlink or lies under one, ' +
         'when a config symlink does not lead to a file, when a path is not one the volume accepts, when a volume file is no config path in git any more, or when another write moved the head; ' +
         '413 when a file is over 5 MB, the tree over 100 MB, or the tree over the route bound of 500 files and 25 MB (`config_import_use_script`: run the batch script); ' +
         '503 `base_unsupported` or `removes_unsupported` when the storage service cannot check the base version or remove files yet (nothing changed).',
       ...auth,
-      request: { params: z.object({ id: z.string() }) },
+      request: {
+        params: z.object({ id: z.string() }),
+        query: z.object({
+          dry_run: z
+            .enum(['1', 'true', '0', 'false'])
+            .optional()
+            .openapi({ description: '`1` or `true`: check and size the tree, answer `would_import`, write nothing.' }),
+        }),
+      },
       responses: {
         200: json(ConfigImportAnswer, 'Imported, or already imported'),
         ...errors(401, 403, 404, 409, 413, 500, 502, 503),
@@ -73,44 +82,20 @@ export function registerConfigImportRoutes(): void {
     }),
     async (c) => {
       const { id: projectId } = c.req.valid('param');
+      const { dry_run } = c.req.valid('query');
       if (!isUuid(projectId)) return c.json({ error: 'Project not found', code: 'project_not_found' }, 404);
       const m = await loadConfigImport();
       const operator = c.get('userId') ?? null;
+      const dryRun = dry_run === '1' || dry_run === 'true';
       try {
-        const result = await m.importWorkspaceConfigFromGit(projectId, { limits: m.CONFIG_IMPORT_ROUTE_LIMITS, actor: { via: 'operator', userId: operator } });
+        const result = await m.importWorkspaceConfigFromGit(projectId, { limits: m.CONFIG_IMPORT_ROUTE_LIMITS, actor: { via: 'operator', userId: operator }, dryRun });
         logger.info(`[config-import] operator ${operator ?? '-'} imported project ${projectId}: ${result.status} ${result.version_id ?? '-'} from git ${result.git_sha}`);
         return c.json({ ...result, project_id: projectId }, 200);
       } catch (err) {
-        if (err instanceof m.ConfigImportRefusedError) {
-          logger.info(`[config-import] operator ${operator ?? '-'}: project ${projectId} refused ${err.code}`);
-          return c.json({ error: err.message, code: err.code, ...err.detail }, err.status);
-        }
-        if (err instanceof m.ConfigFileTooLargeError) {
-          return c.json({ error: err.message, code: 'config_import_file_too_large', paths: err.paths, limit_bytes: err.limitBytes }, 413);
-        }
-        if (err instanceof m.ConfigImportVerifyError) {
-          logger.error(`[config-import] project ${projectId}: ${err.message}`);
-          return c.json({ error: err.message, code: 'config_import_verify_failed', version_id: err.versionId, paths: err.paths.slice(0, 200) }, 500);
-        }
-        // A storage service without the base check or removals (fail closed: the save is never sent without them).
-        if (err instanceof m.ConfigBaseUnsupportedError || err instanceof m.ConfigRemovesUnsupportedError) {
-          logger.warn(`[config-import] project ${projectId}: Platinum answered without ${err.code === 'base_unsupported' ? 'the base_id echo' : 'a removes count'}; nothing changed`);
-          return c.json({ error: `${err.message}: the volume head is as it was. Run the import again when the storage service is updated.`, code: err.code }, 503);
-        }
-        if (err instanceof m.DriveStorageError) {
-          const landed = (Object.values(m.CONFIG_SAVE_MAY_HAVE_LANDED) as string[]).includes(err.code ?? '');
-          logger.warn(`[config-import] project ${projectId}: Platinum ${err.status} ${err.code ?? ''}: ${err.message}`);
-          return c.json(
-            {
-              error: landed
-                ? `${err.message}. The save landed or will land; run the import again: it compares trees and saves only what differs.`
-                : `Platinum answered ${err.status}: ${err.message}`,
-              code: err.code ?? 'config_volume_storage_error',
-            },
-            landed ? 503 : 502,
-          );
-        }
-        throw err;
+        const answer = m.configImportHttpAnswer(err, projectId);
+        if (!answer) throw err;
+        if (err instanceof m.ConfigImportRefusedError) logger.info(`[config-import] operator ${operator ?? '-'}: project ${projectId} refused ${err.code}`);
+        return c.json(answer.body, answer.status);
       }
     },
   );

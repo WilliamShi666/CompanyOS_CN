@@ -40,7 +40,7 @@ function CompanyView({ step }: { step: StepId }) {
             <li
               key={t.team}
               className={cn(
-                'flex min-h-28 flex-col gap-2 rounded-md border p-4',
+                'flex min-h-28 flex-col gap-2 rounded-lg border p-4',
                 state ? 'bg-background' : 'border-dashed',
               )}
             >

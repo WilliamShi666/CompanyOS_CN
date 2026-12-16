@@ -153,10 +153,10 @@ export function SessionControlsCard({ accountId, canManage }: SessionControlsCar
     return (
       <>
         <SettingsRow label={tI18nComplete.raw('text3c0cab50c4fa')}>
-          <Skeleton className="h-8 w-24 shrink-0 rounded-md" />
+          <Skeleton className="h-9 w-24 shrink-0 rounded-lg" />
         </SettingsRow>
         <SettingsRow label={tI18nComplete.raw('text89a0623d0982')}>
-          <Skeleton className="h-8 w-24 shrink-0 rounded-md" />
+          <Skeleton className="h-9 w-24 shrink-0 rounded-lg" />
         </SettingsRow>
       </>
     );
@@ -214,10 +214,10 @@ export function SessionControlsCard({ accountId, canManage }: SessionControlsCar
           permanently-disabled button sitting at the bottom of it. */}
       {canManage && dirty ? (
         <div className="flex items-center justify-end gap-2 px-4 py-3">
-          <Button variant="ghost" size="sm" onClick={handleReset} disabled={saveMutation.isPending}>
+          <Button variant="ghost" onClick={handleReset} disabled={saveMutation.isPending}>
             {tI18nComplete.raw('text19766ed6ccb2')}
           </Button>
-          <Button size="sm" onClick={handleSave} disabled={!valid || saveMutation.isPending}>
+          <Button onClick={handleSave} disabled={!valid || saveMutation.isPending}>
             {saveMutation.isPending ? <Loading className="size-3.5 shrink-0" /> : null}
             {tI18nComplete.raw('text1509f561f241')}
           </Button>
@@ -258,7 +258,7 @@ function MinutesInput({
         disabled={disabled}
         // Not `variant="popover"`: the group around it is itself `bg-popover`,
         // so a popover-tinted input would vanish into it (see `general-tab.tsx`).
-        className="h-8 w-24 tabular-nums"
+        className="w-24 tabular-nums"
       />
       <span className="text-muted-foreground shrink-0 text-xs">
         {tI18nComplete.raw('text90e63d85fa1a')}
@@ -321,7 +321,7 @@ export function AccountSessionsPanel({ accountId, canManage }: SessionControlsCa
       />
       {/* The settings card, hung to the keyline: the first and last cells pad
           `px-4`, so the user column starts on the heading's edge. */}
-      <div className="bg-popover border-border/60 overflow-hidden rounded-lg border sm:-mx-4 [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4">
+      <div className="bg-popover border-border/60 overflow-hidden rounded-xl border sm:-mx-4 [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4">
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">

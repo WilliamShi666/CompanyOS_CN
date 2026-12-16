@@ -9,7 +9,7 @@ export { FileContentRenderer } from './file-content-renderer';
 export type { FileContentRendererProps } from './file-content-renderer';
 export { FilePreviewModal } from './file-preview-modal';
 export type { FilePreviewModalProps, FilePreviewState } from './file-preview-modal';
-export { FileSourceProvider, useFileSource } from './file-source';
+export { FILE_SAVE_SUGGESTED, FileSourceProvider, useFileSource } from './file-source';
 export { FileAnnotationsProvider, useFileAnnotations } from './file-annotations';
 export type {
   BinaryBlobResult,
@@ -25,4 +25,5 @@ export { SaveAsPdfButton } from './save-as-pdf-button';
 export { framePolicy, getFileCategory, getLanguageFromExt } from './preview-policy';
 export type { FileCategory, FrameContent, FramePolicy } from './preview-policy';
 export { FileViewer } from './file-viewer';
+export { DetailSidebarToggle } from './viewer-chrome';
 export { type ShowCarouselItem } from '../renderers/show-content-renderer';

@@ -234,7 +234,7 @@ export function AutoTopupCard({
       {settingsError && (
         <BannerAlert variant="warning" ><BannerAlertDescription>
           {t('settingsLoadFailed')}
-        </BannerAlertDescription><BannerAlertActions>{<Button size="sm" variant="outline" onClick={() => refetchSettings()}>
+        </BannerAlertDescription><BannerAlertActions>{<Button variant="outline" onClick={() => refetchSettings()}>
               {t('retry')}
             </Button>}</BannerAlertActions></BannerAlert>
       )}
@@ -306,7 +306,6 @@ export function AutoTopupCard({
                     className="ml-auto"
                   >
                     <Button
-                      size="sm"
                       disabled={saving || !!bufferError}
                       onClick={handleSave}
                       className="gap-1.5 transition-transform active:scale-[0.96]"
@@ -338,7 +337,6 @@ export function AutoTopupCard({
           row that normally hosts Save is hidden in that state. */}
       {showSaveButton && !enabled && dirty && (
         <Button
-          size="sm"
           disabled={saving}
           onClick={handleSave}
           className="gap-1.5 transition-transform active:scale-[0.96]"
@@ -372,7 +370,7 @@ function AmountInput({
   return (
     <span
       className={cn(
-        'bg-popover focus-within:ring-kortix-base relative inline-flex h-7 items-center rounded-md border',
+        'bg-popover focus-within:ring-kortix-base relative inline-flex h-7 items-center rounded-lg border',
         'focus-within:ring-[0.6px]',
       )}
     >

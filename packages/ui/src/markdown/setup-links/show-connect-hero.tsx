@@ -130,7 +130,7 @@ export function ShowConnectHero({
         ) : null}
       </div>
       <div className="flex flex-col items-center gap-2">
-        <Button size="sm" variant={connected ? 'outline' : 'default'} onClick={onAction}>
+        <Button variant={connected ? 'outline' : 'default'} onClick={onAction}>
           {connected ? copy.view : fill(copy.connect, { app })}
         </Button>
         {connected ? null : (

@@ -11,6 +11,7 @@ import { signMessage } from '../../shared/crypto';
 import { capabilityForMethod, operationForMethod } from '../../shared/permissions';
 import {
   COMPUTER_LINK_RPC_METHOD,
+  COMPUTER_LINK_TICKET_HEADER,
   ComputerFrameKind,
   decodeComputerFrame,
   decodeComputerMessage,
@@ -155,7 +156,10 @@ describe('the computer.link method', () => {
     const handler = createComputerLinkHandler(config(), links);
     expect(await handler({ ...open('ses_1'), permissionId: 'perm-fs', __permission: FS_PERMISSION })).toEqual({ linking: true });
     expect(FakeLinkSocket.made).toHaveLength(1);
-    expect(FakeLinkSocket.made[0]!.url).toBe(`ws://127.0.0.1:9/v1/p/ext-ses_1/8000/kortix/link?ticket=${TICKET}`);
+    expect(FakeLinkSocket.made[0]).toMatchObject({
+      url: 'ws://127.0.0.1:9/v1/p/ext-ses_1/8000/kortix/link',
+      headers: { [COMPUTER_LINK_TICKET_HEADER]: TICKET },
+    });
     expect(links.list().map((l) => l.sessionId)).toEqual(['ses_1']);
   });
 
@@ -169,7 +173,10 @@ describe('the computer.link method', () => {
     expect(links.list()).toHaveLength(1);
     expect(FakeLinkSocket.made).toHaveLength(2);
     expect(FakeLinkSocket.made[0]!.closedWith?.code).toBe(1000);
-    expect(new URL(FakeLinkSocket.made[1]!.url).searchParams.get('ticket')).toBe(TICKET_2);
+    expect(FakeLinkSocket.made[1]).toMatchObject({
+      url: 'ws://127.0.0.1:9/v1/p/ext-ses_1/8000/kortix/link',
+      headers: { [COMPUTER_LINK_TICKET_HEADER]: TICKET_2 },
+    });
   });
 
   test('a runtime URL on another origin is dialed on this computer\'s own API: only the sandbox path is taken', async () => {
@@ -178,7 +185,10 @@ describe('the computer.link method', () => {
     const handler = createComputerLinkHandler(config(), links);
     await handler({ ...open('ses_1'), runtimeUrl: 'https://tunnel.example.com/v1/p/ext-9/8000', __permission: FS_PERMISSION });
     expect(FakeLinkSocket.made).toHaveLength(1);
-    expect(FakeLinkSocket.made[0]!.url).toBe(`ws://127.0.0.1:9/v1/p/ext-9/8000/kortix/link?ticket=${TICKET}`);
+    expect(FakeLinkSocket.made[0]).toMatchObject({
+      url: 'ws://127.0.0.1:9/v1/p/ext-9/8000/kortix/link',
+      headers: { [COMPUTER_LINK_TICKET_HEADER]: TICKET },
+    });
   });
 
   test('a runtime URL that does not name a session sandbox, or bad params, is invalid params', async () => {

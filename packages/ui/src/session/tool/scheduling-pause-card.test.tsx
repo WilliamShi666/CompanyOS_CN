@@ -103,10 +103,10 @@ describe('SessionSchedulingPauseCard', () => {
     // Never behind a hover, never hidden, never truncated; the row wraps on a narrow column.
     for (const [tag] of buttons) expect(tag).not.toMatch(/hidden|opacity-0|invisible|truncate|group-hover/);
     expect(html).toMatch(/data-slot="alert-actions"[^>]*class="[^"]*flex-wrap/);
-    // The secondary action sits native on the warning surface: a warning tint, no white fill, no border.
+    // The secondary action sits native on the warning surface: a warning tint, no white fill.
     const secondary = buttons[1]![0]!;
     expect(secondary).toContain('bg-kortix-orange/15');
-    expect(secondary).not.toMatch(/[\s"](?:border|border-border|bg-background|bg-white)[\s"]/);
+    expect(secondary).not.toMatch(/[\s"](?:border-border|bg-background|bg-white)[\s"]/);
   });
 
   test('two held rows from a list: "Run just these"', () => {

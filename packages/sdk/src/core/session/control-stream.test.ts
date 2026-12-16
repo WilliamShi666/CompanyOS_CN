@@ -667,3 +667,38 @@ test('a runtime status frame that carries parked hands it over; one without it d
   ]);
   stream.close();
 });
+
+test('eventClients LRU eviction never evicts a session with an active stream', async () => {
+  const active = openSessionStream({ projectId: 'p1', sessionId: 'active-lru', runtime: true, timing: TIMING });
+  const activeClient = sessionStreamEventClient('p1', 'active-lru');
+  // Touch >64 inactive sessions to trigger LRU eviction.
+  for (let i = 0; i < 80; i += 1) {
+    sessionStreamEventClient('p1', `inactive-lru-${i}`);
+  }
+  expect(sessionStreamEventClient('p1', 'active-lru')).toBe(activeClient);
+  active.close();
+});
+
+test('liveness watchdog clamps remaining delay when Date.now() jumps backwards', async () => {
+  const realNow = Date.now;
+  let offset = 0;
+  Date.now = () => realNow() + offset;
+  try {
+    const stream = openSessionStream({
+      projectId: 'p1',
+      sessionId: 'ntp-jump',
+      timing: { backoffMs: [5], livenessMs: 40 },
+    });
+    await tick(10);
+    connections[0]!.push(hello);
+    await tick(5);
+    // Simulate a 1-hour backwards NTP clock jump after activity.
+    offset = -3_600_000;
+    // Bounded to at most ~2 * livenessMs (80ms) instead of waiting 1 hour.
+    await tick(130);
+    expect(connections[0]!.signal.aborted).toBe(true);
+    stream.close();
+  } finally {
+    Date.now = realNow;
+  }
+});

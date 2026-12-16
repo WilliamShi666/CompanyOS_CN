@@ -16,11 +16,10 @@ import {
   readComputerHere,
 } from '@kortix/cli/src/commands/computer.ts';
 
-import { prefsPath, readPrefs, writePrefs } from '../../lib/prefs.ts';
 import type { ToastKind } from '../../ui/index.ts';
-import { computerConnectToast, notNow, shouldOfferComputer } from './offer.ts';
+import { computerConnectToast } from './offer.ts';
 
-/** The key `tui.json` counts "Not now" under: the host's API origin. */
+/** The host's API origin. */
 export function offerKey(backendUrl: string): string {
   return new URL(backendUrl).origin;
 }
@@ -28,26 +27,6 @@ export function offerKey(backendUrl: string): string {
 /** This computer for the host at `backendUrl`, from the agent's files. */
 export function computerHere(backendUrl: string): ComputerHere {
   return readComputerHere(defaultDeps(), backendUrl);
-}
-
-/** Whether the TUI offers to connect this computer at boot. */
-export function offerComputerAtBoot(backendUrl: string, path: string = prefsPath()): boolean {
-  const deps = defaultDeps();
-  return shouldOfferComputer({
-    here: readComputerHere(deps, backendUrl),
-    origin: offerKey(backendUrl),
-    dismissed: readPrefs(path).computerOffer ?? {},
-    tty: process.stdin.isTTY === true && process.stdout.isTTY === true,
-    inSession: deps.inSession,
-  });
-}
-
-/** One more "Not now" for this host. The second one ends the offer there. */
-export function recordNotNow(backendUrl: string, path: string = prefsPath()): void {
-  writePrefs(
-    { computerOffer: notNow(readPrefs(path).computerOffer ?? {}, offerKey(backendUrl)) },
-    path,
-  );
 }
 
 /** One connect at a time: two agents would fight for the same terminal. */

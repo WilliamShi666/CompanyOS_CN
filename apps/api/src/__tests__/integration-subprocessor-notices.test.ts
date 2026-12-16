@@ -273,6 +273,41 @@ describe('repeated sweeps of one notice', () => {
     for (const userId of users) await db.execute(sql`delete from auth.users where id = ${userId}::uuid`);
   });
 
+  test('mixed inbox outcomes preserve coverage, released claims and the report', async () => {
+    const addedOn = '2026-12-01';
+    const rows: Subprocessor[] = [{ ...ROWS[1]!, addedOn }];
+    const now = new Date('2026-12-02T09:00:00Z');
+    const people = await Promise.all(['before', 'new', 'held', 'retry', 'reserved'].map(seedUser));
+    const projects = await Promise.all(people.map((person, i) => seedAccount(`mixed-${i}`, 'credits', [[person, 'owner']])));
+    const addresses = people.map((person, i) => email(person, ['before', 'new', 'held', 'retry', 'reserved'][i] ?? 'missing'));
+    const [before, fresh, busy, retry, reserved] = addresses;
+    const [previousAccount, newAccount, heldAccount, retryAccount, reservedAccount] = projects;
+    if (!before || !fresh || !busy || !retry || !reserved || !previousAccount || !newAccount || !heldAccount || !retryAccount || !reservedAccount) throw new Error('missing mixed fixture');
+    const { createHash } = await import('node:crypto');
+    const key = (address: string) => `legal:subprocessor-notice:${addedOn}:to:${createHash('sha256').update(address).digest('hex')}`;
+    await db.execute(sql`insert into kortix.chat_event_dedup (event_id, expires_at) values
+      (${key(before)} || ':sent', now() + interval '1 day'),
+      (${key(busy)}, now() + interval '1 day')`);
+    failing.set(retry, 503);
+    failing.set(reserved, 'reserved');
+    await runSubprocessorNoticeSweep(now, rows);
+    expect(await audits(previousAccount.account_id, addedOn)).toMatchObject([{ outputSummary: { recipients: 1, previously_notified: 1, undelivered: 0 } }]);
+    expect(await audits(newAccount.account_id, addedOn)).toMatchObject([{ outputSummary: { recipients: 1, previously_notified: 0, undelivered: 0 } }]);
+    expect(await audits(heldAccount.account_id, addedOn)).toEqual([]);
+    expect(await audits(retryAccount.account_id, addedOn)).toEqual([]);
+    expect(await audits(reservedAccount.account_id, addedOn)).toMatchObject([{ outputSummary: { recipients: 0, previously_notified: 0, undelivered: 1 } }]);
+    for (const account of [heldAccount, retryAccount]) {
+      const claims = await db.execute(sql`select event_id from kortix.chat_event_dedup where event_id = ${`legal:subprocessor-notice:${addedOn}:${account.account_id}`}`);
+      expect(claims).toHaveLength(0);
+    }
+    expect(emailsTo(before)).toHaveLength(0);
+    expect(emailsTo(fresh)).toHaveLength(1);
+    expect(privacyReports()).toHaveLength(0);
+    expect(await db.execute(sql`select event_id from kortix.chat_event_dedup where event_id = ${key(retry)}`)).toHaveLength(0);
+    expect(await db.execute(sql`select event_id from kortix.chat_event_dedup where event_id = ${key(reserved)}`)).toHaveLength(0);
+    expect(await db.execute(sql`select event_id from kortix.chat_event_dedup where event_id = ${`legal:subprocessor-notice:${addedOn}:report-due`}`)).toHaveLength(0);
+  });
+
   test('a later sweep that only finds a newly paid account emails no one twice and sends privacy@ no second warning', async () => {
     const rows: Subprocessor[] = [{ ...ROWS[1]!, addedOn: '2026-11-01' }];
     const person = await seedUser('repeat-owner');

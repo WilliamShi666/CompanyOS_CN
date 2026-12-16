@@ -75,6 +75,7 @@ import type { SheetRef } from '@/components/kortix/sheet';
 import { useToast } from '@/components/kortix/toast-provider';
 import { FloatingMenuButton } from '@/components/session/FloatingMenuButton';
 import { NotificationsButton } from '@/components/session/NotificationsButton';
+import { NeedsYouButton } from '@/components/bots/NeedsYouButton';
 import { ConnectProviderSheet } from '@/components/session/ConnectProviderSheet';
 import { ModelPickerSheet } from '@/components/session/ModelPickerSheet';
 import { ProjectHero } from '@/components/session/ProjectHero';
@@ -157,6 +158,8 @@ export interface ProjectHomeProps {
    * move to the Notifications page. Omitted: no bell.
    */
   notifications?: { unreadCount: number; onOpen: () => void };
+  /** Needs you (`kortix_bot` only): its button left of the bell opens the Needs you page. Omitted: no button. */
+  onOpenNeedsYou?: () => void;
   /** A cancelled connection's immutable draft, acknowledged after the composer commits. */
   initialDraft?: { text: string; files: AttachedFile[] };
   consumeInitialDraft?: (draft: { text: string; files: AttachedFile[] }) => void;
@@ -168,6 +171,7 @@ export function ProjectHome({
   onSubmitNewSession,
   onOpenDrawer,
   notifications,
+  onOpenNeedsYou,
   initialDraft: initialDraftProp,
   consumeInitialDraft,
 }: ProjectHomeProps) {
@@ -501,7 +505,8 @@ export function ProjectHome({
   return (
     <View className="flex-1 bg-background">
       {/* Floating menu button — opens the left drawer. The one header control
-          is the Notifications bell, top right (Jay, 2026-10-16); the agent is
+          is the Notifications bell, top right (Jay, 2026-10-16), with Needs you
+          before it while `kortix_bot` is on; the agent is
           picked in the model sheet's Agent tab (Jay, 2026-09-23). */}
       <FloatingMenuButton onPress={onOpenDrawer}>
         {/* Dev builds only: Metro folds `__DEV__` to false, so a release build has no button. */}
@@ -510,8 +515,9 @@ export function ProjectHome({
             <Text>Debug</Text>
           </Button>
         ) : null}
+        {onOpenNeedsYou ? <NeedsYouButton projectId={projectId} onPress={onOpenNeedsYou} /> : null}
         {notifications ? (
-          <NotificationsButton unreadCount={notifications.unreadCount} onPress={notifications.onOpen} />
+          <NotificationsButton unreadCount={notifications.unreadCount} onPress={notifications.onOpen} besideButton={!!onOpenNeedsYou} />
         ) : null}
       </FloatingMenuButton>
 

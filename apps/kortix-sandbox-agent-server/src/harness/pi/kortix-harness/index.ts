@@ -6,8 +6,8 @@
  *   context sections and the turn's date, as before.
  * - tools: every tool the agent's grant allows, as before (bash, read, edit, write, glob, grep,
  *   agent, workflow, messaging, question, show, web search), codemode beside them unless the agent
- *   turns it off. The platform is the `kortix` CLI through bash (the API lists no platform tool
- *   except My Kortix's `kortix_memory`). `bash` adds an optional plain-language `description` the
+ *   turns it off. The platform is the `kortix` CLI through bash (the API lists no
+ *   platform tool). `bash` adds an optional plain-language `description` the
  *   person sees and a 120 s default timeout, and replaces pi's by name; `monitor` (`monitor.ts`)
  *   streams a background command's lines as messages.
  * - high reasoning effort; threshold compaction.

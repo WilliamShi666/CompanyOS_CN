@@ -109,7 +109,7 @@ describe('ChartView', () => {
     const items = tree.root.findAll((n) => n.type === 'li' && n.props.role === 'button');
     expect(items).toHaveLength(2);
     expect(items[0]!.props.className).toContain('hover:bg-hover');
-    expect(items[0]!.props.className).toContain('rounded-sm');
+    expect(items[0]!.props.className).toContain('rounded-md');
     // The figure clips: a legend pulled past its edge (a negative margin) cut the first pill off on hover.
     const list = tree.root.find((n) => n.type === 'ul' && n.findAll((c) => c.type === 'li').length === 2);
     expect(String(list.props.className)).not.toMatch(/(^|\s)-m[lx]-/);

@@ -187,6 +187,35 @@ function scriptedSql(script: Array<{ value?: unknown; error?: unknown }>) {
 }
 
 describe('connectRetry', () => {
+  test('retries the pooler authentication timeout once before any SQL executes', async () => {
+    const error = Object.assign(new Error('(EAUTHQUERY) auth_query secret check timed out'), {
+      code: 'XX000',
+    });
+    const { sql, attempts } = scriptedSql([{ error }, { value: ['ok'] }]);
+    expect(await connectRetry(sql).unsafe('select 1').values()).toEqual([[1, 'a']]);
+    expect(attempts()).toBe(2);
+  });
+
+  test.each([
+    ['XX000', 'internal error'],
+    ['XX000', '(EAUTHQUERY) authentication failed'],
+    ['28P01', '(EAUTHQUERY) auth_query secret check timed out'],
+  ])('does not retry unrelated server failure %s: %s', async (code, message) => {
+    const error = Object.assign(new Error(message), { code });
+    const { sql, attempts } = scriptedSql([{ error }, { value: ['unexpected'] }]);
+    await expect(Promise.resolve(connectRetry(sql).unsafe('select 1'))).rejects.toBe(error);
+    expect(attempts()).toBe(1);
+  });
+
+  test('does not keep retrying a persistent pooler authentication timeout', async () => {
+    const error = Object.assign(new Error('(EAUTHQUERY) auth_query secret check timed out'), {
+      code: 'XX000',
+    });
+    const { sql, attempts } = scriptedSql([{ error }, { error }, { value: ['unexpected'] }]);
+    await expect(Promise.resolve(connectRetry(sql).unsafe('select 1'))).rejects.toBe(error);
+    expect(attempts()).toBe(2);
+  });
+
   test('retries once when the connection never established, and the fresh attempt wins', async () => {
     const { sql, attempts } = scriptedSql([{ error: connectTimeout() }, { value: ['ok'] }]);
     expect(await connectRetry(sql).unsafe('select 1')).toEqual(['ok']);
@@ -371,6 +400,46 @@ describe('createDb connectRetry wiring', () => {
       await (db.$client as unknown as { end: (options?: { timeout?: number }) => Promise<void> }).end({ timeout: 1 });
       for (const socket of sockets.splice(0)) socket.destroy();
       server.close();
+    }
+  });
+});
+
+describe('createDb pooler authentication timeout wiring', () => {
+  test('the real driver reconnects once when startup authentication times out', async () => {
+    const { createServer } = await import('node:net');
+    const sockets = new Set<import('node:net').Socket>();
+    let accepts = 0;
+    const message = '(EAUTHQUERY) auth_query secret check timed out';
+    const fields = Buffer.from(`SFATAL\0CXX000\0M${message}\0\0`);
+    const packet = Buffer.alloc(fields.length + 5);
+    packet[0] = 69; // PostgreSQL ErrorResponse, before AuthenticationOk.
+    packet.writeInt32BE(fields.length + 4, 1);
+    fields.copy(packet, 5);
+    const server = createServer((socket) => {
+      accepts += 1;
+      sockets.add(socket);
+      socket.on('error', () => {});
+      socket.once('data', () => socket.end(packet));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Missing TCP address');
+    const rec = recorder();
+    const db = createDb(
+      `postgres://kortix:kortix@127.0.0.1:${address.port}/kortix`,
+      { max: 1, connect_timeout: 1 },
+      { onQuery: rec.onQuery },
+    );
+    try {
+      await expect(Promise.resolve(db.execute(sql`select 1`))).rejects.toMatchObject({
+        cause: { code: 'XX000', message },
+      });
+      expect(accepts).toBe(2);
+      expect(rec.open()).toBe(0);
+    } finally {
+      await db.$client.end({ timeout: 1 });
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

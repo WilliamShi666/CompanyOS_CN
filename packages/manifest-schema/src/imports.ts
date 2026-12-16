@@ -143,8 +143,28 @@ function declaredImports(file: string, raw: Record<string, unknown>): string[] {
   });
 }
 
+/**
+ * An index by entry name: no prototype, so a name that is an
+ * `Object.prototype` key (`constructor`, `toString`) reads only what was
+ * stored under it, and `__proto__` is an ordinary key (Drive-style Access
+ * Plan A7.8). Read it with {@link own}.
+ */
+function nameIndex<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>;
+}
+
+/** The value stored under `name` in `index`, never an inherited one. */
+function own<T>(index: Record<string, T>, name: string): T | undefined {
+  return Object.hasOwn(index, name) ? index[name] : undefined;
+}
+
+/** `index` as a plain object for the merged document, every key kept (`__proto__` too: `Object.fromEntries` defines it). */
+function plain<T>(index: Record<string, T>): Record<string, T> {
+  return Object.fromEntries(Object.entries(index));
+}
+
 function emptyOrigins(): ManifestOrigins {
-  return Object.fromEntries(ALL_IMPORTABLE_KEYS.map((key) => [key, {}])) as ManifestOrigins;
+  return Object.fromEntries(ALL_IMPORTABLE_KEYS.map((key) => [key, nameIndex<string>()])) as ManifestOrigins;
 }
 
 /** Entries of one collection in one file, as [id, value] pairs. Entries without
@@ -201,19 +221,20 @@ export function resolveManifestImportsSync(
     return { raw: root.raw, files, origins };
   }
 
-  const lists: Record<string, unknown[]> = {};
-  const maps: Record<string, Record<string, unknown>> = {};
+  const lists = nameIndex<unknown[]>();
+  const maps = nameIndex<Record<string, unknown>>();
+  const mapOf = (key: string) => (maps[key] ??= nameIndex<unknown>());
   const visited = new Set<string>([root.path]);
   let chars = root.text?.length ?? 0;
 
   const mergeFile = (file: ManifestSourceFile) => {
     // A `tools` key selects the Kortix tools, so an empty one in any file
     // still reaches the merged document (`selectedKortixTools`).
-    if (file.raw.tools !== undefined) maps.tools ??= {};
+    if (file.raw.tools !== undefined) mapOf('tools');
     for (const key of ALL_IMPORTABLE_KEYS) {
       for (const [id, entry] of collectionEntries(file.path, key, file.raw[key])) {
         if (id !== null) {
-          const declaredIn = origins[key][id];
+          const declaredIn = own(origins[key], id);
           if (declaredIn !== undefined && declaredIn !== file.path) {
             throw new ManifestImportError(
               `${key} "${id}" is declared in both ${declaredIn} and ${file.path} — one name, one file`,
@@ -224,7 +245,7 @@ export function resolveManifestImportsSync(
         if ((IMPORTABLE_LIST_KEYS as readonly string[]).includes(key)) {
           (lists[key] ??= []).push(entry);
         } else if (id !== null) {
-          (maps[key] ??= {})[id] = entry;
+          mapOf(key)[id] = entry;
         }
       }
     }
@@ -296,14 +317,14 @@ export function resolveManifestImportsSync(
   // and appending collections only imported files declared.
   const merged: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(root.raw)) {
-    if (key in lists) merged[key] = lists[key];
-    else if (key in maps) merged[key] = maps[key];
+    if (Object.hasOwn(lists, key)) merged[key] = lists[key];
+    else if (Object.hasOwn(maps, key)) merged[key] = plain(maps[key]!);
     else merged[key] = value;
   }
   for (const key of ALL_IMPORTABLE_KEYS) {
-    if (key in merged) continue;
+    if (Object.hasOwn(merged, key)) continue;
     if (lists[key]) merged[key] = lists[key];
-    else if (maps[key]) merged[key] = maps[key];
+    else if (maps[key]) merged[key] = plain(maps[key]);
   }
   // Each file is bounded on its own; the merged document is bounded too.
   if (yamlValueChars(merged, YAML_TEXT_MAX_CHARS) > YAML_TEXT_MAX_CHARS) {
@@ -412,7 +433,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
   if (isPlainObject(a) && isPlainObject(b)) {
     const aKeys = Object.keys(a);
     const bKeys = Object.keys(b);
-    return aKeys.length === bKeys.length && aKeys.every((k) => k in b && deepEqual(a[k], b[k]));
+    return aKeys.length === bKeys.length && aKeys.every((k) => Object.hasOwn(b, k) && deepEqual(a[k], b[k]));
   }
   if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
   return false;
@@ -439,7 +460,7 @@ export function splitManifestByOrigin(
   if (!root) return [];
   const importedPaths = new Set(imported.map((f) => f.path));
   const ownerOf = (key: ImportableKey, id: string | null): string => {
-    const origin = id === null ? undefined : resolved.origins[key][id];
+    const origin = id === null ? undefined : own(resolved.origins[key], id);
     return origin !== undefined && importedPaths.has(origin) ? origin : root.path;
   };
 
@@ -455,13 +476,15 @@ export function splitManifestByOrigin(
         listsByFile.set(owner, bucket);
       } else if (id !== null) {
         const bucket = mapsByFile.get(owner) ?? {};
-        (bucket[key] ??= {})[id] = entry;
+        (bucket[key] ??= nameIndex<unknown>())[id] = entry;
         mapsByFile.set(owner, bucket);
       }
     }
   }
-  const collectionFor = (path: string, key: ImportableKey): unknown =>
-    listsByFile.get(path)?.[key] ?? mapsByFile.get(path)?.[key];
+  const collectionFor = (path: string, key: ImportableKey): unknown => {
+    const map = mapsByFile.get(path)?.[key];
+    return listsByFile.get(path)?.[key] ?? (map ? plain(map) : undefined);
+  };
 
   const rebuild = (file: ManifestSourceFile, base: Record<string, unknown>) => {
     const out: Record<string, unknown> = {};

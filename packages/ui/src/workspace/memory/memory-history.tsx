@@ -125,7 +125,7 @@ export function MemoryHistory({
             size="sm"
             title={t('history.loadError')}
             action={
-              <Button variant="outline" size="sm" onClick={() => history.refetch()}>
+              <Button variant="outline" onClick={() => history.refetch()}>
                 {t('retry')}
               </Button>
             }
@@ -195,7 +195,7 @@ function VersionRow({
   return (
     <li
       aria-current={previewed || undefined}
-      className={cn('flex items-start gap-2.5 rounded-md px-2.5 py-2', previewed && 'bg-active')}
+      className={cn('flex items-start gap-2.5 rounded-lg px-2.5 py-2', previewed && 'bg-active')}
     >
       <MemoryAuthorAvatar author={version.author} name={name} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -211,14 +211,13 @@ function VersionRow({
         {canPreview || canRestore ? (
           <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
             {canPreview ? (
-              <Button variant="outline" size="toolbar" className={ACTION} aria-pressed={previewed} onClick={onPreview}>
+              <Button variant="outline" className={ACTION} aria-pressed={previewed} onClick={onPreview}>
                 {t('history.preview')}
               </Button>
             ) : null}
             {canRestore ? (
               <Button
                 variant="outline"
-                size="toolbar"
                 className={ACTION}
                 disabled={restoring}
                 aria-busy={restoring || undefined}

@@ -1,9 +1,10 @@
 import { config } from '../../config';
 
-// Platinum is the reference provider and cn-e2b is the China sandbox provider.
+// Platinum is the reference provider; cn-e2b is the China sandbox provider.
 // A stored `daytona` or `e2b` row (both removed) resolves through
-// tryGetProvider() to null.
-export type ProviderName = 'platinum' | 'cn-e2b';
+// tryGetProvider() to null. `managed_pi` hosts a session's runtime on Platinum
+// Managed PI (providers/managed-pi).
+export type ProviderName = 'platinum' | 'cn-e2b' | 'managed_pi';
 
 export interface SandboxProviderCapabilities {
   workspaceVolumes: boolean;
@@ -14,7 +15,8 @@ export interface SandboxProviderCapabilities {
   /**
    * True when a running sandbox keeps a stable public egress address, so the
    * secret broker can bind a session token to the sandbox by IP. False when
-   * the provider allocates a new address per connection (cn-e2b on Aliyun).
+   * the provider allocates a new address per connection (cn-e2b on Aliyun) or
+   * has no kortixd broker path (managed_pi).
    */
   stableEgressIp: boolean;
   /** Interval for proxy WS PING frames on both legs. Omit for default 25_000 ms. */
@@ -58,6 +60,7 @@ export const PROVIDER_STATIC_CAPABILITIES: Record<
 > = {
   platinum: { stableEgressIp: true },
   'cn-e2b': { stableEgressIp: false },
+  managed_pi: { stableEgressIp: false },
 };
 
 /**
@@ -150,7 +153,10 @@ export interface CreateSandboxOpts {
    * `session_sandboxes` row.
    */
   workloadType?: SandboxWorkloadType;
-  /** Provider-normalized App machine limits. Session snapshots retain their existing limits. */
+  /**
+   * The box size apart from its image's: App machines, and a session whose size
+   * differs from its image's (`session-box-size.ts`). Absent: the image's size.
+   */
   resourceSpec?: {
     cpuCores: number;
     memoryGb: number;
@@ -301,7 +307,6 @@ export interface ResolvedSandboxIngress {
    */
   queryToken?: { name: string; value: string };
   websocket?: {
-    userContextQueryParam?: string;
     queryDefaults?: Record<string, string>;
     /** Override proxy WS keepalive ping interval for this ingress. */
     keepaliveMs?: number;
@@ -469,6 +474,14 @@ export interface SandboxProvider {
    * Null when the provider does not report them.
    */
   getBlockedConnections?(externalId: string): Promise<BlockedConnection[] | null>;
+  /**
+   * Change the size of a STOPPED box: only the fields given (GB for memory
+   * and disk). The provider boots the box at once at the new size, cold: its
+   * files and volumes stay, its processes do not. A size it already has is a
+   * success. Throws the provider's refusal otherwise (below the template, over
+   * a cap, a smaller disk, no capacity). Absent on a provider that cannot resize.
+   */
+  resize?(externalId: string, size: { cpuCores?: number; memoryGb?: number; diskGb?: number }): Promise<void>;
   stop(externalId: string, opts?: SandboxStopOptions): Promise<void>;
   remove(externalId: string): Promise<void>;
   getStatus(externalId: string): Promise<SandboxStatus>;

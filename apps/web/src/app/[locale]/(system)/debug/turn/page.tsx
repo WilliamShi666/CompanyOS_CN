@@ -612,7 +612,7 @@ export default function DebugTurnPage() {
             id="theme-toggle"
             type="button"
             onClick={() => setDark((d) => !d)}
-            className="border-border text-muted-foreground mb-6 rounded-md border px-3 py-1.5 text-xs"
+            className="border-border text-muted-foreground mb-6 rounded-lg border px-3 py-1.5 text-xs"
           >
             {tI18nComplete.raw('textf15fd3df9642')} {dark ? 'dark' : 'light'}
           </button>

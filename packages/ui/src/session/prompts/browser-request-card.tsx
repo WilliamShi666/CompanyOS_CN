@@ -70,7 +70,7 @@ function BrowserRequestNotice({
         done={settled}
         doneLabel={t('finished')}
         action={
-          <Button type="button" size="sm" className="shrink-0" disabled={requestId === null} onClick={takeOver} data-testid="browser-request-take-over">
+          <Button type="button" className="shrink-0" disabled={requestId === null} onClick={takeOver} data-testid="browser-request-take-over">
             {requestId === null ? t('preparing') : t('takeOver')}
           </Button>
         }

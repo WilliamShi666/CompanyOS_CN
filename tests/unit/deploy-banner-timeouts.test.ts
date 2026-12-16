@@ -40,8 +40,24 @@ describe('deploy-prod rollout banner', () => {
     expect(on).toContain("needs.migrate-db.result == 'success'");
   });
 
-  it('never fails the run when the banner endpoint is down', () => {
+  it('never fails the run when the database is unreachable', () => {
+    expect(all['maintenance-banner-on']).toMatch(/Raise rollout banner\n\s+if: [^\n]+\n\s+continue-on-error: true/);
     expect(all['maintenance-banner-off']).toMatch(/Lower rollout banner\n\s+if: [^\n]+\n\s+continue-on-error: true/);
+  });
+
+  // KRTX-5520: the admin write PUT /v1/system/maintenance refuses every token
+  // without TOTP (#13938), so a CI token there fails both steps. The jobs write
+  // the row with the prod database credential instead; integration-ci-rollout-notice.test.ts
+  // proves the script against the row the API reads.
+  it('writes the notice with the prod database credential, never through the admin API', () => {
+    for (const [job, command] of [
+      ['maintenance-banner-on', 'bun scripts/ci-rollout-notice.ts on '],
+      ['maintenance-banner-off', 'bun scripts/ci-rollout-notice.ts off'],
+    ]) {
+      expect(all[job]).toContain('DATABASE_URL=kortix-prod-env:DATABASE_URL?');
+      expect(all[job]).toContain(command);
+      expect(all[job]).not.toMatch(/MAINTENANCE_TOKEN|api\/maintenance/);
+    }
   });
 
   it('readers keep a rollout notice longer than the longest raise-to-lower path', () => {

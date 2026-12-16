@@ -549,10 +549,25 @@ describe('invoice.paid (renewal)', () => {
     mockRegistry.stripeClient.webhooks.constructEvent = () => event;
 
     mockRegistry.getCreditAccount = async () =>
-      // A redelivered invoice opens the SAME period.
+      // A redelivered invoice: the renewal recorded the period it opened and its invoice.
       createMockCreditAccount({
         lastRenewalPeriodStart: opens,
+        lastProcessedInvoiceId: invoice.id,
       });
+
+    await processStripeWebhook(JSON.stringify(event), 'sig');
+
+    expect(walletResets.length).toBe(0);
+  });
+
+  test('skips an older renewal invoice delivered after a later period was granted', async () => {
+    const opens = Math.floor(Date.now() / 1000);
+    const invoice = createMockStripeInvoice({ id: 'in_older', period_start: opens - 86400 * 30, period_end: opens });
+    const event = createMockStripeEvent('invoice.paid', invoice);
+    mockRegistry.stripeClient.webhooks.constructEvent = () => event;
+
+    mockRegistry.getCreditAccount = async () =>
+      createMockCreditAccount({ lastRenewalPeriodStart: opens + 86400 * 30, lastProcessedInvoiceId: 'in_newer' });
 
     await processStripeWebhook(JSON.stringify(event), 'sig');
 

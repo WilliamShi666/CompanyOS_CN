@@ -97,13 +97,13 @@ export function PaymentCardsSection({
         <div className="flex items-center gap-1">
           <Label>{t('paymentsTitle')}</Label>
           <Hint label={t('paymentsDescription')}>
-            <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t('paymentsDescription')}>
+            <Button type="button" variant="ghost" size="icon" className="text-muted-foreground" aria-label={t('paymentsDescription')}>
               <InfoIcon className="size-4" />
             </Button>
           </Hint>
         </div>
         {wallet ? (
-          <Button size="sm" variant="outline" onClick={() => setDialog({ card: null })} disabled={disabled}>
+          <Button variant="outline" onClick={() => setDialog({ card: null })} disabled={disabled}>
             <Plus className="size-4" />
             {t('paymentsAddCard')}
           </Button>
@@ -135,21 +135,21 @@ export function PaymentCardsSection({
           ) : null}
 
           {cardsQuery.isLoading ? (
-            <Skeleton className="h-14 rounded-md" />
+            <Skeleton className="h-14 rounded-lg" />
           ) : cardsQuery.isError ? (
             <ErrorState
               size="sm"
               title={t('paymentsLoadFailed')}
               description={cardsQuery.error instanceof Error ? cardsQuery.error.message : String(cardsQuery.error)}
-              action={<Button variant="outline" size="sm" onClick={() => void cardsQuery.refetch()}>{t('vaultRetry')}</Button>}
+              action={<Button variant="outline" onClick={() => void cardsQuery.refetch()}>{t('vaultRetry')}</Button>}
             />
           ) : cards.length === 0 ? (
             <EmptyState size="sm" icon={CreditCard} title={t('paymentsEmpty', { wallet: wallet.label })} />
           ) : (
-            <ul className="bg-popover divide-border divide-y rounded-md border">
+            <ul className="bg-popover divide-border divide-y rounded-lg border">
               {cards.map((card) => (
                 <li key={card.id} className="flex items-start gap-3 px-4 py-3" data-testid="payment-card-row">
-                  <div className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
+                  <div className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-lg">
                     <CreditCard className="size-4" />
                   </div>
                   <div className="min-w-0 flex-1 space-y-0.5">
@@ -161,11 +161,11 @@ export function PaymentCardsSection({
                     </InlineMeta>
                     {card.note ? <p className="text-muted-foreground line-clamp-2 text-xs whitespace-pre-line">{card.note}</p> : null}
                   </div>
-                  <Button size="icon-sm" variant="ghost" aria-label={t('paymentsEdit', { label: card.label })} onClick={() => setDialog({ card })} disabled={disabled}>
+                  <Button size="icon" variant="ghost" aria-label={t('paymentsEdit', { label: card.label })} onClick={() => setDialog({ card })} disabled={disabled}>
                     <Pencil className="size-4" />
                   </Button>
                   <Button
-                    size="icon-sm"
+                    size="icon"
                     variant="ghost"
                     aria-label={t('paymentsRemoveCard', { label: card.label })}
                     onClick={() => setRemoveTarget(card)}

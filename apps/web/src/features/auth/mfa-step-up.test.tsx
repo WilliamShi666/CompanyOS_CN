@@ -146,6 +146,23 @@ const uiLoadingMock = () => ({
   default: (props: Record<string, unknown>) => createElement('span', props, 'loading'),
 });
 mock.module('@kortix/ui/loading', uiLoadingMock);
+// input-otp reads `document`, which react-test-renderer has none of: one plain input
+// stands in, with the library's `onChange(value)` contract.
+const uiInputOtpMock = () => ({
+  InputOTP: ({ onChange, children: _children, containerClassName: _c, maxLength: _m, pattern: _p, ...props }: {
+    onChange?: (value: string) => void;
+    [key: string]: unknown;
+  }) =>
+    createElement('input', {
+      ...props,
+      onChange: (e: { target: { value: string } }) => onChange?.(e.target.value),
+    }),
+  InputOTPGroup: host('div'),
+  InputOTPSlot: host('div'),
+  InputOTPSeparator: host('div'),
+  REGEXP_ONLY_DIGITS: '^\\d+$',
+});
+mock.module('@kortix/ui/input-otp', uiInputOtpMock);
 
 mock.module('@phosphor-icons/react', () => ({
   ShieldCheckIcon: host('svg'),

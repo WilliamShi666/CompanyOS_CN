@@ -1,7 +1,7 @@
 'use client';
 
 import { uiRoutes } from '../../../lib/routes';
-import { errorToast } from '../../../primitives/toast';
+import { errorToast, successToast } from '../../../primitives/toast';
 import { useProjectContext } from '../context';
 import { recoverChangeRequest } from '@kortix/sdk';
 import { prefetchSessionStart, qk } from '@kortix/sdk/react';
@@ -16,6 +16,7 @@ import {
 
 export function useChangeRequestRecovery() {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tV2 = useTranslations('hardcodedUi.reviewV2');
   const projectId = useProjectContext()?.projectId ?? '';
   const queryClient = useQueryClient();
   const router = useUiRouter();
@@ -26,6 +27,8 @@ export function useChangeRequestRecovery() {
       target: ChangeRequestRecoveryTarget,
       blocker: ChangeRequestRecoveryBlocker,
       onNavigate?: () => void,
+      /** Send the prompt and stay here: a toast links to the session instead. */
+      stay?: boolean,
     ) => {
       if (!projectId || startingCrId) return;
 
@@ -35,15 +38,21 @@ export function useChangeRequestRecovery() {
         const href = uiRoutes().session(projectId, sessionId);
         prefetchSessionStart(queryClient, projectId, sessionId);
         queryClient.invalidateQueries({ queryKey: qk.project.sessionsScope(projectId) });
-        onNavigate?.();
-        router.push(href);
+        if (stay) {
+          successToast(tV2('composer.sent'), {
+            actions: [{ label: tV2('composer.openSession'), onClick: () => { onNavigate?.(); router.push(href); } }],
+          });
+        } else {
+          onNavigate?.();
+          router.push(href);
+        }
       } catch (error) {
         errorToast(error instanceof Error ? error.message : tI18nComplete.raw('text1c8a00d1f262'));
       } finally {
         setStartingCrId(null);
       }
     },
-    [projectId, queryClient, router, startingCrId, tI18nComplete],
+    [projectId, queryClient, router, startingCrId, tI18nComplete, tV2],
   );
 
   return { startRecovery, startingCrId };

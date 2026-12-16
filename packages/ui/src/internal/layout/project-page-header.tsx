@@ -9,7 +9,7 @@ import { SidebarToggle } from './sidebar-toggle';
  * Files, Calendar, a goal, an artifact): 44px tall (`h-12`), 11px gutters
  * (`px-3`), the sidebar toggle, the title as the page's `<h1>` on the toggle's
  * line, and the actions 8px apart (`gap-2`) at the trailing edge. Actions are
- * `size="sm"` buttons or `size="icon-base"` icon buttons (both 29px), the
+ * `size="sm"` buttons or `size="icon"` icon buttons (both 26px), the
  * primary one in the default variant. A page that draws its own row (the
  * artifact viewer) uses `PROJECT_PAGE_HEADER_CLASS`, never its own numbers.
  *

@@ -1,7 +1,9 @@
 import { eq } from 'drizzle-orm';
 import { db } from '../shared/db';
 import { projectsView } from '../workspaces/rows';
-import { syncProjectConnectors, type SyncResult } from './sync';
+import { readableSync } from './readable-sync';
+import type { ReadableSync } from './router-contract';
+import { syncProjectConnectors } from './sync';
 import { commitManifest, loadManifestForEdit } from '../projects/lib/triggers';
 import { manifestReadRefusal, rethrowConfigVolumeUnavailable, routeRefusalOf, type ConfigWriterRef } from '../projects/surface';
 import { rethrowDatabaseError } from '../shared/database-errors';
@@ -65,6 +67,8 @@ export async function mutateManifestWithRetry(
   mutate: (manifest: EditableManifest) => ManifestMutationResult | Promise<ManifestMutationResult>,
   /** Who writes: a manifest read from the config volume is saved there as this writer (`commitManifest`). */
   writer?: ConfigWriterRef,
+  /** Filled with the id of the config version the save made (`commitManifest`). */
+  savedVersion?: { id?: string },
 ): Promise<ManifestCommitResult> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     if (attempt > 0) await manifestRetry.sleep(Math.floor(50 * attempt * (1 + Math.random())));
@@ -97,7 +101,7 @@ export async function mutateManifestWithRetry(
       return { ok: true };
     }
 
-    const committed = await commitManifest(project, manifest, change.commitMessage, attemptWriter);
+    const committed = await commitManifest(project, manifest, change.commitMessage, attemptWriter, savedVersion);
     const result: ManifestCommitResult =
       'error' in committed
         ? {
@@ -121,7 +125,7 @@ export async function mutateManifestWithRetry(
 }
 
 export type CrudResult =
-  | { ok: true; sync?: SyncResult }
+  | { ok: true; sync?: ReadableSync }
   // `body` overrides the default `{ error }` envelope when the failure has a
   // machine-readable contract (today: the `feature_disabled` 403).
   | { ok: false; error: string; status: number; body?: Record<string, unknown> };
@@ -140,11 +144,13 @@ export async function mutateProjectConnectorManifest(
   onlySlug?: string,
   /** Who writes (`mutateManifestWithRetry`). */
   writer?: ConfigWriterRef,
+  /** Filled with the id of the config version the save made (`commitManifest`). */
+  savedVersion?: { id?: string },
 ): Promise<CrudResult> {
   const row = await loadRow(projectId);
   if (!row) return { ok: false, error: 'project not found', status: 404 };
-  const result = await mutateManifestWithRetry(row, operation, mutate, writer);
+  const result = await mutateManifestWithRetry(row, operation, mutate, writer, savedVersion);
   if (!result.ok) return result;
   const sync = await syncProjectConnectors(projectId, accountId, onlySlug ? { onlySlugs: new Set([onlySlug]) } : {});
-  return { ok: true, sync };
+  return { ok: true, sync: await readableSync(sync, projectId, async () => (await writer?.())?.actor) };
 }

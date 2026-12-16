@@ -179,8 +179,8 @@ describe('OptimisticTurn', () => {
     ]);
     const shell = render(<OptimisticTurn text={text} deferPreview />);
     const chat = render(<OptimisticTurn text={text} />);
-    // `size-28` + `rounded-md border` is what `TILE_SURFACE` (`../attachment-tile`) ships.
-    for (const box of ['size-28', 'max-w-md', 'rounded-md border']) {
+    // `size-28` + `rounded-lg border` is what `TILE_SURFACE` (`../attachment-tile`) ships.
+    for (const box of ['size-28', 'max-w-md', 'rounded-lg border']) {
       expect(shell).toContain(box);
       expect(chat).toContain(box);
     }

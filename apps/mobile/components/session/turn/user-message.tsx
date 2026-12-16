@@ -18,6 +18,7 @@ import { Keyboard, Platform, Pressable, TextInput, View, type LayoutChangeEvent 
 import { useTranslation } from 'react-i18next';
 import Reanimated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { useColorScheme } from 'nativewind';
 import { Text } from '@/components/ui/text';
 import { Button } from '@/components/ui/button';
@@ -78,6 +79,7 @@ import {
   webSpace,
   type QueuedPromptState,
 } from '@/lib/session/user-message';
+import mobileType from '@/lib/ui/type-scale.json';
 import { openPastedText } from '@/stores/pasted-text-store';
 import { MentionChip } from '../mention-chip';
 import { AttachmentOverflowTile, AttachmentRemoveButton, AttachmentTile } from '../attachment-tile';
@@ -98,18 +100,16 @@ import { NativeContextMenu, type NativeContextMenuAction } from '@/modules/korti
 
 // ─── Values (web → rendered px) ──────────────────────────────────────────────
 
-/** Web is `text-[0.9rem] leading-[22px]` (14.4/22); mobile is smaller, 13/19 (Jay, 2026-10-07). Same in `SessionConnecting` and `mention-chip`. */
-const BUBBLE_TEXT_STYLE = { fontFamily: 'Roobert-Medium', fontSize: 13, lineHeight: 19 } as const;
-/** The full-message sheet reads a whole long prompt: a step larger than the bubble (Jay, 2026-10-07). */
-/** The full-message sheet opens full screen (Jay, 2026-10-07). A module constant: gorhom wants a stable array. */
+/** Shared by the sent/pending bubble, its full-message sheet and the editor. */
+const BUBBLE_TEXT_STYLE = { fontFamily: 'Roobert-Regular', ...mobileType.conversation } as const;
+/** The full-message sheet opens full screen. Gorhom needs a stable array. */
 const FULL_SCREEN = ['100%'];
-const SHEET_TEXT_STYLE = { fontFamily: 'Roobert-Medium', fontSize: 15, lineHeight: 23 } as const;
 /** 12pt on every side (Jay, 2026-10-20), not web's `px-3.5 py-2.5`. */
 const BUBBLE_PADDING_X = 12;
 const BUBBLE_PADDING_Y = 12;
 /**
  * 20pt, rounder than web's `rounded-lg` (Jay, 2026-10-20): a one-line bubble
- * (19pt line + 2 × 12pt padding = 43pt) reads as a near pill, as in Messages
+ * (26pt line + 2 × 12pt padding = 50pt) reads as a pill, as in Messages
  * and the Claude app. The edit card shares it.
  */
 const BUBBLE_RADIUS = 20;
@@ -131,12 +131,22 @@ const META_TEXT_STYLE = { fontSize: 13, lineHeight: 16 } as const;
 // Slack's wordmark, in the text color. Email is no brand: its envelope and its
 // label take the text color too.
 const TELEGRAM_BRAND_COLOR = 'hsl(198.7 91.9% 56.3%)'; // hex-allowlist: Telegram blue, web CHANNEL_BRAND_COLOR.Telegram hsl(198.7 91.9% 56.3%)
+const FEISHU_BRAND_COLOR = '#3370FF'; // hex-allowlist: Feishu brand blue #3370FF, web CHANNEL_BRAND_COLOR.Feishu
+const FEISHU_MINT_COLOR = '#00D6B9'; // hex-allowlist: Feishu wing mint #00D6B9, web Feishu icon
+const FEISHU_DEEP_BLUE_COLOR = '#1456F0'; // hex-allowlist: Feishu deep blue #1456F0, web Feishu icon
+const DINGTALK_BRAND_COLOR = '#0089FF'; // hex-allowlist: DingTalk brand blue #0089FF, web CHANNEL_BRAND_COLOR.DingTalk
+const WECOM_BRAND_COLOR = '#2782D7'; // hex-allowlist: WeCom brand blue #2782D7, web CHANNEL_BRAND_COLOR.WeCom
+const WECOM_DOT_WHITE_COLOR = '#FFFFFF'; // hex-allowlist: WeCom bubble dot white #FFFFFF, web WeCom icon
+const WECOM_GREEN_COLOR = '#07C160'; // hex-allowlist: WeCom green accent #07C160, web WeCom icon
 const CHANNEL_LABEL_COLOR: Record<ChannelPlatform, string | undefined> = {
   Slack: undefined,
   Teams: '#5B5FC7', // hex-allowlist: Microsoft Teams purple #5B5FC7, web CHANNEL_BRAND_COLOR.Teams
   Telegram: TELEGRAM_BRAND_COLOR,
   Email: undefined,
   Discord: '#5865F2', // hex-allowlist: Discord blurple #5865F2, web CHANNEL_BRAND_COLOR.Discord
+  Feishu: FEISHU_BRAND_COLOR,
+  DingTalk: DINGTALK_BRAND_COLOR,
+  WeCom: WECOM_BRAND_COLOR,
   Phone: undefined,
 };
 const CHANNEL_LABEL: Record<ChannelPlatform, string> = {
@@ -145,7 +155,15 @@ const CHANNEL_LABEL: Record<ChannelPlatform, string> = {
   Telegram: 'Telegram',
   Email: 'Email',
   Discord: 'Discord',
+  Feishu: 'Feishu',
+  DingTalk: 'DingTalk',
+  WeCom: 'WeCom',
   Phone: 'Phone',
+};
+const CHANNEL_LABEL_ZH: Partial<Record<ChannelPlatform, string>> = {
+  Feishu: '飞书',
+  DingTalk: '钉钉',
+  WeCom: '企业微信',
 };
 
 /** `className` colors only the glyphs with no brand: Email's envelope, and the neutral chat glyph of a platform this build does not know. */
@@ -154,6 +172,38 @@ function ChannelMark({ platform, size, className }: { platform: ChannelPlatform;
   if (platform === 'Slack') return <SlackIcon size={size} />;
   if (platform === 'Telegram') return <TelegramIcon size={size} />;
   if (platform === 'Discord') return <DiscordIcon size={size} />;
+  if (platform === 'Feishu') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path fill={FEISHU_MINT_COLOR} d="M3.2 4.4c4.7 1.3 8.8 3.9 11.9 7.4L9.2 15C6.1 12.1 4 8.4 3.2 4.4z" />
+        <Path fill={FEISHU_BRAND_COLOR} d="M3.2 4.4c1 5.6 4.1 10.6 8.8 13.8l9.2-5.4c-3.9-1.1-7.4-3.2-10.2-6L3.2 4.4z" />
+        <Path fill={FEISHU_DEEP_BLUE_COLOR} d="M9.2 15l2.8 3.2c3.5 1.7 7.4 1.5 9.2-5.4L9.2 15z" />
+      </Svg>
+    );
+  }
+  if (platform === 'DingTalk') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path
+          fill={DINGTALK_BRAND_COLOR}
+          d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5.95 8.18c-.26 1.01-.96 2.18-1.92 3.16l1.39.32-3.41 4.86.88-3.44-1.76-.38.86-1.92c-1.8.23-3.68-.18-5.05-1.1-.92-.62-1.48-1.35-1.69-2.06l5.65 1.07-5.8-2.4c-.16-.79-.05-1.58.29-2.21 2.79 1.62 6.13 2.75 9.21 2.66.63-.02 1.15.32 1.35.92.06.17.06.35 0 .52z"
+        />
+      </Svg>
+    );
+  }
+  if (platform === 'WeCom') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path
+          fill={WECOM_BRAND_COLOR}
+          d="M12 2.5C6.48 2.5 2 6.45 2 11.3c0 2.76 1.46 5.22 3.74 6.84l-.93 3.16 3.43-1.74c1.17.34 2.44.54 3.76.54 5.52 0 10-3.95 10-8.8S17.52 2.5 12 2.5z"
+        />
+        <Circle cx="8.7" cy="10.8" r="1.45" fill={WECOM_DOT_WHITE_COLOR} />
+        <Circle cx="15.3" cy="10.8" r="1.45" fill={WECOM_DOT_WHITE_COLOR} />
+        <Circle cx="12" cy="14.2" r="1.35" fill={WECOM_GREEN_COLOR} />
+      </Svg>
+    );
+  }
   return <Icon as={platform === 'Email' ? EnvelopeIcon : platform === 'Phone' ? PhoneIcon : ChatCircleIcon} size={size} className={className} />;
 }
 
@@ -212,8 +262,9 @@ export interface SessionSourceAuthor {
 
 /** Slack / Teams / Telegram / Email: mark · platform · sender; the sheet names the channel (an email's subject) and sender. */
 function ChannelSourcePill({ info }: { info: ChannelMessageInfo }) {
-  const { t } = useTranslation();
-  const platform = CHANNEL_LABEL[info.platform];
+  const { t, i18n } = useTranslation();
+  const isZh = i18n?.language?.toLowerCase().startsWith('zh') ?? false;
+  const platform = (isZh ? CHANNEL_LABEL_ZH[info.platform] : undefined) ?? CHANNEL_LABEL[info.platform];
   // A Teams conversation id names nothing a person reads: no channel row.
   const channel = info.platform === 'Teams' ? null : info.context;
   const place = channelPlaceLabel(info.platform);
@@ -256,7 +307,7 @@ function ChannelMessageText({ text }: { text: string }) {
         return isMention ? (
           <MentionChip key={key} kind="agent" label={part.slice(1)} />
         ) : (
-          <Text key={key}>{part}</Text>
+          <Text key={key} style={BUBBLE_TEXT_STYLE}>{part}</Text>
         );
       })}
     </Text>
@@ -767,12 +818,9 @@ function MessageMenu({
 function SelectableMessageText({
   text,
   isDark,
-  textStyle = BUBBLE_TEXT_STYLE,
 }: {
   text: string;
   isDark: boolean;
-  /** The bubble's size by default; the full-message sheet passes its own. */
-  textStyle?: typeof BUBBLE_TEXT_STYLE | typeof SHEET_TEXT_STYLE;
 }) {
   if (Platform.OS === 'ios') {
     return (
@@ -781,12 +829,12 @@ function SelectableMessageText({
         editable={false}
         multiline
         scrollEnabled={false}
-        style={[textStyle, { color: paletteFor(isDark).foreground, padding: 0 }]}
+        style={[BUBBLE_TEXT_STYLE, { color: paletteFor(isDark).foreground, padding: 0 }]}
       />
     );
   }
   return (
-    <Text selectable style={textStyle}>
+    <Text selectable style={BUBBLE_TEXT_STYLE}>
       {text}
     </Text>
   );
@@ -797,8 +845,8 @@ function SelectableMessageText({
 /**
  * A typed prompt's words in the bubble. `SessionConnecting` renders the first
  * prompt through this too, so the bubble keeps one type from the project home
- * send to the live thread: a copy of the text style flashed a smaller size
- * (the segments' `Text` overrides `BUBBLE_TEXT_STYLE`).
+ * send to the live thread. Apply the role to each plain span too: the shared
+ * `Text` primitive's default font size would otherwise override its parent.
  */
 export function MessageBody({
   text,
@@ -862,7 +910,7 @@ export function MessageBody({
         if (seg.type === 'agent') {
           return <MentionChip key={key} kind="agent" label={label} />;
         }
-        return <Text key={key}>{seg.text}</Text>;
+        return <Text key={key} style={BUBBLE_TEXT_STYLE}>{seg.text}</Text>;
       })}
     </Text>
   );
@@ -1021,7 +1069,7 @@ function FullMessageSheet({
       <SheetScrollView
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 16) + 16 }}
       >
-        <SelectableMessageText text={text} isDark={isDark} textStyle={SHEET_TEXT_STYLE} />
+        <SelectableMessageText text={text} isDark={isDark} />
       </SheetScrollView>
     </KortixBottomSheetModal>
   );

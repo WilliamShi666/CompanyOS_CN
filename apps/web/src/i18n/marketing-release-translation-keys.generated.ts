@@ -315,7 +315,7 @@ export const MARKETING_RELEASE_TRANSLATION_KEYS = {
   kortix: 'text388f7968512c',
   'One shared session, step by step': 'textbcf7fc48b931',
   'Read the Teams guide': 'textea9df23bdcb8',
-  'Start for free': 'textffbda9db2206',
+  'Sign up': 'text5e2b8e96503d',
   'Team questions.': 'text9ef9267ca343',
   'Gmail rule: Ask': 'texta31c526d967c',
   'Public link: read-only, no sign-in.': 'text6b7396fbb5d0',

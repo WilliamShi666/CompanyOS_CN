@@ -74,7 +74,7 @@ function StatusTile({
   children: ReactNode;
 }) {
   return (
-    <ItemMedia className={cn('size-8 rounded-sm', TONE_TILE[tone], className)}>
+    <ItemMedia className={cn('size-8 rounded-md', TONE_TILE[tone], className)}>
       {children}
     </ItemMedia>
   );
@@ -174,7 +174,7 @@ function UsageLimitCard({ errorText, className }: { errorText: string; className
         <ItemTitle className="w-full text-pretty wrap-anywhere">{errorText}</ItemTitle>
       </ItemContent>
       <ItemActions className={ROW_ACTIONS}>
-        <Button asChild size="sm" className="active:scale-[0.96]">
+        <Button asChild className="active:scale-[0.96]">
           <HubLink to={billingTo}>
             <LightningIcon className="size-3.5 shrink-0" />
             {tI18nComplete.raw('text39b7ec1e8402')}
@@ -227,13 +227,13 @@ function InsufficientCreditsCard({
       </ItemContent>
       {mayManageBilling ? (
         <ItemActions className={ROW_ACTIONS}>
-          <Button asChild size="sm" className="active:scale-[0.96]">
+          <Button asChild className="active:scale-[0.96]">
             <HubLink to={billingTo}>
               <LightningIcon className="size-3.5 shrink-0" />
               {tHardcodedUi.raw('componentsSessionSessionErrorBanner.line74JsxTextEnableAutoTopUp')}
             </HubLink>
           </Button>
-          <Button asChild variant="outline" size="sm" className="active:scale-[0.96]">
+          <Button asChild variant="outline" className="active:scale-[0.96]">
             <HubLink to={billingTo}>
               {tHardcodedUi.raw('componentsSessionSessionErrorBanner.line82JsxTextBuyCredits')}
             </HubLink>
@@ -504,7 +504,7 @@ function TurnErrorCheckpoint({
                 <FailureList failures={failures} className="text-muted-foreground list-decimal space-y-1 pl-4 text-xs wrap-anywhere" />
               ) : null}
               {detail ? (
-                <pre className="bg-muted text-muted-foreground max-h-40 overflow-auto rounded-md px-3 py-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">
+                <pre className="bg-muted text-muted-foreground max-h-40 overflow-auto rounded-lg px-3 py-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">
                   {detail}
                 </pre>
               ) : null}

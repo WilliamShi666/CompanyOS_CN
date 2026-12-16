@@ -21,7 +21,8 @@ import { Button } from '@/components/ui/button';
 import { NEEDS_INPUT_PRIMARY_BUTTON, NEEDS_INPUT_PRIMARY_LABEL } from './needs-input-primary';
 import { Icon } from '@/components/ui/icon';
 import { PressableSurface } from '@/components/kortix/pressable-surface';
-import { INPUT_FONT_FAMILY, INPUT_FONT_SIZE } from '@/components/kortix/pill-input';
+import { INPUT_FONT_FAMILY } from '@/components/kortix/pill-input';
+import mobileType from '@/lib/ui/type-scale.json';
 import { haptics } from '@/lib/haptics';
 import { ArrowRightIcon, CaretLeftIcon, CaretRightIcon, CheckIcon, XIcon } from '@/lib/icons';
 import { THEME } from '@/lib/utils/theme';
@@ -137,6 +138,8 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus, onStepCh
 
   if (!question) return null;
 
+  const pickedSet = new Set(picked);
+
   return (
     <View className={fill ? 'flex-1 px-3 pb-2' : 'px-3 pb-2 pt-1'}>
       <View
@@ -202,7 +205,7 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus, onStepCh
           showsVerticalScrollIndicator={false}
         >
           {options.map((opt, index) => {
-            const isPicked = picked.includes(opt.label);
+            const isPicked = pickedSet.has(opt.label);
             return (
               <View key={opt.label}>
               {index > 0 ? <View className="mx-5 h-px bg-border" /> : null}
@@ -260,8 +263,8 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus, onStepCh
               className="text-foreground"
               style={{
                 fontFamily: INPUT_FONT_FAMILY,
-                fontSize: INPUT_FONT_SIZE,
-                minHeight: 48,
+                ...mobileType.conversation,
+                minHeight: mobileType.conversation.lineHeight + 24,
                 paddingTop: 12,
                 paddingBottom: 12,
               }}

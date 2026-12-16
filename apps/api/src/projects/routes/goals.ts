@@ -33,6 +33,7 @@ import type { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { accessAt, getDrive, groupIdsOf, listFolderGrants } from '../../drives/service';
 import { folderAccessAtLeast } from '../../drives/folders';
+import { DriveStorageError, legacyDriveStatus } from '../../drives/volumes';
 import { requireFeatureFlag } from '../../feature-flags/gate';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { PROJECT_ACTIONS } from '../../iam';
@@ -93,13 +94,26 @@ async function mayRead(goal: GoalRow, actor: GoalActor, folderReader: (goal: Goa
   return isGoalManager(goal, actor) || folderReader(goal);
 }
 
-/** Drive ACL read of each goal's folder, with the grants read once per drive. */
-function folderReaderFor(userId: string, accountId: string): (goal: GoalRow) => Promise<boolean> {
+/**
+ * Do shares with people count for this caller's folder reads? With
+ * `path_access` on, for a person; never for a session-bound credential
+ * (drives/folders.ts `grantReachesSessions`, decision AD12).
+ */
+function peopleGrantsFor(c: GoalContextC, scope: Scope): boolean {
+  return resolveFeatureFlag(scope.loaded.row.metadata, 'path_access') && !callerKortixSessionId(c);
+}
+
+/**
+ * Drive ACL read of each goal's folder, with the grants read once per drive.
+ * `peopleGrants` ({@link peopleGrantsFor}): a share with the person or a
+ * team of theirs counts (drives/service.ts `listFolderGrants`).
+ */
+function folderReaderFor(userId: string, accountId: string, peopleGrants: boolean): (goal: GoalRow) => Promise<boolean> {
   const grantsByDrive = new Map<string, Promise<Awaited<ReturnType<typeof listFolderGrants>> | null>>();
   let groups: Promise<Set<string>> | null = null;
   return async (goal) => {
     if (!grantsByDrive.has(goal.driveId)) {
-      grantsByDrive.set(goal.driveId, getDrive(goal.driveId).then((d) => (d ? listFolderGrants(d) : null)));
+      grantsByDrive.set(goal.driveId, getDrive(goal.driveId).then((d) => (d ? listFolderGrants(d, { people: peopleGrants }) : null)));
     }
     const grants = await grantsByDrive.get(goal.driveId)!;
     if (!grants) return false;
@@ -117,7 +131,7 @@ function errorResponse(c: GoalContextC, error: unknown, actor: GoalActor): Respo
 async function readableGoal(c: GoalContextC, scope: Scope): Promise<GoalRow | Response> {
   const goalId = c.req.param('goalId') ?? '';
   const goal = isUuid(goalId) ? await getGoal(scope.loaded.row.projectId, goalId) : null;
-  if (!goal || !(await mayRead(goal, scope.actor, folderReaderFor(scope.loaded.userId, scope.loaded.row.accountId)))) {
+  if (!goal || !(await mayRead(goal, scope.actor, folderReaderFor(scope.loaded.userId, scope.loaded.row.accountId, peopleGrantsFor(c, scope))))) {
     return c.json({ error: 'goal_not_found' as const, message: 'Goal not found.' }, 404);
   }
   // Flag off, a session reaches only the goal its chat owns (goal mode): a page goal's sessions stay gated.
@@ -207,7 +221,7 @@ export function registerGoalRoutes(): void {
       const ownerFilter = c.req.query('owner_session_id');
       const verifierFilter = c.req.query('verifier_session_id');
       const rows = await listGoals(scope.loaded.row.projectId);
-      const reader = folderReaderFor(scope.loaded.userId, scope.loaded.row.accountId);
+      const reader = folderReaderFor(scope.loaded.userId, scope.loaded.row.accountId, peopleGrantsFor(c, scope));
       const visible: GoalRow[] = [];
       for (const row of rows) {
         if (ownerFilter && row.ownerSessionId !== ownerFilter) continue;
@@ -233,7 +247,7 @@ export function registerGoalRoutes(): void {
         'The API creates the idle owner session, GOAL.md and log.md, the heartbeat, and queues the first prompt. Needs `project.session.start` and an agent with Files. Flag `goals`.',
       ...auth,
       request: { params: projectParams, body: { content: { 'application/json': { schema: lenientBody(CreateGoalRequestSchema.shape) } } } },
-      responses: { 201: json(GoalResponseSchema, 'The goal'), ...errors(400), ...GOAL_ERRORS },
+      responses: { 201: json(GoalResponseSchema, 'The goal'), ...errors(400, 503), ...GOAL_ERRORS },
     }),
     handler(async (c) => {
       const scope = await scopeOf(c);
@@ -269,6 +283,8 @@ export function registerGoalRoutes(): void {
         const row = await goals.createGoal({ project: loaded.row, actor: scope.actor }, { ...body, agent });
         return c.json({ goal: serializeGoal(row, scope.actor) }, 201);
       } catch (error) {
+        // A goal a narrowed session starts makes its folder in Files first (`goalMakesItsFolder`): storage that does not answer refuses it, and no goal is made.
+        if (error instanceof DriveStorageError) return c.json({ error: error.message, code: error.code ?? 'drive_storage_error' }, legacyDriveStatus(error));
         return errorResponse(c, error, scope.actor);
       }
     }),

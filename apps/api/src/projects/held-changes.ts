@@ -60,6 +60,15 @@
  * changes ({@link triggerAgentCheck}): a refusal answers 403
  * `agent_not_accessible`. A reopen is refused (the files are gone), and so
  * is a revert (no merge commit).
+ *
+ * A person's suggestion (`path_access` on: Drive-style Access Plan A3.1,
+ * T14). A person whose level is below what their change needs gets the same
+ * held change, keyed by the person (`head_ref` `held:person`, `created_by`
+ * the person, no session):
+ * one open suggestion per person per workspace, joined as a session's is
+ * ({@link HeldKey}). Its merge saves the change as its author (the record's)
+ * and records the merging person, who needs `SUGGESTION_ACCEPT_LEVEL` on every
+ * held path (AD17, iam/path-access.ts).
  */
 import {
   CONFIG_CHANGE_MAX_BYTES,
@@ -72,11 +81,28 @@ import {
 import { changeRequests, configHeldFiles } from '@kortix/db';
 import { manifestCandidatePaths } from '@kortix/manifest-schema';
 import { changeRequestReviewPath } from '@kortix/shared/change-request-links';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, like, ne, sql, type SQL } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { config } from '../config';
+import { resolveFeatureFlag } from '../feature-flags/registry';
+import { pathWithinFolder } from '../drives/folders';
 import { DriveStorageError, statVolumeFile } from '../drives/volumes';
 import { PROJECT_ACTIONS } from '../iam/actions';
+import {
+  CONFIG_TREE,
+  isConfigTreePath,
+  joinRequirements,
+  generalAccessOn,
+  loadSuggestionAccepter,
+  readRequirements,
+  refusalActionOf,
+  requirementShortfall,
+  SKILL_NOT_READABLE,
+  treePath,
+  treeWriteAction,
+  type SuggestionRequirements,
+} from '../iam/path-access';
+import { authorize } from '../iam/authorize';
 import type { Actor } from '../iam/actor';
 import { buildDenialError } from '../iam/denial-message';
 import { logger } from '../lib/logger';
@@ -88,6 +114,7 @@ import {
   HELD_HEAD_REF_PREFIX,
   HELD_MERGE_KEY,
   OPENED_BY_SESSION_KEY,
+  PERSON_HELD_HEAD_REF,
   insertChangeRequest,
   isHeldChangeRequest,
   recordChangeRequestMerge,
@@ -143,6 +170,13 @@ export const HELD_FOR_AUTOMERGE = 'automerge';
  * or the code of the check that refused it (`detail`: that refusal's
  * sentence, {@link heldDetail}). A refusal reason stays when a later change of
  * the session needs no check. `version_id`: the version the merge saved.
+ * A person's suggestion (`path_access` on) also keeps `revision`, 1 when it is
+ * held and one more at each write that joins it (a merge may name the
+ * revision it read: `expected_revision`), and `requires`, what accepting it
+ * asks (AD17): its read and its merge test these. A session's held change
+ * keeps `revision` too when it is held with `path_access` on, when the switch
+ * that turns the flag on finds it open ({@link stampHeldRevisions}), and at
+ * every later join once it has one ({@link nextRevision}).
  */
 export interface HeldChangeRecord {
   base: string;
@@ -150,6 +184,14 @@ export interface HeldChangeRecord {
   reason: string;
   detail: string | null;
   version_id?: string;
+  revision?: number;
+  requires?: SuggestionRequirements;
+  /**
+   * A person's suggestion: every write of it acted as the person with their
+   * full identity, so a private account the author owns is theirs to give
+   * (decision AD52, `SUGGESTION_AUTHOR_GIVES_OWN_ACCOUNT`). JSONB: no migration.
+   */
+  author_full_identity?: true;
 }
 
 /**
@@ -177,12 +219,68 @@ export function heldChangeOf(row: Pick<ChangeRequestRow, 'headRef' | 'metadata'>
     reason: typeof raw.reason === 'string' ? raw.reason : HELD_FOR_AUTOMERGE,
     detail: typeof raw.detail === 'string' ? raw.detail : null,
     ...(typeof raw.version_id === 'string' ? { version_id: raw.version_id } : {}),
+    ...(typeof raw.revision === 'number' ? { revision: raw.revision } : {}),
+    ...(raw.requires !== undefined ? { requires: readRequirements(raw.requires) ?? FAIL_CLOSED_REQUIREMENTS } : {}),
+    ...(raw.author_full_identity === true ? { author_full_identity: true as const } : {}),
   };
 }
+
+/** Requirements stored in a shape this code does not read: no person meets them (a path no tree holds). */
+const FAIL_CLOSED_REQUIREMENTS: SuggestionRequirements = { paths: [], actions: ['project.unreadable_requirements'], agents: ['*'], skills: ['*'] };
 
 /** The `head_ref` of the held change of `sessionId`. */
 export function heldHeadRef(sessionId: string): string {
   return `${HELD_HEAD_REF_PREFIX}${sessionId}`;
+}
+
+/**
+ * Whose one open held change a write joins: a session's (P4.4), or, with
+ * `path_access` on, a person's suggestion (Drive-style Access Plan A3.1,
+ * T14): one open suggestion per person per workspace, joined as a session's.
+ */
+export type HeldKey = { session: string } | { person: string };
+
+/** The `head_ref` of a person's suggestion (change-requests.ts, where the list filters by it). */
+export { PERSON_HELD_HEAD_REF };
+
+/** The `head_ref` of the held change of `key`: `held:<session_id>`, or `held:person` (its person is `created_by`). */
+export function heldKeyRef(key: HeldKey): string {
+  return 'session' in key ? heldHeadRef(key.session) : PERSON_HELD_HEAD_REF;
+}
+
+/** The conditions of the held change of `key`, spread into a query's `and`: its `head_ref`, and its session (a person's suggestion names none, and its person created it). */
+function heldKeyWhere(key: HeldKey): SQL[] {
+  if ('session' in key) return [eq(changeRequests.headRef, heldHeadRef(key.session)), eq(changeRequests.originSessionId, key.session)];
+  return [eq(changeRequests.headRef, heldKeyRef(key)), isNull(changeRequests.originSessionId), eq(changeRequests.createdBy, key.person)];
+}
+
+/** Whether held request `cr` is a person's suggestion (`held:person`, no session; `path_access` on). */
+export function isPersonSuggestion(cr: Pick<ChangeRequestRow, 'headRef' | 'originSessionId'>): boolean {
+  return cr.originSessionId === null && cr.headRef === PERSON_HELD_HEAD_REF;
+}
+
+/** A key as the one-session form callers pass today: a session id stands for its session's key. */
+const keyOf = (key: HeldKey | string): HeldKey => (typeof key === 'string' ? { session: key } : key);
+
+/**
+ * The held key of a writer: its session's for a session principal (P4.4);
+ * its own for a person when `personKeyed` (`path_access` on: their change
+ * may become a suggestion); null for anyone else (a system write, a person
+ * with the flag off, a service account or sandbox key, a session principal
+ * that names no session).
+ */
+export function writerHeldKey(
+  writer: { actor: Actor; system?: boolean; sessionPrincipal?: boolean; sessionId?: string | null },
+  personKeyed: boolean,
+): HeldKey | null {
+  if (writer.system) return null;
+  if (writer.sessionPrincipal) return writer.sessionId ? { session: writer.sessionId } : null;
+  return personKeyed && actsAsPerson(writer.actor) ? { person: writer.actor.userId } : null;
+}
+
+/** Whether `actor` is a person signed in (a session token, or a personal access token that no session binds): who may suggest. */
+export function actsAsPerson(actor: Actor): boolean {
+  return actor.credential.kind === 'jwt' || actor.credential.kind === 'pat';
 }
 
 /** The fields every held answer adds to the writing route's own body (202). */
@@ -245,19 +343,12 @@ function heldDigest(content: Uint8Array | null): string | null {
   return content === null ? null : createHash('sha256').update(content).digest('hex');
 }
 
-/** The open held change request of session `sessionId` in project `projectId`, or null. */
-async function openHeldChange(projectId: string, sessionId: string, opts: { forUpdate?: boolean } = {}): Promise<ChangeRequestRow | null> {
+/** The open held change request of `key` (a session, or a person's suggestion) in project `projectId`, or null. */
+async function openHeldChange(projectId: string, key: HeldKey, opts: { forUpdate?: boolean } = {}): Promise<ChangeRequestRow | null> {
   const query = db
     .select()
     .from(changeRequests)
-    .where(
-      and(
-        eq(changeRequests.projectId, projectId),
-        eq(changeRequests.headRef, heldHeadRef(sessionId)),
-        eq(changeRequests.originSessionId, sessionId),
-        eq(changeRequests.status, 'open'),
-      ),
-    )
+    .where(and(eq(changeRequests.projectId, projectId), ...heldKeyWhere(key), eq(changeRequests.status, 'open')))
     .orderBy(desc(changeRequests.number))
     .limit(1);
   const [row] = opts.forUpdate ? await query.for('update') : await query;
@@ -274,37 +365,136 @@ function normalizedPath(path: string): string | null {
 }
 
 /**
- * Whether the open held change of session `sessionId` holds one of `paths`:
- * a write of such a path joins it, even when its agent may save it itself.
- * One query; false for no session.
+ * Whether the open held change of `key` (a session id, or a held key: a
+ * person's suggestion) holds one of `paths`: a write of such a path joins
+ * it, even when its writer may save it itself. One query; false for no key.
  */
-export async function heldChangeHolds(projectId: string, sessionId: string | null | undefined, paths: string[]): Promise<boolean> {
-  if (!sessionId) return false;
+export async function heldChangeHolds(projectId: string, key: HeldKey | string | null | undefined, paths: string[]): Promise<boolean> {
+  if (!key) return false;
   const named = [...new Set(paths.map(normalizedPath).filter((path): path is string => path !== null))];
   if (named.length === 0) return false;
   const rows = await db
     .select({ path: configHeldFiles.path })
     .from(configHeldFiles)
     .innerJoin(changeRequests, eq(changeRequests.crId, configHeldFiles.crId))
+    .where(and(eq(changeRequests.projectId, projectId), ...heldKeyWhere(keyOf(key)), eq(changeRequests.status, 'open'), inArray(configHeldFiles.path, named)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * `raw` as a Files config tree path the change request list filters by
+ * (`?path=`): `/Config/agents`, `/Config/skills`, `/Config` or a path below one, with no
+ * empty, `.` or `..` segment and no trailing slash. Null for anything else.
+ */
+export function suggestionTreePath(raw: string): string | null {
+  if (!raw.startsWith('/') || raw.endsWith('/')) return null;
+  if (raw.slice(1).split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) return null;
+  return isConfigTreePath(raw) ? raw : null;
+}
+
+/**
+ * The held change requests of `projectId` that change Files tree path `tree`
+ * or a path below it: one of their held files shows at `tree` or below it in
+ * the Files tree (`treePath`, the root manifest at `root`). One query of the
+ * held files' paths, never their bytes. A merged or closed request keeps no
+ * held files, so only an open one matches.
+ */
+export async function heldChangesAtTreePath(projectId: string, tree: string, root: string): Promise<string[]> {
+  const rows = await db
+    .select({ crId: configHeldFiles.crId, path: configHeldFiles.path })
+    .from(configHeldFiles)
+    .innerJoin(changeRequests, eq(changeRequests.crId, configHeldFiles.crId))
+    .where(eq(changeRequests.projectId, projectId));
+  const ids = new Set<string>();
+  for (const row of rows) if (pathWithinFolder(treePath(row.path, root), tree)) ids.add(row.crId);
+  return [...ids];
+}
+
+/**
+ * The open person suggestions in `projectId` that `reader` did not write, with
+ * what accepting each asks (AD17, `metadata.held_change.requires`): one query
+ * of the request rows, never of their files. A suggestion with no readable
+ * requirements is left out (fail closed).
+ */
+export async function openSuggestionRequirements(projectId: string, reader: string): Promise<Map<string, SuggestionRequirements>> {
+  const rows = await db
+    .select({ crId: changeRequests.crId, headRef: changeRequests.headRef, metadata: changeRequests.metadata })
+    .from(changeRequests)
     .where(
       and(
         eq(changeRequests.projectId, projectId),
-        eq(changeRequests.headRef, heldHeadRef(sessionId)),
-        eq(changeRequests.originSessionId, sessionId),
+        eq(changeRequests.headRef, PERSON_HELD_HEAD_REF),
+        isNull(changeRequests.originSessionId),
         eq(changeRequests.status, 'open'),
-        inArray(configHeldFiles.path, named),
+        ne(changeRequests.createdBy, reader),
       ),
-    )
-    .limit(1);
-  return rows.length > 0;
+    );
+  const out = new Map<string, SuggestionRequirements>();
+  for (const row of rows) {
+    const requires = heldChangeOf(row)?.requires;
+    if (requires) out.set(row.crId, requires);
+  }
+  return out;
 }
 
 /** `record`: the request's `metadata.held_change` as this hold wrote it (its reason may be an earlier check's). */
 export type HoldResult = { ok: true; cr: ChangeRequestRow; updated: boolean; record: HeldChangeRecord } | HoldRefusal;
 
-/** The advisory lock key of one session's held change in one project. */
-export function heldChangeLockKey(projectId: string, sessionId: string): string {
-  return `cr-held-change:${projectId}:${sessionId}`;
+/** A person's suggestion's record fields after a hold: the next revision, and its requirements joined with the write's. */
+function suggestionFields(prior: HeldChangeRecord | null, held: ConfigChangeHeld): Pick<HeldChangeRecord, 'revision' | 'requires' | 'author_full_identity'> {
+  const requires = held.requires ? joinRequirements(prior?.requires ?? null, held.requires) : (prior?.requires ?? FAIL_CLOSED_REQUIREMENTS);
+  // AD52: the author's full identity holds only while every write of the suggestion had it.
+  const fullIdentity = held.author_full_identity === true && (prior === null || prior.author_full_identity === true);
+  return { revision: (prior?.revision ?? 0) + 1, requires, ...(fullIdentity ? { author_full_identity: true as const } : {}) };
+}
+
+/**
+ * A session's held change after a hold: the next revision when `path_access`
+ * is on, or when the request has one already (a flag turned off after it was
+ * stamped keeps counting, so a read before the switch never matches a later
+ * write). With the flag off and no revision: none, as before the rule.
+ */
+function nextRevision(prior: HeldChangeRecord | null, pathAccess: boolean): Pick<HeldChangeRecord, 'revision'> {
+  return pathAccess || prior?.revision !== undefined ? { revision: (prior?.revision ?? 0) + 1 } : {};
+}
+
+/**
+ * Stamp revision 1 on every open session held change of `projectId` that has
+ * none: the switch that turns `path_access` on calls it, so every held change
+ * a merge must name has a revision to name. Returns how many it stamped.
+ */
+export async function stampHeldRevisions(projectId: string): Promise<number> {
+  const stamped = await db
+    .update(changeRequests)
+    .set({ metadata: sql`jsonb_set(${changeRequests.metadata}, ${`{${HELD_CHANGE_KEY},revision}`}::text[], '1'::jsonb)` })
+    .where(
+      and(
+        eq(changeRequests.projectId, projectId),
+        eq(changeRequests.status, 'open'),
+        like(changeRequests.headRef, `${HELD_HEAD_REF_PREFIX}%`),
+        isNotNull(changeRequests.originSessionId),
+        sql`jsonb_typeof(${changeRequests.metadata} -> ${HELD_CHANGE_KEY}) = 'object'`,
+        sql`(${changeRequests.metadata} -> ${HELD_CHANGE_KEY} -> 'revision') is null`,
+      ),
+    )
+    .returning({ crId: changeRequests.crId });
+  return stamped.length;
+}
+
+/**
+ * Whether a person's change in `project` may become a suggestion (Drive-style
+ * Access Plan A3.1, T14): `path_access` on, read from the row's metadata with
+ * no query. The config volume decides last: only a volume save holds.
+ */
+export function personSuggests(project: object): boolean {
+  return 'metadata' in project && resolveFeatureFlag(project.metadata, 'path_access');
+}
+
+/** The advisory lock key of one session's (or one person's) held change in one project. */
+export function heldChangeLockKey(projectId: string, key: HeldKey | string): string {
+  const held = keyOf(key);
+  return 'session' in held ? `cr-held-change:${projectId}:${held.session}` : `cr-held-change:${projectId}:person:${held.person}`;
 }
 
 class HeldChangeTooLarge extends Error {
@@ -396,7 +586,8 @@ function joinRows(held: ConfigChangeHeld, prior: Map<string, HeldFile>, read: He
  */
 export async function holdConfigChange(input: {
   project: Pick<ProjectRow, 'projectId' | 'accountId' | 'defaultBranch'>;
-  sessionId: string;
+  /** The session whose held change this is; or a held key: a person's suggestion (`path_access` on). */
+  sessionId: string | HeldKey;
   /** The person the session acts for: the request's `created_by`. */
   createdBy: string;
   held: ConfigChangeHeld;
@@ -405,8 +596,12 @@ export async function holdConfigChange(input: {
   heldRead?: HeldRead | null;
   /** Whether the request may still answer this hold (`claimRequestAnswer`); absent: always. */
   claimAnswer?: () => boolean;
+  /** `path_access` on for the project: a session's held change keeps a revision ({@link nextRevision}). */
+  pathAccess?: boolean;
 }): Promise<HoldResult> {
-  const { project, sessionId, held, message } = input;
+  const { project, held, message } = input;
+  const key = keyOf(input.sessionId);
+  const sessionId = 'session' in key ? key.session : null;
   const busy = (error: string): HoldRefusal => ({ ok: false, status: 503, code: 'config_busy', error, detail: { retryable: true } });
   // Today's revision conflict (`revisionConflictMessage`, lib/config-save.ts), which the manifest retry reads again on.
   const readAgain = (path: string): HoldRefusal => ({ ok: false, status: 409, code: 'config_conflict', error: `File "${path}" changed since it was read`, conflict: true });
@@ -414,11 +609,11 @@ export async function holdConfigChange(input: {
   try {
     return await withDbTransaction(async (): Promise<HoldResult> => {
       const [lock] = await db.execute<{ locked: boolean }>(
-        sql`select pg_try_advisory_xact_lock(hashtextextended(${heldChangeLockKey(project.projectId, sessionId)}, 0)) as locked`,
+        sql`select pg_try_advisory_xact_lock(hashtextextended(${heldChangeLockKey(project.projectId, key)}, 0)) as locked`,
       );
-      if (!lock?.locked) return busy('Another config write of this session is being held right now. Nothing was saved. Try again.');
+      if (!lock?.locked) return busy(`Another config write of this ${sessionId ? 'session' : 'person'} is being held right now. Nothing was saved. Try again.`);
       const now = new Date();
-      const open = await openHeldChange(project.projectId, sessionId, { forUpdate: true });
+      const open = await openHeldChange(project.projectId, key, { forUpdate: true });
       if (open && mergeClaimLive(open, now)) {
         return busy(`A person is merging change request #${open.number} right now. Nothing was saved. Try again after the merge.`);
       }
@@ -435,7 +630,7 @@ export async function holdConfigChange(input: {
           status: 409,
           code: HELD_CHANGE_OVERLAP_CODE,
           error:
-            `Change request #${open!.number} holds another change of ${paths.join(', ')} from this session, which this write was not built on. ` +
+            `Change request #${open!.number} holds another change of ${paths.join(', ')} from this ${sessionId ? 'session' : 'person'}, which this write was not built on. ` +
             // A whole-file write carries no read of the held copy, so the same session cannot build on it: it waits.
             `Nothing was saved. Write ${paths.length === 1 ? 'it' : 'them'} again after a person merges or closes change request #${open!.number}.`,
           detail: { change_request: { cr_id: open!.crId, number: open!.number }, paths },
@@ -453,6 +648,8 @@ export async function holdConfigChange(input: {
           // A reason a check gave stays until another check gives one.
           reason: reason ?? prior?.reason ?? HELD_FOR_AUTOMERGE,
           detail: reason ? detail : (prior?.detail ?? null),
+          // A person's suggestion: each join is a new revision, and adds what accepting it asks. A session's: a revision.
+          ...('person' in key ? suggestionFields(prior, held) : nextRevision(prior, input.pathAccess === true)),
         };
         const [updated] = await db
           .update(changeRequests)
@@ -467,7 +664,7 @@ export async function holdConfigChange(input: {
           .returning();
         row = updated!;
       } else {
-        record = { base: held.base, author: held.author, reason: reason ?? HELD_FOR_AUTOMERGE, detail };
+        record = { base: held.base, author: held.author, reason: reason ?? HELD_FOR_AUTOMERGE, detail, ...('person' in key ? suggestionFields(null, held) : nextRevision(null, input.pathAccess === true)) };
         // Inside this transaction: each number allocation is a savepoint.
         const inserted = await insertChangeRequest(
           {
@@ -476,11 +673,11 @@ export async function holdConfigChange(input: {
             title: titleOf(message),
             description: message,
             baseRef: project.defaultBranch,
-            headRef: heldHeadRef(sessionId),
+            headRef: heldKeyRef(key),
             status: 'open',
             originSessionId: sessionId,
             createdBy: input.createdBy,
-            metadata: { [OPENED_BY_SESSION_KEY]: sessionId, [HELD_CHANGE_KEY]: record },
+            metadata: sessionId ? { [OPENED_BY_SESSION_KEY]: sessionId, [HELD_CHANGE_KEY]: record } : { [HELD_CHANGE_KEY]: record },
           },
           withDbTransaction,
         );
@@ -516,7 +713,7 @@ export async function holdConfigChange(input: {
       status: 400,
       code: 'config_change_too_large',
       error:
-        `The held change of this session would name ${error.paths} paths and ${error.bytes} bytes; one holds at most ${CONFIG_CHANGE_MAX_PATHS} paths and ${CONFIG_CHANGE_MAX_BYTES} bytes. ` +
+        `The held change of this ${sessionId ? 'session' : 'person'} would name ${error.paths} paths and ${error.bytes} bytes; one holds at most ${CONFIG_CHANGE_MAX_PATHS} paths and ${CONFIG_CHANGE_MAX_BYTES} bytes. ` +
         'Nothing was saved. A person merges or closes it first.',
     };
   }
@@ -624,8 +821,10 @@ export async function heldManifestFor(
   writerRef: ConfigWriterRef,
 ): Promise<ParsedManifest | null> {
   const writer = await writerRef();
-  if (!writer || writer.system || !writer.sessionPrincipal || !writer.sessionId) return null;
-  const open = await openHeldChange(project.projectId, writer.sessionId);
+  // A person's suggestion (`path_access` on) is read through as a session's held change is.
+  const key = writer ? writerHeldKey(writer, !writer.system && !writer.sessionPrincipal && personSuggests(project)) : null;
+  if (!key) return null;
+  const open = await openHeldChange(project.projectId, key);
   if (!open) return null;
   const rows = await heldFilesOf(open.crId);
   const cv = rows.length > 0 ? await findConfigVolume(project.projectId) : null;
@@ -641,7 +840,8 @@ export async function heldManifestFor(
     return null;
   }
   const manifest = parsedManifestFromFile(compiled.manifest);
-  manifest.held = { crId: open.crId, files: read };
+  const revision = heldChangeOf(open)?.revision;
+  manifest.held = { crId: open.crId, files: read, number: open.number, ...(revision !== undefined ? { revision } : {}) };
   return manifest;
 }
 
@@ -681,7 +881,7 @@ async function releaseHeldMerge(crId: string, token: string): Promise<void> {
 }
 
 /** A refusal of a held change's merge: a git merge's, or 404 when the merging person's scope hides a held path ({@link hiddenPath}). */
-export type HeldMergeRefusal = Omit<MergeRefusal, 'status'> & { status: MergeRefusal['status'] | 404 };
+export type HeldMergeRefusal = Omit<MergeRefusal, 'status'> & { status: MergeRefusal['status'] | 400 | 404 };
 
 function refuse<S extends HeldMergeRefusal['status']>(status: S, code: string, body: Record<string, unknown>): HeldMergeRefusal & { status: S } {
   return { ok: false, status, code, body: { ...body, code } };
@@ -690,6 +890,20 @@ function refuse<S extends HeldMergeRefusal['status']>(status: S, code: string, b
 /** 404 `config_file_not_found`: the merging person's agent and skill scope hides a held path. As a file route answers a hidden path, no path is named. */
 function hiddenPath(): HeldMergeRefusal & { status: 404 } {
   return refuse(404, CONFIG_FILE_HIDDEN_CODE, { error: 'File not found. Nothing was merged.' });
+}
+
+/**
+ * 403 `config_level_insufficient`, the answer of a merge below the level it
+ * needs: in view mode the merging person's level leaves a held path below
+ * read (`viewHistoryHides`: no write action counts without
+ * `project.file.read`, a config grant does), so its diff leaves the path out.
+ * Names no path. Thrown as the route's own permission check throws it.
+ */
+function unreadHeldPath(): MergeRefusal & { status: 403 } {
+  const code = 'config_level_insufficient';
+  const error = 'Merging this change needs write on every file it changes, and you cannot read some of them here. Nothing was merged.';
+  const action = PROJECT_ACTIONS.PROJECT_FILE_READ;
+  return { ok: false, status: 403, code, body: { error, code, action }, rethrow: buildDenialError(action, code, error) };
 }
 
 /** 409 `CR_HELD_BASE_UNAVAILABLE`: the version a held change is based on is not served (the workspace left its volume, or the version is gone). */
@@ -717,8 +931,13 @@ function mergeConflict(cr: Pick<ChangeRequestRow, 'number'>, conflicts: string[]
   });
 }
 
-/** A refusal of `applyConfigChange` as the merge route answers it (`change-request-merge.ts`'s codes). */
-function mergeRefusal(cr: Pick<ChangeRequestRow, 'number'>, outcome: Exclude<ConfigChangeOutcome, { status: 'applied' }>): MergeRefusal {
+/**
+ * A refusal of `applyConfigChange` as the merge route answers it (`change-request-merge.ts`'s codes). Its
+ * sentences name the held paths, which the merging person reads (the scope's 404 and the view's 403 answer
+ * first). `names` false (view mode, M1): the validation issues, which can name any file or agent of the
+ * config, by count only.
+ */
+function mergeRefusal(cr: Pick<ChangeRequestRow, 'number'>, outcome: Exclude<ConfigChangeOutcome, { status: 'applied' }>, names = true): MergeRefusal {
   if (outcome.status === 'head_moved') return baseUnavailable(cr);
   const { code, error } = outcome;
   // A file another write moved since the base (the restore's guard), or a remove of a path the base no longer holds.
@@ -739,14 +958,14 @@ function mergeRefusal(cr: Pick<ChangeRequestRow, 'number'>, outcome: Exclude<Con
   }
   if (outcome.http_status === 403) {
     // The merging person lacks a right the checks ask for: thrown as the route's own permission check throws it.
-    const action = outcome.action ?? PROJECT_ACTIONS.PROJECT_FILE_WRITE;
+    const action = refusalActionOf(outcome.action);
     return { ok: false, status: 403, code, body: { error, code, action }, rethrow: buildDenialError(action, code, error) };
   }
   if (code === 'MANIFEST_INVALID') {
     return refuse(422, 'MANIFEST_INVALID', {
       error: `The config change request #${cr.number} would save does not validate. Nothing was merged.`,
-      issues: outcome.issues ?? [],
-      ...(outcome.issue_count !== undefined ? { issue_count: outcome.issue_count } : {}),
+      issues: names ? (outcome.issues ?? []) : [],
+      ...(outcome.issue_count !== undefined || !names ? { issue_count: outcome.issue_count ?? outcome.issues?.length ?? 0 } : {}),
     });
   }
   if (outcome.http_status === 503) return refuse(503, code, { error, ...(outcome.retryable ? { retryable: true } : {}) });
@@ -773,7 +992,8 @@ function triggerAgentCheck(input: HeldMergeInput, files: HeldFile[]) {
     if (!next) return null;
     const refusal = await triggerAgentRefusal(input.actor, { row: input.project, userId: input.mergedBy }, triggersOf(before) ?? NO_TRIGGERS, next, PERSON_CALLER);
     if (!refusal) return null;
-    const named = refusalNamesTrigger(refusal, after, written);
+    // In view mode the root manifest names the trigger only to a person who reads it (M1); a written file they read.
+    const named = refusalNamesTrigger(refusal, after, written, !input.viewHides?.(after.manifest?.path ?? ''));
     return { status: 'refused', http_status: 403, code: 'agent_not_accessible', error: triggerRefusalMessage(input.cr, refusal, named), action: refusal.action };
   };
 }
@@ -1043,10 +1263,32 @@ export interface HeldMergeInput {
   mergedBy: string;
   /** The merging person's agent and skill scope, asked as the diff asks it ({@link hiddenInHeldChange}). */
   scope: HeldScope;
+  /**
+   * View mode (M1): the paths the merging person's level leaves below read
+   * (`viewHistoryHides`, lib/workspace-git-access.ts), which the diff leaves
+   * out for them. A held path among them answers 403
+   * `config_level_insufficient` ({@link unreadHeldPath}). Null or absent:
+   * outside view mode, or a person with `project.file.read`.
+   */
+  viewHides?: HiddenPaths;
+  /**
+   * View mode (M1): the Files tree paths a held change's record leaves out
+   * for the merging person (`viewHeldRecordHides`, lib/workspace-git-access.ts).
+   * A refusal of a suggestion they may not accept names none of them. Null
+   * or absent: outside view mode, or a person with `project.file.read`.
+   */
+  recordHides?: ((tree: string) => boolean) | null;
+  /**
+   * A person's suggestion: the revision the merging person read
+   * (`metadata.held_change.revision`); another answers 409
+   * `suggestion_changed`. With `path_access` on it is required (400
+   * `expected_revision_required`).
+   */
+  expectedRevision?: number;
 }
 
-/** {@link mergeHeldChange}'s answer: a merge's, or 404 when the merging person's scope hides a held path. */
-export type HeldMergeResult = MergeChangeRequestResult | (HeldMergeRefusal & { status: 404 });
+/** {@link mergeHeldChange}'s answer: a merge's, 404 when the merging person's scope hides a held path, or 400 `expected_revision_required`. */
+export type HeldMergeResult = MergeChangeRequestResult | (HeldMergeRefusal & { status: 400 | 404 });
 
 /**
  * Merge held request `input.cr`: `applyConfigChange` with its files and
@@ -1057,7 +1299,10 @@ export type HeldMergeResult = MergeChangeRequestResult | (HeldMergeRefusal & { s
  * head, at a held base or by the held config, and every held path when that
  * scope cannot be decided) answers 404 `config_file_not_found` that names no
  * path, before any answer names a held path: nothing saved, the request open
- * with its files. A held file another write moved between its base and the
+ * with its files. In view mode a held path the diff leaves out for the
+ * person's level (`input.viewHides`) answers 403 `config_level_insufficient`
+ * that names no path, at the same point, the same way: a person accepts no
+ * diff they cannot read. A held file another write moved between its base and the
  * head answers 409 `MERGE_CONFLICT`, nothing saved, the request open with its
  * files. A trigger the change adds or changes asks the merging person the
  * agent and pinned-session checks of the trigger routes, on the config each
@@ -1076,7 +1321,7 @@ export type HeldMergeResult = MergeChangeRequestResult | (HeldMergeRefusal & { s
  */
 export async function mergeHeldChange(input: HeldMergeInput): Promise<HeldMergeResult> {
   const { cr, project } = input;
-  const record = heldChangeOf(cr);
+  let record = heldChangeOf(cr);
   if (!record) return filesGone(cr);
   const token = crypto.randomUUID();
   if (!(await claimHeldMerge(cr.crId, token, new Date()))) {
@@ -1086,6 +1331,25 @@ export async function mergeHeldChange(input: HeldMergeInput): Promise<HeldMergeR
     releaseHeldMerge(cr.crId, token).catch((error: unknown) =>
       logger.warn('[held-changes] could not release a merge claim; it expires by itself', { projectId: project.projectId, crId: cr.crId, error: error instanceof Error ? error.name : typeof error }),
     );
+  // A session's held change with `path_access` on: its revision is checked below, after the scope.
+  const sessionRevisioned = !isPersonSuggestion(cr) && personSuggests(project);
+  if (isPersonSuggestion(cr)) {
+    // The claim stops every join (`holdConfigChange`): the record read now is the one this merge lands.
+    const accepted = await acceptedSuggestion(input, project);
+    if (!accepted.ok) {
+      await release();
+      return accepted.refusal;
+    }
+    record = accepted.record;
+  } else if (sessionRevisioned) {
+    // The same for a session's: the record under the claim, so its revision is the one this merge lands.
+    const now = await heldRecordNow(cr.crId);
+    if (!now) {
+      await release();
+      return filesGone(cr);
+    }
+    record = now;
+  }
   let outcome: ConfigChangeOutcome;
   let cv: ConfigVolume | null;
   let headBefore: string | null;
@@ -1116,6 +1380,18 @@ export async function mergeHeldChange(input: HeldMergeInput): Promise<HeldMergeR
       await release();
       return hiddenPath();
     }
+    // View mode: a person accepts no diff they cannot read. The diff's own rule (the Files tree's level, M1).
+    const unread = input.viewHides;
+    if (unread && files.some((f) => unread(f.path))) {
+      await release();
+      return unreadHeldPath();
+    }
+    // Strix review 3: a session's write that joined after the review is a new revision; the merge names the one it read.
+    const revisionRefusal = sessionRevisioned ? sessionRevisionRefusal(cr, record.revision, input.expectedRevision) : null;
+    if (revisionRefusal) {
+      await release();
+      return revisionRefusal;
+    }
     const conflicts = await movedSinceTheirBases(cv, head, files);
     if (conflicts.length) {
       await release();
@@ -1125,6 +1401,9 @@ export async function mergeHeldChange(input: HeldMergeInput): Promise<HeldMergeR
     base = head;
     const description = cr.description && cr.description !== cr.title ? `\n\n${cr.description}` : '';
     const message = input.message ?? `Merge CR #${cr.number}: ${cr.title}${description}`;
+    // `path_access` on (AD17): the merging person needs `SUGGESTION_ACCEPT_LEVEL` on every held path, and a
+    // person's suggestion is saved as its author's change; `merged_by` records the merging person.
+    const accepting = personSuggests(project);
     outcome = await applyConfigChange(
       input.actor,
       project,
@@ -1135,7 +1414,15 @@ export async function mergeHeldChange(input: HeldMergeInput): Promise<HeldMergeR
         message: boundConfigMessage(message, CONFIG_CHANGE_MAX_MESSAGE_BYTES, ATTRIBUTION_LIMITS.message),
         allowSecrets: input.allowSecrets,
       },
-      { authType: input.authType ?? '', sessionPrincipal: false, check: triggerAgentCheck(input, files) },
+      {
+        authType: input.authType ?? '',
+        sessionPrincipal: false,
+        check: triggerAgentCheck(input, files),
+        ...(accepting ? { accept: true } : {}),
+        ...(accepting && isPersonSuggestion(cr) ? { author: record.author } : {}),
+        // AD52: a private account the suggestion's author owns is theirs to give when they wrote it as the person.
+        ...(accepting && isPersonSuggestion(cr) && record.author.kind === 'person' && record.author.id && record.author_full_identity ? { suggestionAuthor: { userId: record.author.id } } : {}),
+      },
     );
   } catch (error) {
     await release();
@@ -1151,7 +1438,7 @@ export async function mergeHeldChange(input: HeldMergeInput): Promise<HeldMergeR
   }
   if (outcome.status !== 'applied') {
     await release();
-    return mergeRefusal(cr, outcome);
+    return mergeRefusal(cr, outcome, !input.viewHides);
   }
   const versionId = outcome.version.id;
   const merged = await withDbTransaction(async () => {
@@ -1184,6 +1471,89 @@ export async function mergeHeldChange(input: HeldMergeInput): Promise<HeldMergeR
       also_merged: [],
     },
   };
+}
+
+/** The record of held request `crId` as it is now (a merge reads it under its claim); null when it holds none. */
+async function heldRecordNow(crId: string): Promise<HeldChangeRecord | null> {
+  const [row] = await db.select({ headRef: changeRequests.headRef, metadata: changeRequests.metadata }).from(changeRequests).where(eq(changeRequests.crId, crId));
+  return row ? heldChangeOf(row) : null;
+}
+
+/** 409 `suggestion_changed`: a write joined the held change since the revision the merging person read. */
+function suggestionChanged(cr: Pick<ChangeRequestRow, 'number'>, expected: number, revision: number | undefined): HeldMergeRefusal {
+  return refuse(409, 'suggestion_changed', {
+    error: `Change request #${cr.number} changed since revision ${expected}: it is at revision ${revision ?? 'unknown'}. Nothing was merged. Read it again before you merge it.`,
+    revision: revision ?? null,
+  });
+}
+
+/** 400 `expected_revision_required`: with `path_access` on, an accept names the revision it read. */
+function revisionRequired(cr: Pick<ChangeRequestRow, 'number'>, revision: number | undefined): HeldMergeRefusal & { status: 400 } {
+  return refuse(400, 'expected_revision_required', {
+    error: `Change request #${cr.number} is a suggestion at revision ${revision ?? 'unknown'}: name the revision you read (expected_revision). Nothing was merged.`,
+    revision: revision ?? null,
+  });
+}
+
+/**
+ * A session's held change with `path_access` on (Strix review 3): another
+ * revision than the one named answers 409 `suggestion_changed`; none named
+ * answers 400 `expected_revision_required`. A request with no revision (a
+ * hold that ran while the switch turned the flag on: {@link stampHeldRevisions}
+ * ran before it) merges without one; its next join gives it one.
+ */
+function sessionRevisionRefusal(cr: Pick<ChangeRequestRow, 'number'>, revision: number | undefined, expected: number | undefined): HeldMergeRefusal | null {
+  if (expected !== undefined && revision !== expected) return suggestionChanged(cr, expected, revision);
+  if (expected === undefined && revision !== undefined) return revisionRequired(cr, revision);
+  return null;
+}
+
+/**
+ * A person's suggestion under this merge's claim: its record read again,
+ * the revision the merging person read (409 `suggestion_changed` when a
+ * later write joined it since), and what accepting it asks (AD17,
+ * `requires`): a path below its need or a section action IAM refuses answers
+ * 403, as the save's own check (`config_level_insufficient`, or the action's
+ * refusal; `skill_not_readable` for a skill or a file it gives an agent that
+ * the merging person does not read, AD39). A suggestion with no
+ * requirements stored is never accepted. With `path_access` on, an accept
+ * that names no revision answers 400 `expected_revision_required` after
+ * those checks: no client merges a write its author added after the review
+ * without naming what it read.
+ */
+async function acceptedSuggestion(
+  input: HeldMergeInput,
+  project: Pick<ProjectRow, 'projectId' | 'manifestPath' | 'metadata'>,
+): Promise<{ ok: true; record: HeldChangeRecord } | { ok: false; refusal: HeldMergeRefusal }> {
+  const { cr } = input;
+  const record = await heldRecordNow(cr.crId);
+  if (!record) return { ok: false, refusal: filesGone(cr) };
+  if (input.expectedRevision !== undefined && record.revision !== input.expectedRevision) {
+    return { ok: false, refusal: suggestionChanged(cr, input.expectedRevision, record.revision) };
+  }
+  const root = project.manifestPath ?? 'kortix.yaml';
+  const short = await requirementShortfall(record.requires ?? FAIL_CLOSED_REQUIREMENTS, await loadSuggestionAccepter(input.actor, project.projectId, { general: generalAccessOn(project.metadata) }), root);
+  if (!short) {
+    if (input.expectedRevision === undefined && personSuggests(project)) {
+      return { ok: false, refusal: revisionRequired(cr, record.revision) };
+    }
+    return { ok: true, record };
+  }
+  if ('tree' in short) {
+    // AD39: a skill or a file the suggestion gives an agent, which the merging person does not read.
+    const read = short.need === 'read';
+    const skill = pathWithinFolder(short.tree, CONFIG_TREE.skills);
+    // In view mode the sentence names no path the record leaves out for the merging person (M1, `recordHides`).
+    const error = input.recordHides?.(short.tree)
+      ? `Accepting this suggestion needs ${short.need} on a file you cannot read here.${read ? (skill ? ' It adds a skill to an agent.' : ' It gives an agent that file.') : ''}`
+      : `Accepting this suggestion needs ${short.need} on ${short.tree}. You have ${short.level === 'none' ? 'no access' : short.level} there.${read ? (skill ? ' It adds that skill to an agent.' : ' It gives an agent that file.') : ''}`;
+    const action = read ? PROJECT_ACTIONS.PROJECT_FILE_READ : treeWriteAction(short.tree, root);
+    const code = read ? SKILL_NOT_READABLE : 'config_level_insufficient';
+    return { ok: false, refusal: { ok: false, status: 403, code, body: { error, code, action }, rethrow: buildDenialError(action, code, error) } };
+  }
+  const verdict = await authorize(input.actor, short.action, { type: 'project', id: project.projectId });
+  const denial = buildDenialError(short.action, verdict.reason);
+  return { ok: false, refusal: { ok: false, status: 403, code: verdict.reason, body: { error: denial.message, code: verdict.reason, action: short.action }, rethrow: denial } };
 }
 
 // ─── diff and merge preview ──────────────────────────────────────────────────
@@ -1251,8 +1621,16 @@ async function fileAt(cv: ConfigVolume, path: string, at: string): Promise<{ siz
  * volume serves no head or one of their configs does not load.
  * A path it hides is left out of `files`, the counts and the patch, before
  * any read of it.
+ *
+ * `viewHides`: in view mode, the paths the caller's level leaves at none
+ * (`viewHistoryHides`, lib/workspace-git-access.ts), left out the same way.
  */
-export async function heldChangeDiff(project: Pick<ProjectRow, 'projectId' | 'manifestPath'>, cr: ChangeRequestRow, hide?: HeldScope): Promise<HeldDiffResult> {
+export async function heldChangeDiff(
+  project: Pick<ProjectRow, 'projectId' | 'manifestPath'>,
+  cr: ChangeRequestRow,
+  hide?: HeldScope,
+  viewHides: HiddenPaths = null,
+): Promise<HeldDiffResult> {
   const record = heldChangeOf(cr);
   if (!record || cr.status === 'closed') return filesGone(cr);
   const cv = await findConfigVolume(project.projectId);
@@ -1260,11 +1638,12 @@ export async function heldChangeDiff(project: Pick<ProjectRow, 'projectId' | 'ma
   try {
     if (cr.status === 'merged') {
       if (!record.version_id) return filesGone(cr);
-      return { ok: true, diff: await versionDiff(cv, project, record.version_id, hide) };
+      return { ok: true, diff: await versionDiff(cv, project, record.version_id, hide, viewHides) };
     }
     const files = await heldFilesOf(cr.crId);
     if (files.length === 0) return filesGone(cr);
-    const hidden = hide ? await hiddenInHeldChange(cv, () => heldChangeHead(cv), project, record, files, hide) : null;
+    const scoped = hide ? await hiddenInHeldChange(cv, () => heldChangeHead(cv), project, record, files, hide) : null;
+    const hidden = eitherHides(scoped, viewHides);
     return { ok: true, diff: await openDiff(cv, record.base, hidden ? files.filter((f) => !hidden(f.path)) : files) };
   } catch (error) {
     if (isUnknownVersion(error)) return baseUnavailable(cr);
@@ -1317,12 +1696,24 @@ async function openDiff(cv: ConfigVolume, base: string, held: HeldFile[]): Promi
   return out;
 }
 
-/** A merged held change: the version its merge saved, against the version before it, within the caller's scope (`hide`). */
-async function versionDiff(cv: ConfigVolume, project: Pick<ProjectRow, 'projectId' | 'manifestPath'>, versionId: string, hide: HeldScope | undefined): Promise<HeldDiff> {
+/** A path that `a` or `b` hides; null when neither hides a path. */
+function eitherHides(a: HiddenPaths, b: HiddenPaths): HiddenPaths {
+  if (!a || !b) return a ?? b;
+  return (path) => a(path) || b(path);
+}
+
+/** A merged held change: the version its merge saved, against the version before it, within the caller's scope (`hide`) and level (`viewHides`). */
+async function versionDiff(
+  cv: ConfigVolume,
+  project: Pick<ProjectRow, 'projectId' | 'manifestPath'>,
+  versionId: string,
+  hide: HeldScope | undefined,
+  viewHides: HiddenPaths,
+): Promise<HeldDiff> {
   const parent = await volumeVersionParent(cv, versionId);
   // The live head, as the open diff and the merge read it (`heldChangeHead`).
   const atVersions = hide && (await hide.applies()) ? await hiddenAtVersions(await heldChangeHead(cv), project.projectId, parent ? [versionId, parent] : [versionId], hide) : null;
-  const hidden = atVersions === undefined ? everyPathButRootManifest(project.manifestPath ?? null) : atVersions;
+  const hidden = eitherHides(atVersions === undefined ? everyPathButRootManifest(project.manifestPath ?? null) : atVersions, viewHides);
   const view = hidden ? { visible: (path: string) => !hidden(path) } : {};
   const detail = await volumeCommitDetail(cv, project.projectId, versionId, view);
   let patch = '';

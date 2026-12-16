@@ -18,7 +18,7 @@ function NodeViewFailed({ node, reset }: { node: unknown; reset: () => void }) {
       as="div"
       contentEditable={false}
       data-node-error=""
-      className="border-border text-muted-foreground my-3 flex items-center rounded-md border border-dashed px-3 py-2"
+      className="border-border text-muted-foreground my-3 flex items-center rounded-lg border border-dashed px-3 py-2"
     >
       <WarningCircleIcon className="size-4" aria-hidden />
     </NodeViewWrapper>

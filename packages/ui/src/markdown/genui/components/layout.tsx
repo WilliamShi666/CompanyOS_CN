@@ -61,7 +61,7 @@ function GenuiGallery({ images, renderChild }: { images: GenuiNode[]; renderChil
   const tile = (i: number) => {
     const ratio = ratioOf(i);
     const style = row ? { aspectRatio: 1 / ratio, flexGrow: 1 / ratio, flexBasis: 0 } : { aspectRatio: 1 / ratio, flexGrow: ratio };
-    const className = 'relative min-h-0 min-w-0 overflow-hidden rounded-lg';
+    const className = 'relative min-h-0 min-w-0 overflow-hidden rounded-xl';
     if (i < shown.length) {
       const image = shown[i]!;
       return (
@@ -241,7 +241,7 @@ function GenuiCardList({ cards, layout }: { cards: GenuiNode[]; layout?: 'list' 
                 {image ? (
                   <div
                     className={cn(
-                      'bg-muted size-26 shrink-0 self-start overflow-hidden rounded-lg [&>span]:size-full [&_img]:size-full [&_img]:rounded-none [&_img]:outline-0',
+                      'bg-muted size-26 shrink-0 self-start overflow-hidden rounded-xl [&>span]:size-full [&_img]:size-full [&_img]:rounded-none [&_img]:outline-0',
                       shape.inset ? 'p-1.5 [&_img]:object-contain' : '[&_img]:object-cover',
                     )}
                   >
@@ -270,7 +270,7 @@ function GenuiCardList({ cards, layout }: { cards: GenuiNode[]; layout?: 'list' 
                 {props.image ? (
                   <div
                     className={cn(
-                      'bg-muted overflow-hidden rounded-lg [&>span]:size-full [&_img]:size-full [&_img]:rounded-none [&_img]:outline-0',
+                      'bg-muted overflow-hidden rounded-xl [&>span]:size-full [&_img]:size-full [&_img]:rounded-none [&_img]:outline-0',
                       shape.fit === 'contain' ? '[&_img]:object-contain' : '[&_img]:object-cover',
                       shape.inset && 'p-8',
                     )}
@@ -295,9 +295,9 @@ export function GenuiCard({ props }: GenuiComponentProps) {
   const pills = badges.length > 0 ? badges.map((badge) => <CardBadge key={badge.id} badge={badge} />) : null;
   return (
     // Inset image well (Paper Card 06): a 6px inset, so the image radius nests inside the card's.
-    <div className={cn('border-border bg-background flex flex-col gap-3 rounded-xl border', props.image ? 'p-1.5 pb-3.5' : 'px-4 py-3.5')}>
+    <div className={cn('border-border bg-background flex flex-col gap-3 rounded-2xl border', props.image ? 'p-1.5 pb-3.5' : 'px-4 py-3.5')}>
       {props.image ? (
-        <div className="bg-card relative h-40 overflow-hidden rounded-lg [&>span]:size-full [&_img]:size-full [&_img]:rounded-none [&_img]:object-cover [&_img]:outline-0">
+        <div className="bg-card relative h-40 overflow-hidden rounded-xl [&>span]:size-full [&_img]:size-full [&_img]:rounded-none [&_img]:object-cover [&_img]:outline-0">
           <MarkdownImage src={props.image} alt="" flush />
           {pills ? <div className="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5">{pills}</div> : null}
         </div>

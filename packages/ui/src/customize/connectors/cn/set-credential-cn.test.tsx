@@ -32,6 +32,7 @@ mock.module('../../../primitives/modal', () =>
 );
 mock.module('../../../primitives/toast', () => ({
   errorToast: () => {},
+  infoToast: () => {},
   successToast: () => {},
   warningToast: () => {},
 }));

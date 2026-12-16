@@ -4,8 +4,8 @@ import { localizeUiCatalog } from '@kortix/ui/i18n';
  * `/security` copy, laid out like the home page: hero with one walkthrough,
  * pillars, one tab per layer, the enforcement table, trust band, FAQ.
  *
- * Localized. `content.ts` keeps the older, translated copy that the
- * security deck (`presentations/decks/security.tsx`) still imports.
+ * Localized. `content.ts` keeps the older, translated copy that
+ * `boundary-diagram.tsx` still imports.
  *
  * Every line was checked on 2026-10-28 against the source named above its
  * block. When code and a doc disagree, the code wins. Standing rules

@@ -1,4 +1,6 @@
 import { DEPRECATED_KORTIX_PERMISSION_ALIASES, expandKortixPermissionGroup, isKortixPermissionGroup } from '@kortix/manifest-schema';
+import { isBuiltInConnector } from '@kortix/shared/built-in-connectors';
+import { accessEntriesFor } from './agent-connector-access';
 import { toLegacyAction } from '@kortix/shared/workspace-actions';
 import { canonicalConnectorAlias } from '../shared/connector-alias';
 /**
@@ -119,6 +121,9 @@ function canonicalPolicySets(map: Record<string, string> | undefined): Record<st
  * valid slug.
  */
 export function agentPolicySet(grant: AgentGrant | null | undefined, slug: string): string | null {
+  // Access rows decide when the agent has them: the default account's set.
+  const rows = accessEntriesFor(grant, slug);
+  if (rows.length > 0) return rows[0]!.policySet;
   const map = grant?.policySets;
   if (!map || typeof map !== 'object') return null;
   if (Object.hasOwn(map, slug)) return String(map[slug]);
@@ -134,6 +139,11 @@ export function agentPolicySet(grant: AgentGrant | null | undefined, slug: strin
  */
 export function agentMayUseConnector(grant: AgentGrant | null, slug: string): boolean {
   if (!grant) return true; // no grant = no restriction
+  // Kortix and Kortix Toolbox are in every workspace and every agent holds
+  // them: their rules decide, never the `connectors:` list.
+  if (isBuiltInConnector(slug)) return true;
+  // Access rows are a grant of their own (`agent_connector_access`).
+  if (accessEntriesFor(grant, slug).length > 0) return true;
   if (grant.connectors === 'all') return true;
   return grant.connectors.includes(slug);
 }

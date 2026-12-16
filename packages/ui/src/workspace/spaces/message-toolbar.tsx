@@ -4,7 +4,7 @@
  * The buttons a message's hover toolbar shares between the channel timeline
  * and the thread panel: one icon-only button, copy the thread's link, and the
  * More menu (copy as text or as Markdown). Every icon is 16px in a 28px
- * (`icon-sm`) button, the toolbar's one size.
+ * (`icon`) button, the toolbar's one size.
  */
 import { DotsThreeIcon, LinkSimpleIcon, MarkdownLogoIcon } from '@phosphor-icons/react';
 import { Copy } from '../../icons/copy';
@@ -23,7 +23,7 @@ import { markdownToPlainText } from './space-timeline';
 export function ToolbarButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
     <Hint label={label} side="top">
-      <Button variant="ghost" size="icon-sm" aria-label={label} onClick={onClick} className="[&_svg]:size-4 [&_svg]:shrink-0">
+      <Button variant="ghost" size="icon" aria-label={label} onClick={onClick} className="[&_svg]:size-4 [&_svg]:shrink-0">
         {children}
       </Button>
     </Hint>
@@ -64,7 +64,7 @@ export function MessageCopyMenu({ text, children }: { text: string; children?: R
     <DropdownMenu>
       <Hint label={t('moreActions')} side="top">
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label={t('moreActions')}>
+          <Button variant="ghost" size="icon" aria-label={t('moreActions')}>
             <DotsThreeIcon weight="bold" className="size-4 shrink-0" />
           </Button>
         </DropdownMenuTrigger>

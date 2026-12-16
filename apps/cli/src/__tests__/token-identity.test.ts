@@ -269,7 +269,7 @@ describe('permission-denial identity footer', () => {
     return { host: 'http://127.0.0.1:9', token: 'kortix_pat_session' };
   }
 
-  async function footerFor(detail: { code?: string; action?: string }): Promise<string> {
+  async function footerFor(detail: { code?: string; action?: string; reason?: string }): Promise<string> {
     process.env.KORTIX_API_URL = 'https://api.kortix.com';
     process.env.KORTIX_TOKEN = 'kortix_pat_session';
     rememberTokenIdentity('kortix_pat_session', agentMe());
@@ -287,6 +287,27 @@ describe('permission-denial identity footer', () => {
     const out = await footerFor({ code: 'agent_scope_insufficient', action: 'project.file.read' });
     expect(out).toContain('project.file.read');
     expect(out).toContain('agents.osp-vision-route-agent.kortix_permissions');
+  });
+
+  test('a refusal that carries an ask prints that exact ask line, for any type and code', async () => {
+    const ask = 'kortix access ask connector stripe --reason "<why>"';
+    const detail = denialDetailFromBody({
+      ok: false, status: 'denied', reason: 'connector_not_assigned', code: 'connector_not_assigned',
+      request_access: { resource_type: 'connector', resource_id: 'stripe', level: 'use' }, ask,
+    });
+    expect(detail.ask).toBe(ask);
+    const out = await footerFor(detail);
+    expect(out).toContain(ask);
+    expect(out).not.toContain('kortix.yaml');
+  });
+
+  test('a body with request_access and no ask line still yields the ask; a forged ask is ignored', () => {
+    expect(denialDetailFromBody({ code: 'agent_app_not_granted', request_access: { resource_type: 'app', resource_id: 'dashboards', level: 'use' } }).ask)
+      .toBe('kortix access ask app dashboards --reason "<why>"');
+    expect(denialDetailFromBody({ code: 'x', request_access: { resource_type: 'folder', resource_id: 'd1:/finance', level: 'write' } }).ask)
+      .toBe('kortix access ask folder d1:/finance --level write --reason "<why>"');
+    expect(denialDetailFromBody({ code: 'x', ask: 'rm -rf / \u001b[2J' }).ask).toBeUndefined();
+    expect(denialDetailFromBody({ code: 'x' }).ask).toBeUndefined();
   });
 
   test('agent_ceiling_insufficient asks an admin to raise the agent role, never the manifest', async () => {
@@ -309,6 +330,17 @@ describe('permission-denial identity footer', () => {
     // Decided again from the current kortix.yaml: a merged grant fixes the running session.
     expect(out).toMatch(/merge project\.gitops\.read into the agent's kortix_permissions; this session uses it from its next call/);
     expect(out).not.toMatch(/start a new session/);
+  });
+
+  test('session_repository_access_denied with reason git_needs_manage sends the person to config pull/push, never to kortix_permissions', async () => {
+    // View mode (Drive-style access, owner decision M1): git is admin-only and no grant changes it.
+    const detail = denialDetailFromBody({ error: true, status: 403, code: 'session_repository_access_denied', reason: 'git_needs_manage', message: 'session workspace does not allow repository access' });
+    expect(detail.reason).toBe('git_needs_manage');
+    const out = await footerFor(detail);
+    expect(out).toContain('git is admin-only');
+    expect(out).toContain('kortix config pull');
+    expect(out).not.toContain('kortix_permissions');
+    expect(out).not.toMatch(/merge project\.gitops\.read/);
   });
 
   test('an older server\'s bare workspace message gets the same remedy', async () => {

@@ -3,6 +3,7 @@ import {
   PROJECT_PAGE_ROUTE,
   PROJECT_VIEW_ROUTE,
   backFromSubPage,
+  backInSettingsSheet,
 } from '@/components/session/ProjectRoutes';
 import {
   type ProjectDrawerRoute,
@@ -84,9 +85,10 @@ export function useProjectStack(
     top.dispatch(StackActions.popTo(PROJECT_HOME_ROUTE, undefined, { merge: true }));
   }, [goHome]);
 
-  // The drawer's Sessions, Files, and avatar (Account): push over home,
-  // replace the covering route, pop back to it under sub-pages, or reset to
-  // [home, route], so the drawer never deepens the stack
+  // The drawer's Sessions and Files: push over home, replace the covering
+  // route, pop back to it under sub-pages, or reset to [home, route], so the
+  // drawer never deepens the stack. Its avatar pushes the Settings sheet over
+  // whatever is on top
   // (lib/session/project-stack). Leaving the view resets the store first, so
   // the new route never mounts while the store still shows a session (a
   // covering route replaces itself with the view when the store is off home).
@@ -167,6 +169,10 @@ export function useProjectStack(
           case 'pop':
             // A sub-page: back to the screen it was opened from.
             if (topNavigationRef.current) backFromSubPage(topNavigationRef.current);
+            return true;
+          case 'sheet-back':
+            // The Settings sheet: back inside its own stack, or close it.
+            if (topNavigationRef.current) backInSettingsSheet(topNavigationRef.current);
             return true;
           case 'pop-home':
             // A page opened over a thread returns to that thread, not to home.

@@ -4,22 +4,14 @@ import {
   isAppRouteUrl,
   parseLocalhostUrl,
   sessionLogShowGroupCall,
-  toolKind,
-  type Bot,
-  type BotInboxItem,
-  type SessionLogMessage,
   type ToolCallBlock,
 } from '@kortix/sdk';
-import { useBotInbox, useSessionLogThread, type UseSessionResult } from '@kortix/sdk/react';
 import { safeHttpUrl } from '@kortix/shared';
 import { GitPullRequestIcon } from '@phosphor-icons/react';
 
-import { useTranslations } from '../../i18n';
+import { getFileCategory } from '../../files/viewer/preview-policy';
 import { cn } from '../../lib/utils';
-import Loading from '../../primitives/loading';
-import { LocalTime } from '../../primitives/local-time';
 import { showFileTypeIcon } from '../../session/tool/shared/show-helpers';
-import { messageTime } from './bot-conversation-items';
 
 /** One thing the Bot produced for the viewer: a workspace file, or a link that opens in a new tab. */
 export type BotMediaItem =
@@ -35,6 +27,10 @@ interface ShownItem {
 }
 
 const baseName = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path;
+const extensionOf = (path: string) => {
+  const file = baseName(path);
+  return file.includes('.') ? file.split('.').pop()!.toLowerCase() : '';
+};
 
 /** A URL a person can open in a new tab: http(s), and not a port inside the Bot's sandbox. */
 function openableUrl(value: string | undefined): string | null {
@@ -60,42 +56,6 @@ function fromShown(item: ShownItem, at: string): BotMediaItem | null {
   return null;
 }
 
-function fromInbox(item: BotInboxItem): BotMediaItem | null {
-  const link = item.link?.trim();
-  if (!link) return null;
-  const url = /^https?:\/\//i.test(link) ? openableUrl(link) : null;
-  if (url) return { kind: 'link', key: `link:${url}`, name: item.title || url, url, type: 'url', at: item.created_at };
-  if (!link.includes('/') && !link.includes('.')) return null;
-  return { kind: 'file', key: `file:${link}`, name: baseName(link), path: link, type: 'file', at: item.created_at };
-}
-
-/**
- * Everything the Bot produced for the viewer, newest first: the files, pages
- * and links it showed in the chat (`show` calls of the chat's messages) and
- * the results its inbox items point at (a file path, a pull request, a URL).
- * One row per file or URL, at its newest time. Inline content and ports
- * inside the sandbox are left out: there is nothing to open again. Pure.
- */
-export function botMediaItems(messages: readonly SessionLogMessage[], inbox: readonly BotInboxItem[]): BotMediaItem[] {
-  const byKey = new Map<string, BotMediaItem>();
-  const add = (item: BotMediaItem | null) => {
-    if (!item) return;
-    const known = byKey.get(item.key);
-    if (!known || Date.parse(item.at) > Date.parse(known.at)) byKey.set(item.key, item);
-  };
-  for (const message of messages) {
-    if (message.role !== 'assistant' || message.hidden_reason) continue;
-    const at = messageTime(message.completed_at, message.created_at);
-    for (const block of message.blocks) {
-      if (block.type !== 'tool_call' || toolKind(block.name) !== 'show' || block.status === 'error') continue;
-      const input = sessionLogShowGroupCall([block]).input as { items?: ShownItem[] } | undefined;
-      for (const item of input?.items ?? []) add(fromShown(item, at));
-    }
-  }
-  for (const item of inbox) add(fromInbox(item));
-  return [...byKey.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-}
-
 /**
  * The files and links one run of `show` calls handed the person, in order, each
  * once: what the chat draws as result cards. Empty while the calls run, and for
@@ -116,46 +76,48 @@ export function shownResults(calls: readonly ToolCallBlock[], at: string): BotMe
   return out;
 }
 
-const KIND_LABEL: Readonly<Record<string, string>> = {
-  md: 'Markdown',
-  mdx: 'Markdown',
-  pdf: 'PDF',
-  csv: 'CSV',
-  tsv: 'TSV',
-  html: 'HTML page',
-  htm: 'HTML page',
-  xlsx: 'Spreadsheet',
-  xls: 'Spreadsheet',
-  docx: 'Document',
-  doc: 'Document',
-  pptx: 'Slides',
-  txt: 'Text',
-  json: 'JSON',
-  png: 'Image',
-  jpg: 'Image',
-  jpeg: 'Image',
-  gif: 'Image',
-  webp: 'Image',
-  svg: 'Image',
-  mp4: 'Video',
-  mov: 'Video',
-  mp3: 'Audio',
-  wav: 'Audio',
-};
+/**
+ * How a file shows in the chat. `page` (a PDF), `picture`, `svg` and `html`
+ * are a small preview card; `tile` is one row with the file's icon and name,
+ * for everything that does not read at that size: Markdown, text, code, a
+ * sheet, slides, an archive, video, audio, an unknown kind. Pure.
+ */
+export type ResultPreview = 'page' | 'picture' | 'svg' | 'html' | 'tile';
 
-/** A result's second line: its kind and file name ("Markdown · review.md"), or a link's host. Pure. */
-export function shownResultDetail(item: BotMediaItem): string {
-  if (item.kind === 'link') {
-    try {
-      return new URL(item.url).host;
-    } catch {
-      return item.url;
+export function resultPreview(path: string): ResultPreview {
+  switch (getFileCategory(path)) {
+    case 'html':
+      return 'html';
+    case 'pdf':
+      return 'page';
+    case 'image':
+      // An SVG arrives as text: the viewer would draw its markup, so the card draws the picture itself.
+      return extensionOf(path) === 'svg' ? 'svg' : 'picture';
+    default:
+      return 'tile';
+  }
+}
+
+/** What a page drawn from its text gets first in its head. */
+const INERT_HEAD = '<base href="about:blank"><style>img:not([src^="data:"]):not([src*="://"]){visibility:hidden}</style>';
+
+/**
+ * An HTML page drawn from its text, ready for the chat card's frame. Nothing
+ * serves its relative URLs, and resolved against this app they would fetch
+ * app pages: a base that resolves nothing stops those fetches, and an image
+ * with no source it can load keeps its box but draws no broken mark. A page
+ * that sets its own base keeps it. Pure.
+ */
+export function inertHtmlPage(html: string): string {
+  if (/<base\s[^>]*href\s*=/i.test(html)) return html;
+  for (const tag of [/<head(?:\s[^>]*)?>/i, /<html(?:\s[^>]*)?>/i, /<!doctype[^>]*>/i]) {
+    const match = tag.exec(html);
+    if (match) {
+      const end = match.index + match[0].length;
+      return html.slice(0, end) + INERT_HEAD + html.slice(end);
     }
   }
-  const file = baseName(item.path);
-  const ext = file.includes('.') ? file.split('.').pop()!.toLowerCase() : '';
-  const kind = KIND_LABEL[ext] ?? (ext ? ext.toUpperCase() : '');
-  return kind && file !== item.name ? `${kind} · ${file}` : kind || file;
+  return INERT_HEAD + html;
 }
 
 /** The glyph of a result: a pull request mark, or the file type's icon. */
@@ -164,104 +126,5 @@ export function shownResultGlyph(item: BotMediaItem, className = 'size-4') {
     <GitPullRequestIcon className={cn(className, 'shrink-0')} />
   ) : (
     showFileTypeIcon(item.type, item.kind === 'file' ? item.path : undefined, className, item.kind === 'link' ? item.url : undefined)
-  );
-}
-
-const TIME: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
-
-/**
- * The Media tab: what the Bot produced for the viewer, one row each: its
- * type icon, its name, when. A file opens in the panel's file preview, a link
- * in a new tab. Reads the chat already on screen (no request of its own) and
- * the Bot's inbox (the same cache entries as the Needs you tab).
- */
-export function BotMedia({
-  projectId,
-  bot,
-  session,
-  onOpenFile,
-}: {
-  projectId: string;
-  bot: Bot;
-  /** The viewer's chat with the Bot; absent while it opens. */
-  session?: UseSessionResult;
-  onOpenFile: (path: string) => void;
-}) {
-  const t = useTranslations('botPage.media');
-  const open = useBotInbox(projectId, bot.bot_id, { status: 'open' });
-  const resolved = useBotInbox(projectId, bot.bot_id, { status: 'resolved' });
-  if (open.isLoading || resolved.isLoading) {
-    return (
-      <div aria-busy className="flex justify-center py-6">
-        <Loading className="size-5" />
-      </div>
-    );
-  }
-  const inbox = [...(open.data ?? []), ...(resolved.data ?? [])];
-  return session ? (
-    <ChatMedia session={session} inbox={inbox} name={bot.name} onOpenFile={onOpenFile} />
-  ) : (
-    <MediaList items={botMediaItems([], inbox)} empty={t('empty', { name: bot.name })} onOpenFile={onOpenFile} />
-  );
-}
-
-function ChatMedia({
-  session,
-  inbox,
-  name,
-  onOpenFile,
-}: {
-  session: UseSessionResult;
-  inbox: BotInboxItem[];
-  name: string;
-  onOpenFile: (path: string) => void;
-}) {
-  const t = useTranslations('botPage.media');
-  const thread = useSessionLogThread(session, undefined, { throttleMs: 1_000 });
-  const items = botMediaItems(thread?.messages ?? [], inbox);
-  return <MediaList items={items} empty={t('empty', { name })} onOpenFile={onOpenFile} />;
-}
-
-function MediaList({ items, empty, onOpenFile }: { items: BotMediaItem[]; empty: string; onOpenFile: (path: string) => void }) {
-  if (items.length === 0) return <p className="text-muted-foreground px-5 py-5 text-sm">{empty}</p>;
-  return (
-    <ul className="px-3 py-3">
-      {items.map((item) => (
-        <MediaRow key={item.key} item={item} onOpenFile={onOpenFile} />
-      ))}
-    </ul>
-  );
-}
-
-/** One result on one line, the shape of a Work row: the type glyph, the name, when. */
-function MediaRow({ item, onOpenFile }: { item: BotMediaItem; onOpenFile: (path: string) => void }) {
-  const t = useTranslations('botPage.media');
-  const glyph =
-    item.kind === 'link' && isPullRequest(item.url) ? (
-      <GitPullRequestIcon className="size-4 shrink-0" />
-    ) : (
-      showFileTypeIcon(item.type, item.kind === 'file' ? item.path : undefined, 'size-4', item.kind === 'link' ? item.url : undefined)
-    );
-  const rowClass =
-    'hover:bg-hover focus-visible:ring-ring duration-fast flex h-11 w-full items-center gap-3 rounded-md px-2 text-left transition-colors outline-none focus-visible:ring-2';
-  const body = (
-    <>
-      <span className="text-muted-foreground flex w-5 shrink-0 items-center justify-center">{glyph}</span>
-      <span className="text-foreground min-w-0 flex-1 truncate text-sm">{item.name}</span>
-      <LocalTime value={item.at} options={TIME} className="text-muted-foreground shrink-0 text-xs tabular-nums" />
-    </>
-  );
-  return (
-    <li>
-      {item.kind === 'link' ? (
-        <a href={item.url} target="_blank" rel="noopener noreferrer" className={rowClass} aria-label={t('openLink', { name: item.name })}>
-          {body}
-        </a>
-      ) : (
-        <button type="button" className={cn(rowClass, 'cursor-pointer')} title={item.path} onClick={() => onOpenFile(item.path)}>
-          {body}
-        </button>
-      )}
-    </li>
   );
 }

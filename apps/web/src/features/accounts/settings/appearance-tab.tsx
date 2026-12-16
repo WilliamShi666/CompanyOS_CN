@@ -47,11 +47,11 @@ export function WallpaperCard({
     <button
       type="button"
       onClick={onSelect}
-      className="group relative w-full cursor-pointer rounded-md text-left"
+      className="group relative w-full cursor-pointer rounded-lg text-left"
     >
       <div
         className={cn(
-          'bg-background duration-moderate relative isolate aspect-video w-full overflow-hidden rounded-md border transition-colors',
+          'bg-background duration-moderate relative isolate aspect-video w-full overflow-hidden rounded-lg border transition-colors',
           isActive ? 'border-primary/40' : 'border-border',
         )}
       >

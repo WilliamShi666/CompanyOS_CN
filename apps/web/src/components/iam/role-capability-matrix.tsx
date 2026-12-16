@@ -162,7 +162,7 @@ export function RoleCapabilityMatrix({
     return (
       <div className="space-y-2">
         <Label>{tI18nComplete.raw('text9460f16ac9b5')}</Label>
-        <div className="bg-popover rounded-md border px-4 py-3">
+        <div className="bg-popover rounded-lg border px-4 py-3">
           <p className="text-muted-foreground text-xs">{tI18nComplete.raw('text3608d632c70d')}</p>
         </div>
       </div>
@@ -193,7 +193,7 @@ export function RoleCapabilityMatrix({
         {search ? <InputGroupSearchClear onClick={() => setSearch('')} /> : null}
       </InputGroupSearch>
 
-      <div className="bg-popover divide-border/40 border-border/60 divide-y overflow-hidden rounded-md border">
+      <div className="bg-popover divide-border/40 border-border/60 divide-y overflow-hidden rounded-lg border">
         <div className="text-muted-foreground flex items-center gap-3 px-4 py-2 text-xs">
           <span className="min-w-0 flex-1">{tI18nComplete.raw('text024dc204d7ba')}</span>
           <span className="w-10 shrink-0 text-center">{tI18nComplete.raw('textdcc839a4015c')}</span>
@@ -271,7 +271,7 @@ export function RoleCapabilityMatrix({
         <DisclosureTrigger variant="outline">
           <Button
             type="button"
-            variant="popover"
+            variant="ghost"
             className="flex w-full items-center justify-between rounded-none"
           >
             <span className="text-sm font-medium">{tI18nComplete.raw('text9f088dbebd6c')}</span>

@@ -15,7 +15,7 @@ export function StepApps() {
   const tApps = useTranslations('homeLanding.stepApps');
 
   return (
-    <div className="bg-background flex h-full w-full flex-col overflow-hidden rounded-lg border">
+    <div className="bg-background flex h-full w-full flex-col overflow-hidden rounded-xl border">
       <div className="flex items-center gap-2 border-b px-4 py-3">
         <span className="bg-muted size-2 rounded-full" />
         <span className="bg-muted size-2 rounded-full" />

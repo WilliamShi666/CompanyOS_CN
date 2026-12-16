@@ -1,8 +1,29 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useCallback, useContext, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowLeftIcon, MagnifyingGlassIcon } from '@phosphor-icons/react';
+import { QueryClientContext } from '@tanstack/react-query';
+import {
+  getAccount,
+  getAccountDeletionStatus,
+  getAccountState,
+  getNotificationPreferences,
+  listAccountTokens,
+  listChromeConnections,
+  listGitHubInstallations,
+  listOAuthGrants,
+  listPersonalTokens,
+  listProjectsForAccount,
+  listSignedInDevices,
+  probeEffectivePermission,
+} from '@kortix/sdk';
+import {
+  accountStorageUsageQueryOptions,
+  chromeKeys,
+  permissionProbeKey,
+  qk,
+} from '@kortix/sdk/react';
 
 import { Avatar, AvatarFallback, AvatarImage } from '@kortix/ui/avatar';
 import { EntityAvatar } from '@kortix/ui/entity-avatar';
@@ -16,18 +37,29 @@ import {
 import { ModalClose } from '@kortix/ui/modal';
 import { TabsList, TabsTrigger } from '@kortix/ui/tabs';
 import { HubLink } from '@kortix/ui/internal/account-hub/account-hub-location';
+import { accountStateKeys } from '@kortix/ui/internal/billing/use-account-state';
 import { workspaceAccountLabel } from '@kortix/ui/workspace/sidebar/workspace-grouping';
 import { cn } from '@kortix/ui';
+import { useUiHostConfig, useUiViewerId } from '@kortix/ui/providers/ui-provider';
 import { hubTarget } from '@kortix/ui/internal/stores/account-panel-store';
+import { useCurrentAccountStore } from '@kortix/ui/internal/stores/current-account-store';
 import { useSettingsPanelStore } from '@kortix/ui/internal/stores/settings-panel-store';
 import type { SettingsRailChromeCopy } from '@kortix/ui/customize/settings/rail-copy-context';
+import type { SettingsTab } from '@kortix/ui/customize/settings/settings-tabs';
 import type { RailGroup } from '@kortix/ui/customize/settings/type';
+import {
+  ACCOUNT_DELETION_QUERY_KEY,
+  type AccountDeletionStatus,
+} from '@/hooks/account/use-account-deletion';
+import { MFA_AAL_QUERY_KEY, MFA_FACTORS_QUERY_KEY } from '@/hooks/account/use-mfa';
+import { createClient } from '@/lib/supabase/client';
+import { supabaseMFAService } from '@/lib/supabase/mfa';
 import {
   accountRoleLabel,
   type AccountMembership,
   type AccountMembershipsCopy,
 } from './tabs/account-memberships';
-import { profileInitials, type ProfileIdentity } from './tabs/profile-query';
+import { PROFILE_QUERY_KEY, profileInitials, type ProfileIdentity } from './tabs/profile-query';
 
 /**
  * The rows draw with the project sidebar's menu-button recipe
@@ -36,12 +68,203 @@ import { profileInitials, type ProfileIdentity } from './tabs/profile-query';
  * sidebar. The rows stay `Tabs` triggers here: the panes are tabs, not routes.
  */
 const ROW_CLASS =
-  'flex h-8 w-full items-center justify-start gap-2 rounded-md px-2 text-sm font-medium text-sidebar-foreground outline-none hover:bg-hover active:bg-active focus-visible:ring-[0.6px] focus-visible:ring-kortix-base [&_svg]:size-4 [&_svg]:shrink-0';
+  'flex h-8 w-full items-center justify-start gap-2 rounded-lg px-2 text-sm font-medium text-sidebar-foreground outline-none hover:bg-hover active:bg-active focus-visible:ring-[0.6px] focus-visible:ring-kortix-base [&_svg]:size-4 [&_svg]:shrink-0';
 
 const GROUP_LABEL_CLASS = 'text-sidebar-foreground/70 flex h-8 items-center px-2 text-xs font-medium';
 
 function matches(text: string, query: string): boolean {
   return text.toLocaleLowerCase().includes(query);
+}
+
+const UNSUPPORTED_DELETION_STATUS: AccountDeletionStatus = {
+  has_pending_deletion: false,
+  deletion_scheduled_for: null,
+  requested_at: null,
+  can_cancel: false,
+  supported: false,
+};
+
+/**
+ * Warms a settings tab's TanStack Query cache entries on hover, pointerdown,
+ * or focus so switching panes renders from warm cache without a skeleton.
+ * Reads `QueryClientContext` directly so pure render tests without a
+ * `QueryClientProvider` stay no-ops instead of throwing.
+ */
+function usePrefetchSettingsTab() {
+  const queryClient = useContext(QueryClientContext);
+  const viewerId = useUiViewerId();
+  const { accountApiEnabled } = useUiHostConfig();
+
+  return useCallback(
+    (tab: SettingsTab) => {
+      if (!queryClient) return;
+      const accountId = useCurrentAccountStore.getState().selectedAccountId ?? undefined;
+
+      switch (tab) {
+        case 'profile':
+          void queryClient.prefetchQuery({
+            queryKey: PROFILE_QUERY_KEY,
+            queryFn: async (): Promise<ProfileIdentity> => {
+              const { data } = await createClient().auth.getUser();
+              return {
+                name: data.user?.user_metadata?.name || data.user?.email?.split('@')[0] || '',
+                email: data.user?.email || '',
+                avatarUrl: data.user?.user_metadata?.avatar_url || '',
+              };
+            },
+            staleTime: 10_000,
+          });
+          void queryClient.prefetchQuery<AccountDeletionStatus>({
+            queryKey: ACCOUNT_DELETION_QUERY_KEY,
+            queryFn: async () => {
+              const status = await getAccountDeletionStatus();
+              return status ? { ...status, supported: true } : UNSUPPORTED_DELETION_STATUS;
+            },
+            staleTime: 30_000,
+          });
+          break;
+
+        case 'security':
+          if (viewerId) {
+            void queryClient.prefetchQuery({
+              queryKey: MFA_FACTORS_QUERY_KEY,
+              queryFn: () => supabaseMFAService.listFactors(),
+              staleTime: 10_000,
+            });
+            void queryClient.prefetchQuery({
+              queryKey: MFA_AAL_QUERY_KEY,
+              queryFn: () => supabaseMFAService.getAAL(),
+              staleTime: 10_000,
+            });
+          }
+          void queryClient.prefetchQuery({
+            queryKey: ['auth-signed-in-devices'],
+            queryFn: listSignedInDevices,
+            staleTime: 10_000,
+          });
+          break;
+
+        case 'sessions':
+          if (viewerId) {
+            void queryClient.prefetchQuery({
+              queryKey: qk.notifications.preferences(viewerId),
+              queryFn: getNotificationPreferences,
+              staleTime: 60_000,
+            });
+          }
+          break;
+
+        case 'chrome':
+          void queryClient.prefetchQuery({
+            queryKey: chromeKeys.list(),
+            queryFn: listChromeConnections,
+            staleTime: 2_000,
+          });
+          break;
+
+        case 'personal-keys':
+          void queryClient.prefetchQuery({
+            queryKey: ['me-tokens'],
+            queryFn: listPersonalTokens,
+            staleTime: 30_000,
+          });
+          void queryClient.prefetchQuery({
+            queryKey: ['oauth-grants'],
+            queryFn: listOAuthGrants,
+            staleTime: 30_000,
+          });
+          break;
+
+        case 'tokens':
+          if (accountId) {
+            void queryClient.prefetchQuery({
+              queryKey: ['account-tokens', accountId, 'mine'],
+              queryFn: () => listAccountTokens(accountId, { mine: true }),
+              staleTime: 30_000,
+            });
+            void queryClient.prefetchQuery({
+              queryKey: qk.projects.list(accountId),
+              queryFn: () => listProjectsForAccount(accountId),
+              staleTime: 30_000,
+            });
+          }
+          void queryClient.prefetchQuery({
+            queryKey: ['oauth-grants'],
+            queryFn: listOAuthGrants,
+            staleTime: 30_000,
+          });
+          break;
+
+        case 'mcp':
+          void queryClient.prefetchQuery({
+            queryKey: ['oauth-grants'],
+            queryFn: listOAuthGrants,
+            staleTime: 30_000,
+          });
+          break;
+
+        case 'connected':
+          if (accountApiEnabled && accountId && viewerId) {
+            void queryClient
+              .fetchQuery({
+                queryKey: permissionProbeKey(accountId, viewerId, 'account.write'),
+                queryFn: () =>
+                  probeEffectivePermission(accountId, viewerId, { action: 'account.write' }),
+                staleTime: 5 * 60_000,
+              })
+              .then((res) => {
+                if (res?.allowed) {
+                  void queryClient.prefetchQuery({
+                    queryKey: ['github-installations', accountId],
+                    queryFn: () => listGitHubInstallations(accountId),
+                    staleTime: 10_000,
+                  });
+                }
+              })
+              .catch(() => undefined);
+          }
+          break;
+
+        case 'credits':
+          if (accountApiEnabled) {
+            void queryClient.prefetchQuery({
+              queryKey: accountStateKeys.state(accountId),
+              queryFn: () => getAccountState({ skipCache: false, accountId }),
+              staleTime: 2 * 60_000,
+            });
+            void queryClient.prefetchQuery(accountStorageUsageQueryOptions(accountId));
+          }
+          break;
+
+        case 'plan':
+          if (accountApiEnabled) {
+            if (accountId && viewerId) {
+              void queryClient.prefetchQuery({
+                queryKey: permissionProbeKey(accountId, viewerId, 'account.write'),
+                queryFn: () =>
+                  probeEffectivePermission(accountId, viewerId, { action: 'account.write' }),
+                staleTime: 5 * 60_000,
+              });
+              void queryClient.prefetchQuery({
+                queryKey: ['account', accountId],
+                queryFn: () => getAccount(accountId),
+                staleTime: 30_000,
+              });
+            }
+            void queryClient.prefetchQuery({
+              queryKey: accountStateKeys.state(accountId),
+              queryFn: () => getAccountState({ skipCache: false, accountId }),
+              staleTime: 2 * 60_000,
+            });
+          }
+          break;
+
+        default:
+          break;
+      }
+    },
+    [queryClient, viewerId, accountApiEnabled],
+  );
 }
 
 function RailNav({
@@ -51,6 +274,7 @@ function RailNav({
   organizationCopy,
   chrome,
   onPick,
+  onPrefetchTab,
   className,
   autoFocusSearch = false,
 }: {
@@ -60,6 +284,7 @@ function RailNav({
   organizationCopy: AccountMembershipsCopy;
   chrome: SettingsRailChromeCopy;
   onPick?: () => void;
+  onPrefetchTab?: (tab: SettingsTab) => void;
   className?: string;
   /** Desktop: opening Preferences puts the cursor in the search field, as
    *  Workspace settings does. Not on a phone: the keyboard covers the list. */
@@ -74,6 +299,14 @@ function RailNav({
   );
   const navRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const prefetchTabData = usePrefetchSettingsTab();
+  const prefetchTab = useCallback(
+    (tab: SettingsTab) => {
+      prefetchTabData(tab);
+      onPrefetchTab?.(tab);
+    },
+    [prefetchTabData, onPrefetchTab],
+  );
   const needle = query.trim().toLocaleLowerCase();
 
   const shownGroups = useMemo(
@@ -119,7 +352,7 @@ function RailNav({
           </InputGroupSearchIcon>
           <InputGroupSearchInput
             type="text"
-            size="xs"
+            size="sm"
             className="pr-9 text-sm"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -166,6 +399,9 @@ function RailNav({
                     // Runs on every tap, so mobile opens the pane even for the row
                     // already selected (`Tabs` fires no value change for it).
                     onClick={onPick}
+                    onMouseEnter={() => prefetchTab(item.tab)}
+                    onPointerDown={() => prefetchTab(item.tab)}
+                    onFocus={() => prefetchTab(item.tab)}
                     className={cn(
                       ROW_CLASS,
                       // Beat the trigger's own icon padding and inactive hover ink.
@@ -265,7 +501,7 @@ function IdentityHeader({ identity }: { identity: ProfileIdentity | undefined })
   );
 }
 
-export function SettingsRail({
+export const SettingsRail = memo(function SettingsRail({
   isMobile,
   mobilePane,
   railProps,
@@ -327,4 +563,4 @@ export function SettingsRail({
       <RailNav {...railProps} autoFocusSearch />
     </aside>
   );
-}
+});

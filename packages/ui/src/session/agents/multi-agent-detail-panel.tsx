@@ -356,7 +356,6 @@ function LocalSubagentView({
           {onSteer && agent.can_steer ? (
             <form onSubmit={(e) => void submitSteer(e)} className="flex items-center gap-2">
               <Input
-                size="xs"
                 value={steerInput}
                 disabled={steering}
                 placeholder={t('steerPlaceholder', { name: agent.name })}
@@ -365,7 +364,6 @@ function LocalSubagentView({
               />
               <Button
                 type="submit"
-                size="sm"
                 variant="secondary"
                 disabled={steering || !steerInput.trim()}
               >

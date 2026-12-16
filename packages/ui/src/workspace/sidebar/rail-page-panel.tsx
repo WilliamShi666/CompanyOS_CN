@@ -54,8 +54,6 @@ const under = (pathname: string, href: string | null) => !!href && (pathname ===
  */
 export function railPanelPageOf(projectId: string, pathname: string | null | undefined): RailPanelPage | null {
   if (!pathname) return null;
-  // The Bot template library lists the Bots beside it, as the Bots page does.
-  if (pathname === uiRoutes().botTemplates?.(projectId)) return 'bots';
   if (under(pathname, uiRoutes().artifacts(projectId))) return 'apps';
   return (
     RAIL_PANEL_PAGES.find((page) => {
@@ -96,7 +94,7 @@ function RailItemsPanel({ projectId, page }: { projectId: string; page: Exclude<
             <InputGroupSearchIcon>
               <MagnifyingGlassIcon />
             </InputGroupSearchIcon>
-            <InputGroupSearchInput size="xs" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={placeholder} aria-label={placeholder} />
+            <InputGroupSearchInput size="sm" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={placeholder} aria-label={placeholder} />
           </InputGroupSearch>
         </div>
       ) : null}
@@ -135,10 +133,10 @@ function RailItemActions({ projectId, page, label }: { projectId: string; page: 
   const createHref = page === 'apps' ? (canStart ? `${uiRoutes().project(projectId)}/apps/new` : null) : `${href}?new=1`;
 
   return (
-    // `-mr-1.75` cancels the `icon-base` button's inset: the last glyph ends on the row's edge.
+    // `-mr-1.75` cancels the `icon` button's inset: the last glyph ends on the row's edge.
     <div className="-mr-1.75 flex shrink-0 items-center gap-1">
       <Hint label={label} side="bottom">
-        <Button asChild variant="ghost" size="icon-base" className="text-muted-foreground hover:text-foreground">
+        <Button asChild variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground">
           <Link href={href} prefetch aria-label={label}>
             <ArrowUpRightIcon className="cn-rtl-flip size-4" />
           </Link>
@@ -146,7 +144,7 @@ function RailItemActions({ projectId, page, label }: { projectId: string; page: 
       </Hint>
       {createHref ? (
         <Hint label={createLabel} side="bottom">
-          <Button asChild variant="ghost" className="text-muted-foreground hover:text-foreground" size="icon-base">
+          <Button asChild variant="ghost" className="text-muted-foreground hover:text-foreground" size="icon">
             <Link href={createHref} prefetch={false} aria-label={createLabel}>
               <PlusIcon className="size-4" />
             </Link>
@@ -195,7 +193,7 @@ function LoadingRows() {
     <>
       {SKELETON_WIDTHS.map((width) => (
         <SidebarMenuItem key={width} className="flex h-8 items-center gap-2 px-2">
-          <Skeleton className="size-4 shrink-0 rounded-sm py-0 motion-reduce:animate-none" />
+          <Skeleton className="size-4 shrink-0 rounded-md py-0 motion-reduce:animate-none" />
           <Skeleton className={cn('h-3 py-0 motion-reduce:animate-none', width)} />
         </SidebarMenuItem>
       ))}
@@ -213,7 +211,7 @@ function LoadError({ onRetry }: { onRetry: () => void }) {
   return (
     <li className="space-y-1.5 px-2 py-1.5">
       <p className="text-muted-foreground text-sm">{t('iconRail.loadError')}</p>
-      <Button variant="outline" size="xs" onClick={onRetry}>
+      <Button variant="outline" onClick={onRetry}>
         {t('retry')}
       </Button>
     </li>

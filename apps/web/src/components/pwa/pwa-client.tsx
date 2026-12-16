@@ -28,6 +28,7 @@ type BeforeInstallPromptEvent = Event & {
 
 /** The host is a `ssr: false` dynamic chunk, so these read the browser only. */
 const displayStandalone = () => {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
   // `standalone` is iOS-only and absent from lib.dom: the `in` guard reads it
   // without a cast (TS narrows the unlisted property to `unknown`).
   const iosStandalone = 'standalone' in navigator && navigator.standalone === true;
@@ -53,9 +54,10 @@ export function PwaClient() {
   const quiet = hidesInstallPrompts(usePathname() ?? '');
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [installDismissed, setInstallDismissed] = useState(() =>
-    dismissed(window.localStorage, INSTALL_DISMISSED_KEY),
+    typeof window !== 'undefined' ? dismissed(window.localStorage, INSTALL_DISMISSED_KEY) : false,
   );
   const [showIosHint, setShowIosHint] = useState(() => {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
     const standalone = displayStandalone();
     return (
       !standalone &&
@@ -69,6 +71,8 @@ export function PwaClient() {
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
 
     const offerUpdate = (registration: ServiceWorkerRegistration) => {
       // One toast per load; the next load re-offers while a worker waits.
@@ -98,20 +102,29 @@ export function PwaClient() {
     };
 
     const watch = (registration: ServiceWorkerRegistration) => {
+      if (signal.aborted) return;
       // An update may already wait when this tab loads.
       if (registration.waiting && navigator.serviceWorker.controller) {
         offerUpdate(registration);
       }
-      registration.addEventListener('updatefound', () => {
-        const installing = registration.installing;
-        installing?.addEventListener('statechange', () => {
-          // `controller` set: this tab runs an older worker, so `installed`
-          // is a waiting update, not this tab's first install.
-          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-            offerUpdate(registration);
-          }
-        });
-      });
+      registration.addEventListener(
+        'updatefound',
+        () => {
+          const installing = registration.installing;
+          installing?.addEventListener(
+            'statechange',
+            () => {
+              // `controller` set: this tab runs an older worker, so `installed`
+              // is a waiting update, not this tab's first install.
+              if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                offerUpdate(registration);
+              }
+            },
+            { signal },
+          );
+        },
+        { signal },
+      );
     };
 
     const onControllerChange = () => {
@@ -119,7 +132,7 @@ export function PwaClient() {
       // the same event on a tab that never had a controller.
       if (updateRef.current?.reload) window.location.reload();
     };
-    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange, { signal });
 
     const register = () => {
       navigator.serviceWorker
@@ -140,12 +153,11 @@ export function PwaClient() {
     if (document.readyState === 'complete') {
       register();
     } else {
-      window.addEventListener('load', register, { once: true });
+      window.addEventListener('load', register, { once: true, signal });
     }
 
     return () => {
-      window.removeEventListener('load', register);
-      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      controller.abort();
     };
   }, []);
 
@@ -189,6 +201,7 @@ export function PwaClient() {
   if (
     installEvent &&
     !installDismissed &&
+    typeof window !== 'undefined' &&
     offersInstallCard(window.matchMedia(COARSE_POINTER_QUERY).matches)
   ) {
     return (
@@ -197,7 +210,7 @@ export function PwaClient() {
         body={t.raw('autoComponentsPwaPwaClientJsxTextAddKortixToYourHomeScreen83b6a02f')}
         onDismiss={dismissInstallCard}
       >
-        <Button size="sm" onClick={install} className="mt-3">
+        <Button onClick={install} className="mt-3">
           {t.raw('i18nComplete.text569ca49f4aaf')}
         </Button>
       </PwaCard>
@@ -233,7 +246,7 @@ function PwaCard({
   return (
     <div className="fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-[110] w-[360px] max-w-[calc(100vw-2rem)]">
       {/* audit:allow device safe-area inset, not a spacing step */}
-      <div className="bg-background relative flex items-start gap-3 rounded-md border p-4 shadow-md">
+      <div className="bg-background relative flex items-start gap-3 rounded-lg border p-4 shadow-md">
         <div className="min-w-0 flex-1 pr-6">
           <h3 className="text-foreground text-sm font-semibold text-balance">
             {t.raw('i18nComplete.text569ca49f4aaf')}
@@ -245,7 +258,7 @@ function PwaCard({
           type="button"
           aria-label={t.raw('i18nComplete.text48845bff334a')}
           onClick={onDismiss}
-          className="text-muted-foreground hover:text-foreground hover:bg-muted-foreground/10 absolute top-2.5 right-2.5 flex size-7 items-center justify-center rounded-md transition-colors active:scale-[0.96]"
+          className="text-muted-foreground hover:text-foreground hover:bg-muted-foreground/10 absolute top-2.5 right-2.5 flex size-7 items-center justify-center rounded-lg transition-colors active:scale-[0.96]"
         >
           <X className="size-3.5" />
         </button>

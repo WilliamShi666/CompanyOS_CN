@@ -30,6 +30,21 @@ test('managed creation recovers 502 then 201 only after an absent read', async (
     expect(calls.map(call => call.split(' ')[0])).toEqual(['POST', 'GET', 'POST']);
   } finally { sleep.mockRestore(); }
 });
+test('a 500 that still created the repository is read back, not failed', async () => {
+  // GitHub answered POST /orgs/{org}/repos with 500 and an empty body while it
+  // created the repository (managed org, 2026-12-10): the create must not fail.
+  const calls = responses([[500, { message: 'Internal Server Error' }], [200, repo]]);
+  expect(await createRepo(input)).toEqual(repo);
+  expect(calls.map(call => call.split(' ')[0])).toEqual(['POST', 'GET']);
+});
+test('a 500 with nothing created retries the POST after an absent read', async () => {
+  const sleep = spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  try {
+    const calls = responses([[500, {}], [404, {}], [201, repo]]);
+    expect(await createRepo(input)).toEqual(repo);
+    expect(calls.map(call => call.split(' ')[0])).toEqual(['POST', 'GET', 'POST']);
+  } finally { sleep.mockRestore(); }
+});
 test('ambiguous success is read back without replaying POST', async () => {
   const calls = responses([[502, {}], [200, repo]]);
   expect(await createRepo(input)).toEqual(repo);

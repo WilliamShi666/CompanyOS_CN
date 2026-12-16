@@ -105,7 +105,7 @@ import { toV1, type SessionLog, type SessionLogPage } from '@kortix/api-contract
 import { logger } from '@/lib/log/logger'
 import { FORK_PROMPT, type SpawnSessionInput, type SpawnSessionResult, type SubagentSession } from './extensions/subagents'
 import { flushSessionLogJournal } from '../shared/session-log-journal'
-import { AGENT_CHAT_CONTEXT_KEY } from './agent-chat'
+import { AGENT_CHAT_CONTEXT_KEY, AGENT_CHAT_NOTE_CONTEXT_KEY, AGENT_CHAT_NOTE_MAX } from './agent-chat'
 import { FRONT_CONTEXT_KEY, FRONT_THREAD_CONTEXT_KEY } from './front'
 import { WATCHER_CONTEXT_KEY } from './watcher'
 import { withWorkspaceRouteFallback } from '@/lib/kortix-api/workspace-routes'
@@ -238,6 +238,8 @@ export interface SubagentContext {
   watcher?: boolean
   /** A thread of a person's chat with an agent (`kortix.agent_chat`, agent-chat.ts): its reply leads with a short overview. */
   agentChat?: boolean
+  /** A Kortix Bot chat's note (`kortix.agent.chat_note`, agent-chat.ts): added after the agent's own prompt in place of `AGENT_CHAT_NOTE`. */
+  chatNote?: string
   /** An inline agent's instructions ({@link AGENT_INSTRUCTIONS_CONTEXT_KEY}): the base system prompt. */
   instructions?: string
   /** A Kortix Bot session ({@link BOT_SKILLS_CONTEXT_KEY} = `all`): every workspace skill is listed. */
@@ -262,6 +264,7 @@ export function subagentContextFrom(raw: string | undefined): SubagentContext {
   const handle = typeof record[AGENT_HANDLE_CONTEXT_KEY] === 'string' && AGENT_HANDLE.test(record[AGENT_HANDLE_CONTEXT_KEY] as string) ? (record[AGENT_HANDLE_CONTEXT_KEY] as string) : undefined
   const lead = typeof record[TEAM_LEAD_CONTEXT_KEY] === 'string' && (record[TEAM_LEAD_CONTEXT_KEY] as string).trim() ? (record[TEAM_LEAD_CONTEXT_KEY] as string).trim() : undefined
   const instructions = typeof record[AGENT_INSTRUCTIONS_CONTEXT_KEY] === 'string' ? (record[AGENT_INSTRUCTIONS_CONTEXT_KEY] as string).trim() : ''
+  const chatNote = typeof record[AGENT_CHAT_NOTE_CONTEXT_KEY] === 'string' ? (record[AGENT_CHAT_NOTE_CONTEXT_KEY] as string).trim().slice(0, AGENT_CHAT_NOTE_MAX).trim() : ''
   const named = {
     depth,
     ...(handle ? { handle } : {}),
@@ -271,6 +274,7 @@ export function subagentContextFrom(raw: string | undefined): SubagentContext {
     ...(record[FRONT_THREAD_CONTEXT_KEY] === true ? { frontThread: true } : {}),
     ...(record[WATCHER_CONTEXT_KEY] === true ? { watcher: true } : {}),
     ...(record[AGENT_CHAT_CONTEXT_KEY] === true ? { agentChat: true } : {}),
+    ...(chatNote ? { chatNote } : {}),
     ...(instructions ? { instructions } : {}),
     ...(record[BOT_SKILLS_CONTEXT_KEY] === 'all' ? { allSkills: true } : {}),
     ...(record[BOT_TASK_CONTEXT_KEY] === true ? { botTask: true } : {}),

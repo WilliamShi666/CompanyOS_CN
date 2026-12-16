@@ -83,14 +83,14 @@ export function ConnectedApps({ relativeTime }: { relativeTime: (iso: string) =>
     <section className="space-y-3 pt-4">
       <SettingsSectionHeader title={t('title')} />
       {grantsQuery.isLoading ? (
-        <Skeleton className="h-14 rounded-lg sm:-mx-4" />
+        <Skeleton className="h-14 rounded-xl sm:-mx-4" />
       ) : grantsQuery.isError ? (
         <ErrorState
           size="sm"
           title={t('loadFailed')}
           description={grantsQuery.error instanceof Error ? grantsQuery.error.message : undefined}
           action={
-            <Button variant="outline" size="sm" onClick={() => grantsQuery.refetch()}>
+            <Button variant="outline" onClick={() => grantsQuery.refetch()}>
               {t('retry')}
             </Button>
           }
@@ -109,7 +109,7 @@ export function ConnectedApps({ relativeTime }: { relativeTime: (iso: string) =>
               leading={
                 isOpenAiApp(grant) ? (
                   <span
-                    className={`flex size-8 shrink-0 items-center justify-center rounded-md ${OPENAI_TILE}`}
+                    className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${OPENAI_TILE}`}
                   >
                     <OpenAI className="size-5" />
                   </span>

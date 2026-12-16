@@ -175,7 +175,6 @@ export function ComposerToolbar({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
                   disabled={rewind.pending || rewind.disabled}
                   onClick={rewind.onRestore}
                   className="text-muted-foreground hover:text-foreground gap-1.5"

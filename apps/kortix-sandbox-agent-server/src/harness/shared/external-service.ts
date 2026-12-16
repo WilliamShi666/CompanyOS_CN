@@ -850,7 +850,7 @@ export function createExternalTurnService(
       const commandName = body.name.trim()
       const compiledCmd = compiled?.commands?.[commandName]
       if (compiledCmd && Array.isArray(compiledCmd.agents) && !compiledCmd.agents.includes(agentName)) {
-        return answer(403, { error: 'command_not_enabled', command: body.name, agent: agentName })
+        return answer(403, { error: 'command_not_enabled', code: 'command_not_enabled', command: body.name, agent: agentName })
       }
       const workspace = runtimeWorkspace(rt, env)
       const wf = runtimeWorkflows(rt)

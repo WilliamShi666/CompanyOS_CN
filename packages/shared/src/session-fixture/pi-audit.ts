@@ -510,7 +510,7 @@ function backgroundDoneRun(ctx: Ctx, root: Thread) {
         status: 'done',
         title: '5 agents',
         rows: [
-          { title: 'mykortix', detail: 'The one agent you talk to. It routes each task to the agent made for it and runs it, with your permissions.', badge: 'built in' },
+          { title: 'mykortix', detail: 'The one agent you talk to. It does the work itself, with your permissions, and brings in other agents for work that runs in parallel.', badge: 'built in' },
           { title: 'kortix', detail: 'General knowledge worker. Hands-on, full tool access, handles coding, research, content, ops and data tasks end to end.', href: '/agents/kortix' },
           { title: 'product-designer', detail: 'Owns product flows, wireframes, polished screens and developer handoff.', href: '/agents/product-designer' },
           { title: 'scribe', detail: 'Documentation and writing specialist.', href: '/agents/scribe' },

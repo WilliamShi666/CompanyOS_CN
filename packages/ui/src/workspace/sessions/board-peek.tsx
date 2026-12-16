@@ -93,7 +93,7 @@ export function BoardPeek({
                   </div>
                 </SheetDescription>
               </div>
-              <Button asChild variant="outline" size="sm" className="shrink-0 gap-1.5">
+              <Button asChild variant="outline" className="shrink-0 gap-1.5">
                 <UiLink href={uiRoutes().session(projectId, session.session_id)}>
                   <ArrowSquareOutIcon className="size-3.5 shrink-0" />
                   {t('openSession')}
@@ -126,7 +126,7 @@ export function BoardPeek({
                 disabled={send.isPending}
                 className="min-w-0 flex-1"
               />
-              <Button type="submit" size="sm" className="shrink-0 gap-1.5" disabled={!reply.trim() || send.isPending}>
+              <Button type="submit" className="shrink-0 gap-1.5" disabled={!reply.trim() || send.isPending}>
                 {send.isPending ? (
                   <Loading className="size-3.5 shrink-0" />
                 ) : (

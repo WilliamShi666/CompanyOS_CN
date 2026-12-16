@@ -307,7 +307,10 @@ describe('text another session wrote marks the session on every delivery path', 
     setNoticeBatchHoldForTests(600_000);
     const sessionId = await privateSession();
     const rowKey = await batch(sessionId, [await privateSession(), await reachedSession()]);
-    await db.execute(sql`update kortix.session_lifecycle_commands set available_at = now() where idempotency_key = ${rowKey}`);
+    // A second ago, not now(): the claim compares available_at (Postgres,
+    // microseconds) with Date.now() (milliseconds), and a row made due in the
+    // same millisecond as the drain was not due yet (flaky on Linux CI).
+    await db.execute(sql`update kortix.session_lifecycle_commands set available_at = now() - interval '1 second' where idempotency_key = ${rowKey}`);
     await drainSessionLifecycleQueue({ idempotencyKey: rowKey, burst: false });
     expect(await marked(sessionId)).toBe(true);
   });

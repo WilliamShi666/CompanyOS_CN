@@ -250,6 +250,7 @@ flow(
       'GET /v1/workspaces/:projectId/sessions',
       'GET /v1/workspaces/:projectId/sessions/:sessionId',
       'POST /v1/workspaces/:projectId/sessions',
+      'POST /v1/workspaces/:projectId/sessions/:sessionId/resize',
       'POST /v1/workspaces/:projectId/sessions/:sessionId/restart',
       'DELETE /v1/workspaces/:projectId/sessions/:sessionId',
     ],
@@ -292,6 +293,13 @@ flow(
         if (!result.stdout.includes(`/sessions/${sessionId}`)) {
           throw new Error(`sessions open printed the wrong URL: ${result.stdout}`);
         }
+      });
+
+      await ctx.step('kortix sessions resize refuses a smaller disk and the computer keeps running', async () => {
+        // The disk only grows (every box has at least 8 GB): 400 disk_shrink_unsupported, nothing restarts.
+        const result = await sandbox.run(['sessions', 'resize', sessionId, '--disk', '1', '--project', project.id]);
+        requireExit(result, 1, 'kortix sessions resize --disk 1');
+        if (!result.all.includes('only grows')) throw new Error(`sessions resize named no disk refusal: ${result.all}`);
       });
 
       await ctx.step('kortix sessions restart calls the real restart route', async () => {
@@ -793,11 +801,15 @@ flow(
     const sandbox = await authenticatedCli(ctx, 'ops');
     const name = `CLI_OPS_${Date.now()}`;
     try {
-      await ctx.step('kortix ops finds operations by words; ops describe names a flag per parameter', async () => {
+      await ctx.step('kortix ops finds operations by words, also after a leading global flag; ops describe names a flag per parameter', async () => {
         const found = sandbox.run(['ops', 'secret', 'set']);
         const out = await found;
         requireExit(out, 0, 'kortix ops secret set');
         if (!out.stdout.includes('secrets.set')) throw new Error(`ops: ${out.stdout.slice(0, 400)}`);
+        // A leading global flag and its value are not search words.
+        const scoped = await sandbox.run(['--workspace', project.id, 'ops', 'secret', 'set']);
+        requireExit(scoped, 0, 'kortix --workspace <id> ops secret set');
+        if (!scoped.stdout.includes('secrets.set')) throw new Error(`ops after --workspace: ${scoped.stdout.slice(0, 400)}`);
         const described = await sandbox.run(['ops', 'describe', 'secrets.delete', '--json']);
         const op = parseJson<{ id: string; method: string; parameters: Array<{ name: string }> }>(described, 'kortix ops describe');
         if (op.id !== 'secrets.delete' || op.method !== 'DELETE' || !op.parameters.some((p) => p.name === 'name')) throw new Error(`describe: ${JSON.stringify(op)}`);

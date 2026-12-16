@@ -191,25 +191,27 @@ export function localizedAccountPaneMeta(tI18nComplete: UiTranslator) {
 
 /**
  * How wide a section's column is. A form page is the page container
- * (`max-w-2xl`). Identity, Billing and Help take one step more (`wide`).
- * The Members table and the project tables take the whole pane (`fluid`).
- * The other table pages (Groups, Roles, Audit log, Usage) share one centred
- * `list` column.
+ * (`max-w-2xl`). Billing and Help take one step more (`wide`). The project
+ * tables take the whole pane (`fluid`). The People pages, Usage and API keys
+ * (Members, Groups, Roles, Identity, Audit log, Usage, API keys) share the
+ * `list` column: the library pages' width (`max-w-5xl`, Agents, Skills,
+ * Triggers), so their titles sit at the same x as those pages' titles.
  */
 export type AccountPaneWidth = 'default' | 'wide' | 'list' | 'full' | 'fluid';
 
-const WIDE_SECTIONS: readonly AccountSection[] = ['identity', 'help', 'billing'];
+const WIDE_SECTIONS: readonly AccountSection[] = ['help', 'billing'];
 
 const LIST_SECTIONS: readonly AccountSection[] = [
+  'members',
   'groups',
   'roles',
+  'identity',
   'audit',
   'transactions',
+  'tokens',
 ];
 
 const PANE_WIDTH: Partial<Record<AccountSection, AccountPaneWidth>> = {
-  // The Members table and the project tables share one width: the whole pane.
-  members: 'fluid',
   'access-projects': 'fluid',
   ...Object.fromEntries(WIDE_SECTIONS.map((section) => [section, 'wide' as const])),
   ...Object.fromEntries(LIST_SECTIONS.map((section) => [section, 'list' as const])),

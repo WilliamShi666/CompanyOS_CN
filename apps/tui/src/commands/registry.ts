@@ -167,6 +167,27 @@ export const COMMANDS = [
     needs: 'session',
   },
   {
+    name: 'find',
+    args: '[text]',
+    description: 'Find text in this conversation: the newest match first, /find again for older ones.',
+    group: 'session',
+    needs: 'session',
+  },
+  {
+    name: 'queue',
+    aliases: ['queued'],
+    description: 'Prompts waiting for the agent: send one now, edit it, or delete it.',
+    group: 'session',
+    needs: 'session',
+  },
+  {
+    name: 'editor',
+    aliases: ['edit'],
+    description: 'Write the prompt in your editor ($VISUAL or $EDITOR).',
+    group: 'session',
+    binding: 'composer.editor',
+  },
+  {
     name: 'copy',
     description: 'Copy the last reply to the clipboard.',
     group: 'session',
@@ -256,14 +277,12 @@ export const COMMANDS = [
     name: 'sidebar',
     description: 'Show or hide the sidebar. The choice is remembered.',
     group: 'view',
-    binding: 'panel.sidebar',
   },
   {
     name: 'info',
     aliases: ['panel'],
     description: 'Show or hide the info panel: title, context, model, ports.',
     group: 'view',
-    binding: 'panel.info',
   },
   {
     name: 'tabs',

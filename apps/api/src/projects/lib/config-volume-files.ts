@@ -73,6 +73,12 @@ export async function fileStoreFor(row: ProjectRow, ref: string | null | undefin
   return cv ? { kind: 'volume', files: { cv, at: cv.head!, source: configSourceFor(row) } } : { kind: 'git' };
 }
 
+/** Whether a read of `ref` is served from the config volume head (not git, not an older version): {@link fileStoreFor}'s decision. */
+export async function readsConfigVolumeHead(row: ProjectRow, ref: string | null | undefined): Promise<boolean> {
+  const store = await fileStoreFor(row, ref);
+  return store.kind === 'volume' && store.files.at === store.files.cv.head;
+}
+
 /**
  * The store a response names as its `source` (P3.10 follow-up): the decision
  * {@link fileStoreFor} made, so a reader never infers it from the flag. With
@@ -108,12 +114,15 @@ const byteOrder = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffe
  * One folder level at the request's version, as `listRepoDirectory` answers
  * it: files with their size and folders, in git's byte order of keys, `limit`
  * of them after the key `after`. Built from the recursive listing of the
- * folder (one Platinum listing; a config folder is small).
+ * folder (one Platinum listing; a config folder is small). `visible` filters
+ * the entries, files and folders alike. `visibleFile` filters the files
+ * first, and a folder is an entry only where a file it lets through lies
+ * below it: the folder names nothing its files do not.
  */
 export async function listVolumeDirectory(
   files: VolumeFiles,
   path: string | null | undefined,
-  opts: { limit: number; after?: string; visible?: (path: string) => boolean },
+  opts: { limit: number; after?: string; visible?: (path: string) => boolean; visibleFile?: (path: string) => boolean },
 ): Promise<{ entries: Array<{ path: string; type: 'file' | 'directory'; size?: number }>; truncated: boolean; commit: string; nextKey: string | null }> {
   const folder = normalizeTreePath(path ?? null);
   const base = folder ? `${folder}/` : '';
@@ -122,6 +131,7 @@ export async function listVolumeDirectory(
   for (const entry of listed) {
     // A `path` that names a file lists that file: git lists no children of it.
     if (!entry.path.startsWith(base)) continue;
+    if (opts.visibleFile && !opts.visibleFile(entry.path)) continue;
     const [name, ...rest] = entry.path.slice(base.length).split('/');
     const child = `${base}${name}`;
     if (rest.length) level.set(`${child}/`, { path: child, type: 'directory' });
@@ -360,10 +370,18 @@ const SEARCH_LINE_MAX_CHARS = 400;
  * line (the git answer has no field for them). A file the listing names no
  * size for is skipped as over budget: its read could not be counted.
  */
-export async function grepVolumeFiles(files: VolumeFiles, projectId: string, pattern: string, limit: number): Promise<RepoGrepMatch[]> {
+export async function grepVolumeFiles(
+  files: VolumeFiles,
+  projectId: string,
+  pattern: string,
+  limit: number,
+  // Only the files whose path this keeps are searched (an agent session in view mode: its level, A4.6); absent: every file.
+  keep?: (path: string) => boolean,
+): Promise<RepoGrepMatch[]> {
   const q = pattern.trim().toLowerCase();
   if (!q) return [];
-  const tree = await files.source.readTree({ at: files.at });
+  const all = await files.source.readTree({ at: files.at });
+  const tree = keep ? all.filter((entry) => keep(entry.path)) : all;
   const skipped = { binary: 0, too_large: 0, over_budget: 0 };
   const searched: ProjectFileEntry[] = [];
   let budget = SEARCH_MAX_BYTES;

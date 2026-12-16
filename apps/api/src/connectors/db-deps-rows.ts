@@ -1,13 +1,16 @@
 /** Connector row reads shared by the DB-backed deps: auth/headers/base URL of a row, its connected state, the active connection, and the policy loaders. */
+import type { AgentConnectorAccessEntry } from '@kortix/db';
 import { kortixAgentServiceForUrl } from './kortix-agent/host';
 import { hasPhoneNumbers, loadPhoneNumberAccountForNumber } from '../channels/phone/numbers';
 import {
   connectorActions,
+  connectorConnections,
   connectorPolicies,
   connectorPolicySets,
   connectors,
   connectorProjectPolicies,
   connectorProjectSettings,
+  projectSessions,
 } from '@kortix/db';
 import { sanitizeConnectorHeaders } from '@kortix/manifest-schema';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -22,8 +25,13 @@ import {
   loadDingTalkInstall,
   loadWeComInstall,
 } from '../channels/install-store';
-import { callPolicySetOf, principalMayUseConnector } from './principal-access';
-import { canonicalConnectorAlias, resolveSessionConnectorConnection } from '../projects/lib/session-connector-bindings';
+import { callPolicySetOf, deciderGrantOf, principalMayUseConnector } from './principal-access';
+import { accessEntriesFor, pickAccessAccount } from '../iam/agent-connector-access';
+import {
+  canonicalConnectorAlias,
+  resolveSessionConnectorConnection,
+  type ResolvedSessionConnectorConnection,
+} from '../projects/lib/session-connector-bindings';
 import { db } from '../shared/db';
 import {
   connectionIsEffectiveProjectDefault,
@@ -207,6 +215,12 @@ export async function connectorConnected(
  * in the catalog and then lose it when the gateway resolves the call.
  */
 export async function resolveActiveConnectorConnection(principal: ConnectorPrincipal, row: ConnectorRow) {
+  // An agent given accounts on this connector (`agent_connector_access`) runs
+  // only as those: the one the call names, else its default.
+  const given = accessEntriesFor(deciderGrantOf(principal, row.slug), canonicalConnectorAlias(row.slug)).filter(
+    (entry) => entry.connectionId !== null,
+  );
+  if (given.length > 0) return givenAccessConnection(principal, row, given);
   // Kortix Vault: the caller's own vault exists, and is the call's account
   // unless the call names another one.
   let account = principal.requestedConnectorAccount ?? null;
@@ -228,6 +242,73 @@ export async function resolveActiveConnectorConnection(principal: ConnectorPrinc
     connectorRow: row,
   });
   return connection?.status === 'active' ? connection : null;
+}
+
+/**
+ * Giving an agent an account never widens who it acts for. A shared account
+ * runs for any session of the agent. A member's private account runs only
+ * for that member, in their own private session: never in a shared session,
+ * an unattended run, or another person's session (the rule of
+ * `connectionIsReachable`). Any other owner runs for nobody.
+ */
+async function givenAccountReachable(
+  principal: ConnectorPrincipal,
+  account: { ownerType: string; ownerId: string | null },
+): Promise<boolean> {
+  if (account.ownerType === 'project') return true;
+  if (account.ownerType !== 'member' || !account.ownerId || !principal.sessionId) return false;
+  const human = principal.agentPrincipal ? principal.agentPrincipal.onBehalfOfUserId : principal.userId;
+  if (!human || human !== account.ownerId) return false;
+  const [session] = await db
+    .select({ visibility: projectSessions.visibility })
+    .from(projectSessions)
+    .where(and(eq(projectSessions.sessionId, principal.sessionId), eq(projectSessions.projectId, principal.projectId)))
+    .limit(1);
+  return session?.visibility === 'private';
+}
+
+/** The account an agent with access rows runs as, or null: not given, ambiguous, not active, or not reachable here. */
+async function givenAccessConnection(
+  principal: ConnectorPrincipal,
+  row: ConnectorRow,
+  given: readonly AgentConnectorAccessEntry[],
+): Promise<ResolvedSessionConnectorConnection | null> {
+  const accounts = await db
+    .select({
+      connectionId: connectorConnections.connectionId,
+      label: connectorConnections.label,
+      isDefault: connectorConnections.isDefault,
+      ownerType: connectorConnections.ownerType,
+      ownerId: connectorConnections.ownerId,
+      status: connectorConnections.status,
+      metadata: connectorConnections.metadata,
+    })
+    .from(connectorConnections)
+    .where(
+      and(
+        eq(connectorConnections.connectorId, row.connectorId),
+        inArray(
+          connectorConnections.connectionId,
+          given.flatMap((entry) => (entry.connectionId ? [entry.connectionId] : [])),
+        ),
+      ),
+    );
+  const pick = pickAccessAccount(given, principal.requestedConnectorAccount ?? null, accounts);
+  if (pick.kind !== 'one') return null;
+  const chosen = accounts.find((account) => account.connectionId === pick.connectionId);
+  if (!chosen || chosen.status !== 'active') return null;
+  if (!(await givenAccountReachable(principal, chosen))) return null;
+  return {
+    connectionId: chosen.connectionId,
+    connectorId: row.connectorId,
+    alias: canonicalConnectorAlias(row.slug),
+    status: chosen.status,
+    isDefault: chosen.isDefault,
+    metadata: chosen.metadata ?? {},
+    source: principal.requestedConnectorAccount ? 'request' : 'default',
+    label: chosen.label,
+    ownerType: chosen.ownerType,
+  };
 }
 
 /**
@@ -255,12 +336,14 @@ export async function connectorActionAlwaysRuns(input: {
     .from(connectors)
     .where(and(eq(connectors.projectId, principal.projectId), eq(connectors.slug, input.slug)))
     .limit(1);
-  if (!row?.enabled || !(await resolveActiveConnectorConnection(principal, row))) return false;
+  const connection = row?.enabled ? await resolveActiveConnectorConnection(principal, row) : null;
+  if (!row || !connection) return false;
   // The same resolution the gateway's /call runs: the caller's own grant when
   // it reaches the connector, else the nearest ancestor's set — a server post
   // standing in for a delegated session answers to the set that session's own
-  // call answers to, never to its own (unreaching) grant's map.
-  const setName = callPolicySetOf(principal, alias)?.name ?? null;
+  // call answers to, never to its own (unreaching) grant's map. With the
+  // agent's access rows, the resolved account's own set decides, as in /call.
+  const setName = callPolicySetOf(principal, alias, connection.connectionId)?.name ?? null;
   const [[action], connectorPolicies, projectPolicies, defaultMode, setPolicies] = await Promise.all([
     db
       .select({ risk: connectorActions.risk })

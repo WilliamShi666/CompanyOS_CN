@@ -270,7 +270,7 @@ function ProviderGroup({
       <h3 className="text-muted-foreground px-1 pb-1.5 text-xs font-medium tabular-nums">
         {label}
       </h3>
-      <div className="bg-popover divide-border divide-y overflow-hidden rounded-md border">
+      <div className="bg-popover divide-border divide-y overflow-hidden rounded-lg border">
         {rows.map((row) => (
           <ProviderRow key={row.id} row={row} selected={row.id === selectedId} onSelect={onSelect} />
         ))}
@@ -334,7 +334,7 @@ export function ProviderConnectView({
 
       {hiddenCount > 0 && onLoadMore ? (
         <div className="flex items-center gap-2 px-1" data-provider-load-more="">
-          <Button variant="ghost" size="sm" onClick={onLoadMore}>
+          <Button variant="ghost" onClick={onLoadMore}>
             {t('showMore')}
           </Button>
           <span className="text-muted-foreground text-xs tabular-nums">
@@ -568,7 +568,7 @@ export function ProviderConnect({
         size="sm"
         title={tPooled('loadError')}
         action={
-          <Button size="sm" variant="secondary" disabled={pooled.isFetching} onClick={pooled.refetch}>
+          <Button variant="secondary" disabled={pooled.isFetching} onClick={pooled.refetch}>
             {common('retry')}
           </Button>
         }

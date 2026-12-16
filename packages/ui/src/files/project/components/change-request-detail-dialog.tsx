@@ -17,8 +17,12 @@ import { useTranslations } from '../../../i18n';
  * has actually gone wrong and the reader has to act on them.
  */
 
-import { UnifiedMarkdown } from '../../../markdown';
+import { lazy, Suspense } from 'react';
 import { Badge } from '../../../primitives/badge';
+
+const UnifiedMarkdown = lazy(() =>
+  import('../../../markdown').then((mod) => ({ default: mod.UnifiedMarkdown })),
+);
 import { Button } from '../../../primitives/button';
 import { ButtonGroup } from '../../../primitives/button-group';
 import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription, AlertMedia as BannerAlertMedia } from '../../../primitives/alert';
@@ -43,7 +47,7 @@ import {
 import { EmptyState } from '../../../primitives/empty-state';
 import { useProjectManifestHealth } from '../../../internal/lib/manifest-health';
 import { useProjectCans } from '../../../internal/lib/use-project-can';
-import { REVIEW_CONTROL_ACTIONS, changeRequestControlsFrom } from '@kortix/sdk';
+import { REVIEW_CONTROL_ACTIONS, changeRequestControlsFrom, isSuggestionReviewStale } from '@kortix/sdk';
 import {
   ArrowCounterClockwiseIcon,
   CheckIcon,
@@ -54,6 +58,12 @@ import {
 } from '@phosphor-icons/react';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { useMemo, useState } from 'react';
+import { useMergeFeedback, useUndoMerge } from '../merge-feedback';
+import { RiskBadge } from './risk-badge';
+import { changeRequestRisk, riskReasonLines } from '../risk-copy';
+import {
+  autoDismissedAfterDays,
+} from '../undo-copy';
 import type { ChangeRequestRecoveryBlocker, ManifestIssue } from '../change-request-recovery';
 import { useProjectContext } from '../context';
 import { uiRoutes } from '../../../lib/routes';
@@ -91,6 +101,9 @@ interface ChangeRequestDetailDialogProps {
 
 export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }: ChangeRequestDetailDialogProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tChange = useTranslations('sessionUi.changeRequest');
+  const tRisk = useTranslations('hardcodedUi.reviewRisk');
+  const tUndo = useTranslations('hardcodedUi.reviewUndo');
   const router = useUiRouter();
   const open = crId !== null;
   const detailQuery = useChangeRequest(crId);
@@ -106,7 +119,7 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
   const manifestFile = useProjectManifestHealth(projectId)?.path ?? 'kortix.yaml';
 
   // Each decision shows only for a viewer who holds the leaves its route
-  // asserts (KRTX-1720), the same mapping as the Review Center: Apply changes
+  // asserts (KRTX-1720), the same mapping as the Review Center: Merge
   // merges (project.write + project.gitops.merge), Dismiss and Reopen close
   // and reopen (project.write). An unresolved probe offers none of them.
   const controls = changeRequestControlsFrom(useProjectCans(projectId, REVIEW_CONTROL_ACTIONS));
@@ -116,8 +129,13 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
   const reopenMutation = useReopenChangeRequest();
   const { startRecovery, startingCrId } = useChangeRequestRecovery();
   const [layout, setLayout] = useState<DiffLayout>('unified');
+  const mergeFeedback = useMergeFeedback();
+  const undo = useUndoMerge();
 
   const cr = detailQuery.data?.change_request;
+  const risk = cr && cr.status === 'open' ? changeRequestRisk(cr) : null;
+  const undoTarget = cr ? { crId: cr.cr_id, number: cr.number, title: cr.title } : null;
+  const autoDismissedDays = cr?.status === 'closed' ? autoDismissedAfterDays(cr) : null;
   const diff = diffQuery.data;
   const preview = previewQuery.data;
 
@@ -149,6 +167,10 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
     mergeError?.code === 'MERGE_CONFLICT' && isCurrentError
       ? (mergeError.data?.conflicts ?? [])
       : null;
+  // The suggestion is not the one the person reviewed (a write joined it, or the accept
+  // named no revision): nothing merged, and the merge hook reads it and its diff again.
+  // The sentence stays above the new diff until the next accept.
+  const reviewStale = isCurrentError && isSuggestionReviewStale(mergeError);
 
   const previewHasConflicts = Boolean(
     cr?.status === 'open' && preview && !preview.is_up_to_date && !preview.can_merge,
@@ -180,11 +202,21 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
   const handleApply = () => {
     if (!crId) return;
     mergeMutation.mutate(crId, {
-      onSuccess: () => successToast(tI18nComplete.raw('textafb5023c3c05')),
-      // Recoverable blocks render in the dialog. Everything else stays a toast.
+      onSuccess: () =>
+        successToast(cr ? tChange('mergedToast', { number: cr.number }) : tUndo('mergedToastUnnumbered'), {
+          entity: cr ? { label: `#${cr.number} ${cr.title}` } : undefined,
+          actions: undoTarget ? [undo.undoAction(undoTarget)] : undefined,
+        }),
+      // Recoverable blocks render in the dialog. Everything else is a toast in
+      // plain words (`merge-failure.ts`).
       onError: (err) => {
         const code = (err as { code?: string })?.code;
-        if (code !== 'MANIFEST_INVALID' && code !== 'MERGE_CONFLICT') errorToast(err.message);
+        if (isSuggestionReviewStale(err)) return;
+        if (code === 'MANIFEST_INVALID' || code === 'MERGE_CONFLICT' || !undoTarget) return;
+        mergeFeedback.report(err, {
+          target: undoTarget,
+          handlers: { try_again: handleApply, dismiss: handleDismiss },
+        });
       },
     });
   };
@@ -258,7 +290,6 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
             {cr?.origin_session_id && projectId ? (
               <Button
                 variant="secondary"
-                size="sm"
                 onClick={() => {
                   router.push(uiRoutes().session(projectId, cr.origin_session_id as string));
                   onClose();
@@ -270,7 +301,7 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
             <ModalClose asChild>
               <Button
                 variant="secondary"
-                size="icon-base"
+                size="icon"
                 aria-label={tI18nComplete.raw('text7d9eb7acb13e')}
               >
                 <XIcon className="size-4" />
@@ -300,6 +331,13 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
                 </ModalTitle>
                 <ChangeRequestStatusBadge cr={cr} onOpenChangeRequest={onOpenChangeRequest} />
               </div>
+              {risk ? (
+                <RiskBadge
+                  className="mt-1.5"
+                  risk={risk.level}
+                  reason={riskReasonLines(risk, (key, values) => tRisk(key as never, values as never))[0]}
+                />
+              ) : null}
               <p className="text-muted-foreground mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs">
                 <span className="tabular-nums">#{cr.number}</span>
                 <span className="text-muted-foreground" aria-hidden>
@@ -379,6 +417,12 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
               </BannerAlertDescription></BannerAlert>
             )}
 
+            {reviewStale && (
+              <BannerAlert variant="warning">
+                <BannerAlertDescription>{tChange('suggestionChanged')}</BannerAlertDescription>
+              </BannerAlert>
+            )}
+
             {alreadyApplied && (
               <BannerAlert variant="default" className="items-center"><BannerAlertMedia><CheckIcon /></BannerAlertMedia><BannerAlertDescription>
                 {tI18nComplete.raw('text30b077fb0e07')} {cr?.base_ref}.
@@ -390,7 +434,9 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
                 changes", a label for the screen the reader was already on. */}
             {cr?.description && (
               <div className="text-foreground text-sm wrap-break-word [&_pre]:overflow-x-auto">
-                <UnifiedMarkdown content={cr.description} trust="agent" />
+                <Suspense fallback={<p className="whitespace-pre-wrap">{cr.description}</p>}>
+                  <UnifiedMarkdown content={cr.description} trust="agent" />
+                </Suspense>
               </div>
             )}
 
@@ -398,7 +444,7 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
             {diffQuery.isLoading ? (
               <div className="space-y-2">
                 <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-64 w-full rounded-md" />
+                <Skeleton className="h-64 w-full rounded-lg" />
               </div>
             ) : entries.length > 0 ? (
               <section className="space-y-2">
@@ -470,7 +516,7 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
               <>
                 {controls.canClose ? (
                   <Button
-                    variant="outline-ghost"
+                    variant="secondary"
                     onClick={handleDismiss}
                     disabled={closeMutation.isPending}
                     className="active:scale-[0.96]"
@@ -491,7 +537,7 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
                   </Button>
                 ) : null}
                 {/* When something blocks the apply, the primary button IS the
-                    way out of it. A disabled "Apply changes" beside a banner
+                    way out of it. A disabled "Merge" beside a banner
                     carrying its own button gave the reader a dead control and a
                     live one for the same problem. The way out stands in for
                     the apply, so it follows the merge leaves too. */}
@@ -528,12 +574,18 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
                       <CheckIcon className="size-4" />
                     )}
                     {mergeMutation.isPending
-                      ? tI18nComplete.raw('text3329a9bb48b9')
-                      : tI18nComplete.raw('text85045ccc0567')}
+                      ? tChange('merging')
+                      : tChange('merge')}
                   </Button>
                 )}
               </>
             ) : (
+              <>
+              {autoDismissedDays != null ? (
+                <span data-testid="auto-dismissed" className="text-muted-foreground truncate text-xs">
+                  {tChange('autoDismissed', { days: autoDismissedDays })}
+                </span>
+              ) : null}
               <Button
                 variant="outline"
                 onClick={handleReopen}
@@ -547,10 +599,12 @@ export function ChangeRequestDetailDialog({ crId, onClose, onOpenChangeRequest }
                 )}
                 {tI18nComplete.raw('texta886d1dc4f12')}
               </Button>
+              </>
             )}
           </div>
         )}
       </ModalContent>
+      {undo.confirm}
     </Modal>
   );
 }

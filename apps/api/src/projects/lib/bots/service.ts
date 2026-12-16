@@ -1,5 +1,5 @@
 /**
- * Bots (flag `kortix_bot`): the service behind `/v1/projects/:projectId/bots/*`.
+ * Bots (flag `kortix_v2_ux`): the service behind `/v1/projects/:projectId/bots/*`.
  * Wire contract and access rules: @kortix/api-contract bots.ts (header).
  *
  * The routes build a `BotActor` from the credential and hand plain values

@@ -105,7 +105,7 @@ export function SessionSchedulingPauseCard({
             <AlertActions className="mt-2.5 flex-wrap self-start">
               {canExempt ? (
                 // The narrow, safe action for this task leads: only this schedule runs.
-                <Button variant="default" size="sm" disabled={busy} onClick={() => void onExempt()}>
+                <Button variant="default" disabled={busy} onClick={() => void onExempt()}>
                   {exempt.isPending ? <Loading className="size-3.5 shrink-0" /> : null}
                   {pending.length > 1 ? t('runThese') : t('runThisOne')}
                 </Button>
@@ -114,7 +114,6 @@ export function SessionSchedulingPauseCard({
                 // The wide action is part of the warning surface: a warning tint, no white box, no border.
                 <Button
                   variant="ghost"
-                  size="sm"
                   className="bg-kortix-orange/15"
                   disabled={busy}
                   onClick={() => setConfirmOpen(true)}

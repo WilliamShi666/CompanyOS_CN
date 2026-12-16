@@ -14,13 +14,12 @@ type InputSize = NonNullable<InputProps['size']>;
 
 /**
  * Each preset pairs an icon button and an input of the SAME height, so opening
- * the search never moves the row: `sm` 32px-ish (`size-8` / `h-8`), `md`
- * (`size-9` / `h-9`), `lg` (`size-10` / `h-10`).
+ * the search never moves the row: `sm` 29px (`size-8` / `h-8`), `md` 33px
+ * (`size-9` / `h-9`).
  */
 const SIZES = {
-  sm: { button: 'icon-base', input: 'xs' },
-  md: { button: 'icon-md', input: 'sm' },
-  lg: { button: 'icon-lg', input: 'md' },
+  sm: { button: 'icon', input: 'sm' },
+  md: { button: 'icon-lg', input: 'md' },
 } as const satisfies Record<string, { button: ButtonSize; input: InputSize }>;
 
 export type ExpandableSearchSize = keyof typeof SIZES;

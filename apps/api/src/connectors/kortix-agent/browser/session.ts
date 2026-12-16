@@ -51,6 +51,7 @@ import { and, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { browserAccountRuns, browserAccounts, connectorConnections, projectSessions, sessionSandboxes } from '@kortix/db';
 import { accountDataBoundary } from '../../../accounts/data-boundary-core';
 import { resolveFeatureFlag } from '../../../feature-flags/registry';
+import { sessionMayUseCapability } from '../agent-capabilities-db';
 import { logger } from '../../../lib/logger';
 import { db } from '../../../shared/db';
 import { metadataMerge, projectsView, updateProjectRowsReturning } from '../../../workspaces/rows';
@@ -212,6 +213,10 @@ async function loadSession(projectId: string, sessionId: string): Promise<Sessio
 export async function launchSessionBrowser(input: LaunchInput): Promise<LaunchAnswer> {
   if (!resolveFeatureFlag(input.projectMetadata, 'platinum_browser')) {
     return local('flag_off', 'The Agent browser is off for this workspace. Using the browser inside the sandbox.');
+  }
+  // Bots v1: a session whose agent's list leaves out `browser`. True with `kortix_v2_ux` off or no per-agent list.
+  if (!(await sessionMayUseCapability(input.projectId, input.sessionId, 'browser'))) {
+    return local('agent_off', 'This agent may not use the Agent browser. Using the browser inside the sandbox.');
   }
   if (!platinum.browsersConfigured()) {
     return local('not_configured', 'This deployment has no Agent browsers. Using the browser inside the sandbox.');

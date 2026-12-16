@@ -434,7 +434,7 @@ export function PlanCard({ sessionId }: { sessionId: string }) {
         <button
           type="button"
           className={cn(
-            'w-full cursor-pointer rounded-md px-3 py-1.5 text-left',
+            'w-full cursor-pointer rounded-lg px-3 py-1.5 text-left',
             'bg-transparent',
             'hover:bg-primary/[0.04] transition-colors duration-150 select-none',
             'focus-visible:ring-ring/50 focus-visible:ring-[3px] focus-visible:outline-none',

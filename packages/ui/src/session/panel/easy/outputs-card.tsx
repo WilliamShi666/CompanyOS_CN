@@ -20,6 +20,7 @@ import Loading from '../../../primitives/loading';
 import { readRuntimeFileWithRetry } from '../../../internal/files/runtime-file-read';
 import { downloadFilesAsZip, readFileAsBlob } from '../../../internal/files/runtime-files';
 import { getFileIcon } from '../../../files/project/components/file-icon';
+import { KIND_GLYPH } from '../../../primitives/kind-glyphs';
 import { ObjectUrlCache } from '../../../internal/lib/object-url-cache';
 import { track } from '../../../lib/telemetry';
 import { cn } from '../../../lib/utils';
@@ -114,6 +115,11 @@ function OutputIcon({ output }: { output: OutputItem }) {
     return <ImageThumb path={output.path} callID={output.callID} name={output.name} />;
   }
   if (output.kind === 'file') return getFileIcon(output.name, { variant: 'monochrome' });
+  // An artifact this session published: its kind's colour glyph, as in the library and chat links.
+  if (output.kind === 'artifact' && output.artifactKind) {
+    const Glyph = KIND_GLYPH[output.artifactKind];
+    return <Glyph />;
+  }
   const Ico = KIND_ICON[output.kind];
   return <Ico />;
 }
@@ -322,7 +328,7 @@ function DownloadAllAction({ outputs }: { outputs: OutputItem[] }) {
         disabled={busy}
         aria-label={tI18nComplete.raw('textf7917eced9c2')}
         aria-busy={busy}
-        className="size-7 active:scale-[0.96] disabled:opacity-100"
+        className="active:scale-[0.96] disabled:opacity-100"
       >
         {busy ? (
           <Loading className="text-muted-foreground size-3.5 motion-reduce:animate-none" />

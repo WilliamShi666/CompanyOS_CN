@@ -80,6 +80,14 @@ describe('ByteRing', () => {
     expect(text(ring.read(ring.freshStart(30), 100))).toBe('next\n$ ')
   })
 
+  it('finds a line start inside one chunk larger than the window', () => {
+    const ring = new ByteRing(1024)
+    ring.append(bytes('$ flood\n'), true) // 0..8
+    // One read longer than the window: it starts before the window and ends with two lines.
+    ring.append(bytes(`${'x'.repeat(100)}\nend-marker\n`), true) // 8..120
+    expect(text(ring.read(ring.freshStart(16), 100))).toBe('end-marker\n')
+  })
+
   it('starts a fresh client at total when the window holds no boundary', () => {
     const ring = new ByteRing(1024)
     ring.append(bytes('a'.repeat(100)), true)

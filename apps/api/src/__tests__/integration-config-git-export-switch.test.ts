@@ -19,17 +19,26 @@ import { join } from 'node:path';
 const { eq } = await import('drizzle-orm');
 const { projects } = await import('@kortix/db');
 const { db } = await import('../shared/db');
+const { config } = await import('../config');
 const { runConfigGitExportTick } = await import('../projects/config-git-export/export');
 const { writeProjectFeatureFlag } = await import('../feature-flags/write');
 const { toggleEffectsSettled } = await import('../feature-flags/toggle-effects');
 const { resolveFeatureFlag } = await import('../feature-flags/registry');
 const { BASE, THREE, fake, fileAt, filesAt, install, log, out, remove, root, setHead, statusOf, tipOf, trailerOf, v, workspace } = await import('./helpers/config-git-export');
 
+// The kill switch of Drive-style access: config_volume on would switch it too (the fold, A8.5) and move every
+// agent into its own file, saved as the account owner, whom this suite's account lacks.
+// integration-path-access-fold.test.ts runs that switch.
+const savedPathAccess = config.KORTIX_PATH_ACCESS;
 beforeAll(() => {
   if (!process.env.TEST_DATABASE_URL) throw new Error('Run through pnpm test -- --db-only integration-config-git-export-switch');
+  config.KORTIX_PATH_ACCESS = 'off';
   install();
 });
-afterAll(remove);
+afterAll(() => {
+  config.KORTIX_PATH_ACCESS = savedPathAccess;
+  remove();
+});
 
 const IMPORT = { kind: 'system', id: 'import', label: 'Import' };
 
@@ -44,7 +53,7 @@ describe('the config_volume switch', () => {
     const seed = tipOf(w.bare);
     await runConfigGitExportTick(new Date());
     expect(await statusOf(w.projectId)).toMatchObject({ status: 'skipped', lastErrorCode: 'flag_off' });
-    await writeProjectFeatureFlag(w.projectId, 'config_volume', true);
+    await writeProjectFeatureFlag(w.projectId, 'config_volume', true, { operatorChecked: true });
     await toggleEffectsSettled();
     // The skip's wait (10 minutes) has not passed: only the switch makes the workspace due.
     await runConfigGitExportTick(new Date());
@@ -60,7 +69,7 @@ describe('the config_volume switch', () => {
     // A version made while on, which no tick has exported yet.
     const latest = fake.land(w.volumeId, { ...BASE, 'agents/writer.md': 'You write best.\n' });
     await setHead(w.projectId, latest);
-    const switching = writeProjectFeatureFlag(w.projectId, 'config_volume', false);
+    const switching = writeProjectFeatureFlag(w.projectId, 'config_volume', false, { operatorChecked: true });
     // The switch waits: the flag is still on while the job's tick exports.
     expect(await Promise.race([switching.then(() => 'switched'), Bun.sleep(700).then(() => 'waits')])).toBe('waits');
     expect(await flagOf(w.projectId)).toBe(true);
@@ -74,7 +83,7 @@ describe('the config_volume switch', () => {
   test('off: a workspace with no repository switches at once', async () => {
     const w = await workspace(THREE, { repo: false });
     const started = Date.now();
-    await writeProjectFeatureFlag(w.projectId, 'config_volume', false);
+    await writeProjectFeatureFlag(w.projectId, 'config_volume', false, { operatorChecked: true });
     expect(Date.now() - started).toBeLessThan(2_000);
     expect(await flagOf(w.projectId)).toBe(false);
   });
@@ -82,7 +91,7 @@ describe('the config_volume switch', () => {
   test('off: an export the job could not land does not hold the switch; the status keeps the failure', async () => {
     const w = await workspace(THREE);
     await db.update(projects).set({ repoUrl: join(root, 'missing.git') }).where(eq(projects.projectId, w.projectId));
-    const switching = writeProjectFeatureFlag(w.projectId, 'config_volume', false);
+    const switching = writeProjectFeatureFlag(w.projectId, 'config_volume', false, { operatorChecked: true });
     await runConfigGitExportTick(new Date());
     const looked = Date.now();
     await switching;

@@ -29,7 +29,7 @@ import { XIcon } from '@phosphor-icons/react';
  *     spacing and type weight.
  *   • Group labels are labels: no border, no fill, no backdrop blur, no sticky
  *     layer, no count, no collapse chevron.
- *   • Rows are soft chips (`mx-1 rounded-md`), not full-bleed bands with a
+ *   • Rows are soft chips (`mx-1 rounded-lg`), not full-bleed bands with a
  *     `border-l-2` accent rail.
  */
 
@@ -110,7 +110,7 @@ export function ReviewPanel({
           <Hint label={tI18nComplete.raw('text7d9eb7acb13e')} side="bottom">
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               onClick={onClose}
               aria-label={tI18nComplete.raw('text7d9eb7acb13e')}
               className="text-muted-foreground hover:text-foreground active:scale-[0.96]"
@@ -168,7 +168,7 @@ export function ReviewRow({
       onFocus={onPrefetch}
       aria-current={isActive || undefined}
       className={cn(
-        'mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 text-left',
+        'mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 text-left',
         'transition-colors',
         isActive ? 'bg-primary/[0.06]' : 'hover:bg-foreground/[0.04]',
       )}

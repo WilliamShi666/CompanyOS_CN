@@ -21,6 +21,7 @@ import { DEFAULT_AGENT_SENTINEL, jsonProxyError } from '../pre-prompt-env-sync';
 import { classifyRuntimeRequest, stripInBoxProxyPrefix } from '../runtime-request';
 import { carriesSessionData } from '../session-data-ports';
 import { refusesNonComputerLink } from '../computer-link-path';
+import { viewModeOn } from '../../config-releases/view-mode';
 
 // Who may reach a sandbox through the proxy: the caller's access kind, the
 // account/session ownership gates, the platform-only control paths that are
@@ -386,6 +387,28 @@ export async function agentSwitchRefusal(
   );
 }
 
+/**
+ * The `409 agent_switch_needs_new_session` of a turn start that switches a
+ * view-mode session to another agent (OQ2 / AD32,
+ * `AGENT_SWITCH_NEEDS_NEW_SESSION` in config-releases/view.ts), or null.
+ * Every prompt delivery to a box passes here: the inbox drain
+ * (`postPrompt`), a client's own turn start, and the box's own. `project` is
+ * the row the undeclared-agent check read for this switch: none, no switch.
+ * View mode is read off its metadata, so outside it this answers null with
+ * no query and no import.
+ */
+export async function viewSwitchRefusal(
+  project: { manifestPath?: string | null; metadata?: unknown } | undefined,
+  record: { projectId: string; agentName?: string | null },
+  requestedAgent: string | null,
+  origin?: string,
+): Promise<Response | null> {
+  if (!project || !requestedAgent || !viewModeOn(project)) return null;
+  const { viewAgentSwitchRefusal } = await import('../../config-releases/view');
+  const refusal = await viewAgentSwitchRefusal({ projectId: record.projectId, manifestPath: project.manifestPath, metadata: project.metadata }, record.agentName ?? null, requestedAgent, 'turn');
+  return refusal ? jsonProxyError({ ...refusal, requested_agent: requestedAgent }, 409, origin) : null;
+}
+
 // A concrete agent different from the session's own is a SWITCH: authorize it
 // exactly like the legacy `default` path below. The legacy `default` sentinel
 // is non-binding: clients can echo a resolved default before the session's
@@ -411,4 +434,71 @@ function isConcreteAgentSwitch(requestedAgent: string | null, sessionAgent: stri
   // caller genuinely is asking to run that agent, and a member entitled to it
   // passes exactly as they do on the concrete-to-concrete path.
   return requestedAgent !== sessionAgent;
+}
+
+/**
+ * The agent boundary for a turn a sandbox's own credential starts through this
+ * proxy: running another agent there (a body that switches agent, or another
+ * session's turn) is a call, decided as the API decides it (`@call`,
+ * `@call.<name>`; Block by default with no person behind the caller's token).
+ * Response to refuse, or null. Turns a person starts are not an agent's call.
+ */
+export async function agentCallRefusal(
+  access: PreviewProxyAccess,
+  record: { projectId: string; sessionId: string; agentName?: string | null },
+  requestedAgent: string | null,
+  origin?: string,
+): Promise<Response | null> {
+  if (access.kind !== 'principal' || !access.sandboxAuthored || !access.callerSessionId) return null;
+  const sessionAgent = record.agentName ?? DEFAULT_AGENT_SENTINEL;
+  const switched = isConcreteAgentSwitch(requestedAgent, sessionAgent);
+  const sameSession = access.callerSessionId === record.sessionId;
+  if (sameSession && !switched) return null;
+  const [{ db }, { accountTokens, readStoredAgentGrant }, { and, eq, isNull }, { decideAgentBoundaryFor }, { resolveHandlerAgent, loadProjectRow }] =
+    await Promise.all([
+      import('../../shared/db'),
+      import('@kortix/db'),
+      import('drizzle-orm'),
+      import('../../connectors/project-policies'),
+      import('../../projects/surface'),
+    ]);
+  const [token] = await db
+    .select({ projectId: accountTokens.projectId, agentGrant: accountTokens.agentGrant, onBehalfOfUserId: accountTokens.onBehalfOfUserId })
+    .from(accountTokens)
+    .where(and(eq(accountTokens.sessionId, access.callerSessionId), eq(accountTokens.status, 'active'), isNull(accountTokens.revokedAt)))
+    .limit(1);
+  const grant = token ? readStoredAgentGrant(token.agentGrant) : null;
+  if (!token?.projectId || !grant?.agent) return null;
+  let target = switched ? (requestedAgent as string) : sessionAgent;
+  if (target === DEFAULT_AGENT_SENTINEL) {
+    const row = await loadProjectRow(record.projectId);
+    target = row ? await resolveHandlerAgent(row as never, 'default') : '*';
+  }
+  // Another workspace's agent by name could match a rule here for a different agent: any agent.
+  const targets = record.projectId === token.projectId ? [target] : ['*'];
+  const decided = await decideAgentBoundaryFor(token.projectId, grant, targets, { unattended: token.onBehalfOfUserId === null });
+  if (decided.action === 'always_run') return null;
+  // A held call needs the approval flow, which runs only on the API route: the
+  // proxy cannot hold a raw turn, so it names the route that can.
+  if (decided.action === 'require_approval') {
+    return jsonProxyError(
+      {
+        error: `Calling the agent '${target}' needs a person's approval. Send the turn through the Kortix API (POST /v1/workspaces/${record.projectId}/sessions/${record.sessionId}/prompts): it waits there for a person to approve it.`,
+        code: 'approval_required',
+        requested_agent: target,
+      },
+      403,
+      origin,
+    );
+  }
+  // A call boundary is a rule a person changes, not a grant: no ask.
+  return jsonProxyError(
+    {
+      error: `This agent may not call the agent '${target}'. A person can allow it under "Call other agents" on the agent's page.`,
+      code: 'agent_boundary',
+      requested_agent: target,
+    },
+    403,
+    origin,
+  );
 }

@@ -1,7 +1,5 @@
 'use server';
 
-import { createHash, randomBytes } from 'node:crypto';
-
 import { AUTH_TIMEOUT_MESSAGE, AUTH_UPSTREAM_TIMEOUT_MS } from '@/lib/auth/submit-auth';
 import { settleWithin } from '@/lib/deadline';
 import { buildMobileSessionHandoffUrl } from '@/lib/auth/mobile-handoff';
@@ -17,6 +15,7 @@ import {
   emailLinkRecipientHash,
 } from '@/lib/auth/email-link';
 import { resolveEmailLinkOrigin } from '@/lib/auth/email-link-origin';
+import { isDesktopShell } from '@/lib/workspace-redirects';
 import {
   AUTH_EMAIL_COOLDOWN_SECONDS,
   type EmailFlowMode,
@@ -31,7 +30,9 @@ import { getServerPublicEnv } from '@/lib/public-env-server';
 import * as Sentry from '@sentry/nextjs';
 import { AuthApiError } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
+import { createImplicitFlowClient } from '@/lib/supabase/implicit-flow-client';
 import { toPublicSession } from '@/lib/auth/server-session';
+import { decodeSignupSource, SIGNUP_SOURCE_KEY } from '@kortix/shared/signup-source';
 import { checkAccessEmail, submitAccessRequest } from '@kortix/sdk';
 import { getTranslations } from '@/i18n/get-translations';
 import { normalizeLocale } from '@/i18n/locale';
@@ -123,6 +124,34 @@ function mobileCallbackState(formData: FormData): string | null {
   return typeof state === 'string' && state.length > 0 ? state : null;
 }
 
+/**
+ * What a user created by this request starts with: the referral code and where
+ * they came from. GoTrue ignores it for an address that already has an account.
+ */
+function newUserMetadata(formData: FormData): Record<string, unknown> | undefined {
+  const referralCode = formData.get('referralCode');
+  const source = decodeSignupSource(formData.get(SIGNUP_SOURCE_KEY));
+  const explicitLocale = normalizeLocale(formData.get('locale'));
+  const metadata = {
+    ...(typeof referralCode === 'string' && referralCode ? { referral_code: referralCode.trim().toUpperCase() } : {}),
+    ...(source ? { [SIGNUP_SOURCE_KEY]: source } : {}),
+    ...(explicitLocale ? { locale: explicitLocale } : {}),
+  };
+  return Object.keys(metadata).length > 0 ? metadata : undefined;
+}
+
+/**
+ * Where an emailed sign-in or sign-up link returns. Auth emails carry the
+ * link only (no code to type), so the link itself must finish the sign-in in
+ * the app that asked for it:
+ *  - the web: `/auth/callback` on this web app;
+ *  - the desktop app (its user agent): `/auth/callback?desktop=true`. The
+ *    email opens in the system browser, whose `/auth/email-link` page offers
+ *    to hand the token to the app through `kortix://auth/callback`;
+ *  - the mobile app's web hand-off (`mobileState`): `kortix://auth/callback`
+ *    with the app's state, the return the app's own email screen uses. Send
+ *    it with {@link createImplicitFlowClient}: the app holds no PKCE verifier.
+ */
 async function emailRedirectUrl({
   origin,
   returnUrl,
@@ -136,31 +165,16 @@ async function emailRedirectUrl({
   mobileState?: string | null;
   locale?: string | null;
 }): Promise<string> {
-  // This route intentionally is not an app universal-link path: the browser
-  // owns the PKCE verifier and must exchange the code before bouncing the
-  // resulting session to the installed app.
-  const url = new URL(
-    mobileState ? '/auth/mobile/callback' : '/auth/callback',
-    trustedWebOrigin(origin),
-  );
+  if (mobileState) {
+    const native = new URLSearchParams({ mobile_callback: '1', state: mobileState, returnUrl });
+    if (acceptedTerms) native.set('terms_accepted', 'true');
+    return `kortix://auth/callback?${native.toString()}`;
+  }
+  const url = new URL('/auth/callback', trustedWebOrigin(origin));
   url.searchParams.set('returnUrl', returnUrl);
   if (acceptedTerms) url.searchParams.set('terms_accepted', 'true');
   if (locale) url.searchParams.set('locale', locale);
-  if (mobileState) {
-    url.searchParams.set('mobile_callback', '1');
-    url.searchParams.set('state', mobileState);
-    const cookieStore = await cookies();
-    const binder = randomBytes(32).toString('hex');
-    cookieStore.set(`${KORTIX_SUPABASE_AUTH_COOKIE}-mobile-signup`, binder, {
-      httpOnly: true,
-      secure: url.protocol === 'https:',
-      sameSite: 'lax',
-      path: '/auth/mobile/callback',
-      maxAge: 86400,
-    });
-    url.searchParams.set('browser_binding', createHash('sha256').update(binder).digest('hex'));
-  }
-
+  if (isDesktopShell((await headers()).get('user-agent'))) url.searchParams.set('desktop', 'true');
   return url.toString();
 }
 
@@ -183,6 +197,11 @@ async function seedLocaleIfUnset(
   } catch {
     return false;
   }
+}
+
+/** The client that sends an auth email: implicit flow when its link returns to the native app. */
+async function emailSendClient(mobileState: string | null) {
+  return mobileState ? createImplicitFlowClient() : createClient();
 }
 
 /**
@@ -305,7 +324,6 @@ export async function sendEmailCode(prevState: any, formData: FormData) {
   const requestedReturnUrl = sanitizeAuthReturnUrl(formData.get('returnUrl') as string | undefined);
   const origin = formData.get('origin') as string;
   const acceptedTerms = formData.get('acceptedTerms') === 'true';
-  const referralCode = formData.get('referralCode') as string | undefined;
   const mobileState = mobileCallbackState(formData);
   const explicitLocale = normalizeLocale(formData.get('locale'));
 
@@ -350,7 +368,7 @@ export async function sendEmailCode(prevState: any, formData: FormData) {
     : requestedReturnUrl;
 
   // An auth email went to this address in this browser's window: its link
-  // and code still work, so answer the link step with the time left instead
+  // still works, so answer the link step with the time left instead
   // of mailing the address again. No GoTrue call means no new PKCE verifier,
   // so the one this browser already holds still matches the mailed link.
   const emailRetryAfterSeconds = await sentAuthEmailCooldown(normalizedEmail);
@@ -367,28 +385,27 @@ export async function sendEmailCode(prevState: any, formData: FormData) {
     };
   }
 
-  const supabase = await createClient();
-  const emailRedirectTo = await emailRedirectUrl({
-    origin,
-    returnUrl,
-    acceptedTerms,
-    mobileState,
-    locale: explicitLocale,
-  });
+  const [supabase, emailRedirectTo] = await Promise.all([
+    emailSendClient(mobileState),
+    emailRedirectUrl({
+      origin,
+      returnUrl,
+      acceptedTerms,
+      mobileState,
+      locale: explicitLocale,
+    }),
+  ]);
 
   // Resolve presentation before the irreversible send; it must not turn a
   // delivered email into a failed submit.
   const successMessage = tI18nComplete.raw('textd7eb7cdcff7d');
-  const otpMetadata: Record<string, string> = {};
-  if (referralCode) otpMetadata.referral_code = referralCode.trim().toUpperCase();
-  if (explicitLocale) otpMetadata.locale = explicitLocale;
   const { error } = await settleWithin(
     supabase.auth.signInWithOtp({
       email: normalizedEmail,
       options: {
         emailRedirectTo,
         shouldCreateUser: !closedSignups,
-        data: Object.keys(otpMetadata).length > 0 ? otpMetadata : undefined,
+        data: newUserMetadata(formData),
       },
     }),
     AUTH_UPSTREAM_TIMEOUT_MS,
@@ -436,12 +453,15 @@ export async function sendEmailCode(prevState: any, formData: FormData) {
   // under the fixed unchunked `-code-verifier` cookie; the page writes it
   // back byte-identical.
   let codeVerifier: string | null = null;
-  try {
-    codeVerifier =
-      (await cookies()).get(`${KORTIX_SUPABASE_AUTH_COOKIE}-code-verifier`)?.value ?? null;
-  } catch {
-    // The cookie is a fallback for PKCE, not evidence of email delivery.
-    console.warn('[auth] could not read email code verifier after successful send');
+  // An implicit-flow send (the link returns to the native app) minted none.
+  if (!mobileState) {
+    try {
+      codeVerifier =
+        (await cookies()).get(`${KORTIX_SUPABASE_AUTH_COOKIE}-code-verifier`)?.value ?? null;
+    } catch {
+      // The cookie is a fallback for PKCE, not evidence of email delivery.
+      console.warn('[auth] could not read email code verifier after successful send');
+    }
   }
 
   return {
@@ -698,32 +718,31 @@ export async function signUpWithPassword(prevState: any, formData: FormData) {
     return { code: 'sso_required', message: SSO_REQUIRED_MESSAGE };
   }
 
-  const supabase = await createClient();
-  const emailRedirectTo = await emailRedirectUrl({
-    origin,
-    // The confirmation link outlives the "new user" heuristic downstream, so
-    // the signup rule has to be applied before it is minted, not after.
-    returnUrl: newAccountReturnUrl,
-    mobileState,
-    locale: explicitLocale,
-  });
-
   // GoTrue mails the confirmation again on every signUp for an unconfirmed
   // address. When this browser's window is already cooling, the address was
   // just submitted once, so skip signUp: the sign-in below still lets a
   // confirmed account in, and an unconfirmed one gets "already sent" instead
   // of one more email per click.
-  const emailRetryAfterSeconds = await sentAuthEmailCooldown(email);
+  const [supabase, emailRedirectTo, signUpClient, emailRetryAfterSeconds] = await Promise.all([
+    createClient(),
+    emailRedirectUrl({
+      origin,
+      // The confirmation link outlives the "new user" heuristic downstream, so
+      // the signup rule has to be applied before it is minted, not after.
+      returnUrl: newAccountReturnUrl,
+      mobileState,
+      locale: explicitLocale,
+    }),
+    emailSendClient(mobileState),
+    sentAuthEmailCooldown(email),
+  ]);
   const { error: signUpError } = emailRetryAfterSeconds
     ? { error: null }
     : await settleWithin(
-        supabase.auth.signUp({
+        signUpClient.auth.signUp({
           email,
           password,
-          options: {
-            emailRedirectTo,
-            ...(explicitLocale ? { data: { locale: explicitLocale } } : {}),
-          },
+          options: { emailRedirectTo, data: newUserMetadata(formData) },
         }),
         AUTH_UPSTREAM_TIMEOUT_MS,
         () => ({ data: { user: null, session: null }, error: timeoutAuthError() }),

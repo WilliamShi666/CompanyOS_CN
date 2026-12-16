@@ -205,8 +205,8 @@ export function GeneralTabView({
 
       {isLoading ? (
         <div className="space-y-5">
-          <Skeleton className="h-40 rounded-md" />
-          <Skeleton className="h-20 rounded-md" />
+          <Skeleton className="h-40 rounded-lg" />
+          <Skeleton className="h-20 rounded-lg" />
         </div>
       ) : isError ? (
         <ErrorState
@@ -214,7 +214,7 @@ export function GeneralTabView({
           title={copy.loadFailed}
           description={errorMessage}
           action={
-            <Button variant="outline" size="sm" onClick={onRetry}>
+            <Button variant="outline" onClick={onRetry}>
               {copy.retry}
             </Button>
           }
@@ -242,7 +242,7 @@ export function GeneralTabView({
               <SettingsRowGroup>
                 {canLeave ? (
                   <SettingsRow data-settings-search-id="danger-leave" label={copy.leaveWorkspace} description={copy.leaveDescription}>
-                    <Button variant="outline" size="sm" onClick={onOpenLeaveDialog}>
+                    <Button variant="outline" onClick={onOpenLeaveDialog}>
                       {copy.leaveWorkspace}
                     </Button>
                   </SettingsRow>
@@ -253,7 +253,6 @@ export function GeneralTabView({
                       confirmation, not to the affordance that opens it. */}
                   <Button
                     variant="ghost"
-                    size="sm"
                     className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                     onClick={onOpenArchiveDialog}
                   >
@@ -539,7 +538,7 @@ function GeneralWorkspaceRows({
           // Not `variant="popover"`: the group it sits in is itself
           // `bg-popover`, so a popover-tinted input would vanish into it. The
           // default `bg-input` is what makes it read as a control.
-          className="h-8 w-56"
+          className="w-56"
         />
       </SettingsRow>
       {/* The default reasoning effort lives on the Models page, beside the

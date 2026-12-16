@@ -171,15 +171,17 @@ jobs:
 
   # ── Raise the "release in progress" banner ──────────────────────────────────
   # Show users a CRITICAL banner while the ECS roll changes prod traffic
-  # (non-dismissible for members; admins can still dismiss). It waits for the
+  # (anyone can dismiss a rollout notice: maintenance-banner.tsx). It waits for the
   # same gates as `deploy-ecs` and starts in parallel with it, so a run that
   # fails in Terraform, retag or migrations never raises it. Best-effort and
-  # non-blocking: it never gates or fails the deploy, and it never clobbers an
-  # active incident banner (see scripts/ci-maintenance-banner.sh).
+  # non-blocking: it never gates or fails the deploy, and it never overwrites a
+  # notice that a person set (see scripts/ci-rollout-notice.ts).
   # Cleared again by `maintenance-banner-off`, which runs when the run ends,
   # whatever the result.
-  # Requires the PROD_MAINTENANCE_TOKEN secret (a platform-admin bearer); if it
-  # is unset the job is a no-op, so the release still works before it is added.
+  # It writes the notice row in the prod database with the credential that
+  # `migrate-db` reads. It does not call the API: the admin write
+  # `PUT /v1/system/maintenance` accepts only a person who passed TOTP
+  # (KRTX-5520). An unreadable credential skips the job's write.
   maintenance-banner-on:
     name: Rollout banner (raise)
     needs: [version, retag-images, verify-image-commits, migrate-db, terraform-prod-api]
@@ -190,11 +192,12 @@ jobs:
         && needs.verify-image-commits.result == 'success'
         && needs.migrate-db.result == 'success'
         && (needs.terraform-prod-api.result == 'success' || needs.terraform-prod-api.result == 'skipped') }}
+    # Only the `environment:prod` OIDC subject can assume the prod role below.
+    environment: prod
     runs-on: ${{ vars.CI_RUNNER_S || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Best effort, like the banner itself: an unreadable token skips it.
       - name: Check out the aws-env action
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -202,29 +205,30 @@ jobs:
           path: .aws-env
           sparse-checkout: .github/actions
           persist-credentials: false
-      - name: Read credentials from AWS Secrets Manager
+      - name: Read the prod database URL from AWS Secrets Manager
         continue-on-error: true
         uses: ./.aws-env/.github/actions/aws-env
         with:
           keys: |
-            MAINTENANCE_TOKEN=kortix-ci-env:PROD_MAINTENANCE_TOKEN?
-      - name: Detect maintenance token
+            DATABASE_URL=kortix-prod-env:DATABASE_URL?
+          role-to-assume: arn:aws:iam::935064898258:role/kortix-gha-ecs-deploy-prod
+      - name: Detect the database URL
         id: cfg
-        env:
-          TOKEN: ${{ env.MAINTENANCE_TOKEN || secrets.PROD_MAINTENANCE_TOKEN }}
         run: |
-          if [ -n "$TOKEN" ]; then
+          if [ -n "${DATABASE_URL:-}" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::PROD_MAINTENANCE_TOKEN not set — skipping rollout banner."
+            echo "::warning::kortix-prod-env DATABASE_URL is unreadable — no rollout notice."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.cfg.outputs.enabled == 'true'
+        with:
+          bun-version: 1.4.4
       - name: Raise rollout banner
         if: steps.cfg.outputs.enabled == 'true'
         continue-on-error: true
-        env:
-          MAINTENANCE_TOKEN: ${{ env.MAINTENANCE_TOKEN || secrets.PROD_MAINTENANCE_TOKEN }}
-        run: bash scripts/ci-maintenance-banner.sh on "v${{ needs.version.outputs.version }}"
+        run: bun scripts/ci-rollout-notice.ts on "v${{ needs.version.outputs.version }}"
 
   # ── Retag staged images → versioned + latest (no rebuild) ───────────────────
   retag-images:
@@ -272,9 +276,21 @@ jobs:
             echo "::error::RELEASE_SOURCE_SHA is empty — refusing to retag from any non-commit-pinned tag. This release PR was not stamped with a source commit (see promote.yml); re-cut it."
             exit 1
           fi
+          # Docker Hub can answer 429 to a logged-in runner (2026-12-09 on
+          # Deploy Staging's image check). Every registry call here is a read
+          # or an idempotent re-tag by digest: retry it 4 times, 30/60/120 s apart.
+          hub() {
+            local pause
+            for pause in 30 60 120 0; do
+              "$@" && return 0
+              [ "$pause" -gt 0 ] || return 1
+              echo "::warning::$* failed; retrying in ${pause} s" >&2
+              sleep "$pause"
+            done
+          }
           for IMAGE in kortix/kortix-api kortix/kortix-gateway kortix/kortix-frontend; do
             STAGING_TAG="staging-${SOURCE_SHA:0:8}"
-            if docker buildx imagetools inspect "$IMAGE:$STAGING_TAG" >/dev/null 2>&1; then
+            if hub docker buildx imagetools inspect "$IMAGE:$STAGING_TAG" >/dev/null; then
               SRC_TAG="$STAGING_TAG"
             else
               echo "::error::$IMAGE: no image tagged for the exact release commit ${SOURCE_SHA} (looked for :$STAGING_TAG). Refusing to fall back to :dev-latest or any other tag — that has shipped a stale/unrelated image before. Build+push the staging image for this commit, then re-run this job."
@@ -289,17 +305,17 @@ jobs:
             # CURATED, not automatic: a human promotes a proven version to
             # :stable via the "Promote Self-Host Stable" workflow (promote-self-host-stable.yml).
             # Released != auto-shipped to every self-hosted customer overnight.
-            SRC_DIGEST="$(docker buildx imagetools inspect "$IMAGE:$SRC_TAG" --format '{{json .Manifest}}' | jq -r '.digest // empty')"
+            SRC_DIGEST="$(hub docker buildx imagetools inspect "$IMAGE:$SRC_TAG" --format '{{json .Manifest}}' | jq -r '.digest // empty')"
             [ -n "$SRC_DIGEST" ] || { echo "::error::$IMAGE:$SRC_TAG has no resolvable manifest digest."; exit 1; }
             echo "Re-tagging $IMAGE:$SRC_TAG (digest $SRC_DIGEST) → $IMAGE:${VERSION}"
-            docker buildx imagetools create \
+            hub docker buildx imagetools create \
               --tag "$IMAGE:${VERSION}" \
               "$IMAGE:$SRC_TAG"
             # Integrity check: the freshly-created :VERSION tag must be
             # byte-identical (same digest) to the exact-commit source tag we
             # just resolved — proves the retag copied what we intended, not a
             # stale cached/mismatched manifest.
-            NEW_DIGEST="$(docker buildx imagetools inspect "$IMAGE:${VERSION}" --format '{{json .Manifest}}' | jq -r '.digest // empty')"
+            NEW_DIGEST="$(hub docker buildx imagetools inspect "$IMAGE:${VERSION}" --format '{{json .Manifest}}' | jq -r '.digest // empty')"
             if [ "$NEW_DIGEST" != "$SRC_DIGEST" ]; then
               echo "::error::$IMAGE:${VERSION} digest ($NEW_DIGEST) does not match source $IMAGE:$SRC_TAG digest ($SRC_DIGEST) — retag did not copy the expected image. Aborting."
               exit 1
@@ -1339,12 +1355,12 @@ jobs:
       # is also the complete rollback.
       #
       # KORTIX_CONFIG_ARCHIVE_S3_* points the API's ONE object store
-      # (apps/api/src/object-store/s3.ts) at the SAME bucket for config release
+      # (apps/api/src/object-store/s3.ts) at the bucket for config release
       # archives, under the `config-releases/` prefix
-      # (KORTIX_CONFIG_ARCHIVE_S3_PREFIX, default). Own keys, not the snapshot
-      # ones, so naming a config bucket never starts the snapshot producer.
-      # Credentials: the task role, which already holds PutObject/GetObject on
-      # the objects and ListBucket on the bucket.
+      # (KORTIX_CONFIG_ARCHIVE_S3_PREFIX, default). Bucket and region are not
+      # pinned here: a deploy keeps the running task's values, and an operator
+      # moves the archive to another store through the environment's secret.
+      # A bucket without an endpoint and key pair uses the task role.
       # KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT=0 hands retention to the
       # bucket's lifecycle rule (expiration_days = 30 in
       # infra/terraform/modules/project-snapshots-bucket): that role has NO
@@ -1363,7 +1379,7 @@ jobs:
       # kortix.com, and every project gets the `chrome` flag by default.
       # Rollback: remove the key and redeploy; every /v1/chrome route answers 404
       # again and the flag is unavailable.
-      KORTIX_ECS_ENV_OVERRIDES: '{"KORTIX_PREVIEW_BASE_DOMAIN":"p.kortix.com","KORTIX_CAPTURE_S3_BUCKET":"kortix-prod-euc1-capture-store","KORTIX_CAPTURE_S3_REGION":"eu-central-1","KORTIX_CAPTURE_SQS_QUEUE_URL":"https://sqs.eu-central-1.amazonaws.com/935064898258/kortix-prod-euc1-capture-store-manifests","KORTIX_CAPTURE_STS_ROLE_ARN":"arn:aws:iam::935064898258:role/kortix-prod-euc1-capture-store-device","AUDIT_ARCHIVE_BUCKET":"kortix-prod-euc1-audit-archive","AUDIT_ARCHIVE_REGION":"eu-central-1","AUDIT_ARCHIVE_ENABLED":"true","KORTIX_CONFIG_ARCHIVE_S3_BUCKET":"kortix-prod-euc1-project-snapshots","KORTIX_CONFIG_ARCHIVE_S3_REGION":"eu-central-1","KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT":"0","KORTIX_WORKSPACE_VOLUMES":"on","KORTIX_SHARED_DRIVES":"true","KORTIX_CHROME_ENABLED":"true"}'
+      KORTIX_ECS_ENV_OVERRIDES: '{"KORTIX_PREVIEW_BASE_DOMAIN":"p.kortix.com","KORTIX_CAPTURE_S3_BUCKET":"kortix-prod-euc1-capture-store","KORTIX_CAPTURE_S3_REGION":"eu-central-1","KORTIX_CAPTURE_SQS_QUEUE_URL":"https://sqs.eu-central-1.amazonaws.com/935064898258/kortix-prod-euc1-capture-store-manifests","KORTIX_CAPTURE_STS_ROLE_ARN":"arn:aws:iam::935064898258:role/kortix-prod-euc1-capture-store-device","AUDIT_ARCHIVE_BUCKET":"kortix-prod-euc1-audit-archive","AUDIT_ARCHIVE_REGION":"eu-central-1","AUDIT_ARCHIVE_ENABLED":"true","KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT":"0","KORTIX_WORKSPACE_VOLUMES":"on","KORTIX_SHARED_DRIVES":"true","KORTIX_CHROME_ENABLED":"true"}'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Configure AWS credentials (OIDC)
@@ -1822,18 +1838,20 @@ jobs:
   # every job that can hold the roll open: banner-on (so raise and lower never
   # race), deploy-ecs, verify-live-version, and frontend-auth-proof. Incident
   # 2026-10-11: a failed run skipped this job and left the banner up 8 h 27 min.
-  # Non-clobbering: scripts/ci-maintenance-banner.sh clears the banner only if it
-  # is still OUR rollout banner. The step retries, and logs an ::error:: if the
-  # endpoint stays down, but never fails the run.
+  # Non-clobbering: scripts/ci-rollout-notice.ts clears the notice only while it
+  # is still the rollout notice, in one conditional statement. The step retries,
+  # and logs an ::error:: if the database stays unreachable, but never fails the
+  # run; readers then expire the notice after ROLLOUT_NOTICE_MAX_AGE_MS.
   maintenance-banner-off:
     name: Rollout banner (lower)
     needs: [maintenance-banner-on, deploy-ecs, verify-live-version, frontend-auth-proof]
     if: ${{ always() }}
+    # Only the `environment:prod` OIDC subject can assume the prod role below.
+    environment: prod
     runs-on: ${{ vars.CI_RUNNER_S || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Best effort, like the banner itself: an unreadable token skips it.
       - name: Check out the aws-env action
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1841,29 +1859,30 @@ jobs:
           path: .aws-env
           sparse-checkout: .github/actions
           persist-credentials: false
-      - name: Read credentials from AWS Secrets Manager
+      - name: Read the prod database URL from AWS Secrets Manager
         continue-on-error: true
         uses: ./.aws-env/.github/actions/aws-env
         with:
           keys: |
-            MAINTENANCE_TOKEN=kortix-ci-env:PROD_MAINTENANCE_TOKEN?
-      - name: Detect maintenance token
+            DATABASE_URL=kortix-prod-env:DATABASE_URL?
+          role-to-assume: arn:aws:iam::935064898258:role/kortix-gha-ecs-deploy-prod
+      - name: Detect the database URL
         id: cfg
-        env:
-          TOKEN: ${{ env.MAINTENANCE_TOKEN || secrets.PROD_MAINTENANCE_TOKEN }}
         run: |
-          if [ -n "$TOKEN" ]; then
+          if [ -n "${DATABASE_URL:-}" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::PROD_MAINTENANCE_TOKEN not set — skipping rollout banner clear."
+            echo "::warning::kortix-prod-env DATABASE_URL is unreadable — the rollout notice is not lowered; readers expire it."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.cfg.outputs.enabled == 'true'
+        with:
+          bun-version: 1.4.4
       - name: Lower rollout banner
         if: steps.cfg.outputs.enabled == 'true'
         continue-on-error: true
-        env:
-          MAINTENANCE_TOKEN: ${{ env.MAINTENANCE_TOKEN || secrets.PROD_MAINTENANCE_TOKEN }}
-        run: bash scripts/ci-maintenance-banner.sh off
+        run: bun scripts/ci-rollout-notice.ts off
 
   # ── Move the self-host `:prod` channel tag onto the release that just went live ─
   # `kortix self-host init/update --tag prod` pulls `kortix/kortix-*:prod` — a

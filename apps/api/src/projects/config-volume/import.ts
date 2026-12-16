@@ -8,10 +8,17 @@
  * import refuses with a stable code that names the path and writes nothing
  * ({@link ConfigImportRefusedError}; the git half's refusals are listed in
  * `config-source/git-import.ts`). The import also refuses:
- * - when the project stored `config_volume: true`, or the flag resolves on:
- *   the volume is the truth, and an import would write git's older state over
- *   it (`config_volume_on`, 409). The STORED value counts: under the kill
- *   switch `KORTIX_CONFIG_VOLUMES=off` the flag resolves off for every project;
+ * - when the project stored `config_volume: true`, or the flag resolves on,
+ *   AND its volume holds a version git does not have (`config_volume_unexported`,
+ *   409; {@link unexportedHead}): the volume is the truth, and an import would
+ *   write git's older state over it. The STORED value counts: under the kill
+ *   switch `KORTIX_CONFIG_VOLUMES=off` the flag resolves off for every
+ *   project. With no volume, an import at the head, or a head the git export
+ *   delivered, git holds every version and the import runs: turning the flag
+ *   on imports first (feature-flags/write.ts). With the flag off, git is the
+ *   truth and the import runs: an operator's way to make git win over a
+ *   version the export did not deliver before the flag went off (that
+ *   version stays in the history);
  * - when a file on the volume head is not a config path in git any more
  *   (`config_import_removes_unsupported`, 409): removals arrive with Platinum
  *   task P2.3, and until then the workspace cannot be imported again;
@@ -51,10 +58,13 @@
  * never changes the `config_volume` flag.
  */
 import { CONFIG_CHANGE_MAX_BYTES, CONFIG_CHANGE_MAX_PATHS } from '@kortix/api-contract';
+import { explicitOverride, resolveFeatureFlag } from '../../feature-flags/registry';
+import { configGitExports } from '@kortix/db';
+import { eq } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { DriveStorageError, getVolumeCommit, listVolumeFilesPage, type VolumeEntry } from '../../drives/volumes';
-import { explicitOverride, resolveFeatureFlag } from '../../feature-flags/registry';
 import { logger } from '../../lib/logger';
+import { db } from '../../shared/db';
 import { mapWithConcurrency } from '../../shared/map-with-concurrency';
 import { recordAuditEvent } from '../../shared/audit';
 import { errorSqlstate } from '../../shared/error-cause';
@@ -68,7 +78,20 @@ import {
 } from '../config-source';
 import { isGitOperationError } from '../git/mirror';
 import { loadProjectRow } from '../lib/project-access';
-import { ensureConfigVolume, readConfigFileBytes, reconcileConfigHead, saveConfigVersionBytes, whileIndexPending, type ConfigVolume } from './index';
+import {
+  CONFIG_SAVE_MAY_HAVE_LANDED,
+  ConfigBaseUnsupportedError,
+  ConfigFileTooLargeError,
+  ConfigRemovesUnsupportedError,
+  ensureConfigVolume,
+  findConfigVolume,
+  holdsNoVersion,
+  readConfigFileBytes,
+  reconcileConfigHead,
+  saveConfigVersionBytes,
+  whileIndexPending,
+  type ConfigVolume,
+} from './index';
 import { recordVersionPaths, versionRecords } from './paths';
 
 export { CONFIG_SAVE_MAY_HAVE_LANDED, ConfigBaseUnsupportedError, ConfigFileTooLargeError, ConfigRemovesUnsupportedError } from './index';
@@ -309,10 +332,37 @@ async function recordUnindexedHead(cv: ConfigVolume, head: string, paths: string
   await recordVersionPaths(projectId, head, paths, CONFIG_IMPORT_AUTHOR, message, createdAt);
 }
 
-/** Who asked for an import: an operator through the route, or the batch script. */
+/** Who asked for an import: an operator through the route, the batch script, or the switch of `config_volume` to on. */
 export interface ConfigImportActor {
-  via: 'operator' | 'script';
+  via: 'operator' | 'script' | 'switch';
   userId: string | null;
+}
+
+/**
+ * The head of the project's config volume when it holds a change git does
+ * not have; null when git holds every version. Git holds it when there is no
+ * volume, when the head is a version the import wrote (git's config at the
+ * commit its message names), or when it is the version the git export
+ * delivered last. The path index names the head's author. A head the index
+ * lacks (saved before the index existed) is read from Platinum: the
+ * volume's creation commit, or a commit on behalf of the import, is held by
+ * git; any other head counts as git's unknown, so it stays protected. A
+ * failed Platinum read throws.
+ */
+export async function unexportedHead(projectId: string): Promise<string | null> {
+  const cv = await findConfigVolume(projectId);
+  const head = cv?.head ?? null;
+  if (!cv || !head) return null;
+  const [exported] = await db
+    .select({ last: configGitExports.lastVersionId })
+    .from(configGitExports)
+    .where(eq(configGitExports.projectId, projectId))
+    .limit(1);
+  if (exported?.last === head) return null;
+  const record = (await versionRecords(projectId, [head])).get(head);
+  const author = record ? record.author : (await getVolumeCommit(cv.volume, head)).on_behalf_of;
+  if (author?.kind === CONFIG_IMPORT_AUTHOR.kind && author.id === CONFIG_IMPORT_AUTHOR.id) return null;
+  return record || !(await holdsNoVersion(cv.volume)) ? head : null;
 }
 
 /**
@@ -330,11 +380,15 @@ export async function importWorkspaceConfigFromGit(
   if (!row) throw new ConfigImportRefusedError('project_not_found', 404, 'Project not found');
   if (!row.repoUrl) throw new ConfigImportRefusedError('config_import_no_repository', 409, 'The project has no git repository to import from');
   if (explicitOverride(row.metadata, 'config_volume') === true || resolveFeatureFlag(row.metadata, 'config_volume')) {
-    throw new ConfigImportRefusedError(
-      'config_volume_on',
-      409,
-      'The project reads its config from the config volume (flag config_volume is on, or stored on); an import would write the git state over it',
-    );
+    const unexported = await unexportedHead(projectId);
+    if (unexported) {
+      throw new ConfigImportRefusedError(
+        'config_volume_unexported',
+        409,
+        `The config volume holds version ${unexported}, which git does not have yet: an import would write the git state over it. Wait until GET /config/export names it as its last version, then import again.`,
+        { version_id: unexported },
+      );
+    }
   }
   const start = performance.now();
   const reader = opts.reader ?? gitConfigImportReader(row, { templateDockerfiles: await templateDockerfilePaths(projectId) });
@@ -426,4 +480,132 @@ export function configImportFailure(err: unknown): { error: string; code: string
   if (isGitOperationError(err)) return { error, code: `git_${err.kind}` };
   const code = errorSqlstate(err);
   return { error, code: code && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : 'unexpected' };
+}
+
+/** An HTTP answer for an import that threw. */
+export interface ConfigImportHttpAnswer {
+  status: 404 | 409 | 413 | 500 | 502 | 503;
+  body: Record<string, unknown>;
+}
+
+/**
+ * The answer of the operator routes for an import that threw: the import
+ * route and the switch of `config_volume` to on. Null for an error that is
+ * no import failure: the caller rethrows it. Never a repository URL.
+ */
+export function configImportHttpAnswer(err: unknown, projectId: string): ConfigImportHttpAnswer | null {
+  if (err instanceof ConfigImportRefusedError) return { status: err.status, body: { error: err.message, code: err.code, ...err.detail } };
+  if (err instanceof ConfigFileTooLargeError) {
+    return { status: 413, body: { error: err.message, code: 'config_import_file_too_large', paths: err.paths, limit_bytes: err.limitBytes } };
+  }
+  if (err instanceof ConfigImportVerifyError) {
+    logger.error(`[config-import] project ${projectId}: ${err.message}`);
+    return { status: 500, body: { error: err.message, code: 'config_import_verify_failed', version_id: err.versionId, paths: err.paths.slice(0, 200) } };
+  }
+  // A storage service without the base check or removals (fail closed: the save is never sent without them).
+  if (err instanceof ConfigBaseUnsupportedError || err instanceof ConfigRemovesUnsupportedError) {
+    logger.warn(`[config-import] project ${projectId}: Platinum answered without ${err.code === 'base_unsupported' ? 'the base_id echo' : 'a removes count'}; nothing changed`);
+    return { status: 503, body: { error: `${err.message}: the volume head is as it was. Run the import again when the storage service is updated.`, code: err.code } };
+  }
+  if (err instanceof DriveStorageError) {
+    const landed = (Object.values(CONFIG_SAVE_MAY_HAVE_LANDED) as string[]).includes(err.code ?? '');
+    logger.warn(`[config-import] project ${projectId}: Platinum ${err.status} ${err.code ?? ''}: ${err.message}`);
+    return {
+      status: landed ? 503 : 502,
+      body: {
+        error: landed
+          ? `${err.message}. The save landed or will land; run the import again: it compares trees and saves only what differs.`
+          : `Platinum answered ${err.status}: ${err.message}`,
+        code: err.code ?? 'config_volume_storage_error',
+      },
+    };
+  }
+  return null;
+}
+
+/** The commit git's default branch points at, as the import reads it; null when the project has no repository. */
+async function gitConfigTipSha(projectId: string, reader?: GitConfigImportReader): Promise<string | null> {
+  if (reader) return (await reader.tip()).sha;
+  const row = await loadProjectRow(projectId);
+  if (!row?.repoUrl) return null;
+  return (await gitConfigImportReader(row, { templateDockerfiles: await templateDockerfilePaths(projectId) }).tip()).sha;
+}
+
+/**
+ * The switch of `config_volume` to on imports first (feature-flags/write.ts):
+ * git's default-branch tip becomes the volume head before the volume becomes
+ * the truth, so a change merged into git before the switch is on the volume.
+ * Runs when the flag was off, or was on with no volume yet; null when it was
+ * on with a volume (nothing switches) or the project has no repository. A
+ * volume that holds a version git does not have yet ({@link unexportedHead}:
+ * made while the flag was on, not delivered before it went off) is newer
+ * than git: the switch keeps it, imports nothing, and the git export delivers
+ * it. A first import into a new volume keeps the route's bound (a larger
+ * tree: `config_import_use_script`; run the batch script, then switch again);
+ * an existing volume compares trees and saves only the difference. A refusal
+ * throws: nothing is written, and the flag stays as it was.
+ */
+export async function importConfigForSwitch(
+  projectId: string,
+  opts: { wasOn: boolean; actorUserId: string | null; reader?: GitConfigImportReader },
+): Promise<{ gitSha: string } | null> {
+  const row = await loadProjectRow(projectId);
+  if (!row?.repoUrl) return null;
+  const volume = await findConfigVolume(projectId);
+  if (opts.wasOn && volume) return null;
+  const unexported = await unexportedHead(projectId);
+  if (unexported) {
+    logger.warn(
+      `[config-import] project ${projectId}: the volume holds ${unexported}, which git does not have yet; the switch keeps it, imports nothing, and the export delivers it over the branch's config (git keeps its history). To make git win instead: turn the flag off, import, then turn it on.`,
+    );
+    return null;
+  }
+  const result = await importWorkspaceConfigFromGit(projectId, {
+    ...(volume ? {} : { limits: CONFIG_IMPORT_ROUTE_LIMITS }),
+    ...(opts.reader ? { reader: opts.reader } : {}),
+    actor: { via: 'switch', userId: opts.actorUserId },
+  });
+  logger.info(`[config-import] project ${projectId}: the switch imported git ${result.git_sha.slice(0, 10)}: ${result.status}`);
+  return { gitSha: result.git_sha };
+}
+
+/** The most imports after the switch while git's tip keeps moving. */
+const SWITCH_SETTLE_IMPORTS = 3;
+
+/**
+ * After `config_volume` turned on: a change merged into git between the
+ * switch's import and the flag write is not on the volume yet. Read git's tip
+ * again and, while it moved, import it: the head is the switch's import or a
+ * version git holds, so the import runs. From then on Kortix refuses config
+ * writes to git (`served_from_config_volume`), so the tip settles. A tip that
+ * cannot be read, an import that fails or is refused here (a config write
+ * reached the volume meanwhile), or a tip still moving after
+ * {@link SWITCH_SETTLE_IMPORTS} imports is logged at error level, and the
+ * switch stands: a person compares git with the volume. It never throws: the
+ * flag is already written.
+ */
+export async function settleConfigImportAfterSwitch(
+  projectId: string,
+  imported: { gitSha: string },
+  opts: { actorUserId: string | null; reader?: GitConfigImportReader },
+): Promise<void> {
+  let sha = imported.gitSha;
+  for (let i = 0; i < SWITCH_SETTLE_IMPORTS; i++) {
+    // The flag is written: nothing here may throw, or the operator reads a failed switch that happened.
+    try {
+      const tip = await gitConfigTipSha(projectId, opts.reader);
+      if (tip === null || tip === sha) return;
+      const result = await importWorkspaceConfigFromGit(projectId, {
+        ...(opts.reader ? { reader: opts.reader } : {}),
+        actor: { via: 'switch', userId: opts.actorUserId },
+      });
+      logger.info(`[config-import] project ${projectId}: git moved during the switch (${sha.slice(0, 10)} → ${result.git_sha.slice(0, 10)}): ${result.status}`);
+      sha = result.git_sha;
+    } catch (err) {
+      const code = err instanceof ConfigImportRefusedError ? err.code : configImportFailure(err).code;
+      logger.error(`[config-import] project ${projectId}: after the switch, git's tip could not be read or imported (${code}); compare git with the volume`);
+      return;
+    }
+  }
+  logger.error(`[config-import] project ${projectId}: git kept moving during the switch after ${SWITCH_SETTLE_IMPORTS} imports; compare git with the volume`);
 }

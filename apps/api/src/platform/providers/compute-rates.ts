@@ -23,6 +23,8 @@ const CUSTOMER_COMPUTE_RATE_CARD: ProviderComputeRateCard = {
 const PROVIDER_COMPUTE_RATE_CARDS: Record<ProviderName, ProviderComputeRateCard> = {
   platinum: CUSTOMER_COMPUTE_RATE_CARD,
   'cn-e2b': CUSTOMER_COMPUTE_RATE_CARD,
+  // A Managed PI session runs in a Platinum sandbox of its own: the same rates.
+  managed_pi: CUSTOMER_COMPUTE_RATE_CARD,
 };
 
 /** A legacy `daytona` or `e2b` compute window (both providers removed) closes at the same rate. */

@@ -361,7 +361,10 @@ Rules:
   policy-sets <slug> ls             The profile's rule sets and their agents.
   policy-sets <slug> create <name>  A new rule set. --template read-only allows
        [--template <t>]             reads and blocks the rest; ask-before-writes
-       [--description <text>]       allows reads and asks for the rest.
+       [--description <text>]       allows reads and asks for the rest;
+                                    read-access runs reads and asks for any
+                                    other tool, later ones too; full-access
+                                    runs every tool.
   policy-sets <slug> rename <name> <new>   Agents that use it move with it.
   policy-sets <slug> rm <name>      Refused while an agent uses the set.
   policy <slug> ls|set|rm|clear     The profile's base rules. set <match>
@@ -2112,8 +2115,8 @@ async function runPolicySets(
   if (!slug) return missing('a connector <slug>');
   // The API names templates with underscores; the CLI takes either spelling.
   const templateKey = template?.replaceAll('-', '_');
-  if (templateKey !== undefined && templateKey !== 'read_only' && templateKey !== 'ask_before_writes') {
-    return fail('--template must be read-only or ask-before-writes');
+  if (templateKey !== undefined && !['read_only', 'ask_before_writes', 'read_access', 'full_access'].includes(templateKey)) {
+    return fail('--template must be read-only, ask-before-writes, read-access or full-access');
   }
   const base = `/connectors/workspaces/${ctx.projectId}/connectors/${encodeURIComponent(slug)}/policy-sets`;
   const setPath = (name: string) => `${base}/${encodeURIComponent(name)}`;

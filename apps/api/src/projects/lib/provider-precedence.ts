@@ -2,14 +2,24 @@
 // injected as `allowed` + `isEnabled` — so it unit-tests without env/DB and stays
 // importable in isolation. Used by createProjectSession (projects/lib/sessions.ts).
 
+/** Domestic provider whose per-project pin must never silently fall back when disabled. */
+export const CN_SANDBOX_PROVIDER = 'cn-e2b';
+
+/** Opt-in non-box runtime chosen strictly by Managed PI eligibility, never by pin/request. */
+const MANAGED_PI_SANDBOX_PROVIDER = 'managed_pi';
+
 /**
  * Resolve the sandbox provider for a new session. Precedence:
- *   1. explicit request (`body.provider`) — validated against ALLOWED, 400 on miss;
+ *   1. explicit request (`body.provider`) — validated against ALLOWED (never
+ *      `managed_pi`), 400 on miss;
  *   2. the per-project pin (`metadata.default_sandbox_provider`) — used only if
- *      still ENABLED (allowed + API key present). This intentionally bypasses the
- *      distribution WEIGHTS, so a project can be pinned to e.g. platinum even when
- *      platinum's weight is 0. A stale/disabled pin or a pin to a removed provider
- *      (Daytona, E2B: never enabled) is silently ignored, never a hard create failure;
+ *      in ALLOWED and still ENABLED (allowed + API key present). This intentionally
+ *      bypasses the distribution WEIGHTS, so a project can be pinned to e.g.
+ *      platinum even when platinum's weight is 0. A `managed_pi` pin is ignored so
+ *      it can never bypass Managed PI eligibility. A disabled `cn-e2b` pin refuses
+ *      (`unavailablePin`) instead of silently rerouting to another provider. Any
+ *      other stale/disabled pin or pin to a removed provider (Daytona, E2B) is
+ *      silently ignored, never a hard create failure;
  *   3. `{ fallback: true }` → the caller runs the weighted balancer (selectProvider()).
  */
 export function resolveSessionProvider(opts: {
@@ -17,13 +27,25 @@ export function resolveSessionProvider(opts: {
   projectPin: string | null;
   allowed: readonly string[];
   isEnabled: (provider: string) => boolean;
-}): { provider: string } | { badRequest: string } | { fallback: true } {
-  if (opts.requested) {
-    if (!opts.allowed.includes(opts.requested)) return { badRequest: opts.requested };
-    return { provider: opts.requested };
+}): { provider: string } | { badRequest: string } | { unavailablePin: string } | { fallback: true } {
+  const requested = opts.requested?.trim() || null;
+  if (requested) {
+    if (requested === MANAGED_PI_SANDBOX_PROVIDER || !opts.allowed.includes(requested)) {
+      return { badRequest: requested };
+    }
+    return { provider: requested };
   }
-  if (opts.projectPin && opts.isEnabled(opts.projectPin)) {
-    return { provider: opts.projectPin };
+  const projectPin = opts.projectPin?.trim() || null;
+  if (projectPin) {
+    if (projectPin === MANAGED_PI_SANDBOX_PROVIDER) {
+      return { fallback: true };
+    }
+    if (opts.allowed.includes(projectPin) && opts.isEnabled(projectPin)) {
+      return { provider: projectPin };
+    }
+    if (projectPin === CN_SANDBOX_PROVIDER) {
+      return { unavailablePin: projectPin };
+    }
   }
   return { fallback: true };
 }
@@ -82,6 +104,7 @@ export function euBoundarySessionProvider(
   picked: ReturnType<typeof resolveSessionProvider>,
   isEnabled: (provider: string) => boolean,
 ): { provider: typeof EU_BOUNDARY_SANDBOX_PROVIDER } | { refused: true } {
+  if ('unavailablePin' in picked) return { refused: true };
   if ('provider' in picked && picked.provider !== EU_BOUNDARY_SANDBOX_PROVIDER) return { refused: true };
   if (!isEnabled(EU_BOUNDARY_SANDBOX_PROVIDER)) return { refused: true };
   return { provider: EU_BOUNDARY_SANDBOX_PROVIDER };

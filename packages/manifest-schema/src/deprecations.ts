@@ -22,6 +22,7 @@
 
 import { type Document, isMap, isScalar, isSeq, type Node, type Pair, Scalar, type YAMLMap, type YAMLSeq } from 'yaml';
 import { parseYamlDocument, TOO_LARGE, yamlTextValue } from './yaml-text';
+import { MANIFEST_DOCUMENT_OPTIONS } from './yaml-write';
 import { DEPRECATED_KORTIX_PERMISSION_ALIASES, EVERY_GRANT, EVERY_GRANT_KEYS, isEveryGrant, LEGACY_SANDBOX_KEYS, RETIRED_KORTIX_TOOLS } from './constants';
 
 export interface Deprecation {
@@ -361,6 +362,18 @@ export const DEPRECATIONS: readonly Deprecation[] = [
       }),
   },
   {
+    id: 'agent-subagents',
+    since: '2026-12-07',
+    summary:
+      "`subagents` changes nothing: an agent may call any agent, and a person limits which ones under Call other agents on the agent's Kortix page. Delete this line.",
+    apply: (doc) =>
+      agentBlocks(doc).flatMap(([name, block]) => {
+        if (!block.has('subagents')) return [];
+        deleteKeepingComments(block, 'subagents');
+        return [`agents.${name}.subagents`];
+      }),
+  },
+  {
     id: 'drop-kortix-version',
     since: '2026-10-30',
     summary: '`kortix_version` is obsolete: the format has no version. Delete the line.',
@@ -552,7 +565,7 @@ export const DEPRECATIONS: readonly Deprecation[] = [
     since: '2026-10-19',
     summary:
       'a retired Kortix tool name does nothing: it is removed from the list, unless the project registers its own tool under that name. ' +
-      'For `memory`: agents edit `memory/` with the file tools, and My Kortix remembers each person with `kortix_memory`.',
+      'For `memory`: agents edit `memory/` with the file tools, and My Kortix remembers each person with `kortix memory.me.agent.*`.',
     apply: (doc) => {
       // `tools.memory: tools/memory.ts` (an ejected copy) keeps `memory` a live project tool.
       const registry = doc.get('tools', true);
@@ -630,8 +643,8 @@ export function fixManifestText(text: string, options: { canonical?: boolean } =
   const rewrites = options.canonical ? CANONICAL_REWRITES : [];
   const fixed = [...applyDeprecations(doc), ...rewrites.flatMap((rewrite) => rewrite.apply(doc).map((path) => ({ id: rewrite.id, path })))];
   if (fixed.length === 0) return { text, fixed };
-  // No folding of long lines, no padding inside `[a, b]`.
-  const rendered = doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+  // A literal block for a multi-line string, no folding of long lines, no padding inside `[a, b]`.
+  const rendered = doc.toString(MANIFEST_DOCUMENT_OPTIONS);
   return { text: keepUnchangedLines(text, rendered), fixed };
 }
 
@@ -647,7 +660,7 @@ export function rewriteManifestText(source: string, desired: Record<string, unkn
   const doc = parseYamlDocument(healed);
   if (doc.errors.length > 0 || !isMap(doc.contents)) return null;
   syncNode(doc, doc.contents, desired);
-  const text = keepUnchangedLines(healed, doc.toString({ lineWidth: 0, flowCollectionPadding: false }));
+  const text = keepUnchangedLines(healed, doc.toString(MANIFEST_DOCUMENT_OPTIONS));
   const read = parseYamlDocument(text);
   if (read.errors.length > 0 || !sameData(read.toJS(), desired)) return null;
   return text;

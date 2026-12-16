@@ -145,14 +145,17 @@ export const EU_WEB_SEARCH_FROM = (STAAN && subprocessorEffectiveDate(STAAN)) ??
 /**
  * Where web search stands for an account with the boundary on. `live`: it
  * runs on Staan. `before_date`: prod, before Staan's notice period ends (DPA
- * section 7.3). `no_key`: no Staan key on this deployment. Off `live`, a
- * search is refused: no search service outside the EU runs it instead.
+ * section 7.3). `no_key`: no Staan key on this deployment, or prod with no
+ * Staan subprocessor row (held out 2026-12-09: the current Staan offer keeps
+ * a US fallback). Off `live`, a search is refused: no search service outside
+ * the EU runs it instead.
  */
 export function euWebSearchState(
   now: Date = new Date(),
   env: string = config.INTERNAL_KORTIX_ENV,
   key: string = config.STAAN_API_KEY,
 ): 'live' | 'before_date' | 'no_key' {
+  if (env === 'prod' && !STAAN) return 'no_key';
   if (env === 'prod' && now.toISOString().slice(0, 10) < EU_WEB_SEARCH_FROM) return 'before_date';
   return key ? 'live' : 'no_key';
 }

@@ -19,11 +19,7 @@ import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
  * by `profile-tab.test.tsx`.
  */
 
-const uploadAvatar = mock(
-  async (_path: string, _file: File, _options: { cacheControl: string; upsert: boolean }) => ({
-    error: null,
-  }),
-);
+const updateUser = mock(async (_attributes: { data: Record<string, unknown> }) => ({ error: null }));
 const getUser = async () => ({
   data: { user: { id: 'synthetic-user', user_metadata: {} } },
   error: null,
@@ -31,13 +27,10 @@ const getUser = async () => ({
 
 mock.module('@/lib/supabase/client', () => ({
   createClient: () => ({
-    auth: { getUser, updateUser: async () => ({ error: null }) },
-    storage: {
-      from: () => ({
-        list: async () => ({ data: [], error: null }),
-        upload: uploadAvatar,
-        getPublicUrl: () => ({ data: { publicUrl: 'https://storage.example.test/avatar.png' } }),
-      }),
+    auth: {
+      getUser,
+      getSession: async () => ({ data: { session: { access_token: 'synthetic-browser-session' } } }),
+      updateUser,
     },
   }),
 }));
@@ -330,22 +323,34 @@ describe('ProfileTab — deletion date before consent', () => {
   });
 });
 
-test('avatar upload requires revalidation so deletion cannot leave an hour-long fresh response', async () => {
+test('avatar upload sends the image through the authenticated API and saves the returned URL', async () => {
   const { renderer, client } = await mountTab();
   const originalCreate = URL.createObjectURL;
   const originalRevoke = URL.revokeObjectURL;
+  const publicUrl = 'https://storage.example.test/avatar.png?v=synthetic';
+  const originalBackend = process.env.BACKEND_URL;
+  process.env.BACKEND_URL = 'https://avatar-api.example.test/v1';
   URL.createObjectURL = () => 'blob:synthetic-avatar';
   URL.revokeObjectURL = () => {};
-  uploadAvatar.mockClear();
+  updateUser.mockClear();
+  const fetchAvatar = jest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ publicUrl }));
   try {
     const file = new File(['synthetic-image'], 'avatar.png', { type: 'image/png' });
     await act(async () => {
       renderer.root.findByProps({ type: 'file' }).props.onChange({ target: { files: [file], value: '' } });
     });
-    expect(uploadAvatar).toHaveBeenCalledTimes(1);
-    expect(uploadAvatar.mock.calls[0]?.[1]).toBe(file);
-    expect(uploadAvatar.mock.calls[0]?.[2]).toEqual({ cacheControl: '0', upsert: true });
+    expect(fetchAvatar).toHaveBeenCalledTimes(1);
+    const [url, request] = fetchAvatar.mock.calls[0] ?? [];
+    expect(url).toBe('https://avatar-api.example.test/v1/auth/avatar');
+    expect(request?.method).toBe('PUT');
+    expect(new Headers(request?.headers).get('authorization')).toBe('Bearer synthetic-browser-session');
+    expect(new Headers(request?.headers).get('content-type')).toBe('application/octet-stream');
+    expect(await new Response(request?.body).text()).toBe('synthetic-image');
+    expect(updateUser).toHaveBeenCalledWith({ data: { avatar_url: publicUrl } });
   } finally {
+    fetchAvatar.mockRestore();
+    if (originalBackend === undefined) delete process.env.BACKEND_URL;
+    else process.env.BACKEND_URL = originalBackend;
     await act(async () => renderer.unmount());
     client.clear();
     URL.createObjectURL = originalCreate;

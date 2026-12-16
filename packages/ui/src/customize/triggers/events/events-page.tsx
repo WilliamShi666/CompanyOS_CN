@@ -65,7 +65,7 @@ export function EventsPage({ projectId }: { projectId: string }) {
           stacked={!!openEventId}
           action={
             triggersHref ? (
-              <Button asChild variant="secondary" size="sm">
+              <Button asChild variant="secondary">
                 <Link href={triggersHref}>{t('setUpTrigger')}</Link>
               </Button>
             ) : undefined

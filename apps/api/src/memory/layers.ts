@@ -8,7 +8,7 @@
  * | a DM id      | `/Users/<owner>/Memory`, agent folder `Memory/<agent>` first | the DM owner only |
  * | `mykortix`   | the viewer's own `/Users/<viewer>/Memory/mykortix` | the viewer only     |
  * | a Space (session group) id | `/Spaces/<group_id>/Memory` | the people who see the Space (`canSeeGroup`), flag `session_groups` on |
- * | `bot:<bot_id>` | `/Bots/<bot_id>/Memory` | everyone who sees the Bot; written by the people who configure it, flag `kortix_bot` on |
+ * | `bot:<bot_id>` | `/Bots/<bot_id>/Memory` | everyone who sees the Bot; written by the people who configure it, flag `kortix_v2_ux` on |
  * | `bot:<bot_id>:me` | `/Users/<viewer>/Memory/bots/<bot_id>` | the viewer only, while they see the Bot |
  * | `company`    | the project folder's `/Project/Memory`, flag `config_volume` on | whoever reads the project folder; written by whoever writes it |
  *
@@ -36,7 +36,8 @@
  * there first would make the import refuse `project_folder_taken`.
  */
 import { MEMORY_DIR_NAME } from '../drives/folders';
-import { folderAccess, folderAccessAtLeast } from '../drives/folders';
+import { folderAccessAtLeast } from '../drives/folders';
+import { pathLevel } from '../iam/path-access';
 import { personProjectFolderLevel, projectDriveState, type ProjectFolderRight } from '../drives/project-folder';
 import { type DriveCaller, type DriveRow, driveSubjectFor, ensureProjectDrive, personalFolderFor } from '../drives/service';
 import { driveStorageAvailable } from '../drives/volumes';
@@ -221,7 +222,7 @@ export async function resolveLayer(project: Project, key: string, viewer: Viewer
       };
     }
   }
-  const access = folderAccess(layer.root, caller.grants, caller.subject);
+  const access = pathLevel({ files: { grants: caller.grants, subject: caller.subject } }, 'files', layer.root);
   if (!folderAccessAtLeast(access, 'read')) throw notFound();
   return { ...layer, canWrite: !layer.readOnly && folderAccessAtLeast(access, 'write') };
 }
@@ -229,7 +230,7 @@ export async function resolveLayer(project: Project, key: string, viewer: Viewer
 /**
  * Workspace memory (`company`): 404 with the flag `config_volume` off, or for
  * a viewer who may not read the project folder. Its rights are the project
- * folder's (`folderAccess` over the grant `driveSubjectFor` computes); before
+ * folder's (`pathLevel` over the grant `driveSubjectFor` computes); before
  * the import made the folder, the same rights decide who reads the empty layer.
  */
 async function resolveWorkspaceLayer(project: Project, viewer: Viewer): Promise<Layer> {
@@ -254,7 +255,7 @@ async function resolveWorkspaceLayer(project: Project, viewer: Viewer): Promise<
     if (!level) throw notFound();
     return { ...layer, readOnly: true, canWrite: false, notImported: true };
   }
-  const access = folderAccess(layer.root, caller.grants, caller.subject);
+  const access = pathLevel({ files: { grants: caller.grants, subject: caller.subject } }, 'files', layer.root);
   if (!folderAccessAtLeast(access, 'read')) throw notFound();
   return { ...layer, readOnly: false, canWrite: folderAccessAtLeast(access, 'write') };
 }

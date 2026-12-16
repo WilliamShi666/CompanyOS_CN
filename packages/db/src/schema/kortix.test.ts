@@ -105,7 +105,13 @@ describe('kortix enums', () => {
 
   test('sandbox_provider enum lists supported providers', () => {
     expect(sandboxProviderEnum.enumName).toBe('sandbox_provider');
-    expect(sandboxProviderEnum.enumValues).toEqual(['daytona', 'platinum', 'e2b', 'cn-e2b']);
+    expect(sandboxProviderEnum.enumValues).toEqual([
+      'daytona',
+      'platinum',
+      'e2b',
+      'cn-e2b',
+      'managed_pi',
+    ]);
   });
 
   test('project_status enum is active or archived', () => {

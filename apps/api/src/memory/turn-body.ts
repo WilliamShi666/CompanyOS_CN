@@ -42,7 +42,7 @@ export const workspaceMemoryOn = ttlMemo({
 });
 
 /**
- * `kortix_bot` of a project where the platform stores a Drive, memoized
+ * `kortix_v2_ux` of a project where the platform stores a Drive, memoized
  * 30 s: a Bot session's turn lists the Bot's memory (`memoryTurnContext`)
  * whether or not `chat` is on.
  */
@@ -52,7 +52,7 @@ export const botMemoryOn = ttlMemo({
   loader: async (projectId: string) => {
     if (!driveStorageAvailable()) return false;
     const [row] = await db.select({ metadata: projectsView.metadata }).from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
-    return resolveFeatureFlag(row?.metadata, 'kortix_bot');
+    return resolveFeatureFlag(row?.metadata, 'kortix_v2_ux');
   },
 });
 

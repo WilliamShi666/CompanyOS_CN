@@ -111,9 +111,10 @@ run `node apps/mobile/scripts/set-version.mjs --next` once per mobile task.
 For example: `1.6.2` → `1.6.21` → `1.6.22` → `1.6.23`.
 Keep major and minor unchanged. Commit every synchronized native version copy.
 This also applies when shared-package changes alter mobile behavior.
-Mobile changes merged into `dev` automatically build iOS for TestFlight with
-the production API. This dedicated workflow does not submit App Review or
-release to the App Store. See `apps/mobile/BUILD_GUIDE.md`.
+Once a day (04:23 UTC), `Mobile TestFlight` builds iOS from `dev` for
+TestFlight with the production API, when mobile app files changed since its
+last successful run. Dispatch it for an urgent build. It does not submit App
+Review or release to the App Store. See `apps/mobile/BUILD_GUIDE.md`.
 
 ## Testing philosophy
 

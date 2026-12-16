@@ -34,7 +34,7 @@ export function ChannelHeroFrame({
 }) {
   const showLogo = useContext(ChannelHeroLogoShown);
   return (
-    <div className="bg-popover flex overflow-hidden rounded-lg border">
+    <div className="bg-popover flex overflow-hidden rounded-xl border">
       <div className="flex w-full shrink-0 flex-col justify-center gap-5 px-7 py-8 md:w-80">
         {showLogo ? <ConnectorLogo source={{ nativeApp: app }} size="lg" /> : null}
         <div className="flex flex-col gap-1.5">
@@ -55,7 +55,7 @@ export function ChannelHeroFrame({
           window runs off the card's right edge so it reads as a glimpse of the
           app, not a second card. */}
       <div aria-hidden className="bg-muted/50 hidden min-w-0 flex-1 border-s py-7 ps-7 select-none md:flex">
-        <div className="bg-background flex min-h-72 min-w-0 flex-1 overflow-hidden rounded-l-lg border-y border-s shadow-xs">
+        <div className="bg-background flex min-h-72 min-w-0 flex-1 overflow-hidden rounded-l-xl border-y border-s shadow-xs">
           {preview}
         </div>
       </div>

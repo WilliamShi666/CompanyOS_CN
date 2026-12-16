@@ -34,7 +34,7 @@ function PageSearchBar({
         placeholder={resolvedPlaceholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="border-input bg-card ring-offset-background placeholder:text-muted-foreground focus-visible:ring-ring/50 h-9 w-full rounded-md border pr-8 pl-9 text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none"
+        className="border-input bg-card ring-offset-background placeholder:text-muted-foreground focus-visible:ring-ring/50 h-9 w-full rounded-lg border pr-8 pl-9 text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none"
       />
       <div className="text-muted-foreground group-focus-within:text-primary pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 transition-colors">
         <Search className="h-3.5 w-3.5" />
@@ -43,7 +43,7 @@ function PageSearchBar({
         <Button
           onClick={() => onChange("")}
           variant="ghost"
-          size="icon-xs"
+          size="icon"
           aria-label={strings.clearSearch}
           className="absolute top-1/2 right-2 -translate-y-1/2"
         >

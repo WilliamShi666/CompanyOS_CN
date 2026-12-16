@@ -100,7 +100,7 @@ export function CheckpointsPanel({ open = false, onClose }: CheckpointsPanelProp
           <Hint label={tI18nComplete.raw('text0e9161011702')} side="bottom">
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={tI18nComplete.raw('text0e9161011702')}
               onClick={() => refetch()}
               disabled={isFetching}

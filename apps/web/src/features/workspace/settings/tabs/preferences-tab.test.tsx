@@ -63,6 +63,25 @@ describe('PreferencesTabView', () => {
     expect(switchTag(on)).toContain('aria-checked="true"');
   });
 
+  test('the desktop app gets a Tabs switch that shows its state; the web does not', () => {
+    const switchTag = (out: string) => out.match(/<button[^>]*id="preferences-desktop-tabs"[^>]*>/)?.[0] ?? '';
+    const web = renderToStaticMarkup(<PreferencesTabView copy={englishCopy} />);
+    expect(switchTag(web)).toBe('');
+    expect(web).not.toContain('>Tabs<');
+
+    const on = renderToStaticMarkup(
+      <PreferencesTabView copy={englishCopy} desktopTabs={{ enabled: true, onChange: () => {} }} />,
+    );
+    expect(on).toContain('Open sessions, artifacts and pages in tabs in the title bar.');
+    expect(switchTag(on)).toContain('aria-label="Tabs"');
+    expect(switchTag(on)).toContain('aria-checked="true"');
+
+    const off = renderToStaticMarkup(
+      <PreferencesTabView copy={englishCopy} desktopTabs={{ enabled: false, onChange: () => {} }} />,
+    );
+    expect(switchTag(off)).toContain('aria-checked="false"');
+  });
+
   test('offers both modifier keys and every shortcut', () => {
     const out = html();
     expect(out).toContain('>Cmd<');
@@ -130,6 +149,8 @@ describe('PreferencesTabView', () => {
           languageDescription: 'Језик који Кортикс приказује у целој апликацији.',
           motionTitle: 'Смањи покрете',
           motionDescription: 'Зауставља светлуцање, пулсирање и прелазе у целој апликацији.',
+          tabsTitle: 'Картице',
+          tabsDescription: 'Отвара сесије, артефакте и странице у картицама на насловној траци.',
           keyboardTitle: 'Пречице на тастатури',
           keyboardDescription: 'Тастер за измену картица и све пречице у апликацији.',
           modifierKey: 'Тастер модификатора',

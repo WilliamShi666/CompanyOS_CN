@@ -79,8 +79,15 @@ export function AuthFrame({
   art = false,
   centered = false,
   mark,
+  backdrop,
 }: {
   children: React.ReactNode;
+  /**
+   * Art behind the top of the page, under the form. The host supplies it:
+   * the Kortix sign-in page passes its dither band, a branded or self-hosted
+   * frame passes nothing.
+   */
+  backdrop?: React.ReactNode;
   /** Centers the column: every step header, quiet-link row and the legal footer. */
   centered?: boolean;
   /** The mark every step header shows by default (the Kortix symbol on /auth). */
@@ -105,7 +112,12 @@ export function AuthFrame({
 }) {
   useDesktopBackTarget(backHref);
   return (
-    <div className="bg-background flex min-h-svh">
+    <div className="bg-background relative isolate flex min-h-svh">
+      {backdrop ? (
+        <div className="pointer-events-none absolute inset-x-0 top-0 -z-10" aria-hidden>
+          {backdrop}
+        </div>
+      ) : null}
       <div className="relative flex min-h-svh flex-1 flex-col px-6">
         <AuthMobileLogo />
         <main className="flex flex-1 flex-col items-center justify-center py-24">
@@ -147,6 +159,7 @@ export function AuthCardShell({
    * matches the page it came from. A centered frame holds still.
    */
   frame?: {
+    backdrop?: React.ReactNode;
     centered?: boolean;
     mark?: React.ReactNode;
   };
@@ -158,7 +171,7 @@ export function AuthCardShell({
     </>
   );
   return (
-    <AuthFrame centered={frame?.centered} mark={frame?.mark}>
+    <AuthFrame backdrop={frame?.backdrop} centered={frame?.centered} mark={frame?.mark}>
       {frame?.centered ? (
         <>
           <StepHeader title={title} description={description} />
@@ -182,7 +195,7 @@ export function BackToSignIn() {
   return (
     <Link
       href="/auth"
-      className="text-muted-foreground hover:text-foreground -m-2 inline-flex items-center gap-1 rounded-sm p-2 text-sm transition-colors"
+      className="text-muted-foreground hover:text-foreground -m-2 inline-flex items-center gap-1 rounded-md p-2 text-sm transition-colors"
     >
       <ChevronLeft className="size-4" />
       {t('backToSignIn')}

@@ -114,7 +114,7 @@ export function SettingsFrame({ children, projectId, agentPage = false }: { chil
             <Button
               asChild
               variant="ghost"
-              className="text-muted-foreground hover:text-foreground h-7 shrink-0 rounded-md px-2 py-1 text-sm font-medium"
+              className="text-muted-foreground hover:text-foreground h-7 shrink-0 rounded-lg px-2 py-1 text-sm font-medium"
             >
               <Link href={crumb.groupHref} prefetch>
                 {crumb.group}

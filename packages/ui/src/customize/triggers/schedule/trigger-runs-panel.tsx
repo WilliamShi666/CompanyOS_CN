@@ -228,7 +228,7 @@ export function TriggerRunsPanel({
         size="sm"
         title={t.raw('text398d270b036a')}
         action={
-          <Button variant="outline" size="sm" onClick={() => query.refetch()}>
+          <Button variant="outline" onClick={() => query.refetch()}>
             {t.raw('textd8b8392e2c54')}
           </Button>
         }
@@ -259,7 +259,6 @@ export function TriggerRunsPanel({
         {canFire && onRun ? (
           <Button
             variant="secondary"
-            size="xs"
             className="gap-1.5 text-xs"
             onClick={onRun}
             disabled={running}
@@ -314,7 +313,6 @@ export function TriggerRunsPanel({
           <div className="flex justify-center px-4 py-3">
             <Button
               variant="outline"
-              size="sm"
               className="gap-1.5"
               disabled={query.isFetchingNextPage}
               onClick={() => query.fetchNextPage()}
@@ -336,7 +334,6 @@ export function TriggerRunsPanel({
       {range ? (
         <Button
           variant="secondary"
-          size="sm"
           className="gap-1.5 tabular-nums"
           onClick={() => setRange(null)}
           aria-label={`${fmtRange(range)} ×`}
@@ -404,7 +401,6 @@ export function RunRow({
     replay ? (
       <Button
         variant="outline"
-        size="xs"
         className={cn('gap-1.5 text-xs', className)}
         disabled={replay.disabled}
         onClick={replay.onReplay}
@@ -427,7 +423,7 @@ export function RunRow({
       ) : null}
       {/* C20 `D6V-0` + `D73-0`: the row toggles its detail inline. Only the
           panel's Open session leaves the page. */}
-      <li className={cn('group relative rounded-md', open && 'bg-muted')}>
+      <li className={cn('group relative rounded-lg', open && 'bg-muted')}>
         <button
           type="button"
           aria-expanded={open}
@@ -436,7 +432,7 @@ export function RunRow({
             if (e.key === 'Escape' && open) setOpen(false);
           }}
           className={cn(
-            'flex h-10 w-full items-center gap-3 rounded-md px-3 text-left text-xs outline-none',
+            'flex h-10 w-full items-center gap-3 rounded-lg px-3 text-left text-xs outline-none',
             'transition-[background-color] duration-(--duration-normal)',
             !open && 'hover:bg-muted/60 focus-visible:bg-muted/60',
           )}
@@ -493,7 +489,7 @@ export function RunRow({
 
         {replay && !open ? (
           // Collapsed failed row: Replay on hover or keyboard focus, over the lanes.
-          <span className="absolute top-1.5 right-2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+          <span className="absolute top-0.5 right-2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
             {replayButton('bg-background')}
           </span>
         ) : null}
@@ -525,7 +521,7 @@ export function RunRow({
                         errorToast(t.raw('text4cb23f3c3b90'));
                       }
                     }}
-                    className="text-foreground focus-visible:ring-ring min-w-0 cursor-pointer truncate rounded-sm text-left font-mono outline-none focus-visible:ring-2"
+                    className="text-foreground focus-visible:ring-ring min-w-0 cursor-pointer truncate rounded-md text-left font-mono outline-none focus-visible:ring-2"
                   >
                     {run.session_id}
                   </button>
@@ -565,7 +561,6 @@ export function RunRow({
                   {run.session_id ? (
                     <Button
                       variant="ghost"
-                      size="xs"
                       className="text-muted-foreground gap-1.5 text-xs"
                       asChild
                     >
@@ -576,7 +571,7 @@ export function RunRow({
                     </Button>
                   ) : null}
                   {logEventHref ? (
-                    <Button variant="ghost" size="xs" className="text-muted-foreground gap-1.5 text-xs" asChild>
+                    <Button variant="ghost" className="text-muted-foreground gap-1.5 text-xs" asChild>
                       <Link href={logEventHref}>
                         <ArrowSquareOutIcon className="size-3 shrink-0" />
                         {tEvents('openEvent')}
@@ -584,7 +579,7 @@ export function RunRow({
                     </Button>
                   ) : null}
                   {eventHref ? (
-                    <Button variant="ghost" size="xs" className="text-muted-foreground gap-1.5 text-xs" asChild>
+                    <Button variant="ghost" className="text-muted-foreground gap-1.5 text-xs" asChild>
                       <Link href={eventHref}>
                         <ArrowSquareOutIcon className="size-3 shrink-0" />
                         {t.raw('text648f297b3b79')}
@@ -594,7 +589,7 @@ export function RunRow({
                 </div>
               ) : null}
             </div>
-            <pre className="bg-surface text-foreground min-w-0 flex-1 overflow-auto rounded-md px-3.5 py-3 font-mono text-xs leading-normal whitespace-pre">
+            <pre className="bg-surface text-foreground min-w-0 flex-1 overflow-auto rounded-lg px-3.5 py-3 font-mono text-xs leading-normal whitespace-pre">
               {JSON.stringify(run.payload, null, 2)}
             </pre>
           </div>

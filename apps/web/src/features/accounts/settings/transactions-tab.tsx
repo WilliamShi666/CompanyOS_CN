@@ -56,7 +56,7 @@ function BalanceRow({ accountId }: { accountId?: string }) {
   const wallet = accountState.data?.credits?.total;
 
   return (
-    <div className="bg-popover flex min-h-16 items-center justify-between gap-4 rounded-lg border px-4 py-3 sm:-mx-4">
+    <div className="bg-popover flex min-h-16 items-center justify-between gap-4 rounded-xl border px-4 py-3 sm:-mx-4">
       <div className="min-w-0">
         <p className="text-muted-foreground text-xs">{tCredits('availableBalance')}</p>
         {accountState.isLoading ? (
@@ -79,7 +79,7 @@ function BalanceRow({ accountId }: { accountId?: string }) {
         )}
       </div>
       {accountId ? (
-        <Button asChild variant="ghost" size="sm">
+        <Button asChild variant="ghost">
           <HubLink to={hubTarget(accountId, { tab: 'billing' })}>
             {tI18nComplete.raw('text7ea27c63aff1')}
           </HubLink>

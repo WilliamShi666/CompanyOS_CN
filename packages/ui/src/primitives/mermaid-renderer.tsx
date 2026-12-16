@@ -281,7 +281,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = React.memo(
       return (
         <div
           className={cn(
-            'bg-muted/30 flex items-center justify-center rounded-lg border border-dashed p-8',
+            'bg-muted/30 flex items-center justify-center rounded-xl border border-dashed p-8',
             className,
           )}
         >
@@ -301,7 +301,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = React.memo(
             <div className="text-muted-foreground mb-1 text-xs">
               {strings.mermaidUnsupported}
             </div>
-            <pre className="bg-muted/50 overflow-x-auto rounded-lg border p-3 font-mono text-xs whitespace-pre-wrap">
+            <pre className="bg-muted/50 overflow-x-auto rounded-xl border p-3 font-mono text-xs whitespace-pre-wrap">
               {chart}
             </pre>
           </div>
@@ -310,18 +310,18 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = React.memo(
 
       // For other errors, show the full error UI
       return (
-        <div className={cn('bg-muted/30 border-border rounded-lg border p-4', className)}>
+        <div className={cn('bg-muted/30 border-border rounded-xl border p-4', className)}>
           <div className="text-muted-foreground mb-2 text-sm font-medium">
             {strings.mermaidRenderFailed}
           </div>
-          <div className="text-muted-foreground bg-muted/50 rounded-sm p-2 font-mono text-xs">
+          <div className="text-muted-foreground bg-muted/50 rounded-md p-2 font-mono text-xs">
             {error}
           </div>
           <details className="mt-2">
             <summary className="text-muted-foreground hover:text-foreground cursor-pointer text-xs">
               {strings.mermaidShowSource}
             </summary>
-            <pre className="bg-muted/50 mt-2 overflow-x-auto rounded-sm p-2 text-xs whitespace-pre-wrap">
+            <pre className="bg-muted/50 mt-2 overflow-x-auto rounded-md p-2 text-xs whitespace-pre-wrap">
               {chart}
             </pre>
           </details>
@@ -369,7 +369,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = React.memo(
         />
         <div
           className={cn(
-            'mermaid-container group bg-background relative my-4 w-full overflow-auto rounded-lg border',
+            'mermaid-container group bg-background relative my-4 w-full overflow-auto rounded-xl border',
             className,
           )}
         >
@@ -380,7 +380,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = React.memo(
               <Hint label={copied ? strings.copied : strings.mermaidCopySource} side="top">
                 <Button
                   variant="secondary"
-                  size="icon-sm"
+                  size="icon"
                   onClick={handleCopySource}
                   aria-label={strings.mermaidCopySourceLabel}
                 >
@@ -396,7 +396,7 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = React.memo(
                 <Hint label={strings.mermaidFullscreen} side="top">
                   <Button
                     variant="secondary"
-                    size="icon-sm"
+                    size="icon"
                     onClick={handleFullscreenOpen}
                     aria-label={strings.mermaidFullscreenLabel}
                   >

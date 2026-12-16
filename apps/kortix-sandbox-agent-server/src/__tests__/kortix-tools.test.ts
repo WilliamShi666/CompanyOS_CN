@@ -88,7 +88,7 @@ describe('web_search', () => {
     expect(calls[0]!.headers.authorization).toBe('Bearer kortix_sb_test')
     expect(calls[0]!.body).toEqual({
       connector: 'kortix_toolbox',
-      action: 'search',
+      action: 'web_search',
       args: { query: 'bun runtime', num_results: 20, topic: 'news', search_depth: 'basic' },
     })
     expect(result).toEqual({
@@ -124,7 +124,7 @@ describe('web_search', () => {
   test('a search a workspace rule blocks says so and names where to change it', async () => {
     router(() => Response.json({ ok: false, status: 'denied', reason: 'policy_block' }, { status: 403 }))
     const result = JSON.parse(out(await webSearch.execute({ query: 'x' }, ctx())))
-    expect(result).toEqual({ query: 'x', success: false, error: "Error: A workspace rule blocks Kortix Toolbox search. A person can change it in the Kortix Toolbox connector's rules." })
+    expect(result).toEqual({ query: 'x', success: false, error: "Error: A workspace rule blocks Kortix Toolbox web_search. A person can change it in the Kortix Toolbox connector's rules." })
   })
 
   test('a box with a control plane and no token refuses before any request', async () => {
@@ -632,7 +632,7 @@ describe('scrape_webpage', () => {
     const result = JSON.parse(out(await scrapeWebpage.execute({ urls: 'https://a.test' }, ctx())))
     expect(calls[0]!.path).toBe('/v1/connectors/call')
     expect(calls[0]!.headers.authorization).toBe('Bearer kortix_sb_test')
-    expect(calls[0]!.body).toEqual({ connector: 'kortix_toolbox', action: 'scrape', args: { urls: ['https://a.test'], include_html: false } })
+    expect(calls[0]!.body).toEqual({ connector: 'kortix_toolbox', action: 'scrape_webpage', args: { urls: ['https://a.test'], include_html: false } })
     expect(result).toEqual({ url: 'https://a.test', success: true, title: 'T', content: '# https://a.test', content_length: 16, metadata: { title: 'T' } })
   })
 

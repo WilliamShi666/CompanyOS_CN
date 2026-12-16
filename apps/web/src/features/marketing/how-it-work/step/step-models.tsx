@@ -253,7 +253,7 @@ export function StepModels(): ReactNode {
           and never moves. */}
       <m.div
         {...band(1)}
-        className="border-border bg-background absolute inset-x-4 bottom-0 flex items-stretch rounded-lg border sm:inset-x-8"
+        className="border-border bg-background absolute inset-x-4 bottom-0 flex items-stretch rounded-xl border sm:inset-x-8"
       >
         {/* Fixed-size boxes with their contents stacked inside, so the
             outgoing and incoming values overlap and blur into each other

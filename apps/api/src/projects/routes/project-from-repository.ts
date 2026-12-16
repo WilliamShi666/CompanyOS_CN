@@ -38,6 +38,7 @@ import {
   serializeProject,
   serializeProjectGitConnection,
 } from '../lib/serializers';
+import { manifestPathInput } from '../lib/manifest-path-input';
 import { readJsonObject } from '../../shared/http-body';
 import { SOURCE_ITEM_ID_REMOVED } from '../provision-core';
 import { rethrowDatabaseError } from '../../shared/database-errors';
@@ -66,7 +67,7 @@ export function registerProjectFromRepositoryRoutes(): void {
               source: z.string().optional().openapi({ description: 'Set to managed to import through the instance Git backend (self-host operators only).' }),
               name: z.string().optional().openapi({ description: 'Project name. Defaults to the repository name.' }),
               default_branch: z.string().optional().openapi({ description: 'Branch to track.' }),
-              manifest_path: z.string().optional().openapi({ description: 'Manifest path in the repository. Default kortix.yaml.' }),
+              manifest_path: z.string().optional().openapi({ description: 'Manifest path in the repository. Default kortix.yaml. A path that starts with "/", holds "\\", NUL or "..", ends with "/", has an empty or "." segment, or is inside a config folder (agents/, skills/, …) answers 400 manifest_path_invalid.' }),
               icon: z.string().optional().openapi({ description: 'Project icon name.' }),
               icon_glyph: z.string().optional().openapi({ description: 'Project icon glyph.' }),
               account_id: z.string().optional().openapi({ description: 'The workspace whose GitHub connection the request uses. When that workspace already holds its project, a person gets a new workspace (the installation authorizes this one repository for it). Defaults to the caller\'s workspace.' }),
@@ -97,6 +98,8 @@ export function registerProjectFromRepositoryRoutes(): void {
       ? `https://github.com/${repoFullName.replace(/\.git$/i, '')}.git`
       : repoUrlInput;
     if (!repoUrl) return c.json({ error: 'repo_url or repo_full_name is required' }, 400);
+    const manifest = manifestPathInput(body);
+    if ('error' in manifest) return c.json(manifest, 400);
 
     const installationIdInput = normalizeString(body.installation_id ?? body.installationId);
     if (managedImport && installationIdInput) {
@@ -118,7 +121,7 @@ export function registerProjectFromRepositoryRoutes(): void {
     const landIn = async (name: string): Promise<{ accountId: string } | { response: Response & import('hono').TypedResponse<import('hono/utils/types').JSONValue, 403 | 409, 'json'> }> =>
       target.kind === 'account' ? { accountId: target.accountId } : createByoWorkspaceAccount(c, name);
 
-    const manifestPath = normalizeString(body.manifest_path ?? body.manifestPath) ?? 'kortix.yaml';
+    const manifestPath = manifest.path ?? 'kortix.yaml';
 
     // Token path: link an existing repo with a token, no GitHub App install
     // needed — either a caller-supplied token (the seamless `kortix ship` flow

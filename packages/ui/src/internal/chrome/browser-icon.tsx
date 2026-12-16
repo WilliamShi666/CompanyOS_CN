@@ -83,7 +83,7 @@ export function BrowserLogoTile({
     <span
       className={cn(
         LOGO_TILE_BACKGROUND,
-        'ring-border flex size-9 shrink-0 items-center justify-center rounded-sm ring-1 ring-inset',
+        'ring-border flex size-9 shrink-0 items-center justify-center rounded-md ring-1 ring-inset',
         className,
       )}
     >

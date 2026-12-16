@@ -20,7 +20,7 @@ import type { ReactNode } from 'react';
 /** The row every section draws: one height, one hover, one text edge. Its
  *  parent is a flex row (`<li className="flex">`) so `flex-1` fills it. */
 export const PANEL_ROW = cn(
-  'mx-1 flex h-8 flex-1 min-w-0 items-center gap-3 rounded-md px-2 text-left text-sm',
+  'mx-1 flex h-8 flex-1 min-w-0 items-center gap-3 rounded-lg px-2 text-left text-sm',
   'hover:bg-hover transition-colors duration-(--duration-fast) ease-out',
   'disabled:cursor-default disabled:hover:bg-transparent',
 );

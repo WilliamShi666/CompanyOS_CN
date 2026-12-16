@@ -29,6 +29,28 @@ export async function projectDriveAgents(projectId: string): Promise<string[]> {
   }
 }
 
+/**
+ * The project's enabled primary agents (`primary: true`, "Show in sidebar"):
+ * the agents that have their own folder (Bots, `kortix_v2_ux`). The roster is
+ * kept per manifest commit (`memoByCommit`): a mount plan reads it on every
+ * boot and every mount pass. An unreadable manifest lists none (fails closed:
+ * no agent folder mounts or reaches anyone).
+ */
+export async function projectPrimaryAgents(projectId: string): Promise<Set<string>> {
+  const [row] = await db.select().from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
+  if (!row) return new Set();
+  try {
+    const { specs } = await loadProjectAgents(row, { rethrowReadErrors: true, memoByCommit: true });
+    return new Set(specs.filter((s) => s.enabled && s.primary).map((s) => s.name));
+  } catch (err) {
+    logger.warn('[drives] agent manifest unreadable; no agent folder mounts', {
+      projectId,
+      error: err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300),
+    });
+    return new Set();
+  }
+}
+
 /** The project's agents `actor` may use. */
 export async function usableDriveAgents(actor: Actor | null, projectId: string): Promise<string[]> {
   if (!actor) return [];

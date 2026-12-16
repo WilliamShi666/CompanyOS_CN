@@ -88,7 +88,7 @@ export function ToolListRow({
         // free space, and the secondary detail parked on the right. A file list
         // and a source list are the same shape of thing — a set of results the
         // tool found — so they should not read as two different components.
-        'group flex items-center gap-2.5 rounded-sm px-2 py-2 transition-colors duration-150',
+        'group flex items-center gap-2.5 rounded-md px-2 py-2 transition-colors duration-150',
         disabled
           ? 'cursor-default opacity-70'
           : onClick

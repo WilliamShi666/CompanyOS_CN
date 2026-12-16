@@ -3,9 +3,10 @@
  * session's harness reads (`KORTIX_COMPILED_AGENT_CONFIG`). The project
  * registers skills, tools, commands and extensions; each agent is one block of
  * behavior that enables registered things by name. Every grant compiles to
- * something a harness enforces: `skills` and `subagents` own
- * `permission.skill` / `permission.task`, `commands` becomes each command's
- * `agents`, `extensions` the agent's list. Only declared agents run.
+ * something a harness enforces: `skills` owns `permission.skill`, `commands`
+ * becomes each command's `agents`, `extensions` the agent's list. Only
+ * declared agents run. Which other agents an agent may call is no grant: the
+ * API decides each call (the agent boundary's `@call` rules).
  *
  * `compileAgentConfig` is pure — no I/O, no DB. The `resolve…ForSession`
  * functions are the I/O half: they read kortix.yaml and the prompt files at
@@ -173,10 +174,11 @@ export function compileAgentConfig(
 }
 
 /**
- * Compile one selected agent for a restricted session: that agent, the
- * subagents it may start (transitively), and only the commands and extensions
- * those agents enable. A selected agent that is missing, off, or without its
- * prompt file throws `CompileAgentConfigError`.
+ * Compile one selected agent for a restricted session: that agent alone, and
+ * only the commands and extensions it enables. Another agent it calls runs in
+ * its own session with its own config (the agent boundary's `@call` decides).
+ * A selected agent that is missing, off, or without its prompt file throws
+ * `CompileAgentConfigError`.
  */
 export function compileSelectedAgentConfig(
   manifest: Record<string, unknown>,
@@ -324,24 +326,6 @@ function promptText(files: Record<string, string>, path: string, where: string, 
   return null;
 }
 
-/** The declared agents any agent may start as subagents: every enabled agent, whatever its `mode`. */
-function subagentPool(blocks: Record<string, AgentBlockV3>): string[] {
-  return Object.entries(blocks)
-    .filter(([, block]) => block.enabled !== false)
-    .map(([name]) => name);
-}
-
-/**
- * The subagents `name` may start. `all` and `{ exclude }` select from `pool`
- * without `name` itself; a list is taken as written. One pass over the grant,
- * so the compile's cost grows with what it writes, never with agents × agents
- * for a short list.
- */
-function grantedSubagents(value: unknown, pool: string[], name: string): string[] {
-  const granted = grantedNames(value, pool);
-  return Array.isArray(value) && !isEveryGrant(value) ? granted : granted.filter((other) => other !== name);
-}
-
 function compileManifest(
   manifest: Record<string, unknown>,
   files: Record<string, string>,
@@ -356,24 +340,18 @@ function compileManifest(
   const skillNames = [...KORTIX_SKILL_NAMES, ...Object.keys(skills)];
   const commandNames = Object.keys(commands);
   const extensionNames = Object.keys(extensions);
-  const pool = subagentPool(blocks);
 
   let names = Object.keys(blocks);
   if (selected !== undefined) {
     if (!blocks[selected]) throw new CompileAgentConfigError(`Agent "${selected}" is not declared.`, selected);
     if (blocks[selected]!.enabled === false) throw new CompileAgentConfigError(`Agent "${selected}" is disabled.`, selected);
-    const reach = new Set([selected]);
-    for (const name of reach) {
-      for (const sub of grantedSubagents(blocks[name]!.subagents, pool, name)) reach.add(sub);
-    }
-    names = names.filter((name) => reach.has(name));
+    names = [selected];
   }
 
   const agent: Record<string, CompiledAgentEntry> = {};
   for (const name of names) {
     agent[name] = compileAgent(name, blocks[name]!, files, issues, {
       skills: skillNames,
-      subagents: grantedSubagents(blocks[name]!.subagents, pool, name),
       extensions: extensionNames,
     });
     const network = compiledNetwork(manifest, name);
@@ -454,8 +432,8 @@ function compileAgent(
   block: AgentBlockV3,
   files: Record<string, string>,
   issues: ManifestIssue[],
-  /** `skills` and `extensions`: the registered names. `subagents`: the agents this one may start (`grantedSubagents`). */
-  universe: { skills: string[]; subagents: string[]; extensions: string[] },
+  /** `skills` and `extensions`: the registered names. */
+  universe: { skills: string[]; extensions: string[] },
 ): CompiledAgentEntry {
   if (block.enabled === false) return { disable: true };
   // `mode` is the wire's visibility field (the runtime state lists it): `primary`, else `all`.
@@ -479,8 +457,7 @@ function compileAgent(
 
   // Omitted permission is `allow`: a tool never waits for an answer unless the agent says `ask`.
   // `"*"` and `all` as an action are `allow`: the harness sees only allow, ask and deny.
-  let permission = withPermissionRule(normalizePermissionConfig(block.permission) ?? 'allow', 'skill', skillsRule(block.skills, universe.skills));
-  permission = withPermissionRule(permission, 'task', allowlistRule(universe.subagents));
+  const permission = withPermissionRule(normalizePermissionConfig(block.permission) ?? 'allow', 'skill', skillsRule(block.skills, universe.skills));
   out.permission = orderPermissionRules(denyToolsBehindDeniedPermission(permission));
 
   const extensions = grantedNames(block.extensions, universe.extensions);
@@ -952,4 +929,26 @@ export async function resolveSelectedAgentConfigForSession(
   const compiled = JSON.stringify(compileSelectedAgentConfig(usable, agentName, await readPromptFiles(project, usable, found.commit ?? ref, found.legacy?.overlay, options.maxPromptChars), [...issues]));
   rememberCompiled(key, { raw: usable, compiled });
   return compiled;
+}
+
+/**
+ * Give `options.onManifest` the workspace-level part of the manifest at
+ * `baseRef`, and compile nothing: for a session that runs no agent's
+ * compile (Drive-style Access Plan A5.1: a view-mode session of no agent, or
+ * a `view:*` owner who reads no root manifest). The observer sees what the
+ * project applies (`usableManifest`) without `agents` and `default_agent`:
+ * the default environment's `repos` and `setup`, the root `env.required`.
+ * Nothing of one agent's own (its environment, pi packages, codemode,
+ * context) reaches it. No observer: no read. A read failure throws, as a
+ * compile's.
+ */
+export async function observeWorkspaceManifest(project: GitBackedProject, baseRef: string | null | undefined, options: CompileReadOptions = {}): Promise<void> {
+  const observe = options.onManifest;
+  if (!observe) return;
+  const ref = baseRef?.trim() || project.defaultBranch;
+  const found = await findManifestForCompile(project, ref, options);
+  if (!found) return;
+  const usable = compiledAt(commitKey(project, found, '*'))?.raw ?? applyManifest(found, {}).usable;
+  const { agents: _agents, default_agent: _defaultAgent, ...workspace } = usable;
+  observe(workspace);
 }

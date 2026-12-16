@@ -164,7 +164,7 @@ describe("the route checks the write path does not repeat hold an agent's change
       ROSTER.replace(
         '  narrow:\n    tools: "*"\n    kortix_permissions: [project.agent.write]\n    connectors: []\n',
         '  narrow:\n    tools: "*"\n    kortix_permissions: [project.agent.write]\n    connectors: [side-conn]\n',
-      ) + 'connectors:\n  - slug: side-conn\n    provider: mcp\n    url: http://127.0.0.1:9/mcp\n    policy_sets:\n      synthetic:\n        description: Synthetic policy\n';
+      ) + '  - slug: side-conn\n    provider: mcp\n    url: http://127.0.0.1:9/mcp\n    policy_sets:\n      synthetic:\n        description: Synthetic policy\n';
     const { w, writers } = await fx.served({}, {}, SETS);
     const { bearer } = await fx.agentSession(w, writers.ownerId, ['project.agent.write']);
     const base = fx.headOf(w);
@@ -185,7 +185,7 @@ describe("the route checks the write path does not repeat hold an agent's change
       ROSTER.replace(
         '  narrow:\n    tools: "*"\n    kortix_permissions: [project.agent.write]\n    connectors: []\n',
         '  narrow:\n    tools: "*"\n    kortix_permissions: [project.agent.write]\n    connectors: [side-conn]\n    policy_sets:\n      side-conn: synthetic\n',
-      ) + 'connectors:\n  - slug: side-conn\n    provider: mcp\n    url: http://127.0.0.1:9/mcp\n    policy_sets:\n      synthetic:\n        description: Synthetic policy\n';
+      ) + '  - slug: side-conn\n    provider: mcp\n    url: http://127.0.0.1:9/mcp\n    policy_sets:\n      synthetic:\n        description: Synthetic policy\n';
     const { w, writers } = await fx.served({}, {}, SET);
     const { bearer } = await fx.agentSession(w, writers.ownerId, ['project.agent.write']);
     const base = fx.headOf(w);

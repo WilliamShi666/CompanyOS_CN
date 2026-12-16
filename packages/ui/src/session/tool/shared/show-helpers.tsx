@@ -257,7 +257,7 @@ export { ServicePreviewViewport, useServicePreview };
  * to open it larger, no route into the panel. The content was there and the
  * actions were not — which is the half that makes an artifact usable.
  *
- * Same shape as its sibling on purpose: ghost `icon-sm` controls, then one
+ * Same shape as its sibling on purpose: ghost `icon` controls, then one
  * `secondary xs` button carrying the primary action, so the two kinds of show
  * header read as one component with two payloads rather than two designs.
  */
@@ -316,7 +316,7 @@ export function ShowFileActions({
 
   const previewButton = !inPanel && (
     <Hint label={tI18nComplete.raw('textbb59775ca8ea')} side="top">
-      <Button type="button" onClick={openInPanel} size="xs" className="active:scale-[0.96]">
+      <Button type="button" onClick={openInPanel} className="active:scale-[0.96]">
         {tI18nComplete.raw('text324b134f57c7')}
       </Button>
     </Hint>
@@ -539,7 +539,7 @@ export function ShowCarouselTabs({
               title={showHoverDetails(item) ? undefined : item.title || label}
               onClick={() => onSelect(i)}
               className={cn(
-                'flex h-7 shrink-0 items-center gap-1.5 rounded-sm px-2 text-xs font-medium',
+                'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium',
                 'transition-[background-color,color,transform] active:scale-[0.96]',
                 '[&>svg]:size-3.5',
                 active

@@ -140,7 +140,7 @@ function InfinityOffIcon({ color, size }: { color: string; size: number }) {
         viewBox="0 0 24 24"
         style={{ position: 'absolute', left: 0, top: 0 }}
       >
-        <Line x1={22} y1={2} x2={2} y2={22} stroke={color} strokeWidth={2} strokeLinecap="round" />
+        <Line x1={22} y1={2} x2={2} y2={22} stroke={color} strokeWidth={1.5} strokeLinecap="round" />
       </Svg>
     </View>
   );

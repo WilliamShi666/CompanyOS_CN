@@ -1,5 +1,6 @@
 import {
   MANIFEST_FILENAME,
+  MANIFEST_YAML_OPTIONS,
   fixManifestText,
   type ManifestIssue,
   ManifestImportError,
@@ -24,6 +25,7 @@ import { stringify as stringifyYaml } from 'yaml';
 import { type GitBackedProject, type MirrorRefresh, findLastGoodManifestCommit, readManifestFromRepo, resolveRemoteBranchTip } from './git';
 import { isTransientGitMirrorError, staleMirrorManifestFallbackEnabled } from './git/mirror';
 import type { ManifestFallback, ParsedManifest } from './trigger-types';
+import { agentFileWrites } from './agent-files';
 
 /** Where the manifest lives (`kortix.yaml`, or `kortix.yml`). */
 export { MANIFEST_FILENAME };
@@ -287,7 +289,6 @@ export function synthesizeBlankManifest(project: {
           primary: true,
           // `"*"`: every name, kortix.yaml's canonical spelling (a first write commits this block).
           skills: EVERY_GRANT,
-          subagents: EVERY_GRANT,
           commands: EVERY_GRANT,
           extensions: EVERY_GRANT,
           connectors: EVERY_GRANT,
@@ -503,7 +504,7 @@ function changedKeyEdits(source: string, item: YamlSeqItemView, wanted: Record<s
   const indent = ' '.repeat(firstKey[0] - lineStart(source, firstKey[0]));
   const isScalar = (value: unknown) => value === undefined || value === null || ['string', 'number', 'boolean'].includes(typeof value);
   const oneLine = (value: unknown): string | null => {
-    const text = stringifyYaml(value).trimEnd();
+    const text = stringifyYaml(value, MANIFEST_YAML_OPTIONS).trimEnd();
     return text.includes('\n') ? null : text;
   };
   const edits: TextEdit[] = [];
@@ -547,9 +548,10 @@ function changedKeyEdits(source: string, item: YamlSeqItemView, wanted: Record<s
  *  CLI's renderYamlSequenceItem emits. Continuation lines carry two extra
  *  spaces for the `- ` marker. Ends with a newline. */
 function renderTriggerEntry(entry: Record<string, unknown>, indent: string): string {
-  // Never an alias: kortix.yaml's readers refuse one.
-  const lines = stringifyYaml(entry, { aliasDuplicateObjects: false }).trimEnd().split('\n');
-  return lines.map((line, i) => `${indent}${i === 0 ? '- ' : '  '}${line}\n`).join('');
+  // A multi-line prompt is a literal block, never folded; never an alias (`MANIFEST_YAML_OPTIONS`).
+  const lines = stringifyYaml(entry, MANIFEST_YAML_OPTIONS).trimEnd().split('\n');
+  // A blank line is a blank line of a block scalar: it stays empty, no trailing spaces.
+  return lines.map((line, i) => (line === '' ? '\n' : `${indent}${i === 0 ? '- ' : '  '}${line}\n`)).join('');
 }
 
 /** The desired list cannot be spliced anywhere (the file has no `triggers`
@@ -767,11 +769,20 @@ export class ConfigServedFromVolumeError extends ManifestWriteRefusedError {
     readonly projectId: string,
     readonly paths: readonly string[],
   ) {
-    super(
-      `This workspace is served from its config volume, so a config change to the default branch is not available yet (${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ', …' : ''}).`,
-    );
+    super(servedFromVolumeMessage(paths));
     this.name = 'ConfigServedFromVolumeError';
   }
+}
+
+/**
+ * The sentence of {@link ConfigServedFromVolumeError}: the first five of
+ * `paths`, and `unnamed` refused paths more by count only (a reader in view
+ * mode does not read them: change-request-merge.ts `servedFromVolumeRefusal`).
+ */
+export function servedFromVolumeMessage(paths: readonly string[], unnamed = 0): string {
+  const named = paths.length > 0 ? `${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ', …' : ''}` : '';
+  const counted = unnamed > 0 ? `${unnamed} ${unnamed === 1 ? 'file' : 'files'} you cannot read here` : '';
+  return `This workspace is served from its config volume, so a config change to the default branch is not available yet (${[named, counted].filter(Boolean).join(', ')}).`;
 }
 
 /**
@@ -806,6 +817,9 @@ export function manifestWrites(manifest: ParsedManifest, fallbackPath?: string):
   const deletes = (manifest.legacy?.deletes ?? []).filter((path) => !written.has(path));
   // A healed legacy root is written exactly as `kortix validate --fix` writes it.
   const rootContent = (raw: Record<string, unknown>) => (manifest.legacy ? renderManifest(raw) : serializeManifest({ ...manifest, raw }));
+  // Drive-style access: an edit that adds or removes an agent saves each agent in its own file. Any other edit saves as below.
+  const placed = manifest.agentFiles && !manifest.legacy ? agentFileWrites(manifest, rootPath, manifestAsRead(manifest), rootContent) : null;
+  if (placed) return { files: placed.files, alsoExpect: placed.alsoExpect, deletes: [...deletes, ...placed.deletes] };
   if (!manifest.imports) {
     return { files: [{ path: rootPath, content: rootContent(manifest.raw) }, ...healed], alsoExpect: [], deletes };
   }

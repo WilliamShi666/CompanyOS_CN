@@ -7,7 +7,7 @@
 import { logger } from '../lib/logger';
 import { config } from '../config';
 import { runWorkerTick } from '../shared/audit-scope';
-import { runJobBatch } from '../shared/job-queue';
+import { REPLICA_JOB_SLOTS, resumeImmediateClaims, runJobBatch, stopImmediateClaims } from '../shared/job-queue';
 import { onSessionSearchIndex } from '../shared/pg-broadcast';
 // Registers the approved held-call run and session-search index handlers on this replica.
 import '../connectors/held-call-run';
@@ -29,7 +29,7 @@ async function tick(): Promise<void> {
   timer = null;
   let delay = IDLE_MS;
   try {
-    await runWorkerTick('job-queue', () => runJobBatch(4, { wait: false, onSlotFree: wake }));
+    await runWorkerTick('job-queue', () => runJobBatch(REPLICA_JOB_SLOTS, { wait: false, onSlotFree: wake }));
   } catch (error) {
     logger.error('[job-queue] tick failed', { error: String(error) });
   }
@@ -59,12 +59,15 @@ export function startJobWorker(): void {
   if (!stopped) return;
   stopped = false;
   onSessionSearchIndex(() => wake());
+  resumeImmediateClaims();
   timer = setTimeout(tick, IDLE_MS);
 }
 
 export function stopJobWorker(): void {
   stopped = true;
   onSessionSearchIndex(null);
+  // A job that settles during the drain claims nothing after it either.
+  stopImmediateClaims();
   if (timer) clearTimeout(timer);
   timer = null;
 }

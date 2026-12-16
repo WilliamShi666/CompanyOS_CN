@@ -226,7 +226,7 @@ function AddMembersForm({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon"
                     className="text-muted-foreground size-5"
                     aria-label={t('unpick', { member: row.name })}
                     disabled={pending}
@@ -239,7 +239,7 @@ function AddMembersForm({
             ))}
           </ul>
         ) : null}
-        <div className="border-border overflow-hidden rounded-md border">
+        <div className="border-border overflow-hidden rounded-lg border">
           <InputGroupSearch className="border-b">
             <InputGroupSearchIcon>
               <MagnifyingGlassIcon />
@@ -266,7 +266,7 @@ function AddMembersForm({
               <div className="flex flex-col items-center gap-3 px-3 py-6">
                 <p className="text-muted-foreground text-center text-xs">{empty}</p>
                 {onInvite && !needle ? (
-                  <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={onInvite}>
+                  <Button type="button" variant="outline" className="gap-1.5" onClick={onInvite}>
                     <EnvelopeSimpleIcon aria-hidden className="size-3.5 shrink-0" />
                     {t('inviteByEmail')}
                   </Button>
@@ -295,8 +295,7 @@ function AddMembersForm({
         {onInvite ? (
           <Button
             type="button"
-            variant="transparent"
-            size="sm"
+            variant="ghost"
             className="text-muted-foreground hover:text-foreground h-auto p-0 text-xs font-normal"
             onClick={onInvite}
           >
@@ -306,7 +305,7 @@ function AddMembersForm({
           <span />
         )}
         <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row">
-          <Button type="button" variant="outline-ghost" onClick={onDone} disabled={pending}>
+          <Button type="button" variant="outline" onClick={onDone} disabled={pending}>
             {t('cancel')}
           </Button>
           <Button type="button" onClick={submit} disabled={picked.length === 0 || pending} aria-busy={pending || undefined}>
@@ -326,7 +325,6 @@ export function JoinChannelButton({ projectId, space }: { projectId: string; spa
   const name = space.slug ?? space.name;
   return (
     <Button
-      size="sm"
       variant="secondary"
       className="shrink-0"
       disabled={join.isPending}

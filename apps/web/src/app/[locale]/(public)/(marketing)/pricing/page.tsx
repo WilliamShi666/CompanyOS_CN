@@ -1,7 +1,7 @@
 'use client';
 
 import Link from '@/components/site-link';
-import type { PricingPlan, PricingPlanId } from '@/features/billing/pricing-plans';
+import { SIGNUP_TRIAL_TERMS, type PricingPlan, type PricingPlanId } from '@/features/billing/pricing-plans';
 import { usePricingPlans } from '@/features/billing/use-pricing-plans';
 import { useRequestDemo } from '@/features/contact/request-demo-provider';
 import { useEnglishOnly } from '@/features/marketing/kit/english-only';
@@ -36,9 +36,20 @@ import { useState, type ReactNode } from 'react';
 
 const START_URL = '/signup';
 
+const NUMBER_FORMATS = new Map<string, Intl.NumberFormat>();
+function getNumberFormat(locale: string): Intl.NumberFormat {
+  let formatter = NUMBER_FORMATS.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale);
+    NUMBER_FORMATS.set(locale, formatter);
+  }
+  return formatter;
+}
+
 // Keyed by MARKETING plan id (display-only — see pricing-plans.ts). Never an
 // API tier key.
 const PLAN_CTAS: Record<PricingPlanId, { cta: string; href: string }> = {
+  trial: { cta: 'Sign up', href: START_URL },
   free: { cta: 'Get started', href: START_URL },
   credits: { cta: 'Get started', href: START_URL },
   enterprise: { cta: 'Request demo', href: '/enterprise' },
@@ -213,9 +224,12 @@ export default function PricingPage() {
   const tierCredits = monthlyCreditsForUsd(DEFAULT_TIER_USD);
   const bonusFirst = PLAN_BONUS_STEPS[PLAN_BONUS_STEPS.length - 1];
   const bonusTop = PLAN_BONUS_STEPS[0];
-  const count = (credits: number) => new Intl.NumberFormat(locale).format(credits);
+  const numberFormat = getNumberFormat(locale);
+  const count = (credits: number) => numberFormat.format(credits);
   const facts = {
-    freeCredits: new Intl.NumberFormat(locale).format(FREE_MONTHLY_CREDITS),
+    freeCredits: numberFormat.format(FREE_MONTHLY_CREDITS),
+    trialDays: SIGNUP_TRIAL_TERMS.days,
+    trialCredits: numberFormat.format(SIGNUP_TRIAL_TERMS.credits),
     creditsPerHour: DEFAULT_COMPUTE_CREDITS_PER_HOUR,
     rate: formatRateUsd(DEFAULT_COMPUTE_HOURLY_PRICE_USD, locale),
     credits: DEFAULT_COMPUTE_CREDITS_PER_HOUR,
@@ -224,7 +238,7 @@ export default function PricingPage() {
     spec: DEFAULT_COMPUTE_SPEC,
     fee: PLATFORM_FEE_PERCENT,
     tierUsd: formatWholeUsd(DEFAULT_TIER_USD, locale),
-    hours: new Intl.NumberFormat(locale).format(agentHoursForCredits(tierCredits)),
+    hours: numberFormat.format(agentHoursForCredits(tierCredits)),
     minUsd: formatWholeUsd(CREDITS_PLAN_MIN_USD, locale),
     minCredits: count(monthlyCreditsForUsd(CREDITS_PLAN_MIN_USD)),
     maxUsd: formatWholeUsd(CREDITS_PLAN_MAX_USD, locale),
@@ -395,7 +409,7 @@ export default function PricingPage() {
                 id={item.id}
                 className="group scroll-mt-16 py-6 first:pt-0 last:pb-0"
               >
-                <summary className="text-foreground outline-ring flex w-full cursor-pointer list-none items-start justify-between rounded-sm text-left text-lg select-none focus-visible:outline-2 focus-visible:outline-offset-4 [&::-webkit-details-marker]:hidden">
+                <summary className="text-foreground outline-ring flex w-full cursor-pointer list-none items-start justify-between rounded-md text-left text-lg select-none focus-visible:outline-2 focus-visible:outline-offset-4 [&::-webkit-details-marker]:hidden">
                   <span className="pr-8 text-pretty">{item.question}</span>
                   <PlusIcon
                     aria-hidden

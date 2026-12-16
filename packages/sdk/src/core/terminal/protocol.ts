@@ -227,7 +227,23 @@ export interface TerminalPongMessage {
   n: number;
 }
 
-export type TerminalServerMessage = TerminalStartMessage | TerminalExitMessage | TerminalPongMessage;
+/**
+ * The interactive shell ended and the daemon started a new one in the same
+ * terminal. The connection stays open and the bytes continue: a line that
+ * says so, then the new shell's prompt. A client that only knows the messages
+ * above ignores it and keeps working.
+ */
+export interface TerminalRestartMessage {
+  t: 'restart';
+  code: number | null;
+  signal: string | null;
+}
+
+export type TerminalServerMessage =
+  | TerminalStartMessage
+  | TerminalExitMessage
+  | TerminalPongMessage
+  | TerminalRestartMessage;
 
 export interface TerminalResizeMessage {
   t: 'resize';
@@ -292,6 +308,11 @@ export function parseTerminalServerMessage(text: string): TerminalServerMessage 
     if (m.code !== null && !isCount(m.code)) return null;
     if (m.signal !== null && typeof m.signal !== 'string') return null;
     return { t: 'exit', code: m.code, signal: m.signal };
+  }
+  if (m.t === 'restart') {
+    if (m.code !== null && !isCount(m.code)) return null;
+    if (m.signal !== null && typeof m.signal !== 'string') return null;
+    return { t: 'restart', code: m.code, signal: m.signal };
   }
   if (m.t === 'pong') return isCount(m.n) ? { t: 'pong', n: m.n } : null;
   return null;

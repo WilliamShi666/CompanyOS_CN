@@ -73,6 +73,23 @@ function describe(op: OperationDescriptor): string {
   return `${lines.filter((l, i) => l !== '' || i === 3).join('\n')}\n`;
 }
 
+/** Global flags that take a value; a leading one is lifted behind the command (command-argv.ts). */
+const VALUE_FLAGS = new Set(['--host', '--project', '--workspace']);
+
+/** The search words of `kortix ops`: every argument but flags and a value flag's value. */
+function searchWords(argv: string[]): string[] {
+  const words: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg.startsWith('--')) {
+      if (VALUE_FLAGS.has(arg)) i++;
+      continue;
+    }
+    words.push(arg.toLowerCase());
+  }
+  return words;
+}
+
 /** `kortix ops [words…]`, `kortix ops describe <id>`. */
 export async function runOps(argv: string[]): Promise<number> {
   if (argv[0] === 'describe') {
@@ -86,7 +103,7 @@ export async function runOps(argv: string[]): Promise<number> {
     return 0;
   }
   const json = argv.includes('--json');
-  const words = argv.filter((a) => !a.startsWith('--')).map((w) => w.toLowerCase());
+  const words = searchWords(argv);
   const ops = listOperations().filter((op) => {
     const text = `${op.id} ${op.summary ?? ''} ${op.path}`.toLowerCase();
     return words.every((w) => text.includes(w));

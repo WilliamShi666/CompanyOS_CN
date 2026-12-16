@@ -153,7 +153,7 @@ export function AppReleasesPanel({
                     type="button"
                     aria-expanded={open}
                     onClick={() => toggleRun(item.key)}
-                    className="hover:bg-muted/50 focus-visible:ring-ring flex h-13 items-center gap-3 rounded-md px-2 text-left focus-visible:ring-2 focus-visible:outline-none"
+                    className="hover:bg-muted/50 focus-visible:ring-ring flex h-13 items-center gap-3 rounded-lg px-2 text-left focus-visible:ring-2 focus-visible:outline-none"
                   >
                     <span className="text-muted-foreground flex w-8 shrink-0 items-center">
                       {open ? <CaretDownIcon className="size-4" /> : <CaretRightIcon className="size-4" />}
@@ -212,7 +212,7 @@ function LiveRelease({
   return (
     <section className="flex flex-col gap-2">
       <h3 className="text-muted-foreground text-xs font-medium">{t.raw('textb1a7e40c2d01')}</h3>
-      <div className="bg-muted/40 flex flex-col gap-3 rounded-lg border p-4">
+      <div className="bg-muted/40 flex flex-col gap-3 rounded-xl border p-4">
         <div className="flex items-center gap-2">
           <span className="text-foreground font-mono text-sm font-medium">v{deployment.version}</span>
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -274,19 +274,19 @@ const ReleaseRow = memo(function ReleaseRow({
   // The action slot is fixed-width on every row so the age column lines up.
   const action =
     ready && canRollback ? (
-      <Button size="xs" variant="secondary" disabled={rollbackPending} onClick={() => onRollback(deployment)}>
+      <Button variant="secondary" disabled={rollbackPending} onClick={() => onRollback(deployment)}>
         {rollbackPending ? <Loading className="size-3.5 shrink-0" /> : null}
         {t.raw('texta76e13b98392')}
       </Button>
     ) : failed && !expanded ? (
-      <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => onToggle(deployment.deployment_id)}>
+      <Button variant="ghost" className="text-muted-foreground" onClick={() => onToggle(deployment.deployment_id)}>
         {t.raw('textb1a7e40c2d09')}
       </Button>
     ) : null;
 
   if (expanded) {
     return (
-      <li className="bg-muted/50 flex flex-col rounded-lg pb-2">
+      <li className="bg-muted/50 flex flex-col rounded-xl pb-2">
         {/* Same lanes as a closed row (age w-15, action w-20, gap-3), so
             opening a row moves nothing on its right edge. */}
         <div className="flex h-11 items-center gap-3 px-2">
@@ -295,7 +295,7 @@ const ReleaseRow = memo(function ReleaseRow({
             aria-expanded
             aria-label={`${toggleLabel} v${deployment.version}`}
             onClick={() => onToggle(deployment.deployment_id)}
-            className="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-3 rounded-md text-left focus-visible:ring-2 focus-visible:outline-none"
+            className="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:ring-2 focus-visible:outline-none"
           >
             <CaretDownIcon className="text-foreground size-4 shrink-0" aria-hidden />
             <span className="text-foreground w-8 shrink-0 font-mono text-sm">v{deployment.version}</span>
@@ -318,13 +318,13 @@ const ReleaseRow = memo(function ReleaseRow({
   }
 
   return (
-    <li className="hover:bg-muted/50 flex h-13 items-center gap-3 rounded-md px-2">
+    <li className="hover:bg-muted/50 flex h-13 items-center gap-3 rounded-lg px-2">
       <button
         type="button"
         aria-expanded={false}
         aria-label={`${toggleLabel} v${deployment.version}`}
         onClick={() => onToggle(deployment.deployment_id)}
-        className="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-3 rounded-md text-left focus-visible:ring-2 focus-visible:outline-none"
+        className="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:ring-2 focus-visible:outline-none"
       >
         <span className="text-foreground w-8 shrink-0 font-mono text-sm font-medium">v{deployment.version}</span>
         <span className="flex min-w-0 flex-1 flex-col">
@@ -370,7 +370,7 @@ function ReleaseLog({
     deployment.status === 'ready' && live && live.version > deployment.version ? live : null;
 
   return (
-    <div className="bg-background mx-2 flex flex-col gap-0.5 rounded-md border px-3 py-2.5">
+    <div className="bg-background mx-2 flex flex-col gap-0.5 rounded-lg border px-3 py-2.5">
       {detail.isLoading ? (
         <Loading className="text-muted-foreground" />
       ) : detail.isError ? (

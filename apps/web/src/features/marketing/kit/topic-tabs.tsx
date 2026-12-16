@@ -73,7 +73,7 @@ export function TopicTabs({
                   aria-selected={i === selected}
                   tabIndex={i === selected ? 0 : -1}
                   onClick={() => setSelected(i)}
-                  className="outline-ring duration-moderate w-full rounded-sm text-left opacity-50 transition-opacity ease-out hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-4 aria-selected:opacity-100"
+                  className="outline-ring duration-moderate w-full rounded-md text-left opacity-50 transition-opacity ease-out hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-4 aria-selected:opacity-100"
                 >
                   <h3 className="text-foreground text-base font-medium text-pretty">
                     {item.title}

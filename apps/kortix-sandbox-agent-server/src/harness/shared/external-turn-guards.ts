@@ -193,6 +193,8 @@ export function setWakeUp(run: readonly GuardMessage[]): boolean {
       if (normalizeGuardToolName(block.name) === 'kortix_schedules') {
         return WAKE_ACTIONS.has(String(block.arguments?.action ?? ''))
       }
+      // A Bot task's own reminder (`task-plan.ts`).
+      if (normalizeGuardToolName(block.name) === 'schedule') return true
       return WAKE_COMMAND.test(callText(block))
     }),
   )

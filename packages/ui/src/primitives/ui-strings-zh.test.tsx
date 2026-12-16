@@ -294,15 +294,64 @@ describe('@kortix/ui primitives UiStrings localization', () => {
   });
 
   test('renders EmojiPicker in Chinese when mounted under UiProvider', async () => {
-    const el = await mountNode(
-      <UiProvider strings={ZH_UI_STRINGS}>
-        <EmojiPicker onEmojiSelect={() => {}} />
-      </UiProvider>,
-    );
-    const input = el.querySelector('input');
-    expect(input?.getAttribute('aria-label')).toBe('搜索表情');
-    expect(input?.getAttribute('placeholder')).toBe('搜索表情…');
-    expect(el.textContent).toContain('选择一个表情');
+    const syntheticEmojiData = [
+      {
+        emoji: '😀',
+        label: 'grinning face',
+        group: 0,
+        subgroup: 0,
+        version: 1,
+        tags: ['smile', 'happy'],
+      },
+    ];
+    const syntheticEmojiMessages = {
+      groups: [{ key: 'smileys-emotion', message: 'smileys & emotion', order: 0 }],
+      subgroups: [{ key: 'country-flag', message: 'country flag', order: 99 }],
+      skinTones: [
+        { key: 'light', message: 'light skin tone' },
+        { key: 'medium-light', message: 'medium-light skin tone' },
+        { key: 'medium', message: 'medium skin tone' },
+        { key: 'medium-dark', message: 'medium-dark skin tone' },
+        { key: 'dark', message: 'dark skin tone' },
+      ],
+    };
+    const originalFetch = globalThis.fetch;
+    win.localStorage.clear();
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/emojibase/en/data.json')) {
+        return new Response(JSON.stringify(syntheticEmojiData), {
+          status: 200,
+          headers: { 'content-type': 'application/json', etag: '"synthetic-data-v1"' },
+        });
+      }
+      if (url.endsWith('/emojibase/en/messages.json')) {
+        return new Response(JSON.stringify(syntheticEmojiMessages), {
+          status: 200,
+          headers: { 'content-type': 'application/json', etag: '"synthetic-messages-v1"' },
+        });
+      }
+      throw new Error(`Unexpected fetch URL in EmojiPicker test: ${url}`);
+    }) as typeof fetch;
+
+    try {
+      const el = await mountNode(
+        <UiProvider strings={ZH_UI_STRINGS}>
+          <EmojiPicker onEmojiSelect={() => {}} />
+        </UiProvider>,
+      );
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      const input = el.querySelector('input');
+      expect(input?.getAttribute('aria-label')).toBe('搜索表情');
+      expect(input?.getAttribute('placeholder')).toBe('搜索表情…');
+      expect(el.textContent).toContain('选择一个表情');
+    } finally {
+      globalThis.fetch = originalFetch;
+      win.localStorage.clear();
+    }
   });
 
   test('renders MermaidRenderer loading & controls in Chinese', async () => {

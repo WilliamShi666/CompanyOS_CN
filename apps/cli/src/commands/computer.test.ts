@@ -7,8 +7,11 @@ import {
   agentHome,
   agentRunner,
   connectArgv,
+  computerActionArgv,
   connectThisComputer,
+  readAccessRequest,
   readComputerHere,
+  runComputerAction,
   runComputer,
   type ComputerDeps,
   type RunResult,
@@ -353,8 +356,11 @@ describe('this computer for a host, from the agent files only', () => {
     expect(read(PAIRED_FILES)).toEqual({
       kind: 'connected',
       apiUrl: 'https://api.example.test/v1/tunnel',
+      tunnelId: 'tun-1',
       state: 'online',
       access: 'ask',
+      grantedUntil: null,
+      keepAwake: false,
       capabilities: ['filesystem', 'desktop'],
     });
   });
@@ -420,5 +426,108 @@ describe('connectThisComputer', () => {
     expect(result.code).toBe(2);
     expect(result.error).toContain('This runs in a Kortix session.');
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('control: the desktop tray\'s agent commands, for the TUI and the CLI', () => {
+  test('each action is the agent command the tray runs', () => {
+    expect(computerActionArgv({ kind: 'access', mode: 'ask' })).toEqual(['access', 'ask', '--json']);
+    expect(computerActionArgv({ kind: 'allow', minutes: 1440 })).toEqual(['access', '--allow-for', '1440', '--json']);
+    expect(computerActionArgv({ kind: 'deny' })).toEqual(['access', '--deny', '--json']);
+    expect(computerActionArgv({ kind: 'revoke' })).toEqual(['access', '--revoke', '--json']);
+    expect(computerActionArgv({ kind: 'keep-awake', on: true })).toEqual(['keep-awake', 'on', '--json']);
+    expect(computerActionArgv({ kind: 'pause' })).toEqual(['stop']);
+    expect(computerActionArgv({ kind: 'resume' })).toEqual(['start']);
+    expect(computerActionArgv({ kind: 'disconnect' })).toEqual(['logout', '--json']);
+  });
+
+  test('an action runs the desktop app\'s agent, captured, and reports ok', async () => {
+    const f = fake({ platform: 'darwin', paths: [MAC_EXEC, MAC_SCRIPT] });
+    expect(await runComputerAction(f.deps, { kind: 'access', mode: 'always' })).toEqual({ ok: true, error: null });
+    expect(f.calls[0]?.cmd).toEqual([MAC_EXEC, MAC_SCRIPT, 'access', 'always', '--json']);
+    expect(f.calls[0]?.inherit).toBe(false);
+  });
+
+  test('a failed action says why in one line', async () => {
+    const f = fake({ onPath: '/usr/local/bin/agent-tunnel', run: () => ({ code: 1, stdout: '{"error":"Not paired. Connect this computer first."}\n' }) });
+    expect(await runComputerAction(f.deps, { kind: 'pause' })).toEqual({ ok: false, error: 'Not paired. Connect this computer first.' });
+  });
+
+  test('inside a session, an action runs nothing', async () => {
+    const f = fake({ onPath: '/usr/local/bin/agent-tunnel', inSession: true });
+    const result = await runComputerAction(f.deps, { kind: 'deny' });
+    expect(result.ok).toBe(false);
+    expect(f.calls).toEqual([]);
+  });
+
+  test('a waiting request is read while it is fresh, and only then', () => {
+    const now = Date.parse('2026-12-07T21:00:00.000Z');
+    const request = { id: 'req-1', requestedAt: '2026-12-07T20:59:30.000Z', capability: 'filesystem', method: 'computer.link' };
+    const f = fake({ files: { [join(AGENT_HOME, 'access-request.json')]: request } });
+    expect(readAccessRequest(f.deps, now)).toEqual({ id: 'req-1', requestedAt: request.requestedAt, capability: 'filesystem', method: 'computer.link', change: false });
+    expect(readAccessRequest(f.deps, now + 61_000)).toBeNull();
+    expect(readAccessRequest(fake({}).deps, now)).toBeNull();
+  });
+});
+
+describe('the tray actions as subcommands', () => {
+  test('allow, deny, revoke, pause, resume and keep-awake run the agent command', async () => {
+    const f = fake({ onPath: '/usr/local/bin/agent-tunnel' });
+    expect(await runComputer(['allow', '60'], f.deps)).toBe(0);
+    expect(await runComputer(['allow'], f.deps)).toBe(0);
+    expect(await runComputer(['deny'], f.deps)).toBe(0);
+    expect(await runComputer(['revoke'], f.deps)).toBe(0);
+    expect(await runComputer(['pause'], f.deps)).toBe(0);
+    expect(await runComputer(['resume'], f.deps)).toBe(0);
+    expect(await runComputer(['keep-awake', 'on'], f.deps)).toBe(0);
+    expect(f.calls.map((call) => call.cmd.slice(1).join(' '))).toEqual([
+      'access --allow-for 60 --json',
+      'access --allow-for 1440 --json',
+      'access --deny --json',
+      'access --revoke --json',
+      'stop',
+      'start',
+      'keep-awake on --json',
+    ]);
+  });
+
+  test('a bad minutes value or keep-awake value fails with exit 2 and runs nothing', async () => {
+    const f = fake({ onPath: '/usr/local/bin/agent-tunnel' });
+    expect(await runComputer(['allow', '0'], f.deps)).toBe(2);
+    expect(await runComputer(['allow', '2000'], f.deps)).toBe(2);
+    expect(await runComputer(['keep-awake', 'maybe'], f.deps)).toBe(2);
+    expect(f.calls).toEqual([]);
+  });
+});
+
+describe('the agent inside the kortix binary', () => {
+  test('with KORTIX_BIN and no desktop app, kortix runs its own agent: no npx', async () => {
+    const f = fake({ env: { PATH: '/usr/bin', KORTIX_BIN: '/home/synthetic/.kortix/kortix' } });
+    expect(agentRunner(f.deps).prefix).toEqual(['/home/synthetic/.kortix/kortix', '__computer-agent']);
+    await runComputerAction(f.deps, { kind: 'access', mode: 'ask' });
+    expect(f.calls[0]?.cmd).toEqual(['/home/synthetic/.kortix/kortix', '__computer-agent', 'access', 'ask', '--json']);
+  });
+
+  test('the desktop app\'s agent still comes first', () => {
+    const f = fake({ platform: 'darwin', paths: [MAC_EXEC, MAC_SCRIPT], env: { KORTIX_BIN: '/usr/local/bin/kortix' } });
+    expect(agentRunner(f.deps).kind).toBe('desktop');
+  });
+});
+
+describe('the agent\'s own hints run as printed', () => {
+  test('access takes the agent\'s flags; anything else fails with exit 2', async () => {
+    const f = fake({ onPath: '/usr/local/bin/agent-tunnel' });
+    expect(await runComputer(['access', '--allow-for', '60'], f.deps)).toBe(0);
+    expect(await runComputer(['access', 'ask'], f.deps)).toBe(0);
+    expect(await runComputer(['access', '--deny'], f.deps)).toBe(0);
+    expect(await runComputer(['access', '--allow-for', 'soon'], f.deps)).toBe(2);
+    expect(await runComputer(['access', 'maybe'], f.deps)).toBe(2);
+    expect(f.calls.map((call) => call.cmd.slice(1).join(' '))).toEqual(['access --allow-for 60', 'access ask', 'access --deny']);
+  });
+
+  test('connect --reauth reaches the agent', async () => {
+    const f = fake({ onPath: '/usr/local/bin/agent-tunnel', auth: AUTH });
+    expect(await runComputer(['connect', '--reauth'], f.deps)).toBe(0);
+    expect(f.calls[0]?.cmd.slice(-1)).toEqual(['--reauth']);
   });
 });

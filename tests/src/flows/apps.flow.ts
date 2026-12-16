@@ -1015,6 +1015,17 @@ flow(
     // certificate for an App hostname. Unauthenticated by design (Caddy cannot
     // present a bearer token), so the contract that matters is: 200 ONLY for a
     // real App host, and no certificate for anything else.
+    //
+    // Each 200 for a new host spends one of the deployment's 20 new App names
+    // a week (apps/api/src/edge/certificate-names.ts). Kortix Cloud (dev,
+    // staging, prod) is a long-lived deployment that runs this flow in every
+    // release suite, and it issues no certificate through the gate: Cloudflare
+    // serves every App host from one wildcard pack. On 2026-12-11 the 21st
+    // staging run in 7 days got 404. So on Kortix Cloud the flow spends
+    // nothing: both mounts refuse a foreign host (403) and an unknown App host
+    // (404, read from the served Apps). Local and a self-host preview (a new
+    // deployment) also ask for the App's own host.
+    const kortixCloud = ["dev", "staging", "prod"].includes(ctx.env.target);
     const project = await ctx.fixtures.project({ managedGit: true });
     const owner = ctx.client.as(ctx.P.OWNER);
     const anon = ctx.client.as(ctx.P.ANON);
@@ -1039,27 +1050,31 @@ flow(
       appHost = new URL(created.url as string).hostname;
     });
 
-    await ctx.step("the App's own hostname is allowed to get a certificate", async () => {
-      const response = await anon.get("/v1/apps/edge/tls-check", {
-        query: { domain: appHost },
-      });
-      response.status(200).body().has("$.ok", true);
+    if (!kortixCloud) {
+      await ctx.step("the App's own hostname is allowed to get a certificate", async () => {
+        const response = await anon.get("/v1/apps/edge/tls-check", {
+          query: { domain: appHost },
+        });
+        response.status(200).body().has("$.ok", true);
 
-      const canonical = await anon.get("/v1/edge/tls-check", {
-        query: { domain: appHost },
+        const canonical = await anon.get("/v1/edge/tls-check", {
+          query: { domain: appHost },
+        });
+        canonical.status(200).body().has("$.ok", true);
       });
-      canonical.status(200).body().has("$.ok", true);
-    });
+    }
 
-    await ctx.step("a hostname that is not an App host is refused", async () => {
+    await ctx.step("a hostname that is not an App host is refused on both mounts", async () => {
       // Not the App base domain at all, and the bare route with no domain.
-      const foreign = await anon.get("/v1/apps/edge/tls-check", {
-        query: { domain: "totally-unrelated.example.com" },
-      });
-      foreign.status(403);
+      for (const path of ["/v1/apps/edge/tls-check", "/v1/edge/tls-check"] as const) {
+        const foreign = await anon.get(path, {
+          query: { domain: "totally-unrelated.example.com" },
+        });
+        foreign.status(403);
 
-      const missing = await anon.get("/v1/apps/edge/tls-check");
-      missing.status(403);
+        const missing = await anon.get(path);
+        missing.status(403);
+      }
     });
 
     await ctx.step("an App-shaped hostname for no such App is refused", async () => {
@@ -1073,10 +1088,12 @@ flow(
       if (unknownHost === appHost) {
         throw new Error(`could not derive an unknown App host from ${appHost}`);
       }
-      const response = await anon.get("/v1/apps/edge/tls-check", {
-        query: { domain: unknownHost },
-      });
-      response.status(local ? 200 : 404);
+      for (const path of ["/v1/apps/edge/tls-check", "/v1/edge/tls-check"] as const) {
+        const response = await anon.get(path, {
+          query: { domain: unknownHost },
+        });
+        response.status(local ? 200 : 404);
+      }
     });
 
     await ctx.step("delete the test App", async () => {

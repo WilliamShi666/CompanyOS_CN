@@ -52,7 +52,7 @@ function StatusNotice({
     <div role="status" className="flex flex-col items-center gap-3 py-8 text-center">
       <span
         className={cn(
-          'flex size-9 items-center justify-center rounded-sm ring-1',
+          'flex size-9 items-center justify-center rounded-md ring-1',
           tint.ring,
           tint.bg,
         )}
@@ -87,7 +87,7 @@ function LinkedText({ text }: { text: string }): ReactElement {
             title={part.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="group text-kortix-base focus-visible:ring-ring inline-flex max-w-full items-baseline gap-0.5 rounded-sm font-medium outline-none focus-visible:ring-2"
+            className="group text-kortix-base focus-visible:ring-ring inline-flex max-w-full items-baseline gap-0.5 rounded-md font-medium outline-none focus-visible:ring-2"
           >
             <span className="decoration-kortix-base/40 group-hover:decoration-kortix-base min-w-0 truncate underline underline-offset-2">
               {part.label}

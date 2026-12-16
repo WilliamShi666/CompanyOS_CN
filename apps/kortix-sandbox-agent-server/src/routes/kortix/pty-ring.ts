@@ -120,7 +120,14 @@ export class ByteRing {
     const earliest = this.end - maxBytes
     for (let i = this.indexOf(Math.max(earliest, this.base)); i < this.chunks.length; i++) {
       const chunk = this.chunks[i]!
-      if (chunk.offset < earliest || !chunk.startsAtBoundary) continue
+      if (!chunk.startsAtBoundary) continue
+      if (chunk.offset < earliest) {
+        // One read longer than the window holds `earliest`: the first newline
+        // after `earliest` in it ends a line, as in a later chunk.
+        const newline = chunk.bytes.indexOf(NEWLINE, earliest - chunk.offset)
+        if (newline >= 0) return chunk.offset + newline + 1
+        continue
+      }
       // The stream is outside any sequence here. A chunk right after a
       // newline starts a line; otherwise the first newline from here ends the
       // line this chunk starts inside.

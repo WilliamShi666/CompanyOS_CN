@@ -53,7 +53,7 @@ export function SessionGoalIndicator() {
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label={t('sessionChip')}
           className="relative"
           data-testid="session-goal-chip"
@@ -121,7 +121,7 @@ export function SessionGoalIndicator() {
         </div>
         {href ? (
           <div className="border-t px-4 py-2">
-            <Button asChild variant="ghost" size="sm" className="w-full justify-center">
+            <Button asChild variant="ghost" className="w-full justify-center">
               <HoverPrefetchLink href={href} onClick={() => setOpen(false)}>
                 {t('openGoal')}
               </HoverPrefetchLink>

@@ -38,6 +38,29 @@ export interface ComposerOptions {
   providerSecretPools?: Record<string, string[]>;
 }
 
+const ALLOWED_HARNESS_OPTION_KEYS: Record<HarnessId, ReadonlySet<string>> = {
+  pi: new Set(['codemode', 'context', 'subagent_isolation']),
+  'pi-minimal': new Set(['context', 'subagent_isolation']),
+  'claude-code': new Set(['permission_mode', 'max_turns', 'thinking_budget', 'subagent_isolation']),
+  codex: new Set(['approval_policy', 'sandbox_mode', 'reasoning_effort', 'subagent_isolation']),
+  'deepseek-harness': new Set(['mode', 'plugins', 'subagent_isolation']),
+  hermes: new Set(['profile', 'enabled_toolsets', 'approval_policy', 'subagent_isolation']),
+};
+
+function sanitizeHarnessOptionsForHarness(
+  harness: HarnessId,
+  options: HarnessOptions,
+): HarnessOptions {
+  const allowed = ALLOWED_HARNESS_OPTION_KEYS[harness];
+  const next: HarnessOptions = {};
+  for (const [key, value] of Object.entries(options)) {
+    if (!allowed.has(key)) continue;
+    if (harness === 'codex' && key === 'approval_policy' && value === 'accept-edits') continue;
+    next[key] = value;
+  }
+  return next;
+}
+
 /**
  * The voice call this composer offers in Send's place while nothing is typed
  * (`SessionChatInputProps.call`). `onCall` gets the composer's picks, as a send
@@ -74,6 +97,7 @@ export function ComposerChatInput({
   prefill,
   onPrefillApplied,
   aboveSlot,
+  cardTab,
   inputSlot,
   toolbarSlot,
   underbarPlacement,
@@ -144,6 +168,7 @@ export function ComposerChatInput({
   } | null;
   onPrefillApplied?: SessionChatInputProps['onPrefillApplied'];
   aboveSlot?: ReactNode;
+  cardTab?: ReactNode;
   inputSlot?: ReactNode;
   toolbarSlot?: ReactNode;
   underbarPlacement?: SessionChatInputProps['underbarPlacement'];
@@ -266,21 +291,34 @@ export function ComposerChatInput({
     ensureCompatibleModel(activeHarness);
   }, [harnessLocked, activeHarness, ensureCompatibleModel]);
 
-  const handleHarnessChange = useCallback(
-    (nextHarness: HarnessId) => {
-      if (controlledHarness === undefined) setInternalHarness(nextHarness);
-      onHarnessChange?.(nextHarness);
-      ensureCompatibleModel(nextHarness);
-    },
-    [controlledHarness, onHarnessChange, ensureCompatibleModel],
-  );
-
   const handleHarnessOptionsChange = useCallback(
     (nextOptions: HarnessOptions) => {
       if (controlledHarnessOptions === undefined) setInternalHarnessOptions(nextOptions);
       onHarnessOptionsChange?.(nextOptions);
     },
     [controlledHarnessOptions, onHarnessOptionsChange],
+  );
+
+  const handleHarnessChange = useCallback(
+    (nextHarness: HarnessId) => {
+      if (controlledHarness === undefined) setInternalHarness(nextHarness);
+      onHarnessChange?.(nextHarness);
+      if (nextHarness !== activeHarness) {
+        const sanitized = sanitizeHarnessOptionsForHarness(nextHarness, activeHarnessOptions);
+        if (Object.keys(sanitized).length !== Object.keys(activeHarnessOptions).length) {
+          handleHarnessOptionsChange(sanitized);
+        }
+      }
+      ensureCompatibleModel(nextHarness);
+    },
+    [
+      activeHarness,
+      activeHarnessOptions,
+      controlledHarness,
+      ensureCompatibleModel,
+      handleHarnessOptionsChange,
+      onHarnessChange,
+    ],
   );
   // A prefill that names an agent, model and effort (desktop Quick Entry) is
   // held back until they are this composer's selection, one per commit: the
@@ -422,7 +460,9 @@ export function ComposerChatInput({
     if (local.model.currentKey) o.model = local.model.currentKey;
     if (local.model.variant.current) o.variant = local.model.variant.current;
     o.harness = activeHarness;
-    const compactedHarnessOptions = compactHarnessOptions(activeHarnessOptions);
+    const compactedHarnessOptions = compactHarnessOptions(
+      sanitizeHarnessOptionsForHarness(activeHarness, activeHarnessOptions),
+    );
     if (compactedHarnessOptions) o.harness_options = compactedHarnessOptions;
     const newSessionScope = newSessionScopeRef.current;
     if (!sessionId && newSessionScope && newSessionScope.agentName === selectedAgentName) {
@@ -455,6 +495,7 @@ export function ComposerChatInput({
       prefill={deliveredPrefill}
       onPrefillApplied={onPrefillApplied}
       aboveSlot={aboveSlot}
+      cardTab={cardTab}
       inputSlot={inputSlot}
       toolbarSlot={combinedToolbarSlot}
       underbarPlacement={underbarPlacement}

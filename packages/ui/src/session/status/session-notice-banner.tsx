@@ -51,7 +51,7 @@ export function SessionNoticeBanner(props: SessionNoticeProps) {
     >
       {/* Solid ground under the banner's tinted fill, so the thread behind it
           never shows through. */}
-      <div className="bg-background pointer-events-auto w-full max-w-xl rounded-md shadow-xs">
+      <div className="bg-background pointer-events-auto w-full max-w-xl rounded-lg shadow-xs">
         <SessionNotice {...props} />
       </div>
     </div>

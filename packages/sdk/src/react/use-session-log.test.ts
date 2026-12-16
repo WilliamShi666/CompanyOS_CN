@@ -135,6 +135,31 @@ describe('useSessionLogThread on v2: throttleMs paces the thread', () => {
     expect(seen.at(-1)!.messages.at(-1)).toEqual(put(20));
   });
 
+  test('a native thread skips the v1 join until a local send arrives', () => {
+    const initial = page();
+    const id = initial.thread_id;
+    act(() => useSyncStore.getState().applySessionLogPage(SESSION, initial));
+    const build = useSyncStore.getState().buildSessionMessages;
+    let joins = 0;
+    const seen: Array<ReturnType<typeof useSessionLogThread>> = [];
+    useSyncStore.setState({ buildSessionMessages: (...args) => { joins++; return build(...args); } });
+    try {
+      render(() => {
+        seen.push(useSessionLogThread({ projectId: PROJECT, sessionId: SESSION }));
+        return null;
+      });
+      expect(seen.at(-1)?.messages).toEqual(initial.messages);
+      expect(joins).toBe(0);
+      const sent = { id: 'msg_local', sessionID: id, role: 'user', time: { created: 4102444800000 }, agent: 'build' };
+      const part = { id: 'prt_local', sessionID: id, messageID: sent.id, type: 'text', text: 'sending' };
+      act(() => useSyncStore.getState().optimisticAdd(id, sent as never, [part as never]));
+      expect(seen.at(-1)?.messages.at(-1)?.message_id).toBe(sent.id);
+      expect(joins).toBeGreaterThan(0);
+    } finally {
+      useSyncStore.setState({ buildSessionMessages: build });
+    }
+  });
+
   test('KRTX-2880: N streamed deltas inside one window run the transcript selector once per flush, not once per event', async () => {
     const root = log.threads[0]!;
     const target = root.messages.find((m) => m.blocks.some((b) => b.type === 'text'))!;
@@ -142,6 +167,9 @@ describe('useSessionLogThread on v2: throttleMs paces the thread', () => {
     const streamed = page();
     streamed.messages = streamed.messages.map((m) => (m.message_id === target.message_id ? { ...m, status: 'streaming' as const } : m));
     act(() => useSyncStore.getState().applySessionLogPage(SESSION, streamed));
+    // Keep the mixed v1/v2 selector active so its invocation count measures pacing.
+    const local = { id: 'msg_paced', sessionID: root.thread_id, role: 'user', time: { created: 4102444800000 }, agent: 'build' };
+    act(() => useSyncStore.getState().optimisticAdd(root.thread_id, local as never, []));
     const block = target.blocks.find((b) => b.type === 'text')!;
     const seen: Array<ReturnType<typeof useSessionLogThread>> = [];
     render(() => {
@@ -167,7 +195,9 @@ describe('useSessionLogThread on v2: throttleMs paces the thread', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 300));
     });
+    expect(selects).toBeGreaterThan(0);
     expect(selects).toBeLessThanOrEqual(3);
+    useSyncStore.setState({ buildSessionMessages: build });
     const text = (seen.at(-1)!.messages.find((m) => m.message_id === target.message_id)!.blocks.find((b) => b.id === block.id) as { text: string }).text;
     expect(text).toBe((block as { text: string }).text + Array.from({ length: 50 }, (_, i) => `d${i}`).join(''));
   });

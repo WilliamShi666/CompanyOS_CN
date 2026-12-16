@@ -6,6 +6,18 @@ import { OUTLINE } from './blume-components/outline';
 // The two docs outlines: blume-components/outline.ts.
 const sidebar = OUTLINE;
 
+// One face per weight and style, from docs-fonts/ (paths relative to apps/web).
+const faces = (file: string, weights: number[]) =>
+  weights.flatMap((weight) =>
+    (['normal', 'italic'] as const).map((style) => ({
+      src: `docs-fonts/${file}-latin-${weight}-${style}.woff2`,
+      weight,
+      style,
+    })),
+  );
+const INTER = { name: 'Inter', variants: faces('inter', [400, 500, 600, 700]) };
+const IBM_PLEX_MONO = { name: 'IBM Plex Mono', variants: faces('ibm-plex-mono', [400, 500, 600]) };
+
 // The docs render through Blume, not through the Next app. Nothing in
 // content/docs may import an app component: Blume built-ins and the tags
 // components.ts registers (blume-components/) only.
@@ -41,6 +53,11 @@ export default defineConfig({
   theme: {
     radius: 'md',
     mode: 'system',
+    // Blume's default fonts (Inter, IBM Plex Mono), as committed files. The
+    // default fetches them from Google on every build, and a fetch timeout
+    // failed the staging build twice on 2026-12-09. Same families, weights,
+    // styles and latin subset as that default (Fontsource 5, OFL).
+    fonts: { body: INTER, display: INTER, mono: IBM_PLEX_MONO },
   },
   logo: {
     href: '/docs',

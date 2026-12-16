@@ -23,9 +23,8 @@ the provider keys and bills the workspace's credits at each call's real cost.
 
 | Action | Use |
 |---|---|
-| `search` | Web search with an answer, results and images |
-| `scrape` | Up to 10 pages as markdown |
-| `map` | A site's URLs, then scrape the ones you need |
+| `web_search` | Web search with an answer, results and images |
+| `scrape_webpage` | Up to 10 pages as markdown |
 | `image_search` | Images with their source pages |
 | `find_tools` | The catalog, by what you need done; each tool has an id and its price in credits |
 | `describe_tool` | One tool's parameters and an example request |

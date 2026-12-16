@@ -19,6 +19,7 @@ import {
   connectorActions,
   connectorConnections,
   connectors,
+  projectMembers,
   projectSessions,
   projects,
   roleAssignments,
@@ -38,12 +39,13 @@ import { deleteFromView, insertIntoView } from './helpers/compat-views';
 import { localTestDatabaseUrl, removeSeeded, seedProject, seedSession, type SeededProject } from './helpers/integration-fixtures';
 
 const ADMIN = crypto.randomUUID();
+const MEMBER = crypto.randomUUID();
 const SLUG = 'kortix-vault';
 
 let project: SeededProject;
 let connectorId = '';
 let legacyShared = '';
-const tokens = { sales: '', support: '', admin: '' };
+const tokens = { sales: '', support: '', admin: '', member: '' };
 const serviceAccountOf = new Map<string, string>();
 const sessions: string[] = [];
 
@@ -110,6 +112,8 @@ beforeAll(async () => {
     .set({ repoUrl: 'file:///nonexistent/kortix-vault-accounts.git', metadata: { experimental: { agent_vault: true } } })
     .where(eq(projects.projectId, project.project_id));
   await insertIntoView(db, accountMembers, { accountId: project.account_id, userId: ADMIN, accountRole: 'owner' });
+  await insertIntoView(db, accountMembers, { accountId: project.account_id, userId: MEMBER, accountRole: 'member' });
+  await insertIntoView(db, projectMembers, { accountId: project.account_id, projectId: project.project_id, userId: MEMBER, projectRole: 'member' });
 
   const [connector] = await db
     .insert(connectors)
@@ -145,6 +149,7 @@ beforeAll(async () => {
   tokens.sales = await agentToken('sales');
   tokens.support = await agentToken('support');
   tokens.admin = (await createAccountToken({ accountId: project.account_id, userId: ADMIN, projectId: project.project_id, name: 'admin', agentGrant: null })).secretKey;
+  tokens.member = (await createAccountToken({ accountId: project.account_id, userId: MEMBER, projectId: project.project_id, name: 'member', agentGrant: null })).secretKey;
   clearAuthorizeCaches();
 });
 
@@ -158,6 +163,7 @@ afterAll(async () => {
   await db.delete(sessionSandboxes).where(inArray(sessionSandboxes.sessionId, sessions));
   await db.delete(projectSessions).where(inArray(projectSessions.sessionId, sessions));
   await db.delete(serviceAccounts).where(eq(serviceAccounts.accountId, project.account_id));
+  await deleteFromView(db, projectMembers, eq(projectMembers.projectId, project.project_id));
   await deleteFromView(db, accountMembers, eq(accountMembers.accountId, project.account_id));
   await removeSeeded([project]);
 });
@@ -194,14 +200,16 @@ describe('Kortix Vault: one vault per account, migrated PostgreSQL, real /call',
   });
 
   test('a person has a private vault, and reaches an agent vault once it is shared with them', async () => {
-    const own = await call(tokens.admin, 'list_items');
+    const own = await call(tokens.member, 'list_items');
     expect(own, JSON.stringify(own)).toMatchObject({ ok: true, account: { owner_type: 'member', label: 'Personal vault' } });
-    expect((await call(tokens.admin, 'list_items', {}, 'sales')).ok).not.toBe(true);
+    expect((await call(tokens.member, 'list_items', {}, 'sales')).ok).not.toBe(true);
+    // An owner reaches every shared account as a person (KRTX-5744).
+    expect(await call(tokens.admin, 'list_items', {}, 'sales')).toMatchObject({ ok: true, account: { label: 'sales' } });
 
     const sales = (await vaultRows()).find((r) => r.label === 'sales')!;
     const share = await request('POST', `/v1/workspaces/${project.project_id}/iam/assignments`, tokens.admin, {
       principal_type: 'user',
-      principal_id: ADMIN,
+      principal_id: MEMBER,
       role_key: 'agent-user',
       scope_type: 'project',
       scope_id: project.project_id,
@@ -211,11 +219,11 @@ describe('Kortix Vault: one vault per account, migrated PostgreSQL, real /call',
     expect(share.status, await share.clone().text()).toBeLessThan(300);
     clearAuthorizeCaches();
 
-    const shared = await call(tokens.admin, 'list_items', {}, 'sales');
+    const shared = await call(tokens.member, 'list_items', {}, 'sales');
     expect(shared).toMatchObject({ ok: true, account: { label: 'sales' } });
     expect(shared.output?.items?.map((i) => i.label)).toEqual(['shop.example.test (sales@example.test)']);
     // With two vaults reachable, the person's own stays the default.
-    expect(await call(tokens.admin, 'list_items')).toMatchObject({ ok: true, account: { label: 'Personal vault' } });
+    expect(await call(tokens.member, 'list_items')).toMatchObject({ ok: true, account: { label: 'Personal vault' } });
     // And the agent keeps running in its own vault, though the person now reaches it too.
     expect(await call(tokens.sales, 'list_items')).toMatchObject({ ok: true, account: { label: 'sales' } });
   });

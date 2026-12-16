@@ -366,7 +366,7 @@ export function PrincipalPicker({
     return (
       <div
         className={cn(
-          'bg-popover flex items-center gap-2.5 rounded-md border px-3 py-2',
+          'bg-popover flex items-center gap-2.5 rounded-lg border px-3 py-2',
           className,
         )}
       >
@@ -390,7 +390,6 @@ export function PrincipalPicker({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
           disabled={disabled}
           onClick={() => setEditing(true)}
         >
@@ -616,16 +615,16 @@ export function PrincipalPicker({
           {chips.map((chip) => (
             <span
               key={chip.key}
-              className="bg-muted text-foreground flex h-7 max-w-full items-center gap-1.5 rounded-sm pr-0.5 pl-1 text-sm"
+              className="bg-muted text-foreground flex h-7 max-w-full items-center gap-1.5 rounded-md pr-0.5 pl-1 text-sm"
             >
               {chip.leading}
               <span className="min-w-0 truncate">{chip.label}</span>
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-xs"
+                size="icon"
                 aria-label={`${tI18nComplete.raw('text83b12c2216ef')} ${chip.label}`}
-                className="text-muted-foreground hover:text-foreground size-6 shrink-0"
+                className="text-muted-foreground hover:text-foreground shrink-0"
                 onClick={(event) => {
                   event.stopPropagation();
                   pick(chip.target);
@@ -681,7 +680,7 @@ export function PrincipalPicker({
   }
 
   return (
-    <div className={cn('border-border overflow-hidden rounded-md border', className)}>
+    <div className={cn('border-border overflow-hidden rounded-lg border', className)}>
       <InputGroupSearch className="border-b">
         <InputGroupSearchIcon>
           <MagnifyingGlassIcon />
@@ -740,7 +739,7 @@ export function PickerRow({
       disabled={disabled}
       onClick={onSelect}
       className={cn(
-        'flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors',
+        'flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors',
         'disabled:cursor-not-allowed disabled:opacity-50',
         selected ? 'bg-primary/[0.06]' : highlighted ? 'bg-muted/50' : 'hover:bg-muted/50',
       )}

@@ -38,7 +38,7 @@ export function ConnectorDetailTabs({
                 : tI18nComplete.raw('textd8eda34a089a')
             }
             action={
-              <Button variant="outline" size="sm" onClick={() => void connectionsQuery.refetch()}>
+              <Button variant="outline" onClick={() => void connectionsQuery.refetch()}>
                 {tI18nComplete.raw('text942087cc2d41')}
               </Button>
             }

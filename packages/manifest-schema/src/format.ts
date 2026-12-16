@@ -6,6 +6,9 @@ import { stringify as stringifyYaml, type Document } from 'yaml';
 import { collectionLimitIssues } from './limits';
 import { applyDeprecations } from './deprecations';
 import { parseYamlDocument, TOO_LARGE, YAML_TEXT_MAX_CHARS, yamlTextValue, yamlValueTooLargeMessage } from './yaml-text';
+import { MANIFEST_YAML_OPTIONS } from './yaml-write';
+
+export { MANIFEST_DOCUMENT_OPTIONS, MANIFEST_YAML_OPTIONS } from './yaml-write';
 
 export const MANIFEST_FILENAME = 'kortix.yaml';
 
@@ -146,7 +149,7 @@ function parseManifestTextOnce(raw: string): [ParsedText, number] {
   return [{ value: value as Record<string, unknown> }, chars];
 }
 
-/** Serialize a manifest object to YAML. Never with an alias: kortix.yaml's readers refuse one. */
+/** Serialize a manifest object to YAML (`MANIFEST_YAML_OPTIONS`). */
 export function serializeManifestObject(obj: Record<string, unknown>): string {
-  return stringifyYaml(obj, { aliasDuplicateObjects: false });
+  return stringifyYaml(obj, MANIFEST_YAML_OPTIONS);
 }

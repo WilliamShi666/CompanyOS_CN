@@ -511,8 +511,8 @@ adminApp.openapi(
 
 // ── Set a project's feature flag (operator) ─────────────────────────────────
 // The operator lever for internal-only flags (`config_volume`,
-// `change_request_automerge` and `change_request_lifecycle`; `workspace_volume`
-// graduated on 2026-11-23):
+// `change_request_automerge`, `change_request_lifecycle` and `path_access`;
+// `workspace_volume` graduated on 2026-11-23):
 // Kortix turns them on per project on request.
 // `PATCH /v1/projects/:id/features` refuses those flags for everyone but a
 // platform operator, and this route needs no project membership. Any flag key
@@ -526,6 +526,17 @@ adminApp.openapi(
     'x-kortix-exposure': 'internal',
     tags: ['admin'],
     summary: "Set or clear a project's feature flag (operator)",
+    description:
+      '`config_volume` to on imports the default-branch tip into the config volume first, and again when git moved during the switch: ' +
+      'a refusal of that import answers as `POST /config-volume/import` does (409, 413, 500, 502, 503 with its `code`), and the flag stays as it was. ' +
+      '`path_access` to on first refuses 409 `files_reserved_name_taken` (`folders`) while Files holds a top-level `Agents`, `Skills` or `Config` folder in any case (those names show the config while it is on), ' +
+      'then moves every agent into its own file `agents/<name>.yaml` (prompt inline) in one config volume version authored by Kortix: ' +
+      'a refusal answers 409 (`agent_split_no_volume_head`, `agent_name_not_file_stem`, `agent_split_path_taken`, `agent_split_legacy_manifest`, ' +
+      '`agent_split_manifest_invalid`, `agent_split_head_moved`), 413 `agent_split_too_large`, 422 `agent_split_invalid` or 500 `agent_split_changes_agents`, and the flag stays as it was. ' +
+      "The same version moves each agent's connector access rows into its file (`accounts.<slug>`, the default first; `policy_sets.<slug>` for Kortix and Kortix Toolbox; an agent's own rule set inline): " +
+      '409 `agent_split_access_unexpressible` (`rows`: `{ agent, connector, account, reason }`, reason `rule_set_missing`, `account_inactive` or `account_not_givable`; `reasons`: counts) when a row cannot be written there, ' +
+      "500 `agent_split_changes_rules` (`pairs`) when what an agent may do on a connector would change, 409 `agent_split_access_moved` when a row changed during the switch; the flag stays off. " +
+      "From then on the connector sync writes the rows from the YAML, and `PUT /v1/connectors/projects/{id}/agents/{agent}/access/{slug}` writes the agent's file (200 saved, 202 a suggestion).",
     ...auth,
     request: {
       params: z.object({ id: z.string() }),
@@ -550,7 +561,7 @@ adminApp.openapi(
         }),
         'Updated flag',
       ),
-      ...errors(400, 401, 403, 404),
+      ...errors(400, 401, 403, 404, 409, 413, 422, 500, 502, 503),
     },
   }),
   async (c) => {
@@ -561,8 +572,24 @@ adminApp.openapi(
     if (!isUuid(projectId)) return c.json({ error: 'Not found' }, 404);
     const before = await findProject(projectId);
     if (!before || before.status === 'archived') return c.json({ error: 'Not found' }, 404);
-    const { writeProjectFeatureFlag } = await import('../feature-flags/write');
-    const row = await writeProjectFeatureFlag(projectId, feature, enabled);
+    const { writeProjectFeatureFlag, FeatureFlagRequiresError } = await import('../feature-flags/write');
+    let row: Awaited<ReturnType<typeof writeProjectFeatureFlag>>;
+    try {
+      row = await writeProjectFeatureFlag(projectId, feature, enabled, { actorUserId: c.get('userId') ?? null, operatorChecked: true });
+    } catch (err) {
+      // A flag that builds on another (`path_access` on `config_volume`) is refused while that one is off.
+      if (err instanceof FeatureFlagRequiresError) {
+        return c.json({ error: err.message, code: err.code, feature: err.feature, requires: err.requires }, 409);
+      }
+      // `config_volume` to on imports first, `path_access` to on refuses a Drive that holds a reserved top-level name
+      // and splits the agents first: a refusal is the answer, and the flag stays as it was.
+      const { loadAgentSplit, loadConfigImport } = await import('../projects/surface');
+      const { filesReservedNameHttpAnswer } = await import('../drives/reserved-names');
+      const answer =
+        filesReservedNameHttpAnswer(err) ?? (await loadAgentSplit()).agentSplitHttpAnswer(err) ?? (await loadConfigImport()).configImportHttpAnswer(err, projectId);
+      if (!answer) throw err;
+      return c.json(answer.body, answer.status);
+    }
     if (!row) return c.json({ error: 'Not found' }, 404);
     const override = (row.metadata as { experimental?: Record<string, unknown> } | null)?.experimental?.[feature];
     const { recordAuditEvent } = await import('../shared/audit');
@@ -1585,7 +1612,7 @@ adminApp.openapi(
     'x-kortix-exposure': 'internal',
     summary: 'Migrate sandbox to another provider', ...auth,
     request: { params: z.object({ sessionId: z.string() }), body: { content: { 'application/json': { schema: z.object({ targetProvider: z.string() }) } } } },
-    responses: { 200: json(z.record(z.string(), z.any()), 'ok'), ...errors(400, 401, 403, 404) },
+    responses: { 200: json(z.record(z.string(), z.any()), 'ok'), ...errors(400, 401, 403, 404, 409, 503) },
   }),
   async (c: any) => {
     const sessionId = c.req.param('sessionId');
@@ -1609,6 +1636,11 @@ adminApp.openapi(
         provider: oldProvider,
         externalId: sb.externalId,
       }, 409);
+    }
+    const { sandboxCallbackUnreachableReason } = await import('../projects/surface');
+    const callbackUnreachable = sandboxCallbackUnreachableReason();
+    if (callbackUnreachable) {
+      return c.json({ error: callbackUnreachable, code: 'KORTIX_URL_UNREACHABLE' }, 503);
     }
     // A placeholder that never acquired an external provider object contains no
     // user data and can safely be reassigned.

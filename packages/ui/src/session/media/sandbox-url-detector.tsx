@@ -51,6 +51,7 @@ function usePortReachability(proxyUrl: string): ReachabilityStatus {
     let cancelled = false;
 
     async function probe() {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         // no-cors gives an opaque response (status 0) but succeeds if the
         // server is listening. If the port is down, fetch throws a TypeError.
@@ -66,11 +67,21 @@ function usePortReachability(proxyUrl: string): ReachabilityStatus {
       }
     }
 
-    probe();
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) void probe();
+    };
+
+    void probe();
     const interval = setInterval(probe, 10_000);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
     return () => {
       cancelled = true;
       clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
     };
   }, [proxyUrl]);
 
@@ -130,7 +141,7 @@ function InlineIframePreview({ proxyUrl, port }: { proxyUrl: string; port: numbe
   return (
     <div
       className={cn(
-        'border-border mt-2 overflow-hidden rounded-md border transition-colors duration-200',
+        'border-border mt-2 overflow-hidden rounded-lg border transition-colors duration-200',
         expanded ? 'h-[480px]' : 'h-[280px]',
       )}
     >
@@ -288,7 +299,7 @@ function SandboxUrlChip({
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="icon"
             onClick={handleOpenExternal}
             aria-label={tHardcodedUi.raw(
               'componentsThreadContentSandboxUrlDetector.line509JsxTextOpenInBrowser',
@@ -307,7 +318,7 @@ function SandboxUrlChip({
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="icon"
             onClick={navigateToPreviewTab}
             aria-label={tHardcodedUi.raw(
               'componentsThreadContentSandboxUrlDetector.line521JsxTextOpenPreview',
@@ -357,7 +368,7 @@ export function CodeBlockEndpoints({ content, className }: CodeBlockEndpointsPro
   return (
     <div
       className={cn(
-        'bg-secondary flex flex-col divide-y overflow-hidden rounded-md border border-t',
+        'bg-secondary flex flex-col divide-y overflow-hidden rounded-lg border border-t',
         className,
       )}
     >

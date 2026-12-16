@@ -8,7 +8,7 @@ import * as React from 'react';
  * Kortix <SectionCard>. Deprecated: new panels use <Card> and its slots
  * (`@kortix/ui/card`). It stays for the screens that already render it.
  *
- * Composes the design-system <Card> (rounded-2xl surface) and adds the
+ * Composes the design-system <Card> (rounded-3xl surface) and adds the
  * divided header every settings/list panel needs: a title, an optional
  * muted count, a description, and a trailing action. Use `flush` to let a
  * <List> sit edge-to-edge; otherwise the body gets standard padding.

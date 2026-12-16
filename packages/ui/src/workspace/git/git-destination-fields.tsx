@@ -131,13 +131,13 @@ export function GitDestinationFields({
   });
 
   if (workspaceId && providersQuery.isLoading) {
-    return <div aria-busy="true" className="bg-muted h-10 w-full rounded-md motion-safe:animate-pulse" />;
+    return <div aria-busy="true" className="bg-muted h-10 w-full rounded-lg motion-safe:animate-pulse" />;
   }
   if (providersQuery.isError) {
     return (
       <p className="text-destructive text-xs">
         {t('loadProvidersError')}{' '}
-        <Button type="button" variant="transparent" size="sm" onClick={() => providersQuery.refetch()}>
+        <Button type="button" variant="ghost" onClick={() => providersQuery.refetch()}>
           {t('retry')}
         </Button>
       </p>
@@ -163,7 +163,6 @@ export function GitDestinationFields({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           className="gap-1.5"
           disabled={connect.isPending || connecting}
           onClick={() => {
@@ -269,7 +268,7 @@ function NewRepositoryField({
       <Label htmlFor="git-destination-new-name">{t('newNameLabel')}</Label>
       <Input
         id="git-destination-new-name"
-        size="md"
+        size="lg"
         value={value.newName}
         onChange={(event) => onChange({ ...value, newName: event.target.value })}
         autoComplete="off"
@@ -290,7 +289,7 @@ function NewRepositoryField({
           </Label>
           <Input
             id="git-destination-namespace"
-            size="md"
+            size="lg"
             value={value.namespace}
             onChange={(event) => onChange({ ...value, namespace: event.target.value })}
             autoComplete="off"

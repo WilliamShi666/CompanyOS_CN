@@ -163,8 +163,13 @@ describe('a path Platinum refuses reads as not there, as git answers it', () => 
       const gitServed = await workspace('off');
       const calls = fake.calls.length;
       const fromVolume = await answerOf(volume, path(volume));
-      // Platinum was asked for exactly this long path, and its path rule refused it (`400 bad_request`).
-      expect(fake.calls.slice(calls).filter((call) => call.includes(LONG)).sort()).toEqual([...longCalls].sort());
+      // Platinum was asked for this long path, and its path rule refused it (`400 bad_request`). The
+      // first read always goes out before the answer. The README read runs beside a refused listing
+      // (`Promise.all` in projects/evals/service.ts) and may land after the answer, so it is allowed,
+      // not required.
+      const made = fake.calls.slice(calls).filter((call) => call.includes(LONG));
+      expect(made).toContain(longCalls[0]!);
+      expect(made.filter((call) => !longCalls.includes(call))).toEqual([]);
       expect(fromVolume.status).not.toBe(500);
       expect(fromVolume).toEqual(await answerOf(gitServed, path(gitServed)));
     });

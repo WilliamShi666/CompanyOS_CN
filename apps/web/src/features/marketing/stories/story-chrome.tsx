@@ -17,7 +17,7 @@ import { storyActions } from './registry';
 const noSubscription = () => () => {};
 
 /**
- * Where "Start for free" goes: `/auth`, or the visitor's last project once
+ * Where "Sign up" goes: `/auth`, or the visitor's last project once
  * signed in. The server renders `/auth` (the cookie is browser-only); the
  * browser adopts the remembered project after hydration.
  */
@@ -30,11 +30,11 @@ function useStartHref() {
   );
 }
 
-/** Which action a story leads with: "Start for free" (the default) or "Book a call". */
+/** Which action a story leads with: "Sign up" (the default) or "Book a call". */
 export type StoryLead = 'start' | 'call';
 
 /**
- * The two actions every story ends on. "Start for free" is a real anchor
+ * The two actions every story ends on. "Sign up" is a real anchor
  * (middle-click, copy link) and fires `cta_signup_clicked`. "Book a call"
  * opens the global demo modal (`demo_opened`), and the lead it stores keeps
  * the same source. Both name the button as `<source>-<place>`

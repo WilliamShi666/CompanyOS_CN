@@ -154,15 +154,28 @@ describe('ask wire projections', () => {
     if (!question || !permission || !approval || !access) throw new Error('Synthetic ask insert returned no row');
     const envelope = { session_id: sessionId, surface_session_id: sessionId, agent_name: 'default' };
     const expected: SessionAsk[] = [
-      { ...envelope, id: `access:${access.id}`, kind: 'access', request_id: access.id, title: 'A colleague for "Synthetic colleague" needs ', asked_at: access.askedAt, expires_at: access.expiresAt, access: { colleague: 'Synthetic colleague', connectors: [], secrets: [] } },
+      { ...envelope, id: `access:${access.id}`, kind: 'access', request_id: access.id, title: 'A colleague for "Synthetic colleague" needs ', asked_at: times[3], expires_at: expiresAt, access: { colleague: 'Synthetic colleague', connectors: [], secrets: [] } },
       { ...envelope, id: `approval:${approval.executionId}`, kind: 'approval', request_id: approval.executionId, title: 'calendar.list', asked_at: times[2], expires_at: null, approval: { action: 'calendar.list' } },
-      { ...envelope, id: `permission:${permission.id}`, kind: 'permission', request_id: 'wire_permission', title: 'Run bash', asked_at: permission.askedAt, expires_at: null, permission: { tool: 'bash', permission: 'bash', patterns: [], args: null } },
-      { ...envelope, id: `question:${question.id}`, kind: 'question', request_id: 'wire_question', title: 'The agent asks you a question', asked_at: question.askedAt, expires_at: null, question: { questions: { untrusted: true } } },
+      { ...envelope, id: `permission:${permission.id}`, kind: 'permission', request_id: 'wire_permission', title: 'Run bash', asked_at: times[1], expires_at: null, permission: { tool: 'bash', permission: 'bash', patterns: [], args: null } },
+      { ...envelope, id: `question:${question.id}`, kind: 'question', request_id: 'wire_question', title: 'The agent asks you a question', asked_at: times[0], expires_at: null, question: { questions: { untrusted: true } } },
     ];
     const input = { projectId: project.project_id, sessionIds: [sessionId] };
     expect(await listOpenAsks(input)).toEqual(expected);
     expect(await listOpenAsks({ ...input, limit: 2 })).toEqual(expected.slice(0, 2));
     expect(await listOpenAsks({ ...input, limit: 0 })).toEqual(expected.slice(0, 1));
     expect(await listOpenAsks({ ...input, sessionIds: [] })).toEqual([]);
+  });
+
+  test('two kinds asked on the same day sort by time, newest first, and every asked_at is ISO 8601', async () => {
+    const sessionId = await seedSession();
+    const base = { accountId: project.account_id, projectId: project.project_id, sessionId };
+    // The question is asked four hours after the colleague access, on the same day.
+    const [question] = await db.insert(sessionPendingQuestions).values({ ...base, requestId: 'same_day_question', questions: { untrusted: true }, askedAt: '2026-11-05T12:00:00.000Z', expiresAt: null }).returning();
+    const [access] = await db.insert(sessionColleagueAccess).values({ ...base, title: 'Synthetic colleague', connectors: [], secrets: [], accessHash: HASH, askedAt: '2026-11-05T08:00:00.000Z', expiresAt: askExpiresAt() }).returning();
+    const asks = await listOpenAsks({ projectId: project.project_id, sessionIds: [sessionId] });
+    expect(asks.map((ask) => [ask.id, ask.asked_at])).toEqual([
+      [`question:${question!.id}`, '2026-11-05T12:00:00.000Z'],
+      [`access:${access!.id}`, '2026-11-05T08:00:00.000Z'],
+    ]);
   });
 });

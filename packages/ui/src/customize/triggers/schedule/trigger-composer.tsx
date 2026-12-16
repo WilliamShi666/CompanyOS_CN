@@ -407,7 +407,7 @@ function ComposerForm({
               ) : (
                 <Unavailable
                   action={
-                    <Button asChild size="sm" variant="outline">
+                    <Button asChild variant="outline">
                       <Link href={projectSettingsSectionHref(projectId, 'feature-flags')}>
                         {tI18nComplete.raw('text20a2e59ba129')}
                       </Link>
@@ -482,13 +482,12 @@ function ComposerForm({
       <ModalFooter className="mt-0 shrink-0 flex-row gap-2 border-t px-5 py-3 sm:space-x-0">
         <Button
           variant="ghost"
-          size="sm"
           disabled={create.isPending}
           onClick={() => onOpenChange(false)}
         >
           {tI18nComplete.raw('text19766ed6ccb2')}
         </Button>
-        <Button size="sm" className="gap-1.5" onClick={submit} disabled={create.isPending || unavailable}>
+        <Button className="gap-1.5" onClick={submit} disabled={create.isPending || unavailable}>
           {create.isPending ? <Loading className="size-3.5 shrink-0" /> : null}
           {tI18nComplete.raw('texte18bbdd15a81')}
         </Button>

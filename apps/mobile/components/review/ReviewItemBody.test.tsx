@@ -2,7 +2,7 @@ import { expect, mock, test } from 'bun:test';
 import React from 'react';
 import { type ReactTestRenderer, act, create } from 'react-test-renderer';
 import { sessionApprovals } from '@/lib/session/session-approvals';
-import type { SessionAudit } from '@kortix/sdk';
+import type { ReviewItem, SessionAudit } from '@kortix/sdk';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const host = (tag: string) => (props: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -10,10 +10,23 @@ const host = (tag: string) => (props: React.PropsWithChildren<Record<string, unk
 mock.module('react-native', () => ({ View: host('view') }));
 mock.module('@/components/ui/text', () => ({ Text: host('text') }));
 mock.module('@/components/ui/icon', () => ({ Icon: host('icon') }));
+mock.module('@/components/kortix/selectable-markdown', () => ({ SelectableMarkdownText: host('markdown') }));
 mock.module('@/components/ui/skeleton', () => ({ Skeleton: host('skeleton') }));
 mock.module('@/components/diff/PatchDiffView', () => ({ fileStatusMeta: () => ({}) }));
 mock.module('@/components/kortix/settings-list', () => ({ SettingsGroup: host('group'), SettingsRow: host('row') }));
-mock.module('@/lib/icons', () => ({ ClockIcon: host('clock') }));
+mock.module('@/lib/icons', () => ({ ClockIcon: host('clock'), LinkIcon: host('link') }));
+mock.module('@/components/files/file-icons', () => ({ FileGlyph: host('file-glyph') }));
+mock.module('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, opt?: string | { defaultValue?: string; [k: string]: unknown }) => {
+      if (typeof opt === 'string') return opt;
+      if (opt && typeof opt === 'object' && typeof opt.defaultValue === 'string') {
+        return opt.defaultValue.replace(/\{\{(\w+)\}\}/g, (_m, k) => String(opt[k] ?? ''));
+      }
+      return key;
+    },
+  }),
+}));
 mock.module('@/lib/utils/open-link', () => ({ openLink() {}, openExternalLink() {} }));
 const { ReviewBody } = await import('./ReviewItemBody');
 
@@ -48,3 +61,26 @@ for (const authorized of [true, false]) {
     }
   });
 }
+
+
+test('the change summary goes to Markdown without enabling interactive fences', async () => {
+  const item: ReviewItem = {
+    id: 'cr:42', kind: 'change', title: 'Update the menu', summary: '', status: 'needs_you',
+    risk: 'low', source: 'agent', agent: 'mykortix', createdAt: '2026-01-01',
+    detail: {
+      whatChanged: ['## Summary', '- Fix alignment'], impact: '', verification: [],
+      advanced: { headRef: '', baseRef: '', headSha: '', baseSha: '', additions: 0, deletions: 0, files: [], mergeMode: '' },
+    },
+  };
+  let tree: ReactTestRenderer | undefined;
+  await act(async () => {
+    tree = create(<ReviewBody projectId="synthetic-project" item={item} actionable={false}
+      onAnswer={() => {}} diff={undefined} diffLoading={false} diffFailed={false}
+      onRetryDiff={() => {}} onOpenFile={() => {}} isDark={false} />);
+  });
+  if (!tree) throw new Error('Review body did not render');
+  const markdown = tree.root.findByType('markdown' as never);
+  expect(markdown.props.children).toBe('## Summary\n- Fix alignment');
+  expect(markdown.props.allowGenui).toBe(false);
+  await act(async () => tree?.unmount());
+});

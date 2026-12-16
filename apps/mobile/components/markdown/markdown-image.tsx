@@ -30,6 +30,7 @@ import { markdownPalette } from '@/components/markdown/markdown-theme';
 import { useSandboxImage } from '@/components/session/turn/use-sandbox-image';
 import { useToolFilePreviewStore } from '@/stores/tool-file-preview-store';
 import { IMAGE_FADE, imageCachePolicy } from '@/lib/files/image-cache';
+import { cachedImageAspect, rememberImageAspect } from '@/lib/markdown/image-aspect-cache';
 import { ImageIcon } from '@/lib/icons';
 import { describeMarkdownImage, type MarkdownImageRef } from '@/lib/markdown/markdown-image';
 import { RADIUS } from '@/lib/markdown/markdown-layout';
@@ -296,7 +297,9 @@ function FramedImage({
 }) {
   const { t } = useTranslation();
   const [width, setWidth] = useState(0);
-  const [aspect, setAspect] = useState<number | null>(null);
+  // A ratio this run already loaded for the URI: the frame takes its real
+  // height at once, instead of 200pt that jumps when the image arrives.
+  const [aspect, setAspect] = useState<number | null>(() => cachedImageAspect(uri));
   const [failed, setFailed] = useState(false);
   const onLayout = useCallback((e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width), []);
   if (failed) return <MarkdownImagePlaceholder src={src} alt={alt} isDark={isDark} compact={look?.compact} />;
@@ -323,6 +326,7 @@ function FramedImage({
             onLoad={(e) => {
               const { width: w, height: h } = e.source;
               if (w > 0 && h > 0) {
+                rememberImageAspect(uri, w / h);
                 setAspect(w / h);
                 look?.onSize?.(w, h);
               }

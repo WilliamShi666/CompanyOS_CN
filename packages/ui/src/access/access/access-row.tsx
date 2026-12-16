@@ -5,7 +5,7 @@ import { useTranslations } from '../../i18n';
 //
 // Canonical anatomy, extracted faithfully from the account `MembersCard`
 // list (`features/accounts/hub/account-hub-content.tsx:1443-1676`): a `bg-popover
-// rounded-md border` stack, an optional bulk checkbox, a `UserAvatar` /
+// rounded-lg border` stack, an optional bulk checkbox, a `UserAvatar` /
 // `EntityAvatar`, title + badges, an `InlineMeta` meta line, a trailing
 // role label, and a kebab `DropdownMenu`.
 //
@@ -31,7 +31,7 @@ import { UiLink as Link } from '../../providers/ui-provider';
 import type { ReactNode } from 'react';
 
 /** The entity-row dialect the customize section views established. */
-export const ACCESS_ROW_CLASS = 'bg-popover flex items-center gap-3 rounded-md border px-4 py-2.5';
+export const ACCESS_ROW_CLASS = 'bg-popover flex items-center gap-3 rounded-lg border px-4 py-2.5';
 
 /**
  * One kebab action. Flat list only — no submenus, no radio groups. A role
@@ -212,12 +212,12 @@ export function AccessRow({
           {/* Drawn only when it holds something: an empty 28px box left a
               hole after the role on read-only rows. */}
           {pending || notEditable || items.length > 0 ? (
-          <div className="flex w-7 shrink-0 justify-end">
+          <div className="flex w-8 shrink-0 justify-end">
             {pending ? (
               <Loading className="text-muted-foreground size-4 shrink-0" />
             ) : notEditable ? (
               <Hint side="top" label={notEditable.hint}>
-                <span className="text-muted-foreground inline-flex size-7 items-center justify-center">
+                <span className="text-muted-foreground inline-flex size-8 items-center justify-center">
                   <ShieldIcon className="size-3.5" />
                 </span>
               </Hint>
@@ -240,7 +240,7 @@ export function RowKebab({ items, label }: { items: KebabItem[]; label: string }
         <Button
           variant="ghost"
           size="icon"
-          className="text-muted-foreground hover:text-foreground size-7"
+          className="text-muted-foreground hover:text-foreground"
           aria-label={label}
         >
           <DotsThreeIcon className="size-3.5" />
@@ -344,7 +344,7 @@ export function AccessList({ children, header, selectable, className }: AccessLi
           </div>
         </div>
       ) : null}
-      <ul className="bg-popover overflow-hidden rounded-md border empty:hidden [&>li]:rounded-none [&>li]:border-x-0 [&>li]:border-t-0 [&>li]:bg-transparent [&>li:last-child]:border-b-0">
+      <ul className="bg-popover overflow-hidden rounded-lg border empty:hidden [&>li]:rounded-none [&>li]:border-x-0 [&>li]:border-t-0 [&>li]:bg-transparent [&>li:last-child]:border-b-0">
         {children}
       </ul>
     </div>

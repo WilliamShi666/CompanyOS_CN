@@ -118,8 +118,9 @@ describe('config import: what the readers need', () => {
       'guides/guide.md': 'closure',
       'guides/prompts/helper.md': 'reference',
       'guides/prompts/writer.md': 'reference',
-      'ext/audit/index.ts': 'closure',
-      'ext/audit/package.json': 'closure',
+      // A4.9: the manifest names the local pi package (`extensions.audit.pi`), so its files are references, not closure.
+      'ext/audit/index.ts': 'reference',
+      'ext/audit/package.json': 'reference',
       'infra/sandbox.Dockerfile': 'reference',
       'kortix.yaml': 'manifest',
       'library/review/SKILL.md': 'reference',
@@ -134,7 +135,7 @@ describe('config import: what the readers need', () => {
       'src/tools/lookup.ts': 'reference',
       'src/tools/util.ts': 'closure',
     });
-    expect(tip.classes).toEqual({ manifest: 1, convention: 1, reference: 13, closure: 7 });
+    expect(tip.classes).toEqual({ manifest: 1, convention: 1, reference: 15, closure: 5 });
     expect(tip.manifestPath).toBe('kortix.yaml');
 
     // The dry run answers the same counts, and calls no Platinum and creates no volume.

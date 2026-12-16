@@ -1622,7 +1622,7 @@ async function startRunner(host: WorkflowHost, store: RunStore, plan: Plan, run:
   const { block, json, carried, dropped } = handoffBlock(plan, mode, records, paused)
   delete run.doc.paused
   // My Kortix's run goes on in a My Kortix runner (the API allows exactly that one level): same rights, and its
-  // hand-off to any project agent. Another agent's runner is that agent itself, with its own `subagents` grant.
+  // hand-off to any project agent. Another agent's runner is that agent itself: the API decides whom it may call (`@call`).
   const ownAgent = host.anyProjectAgent?.() === true ? host.currentAgentName?.() : undefined
   const ask = `Run the workflow "${plan.title}" this message hands over: call the workflow tool with { "script": "" }.`
   const context: Record<string, string | number | boolean> = {

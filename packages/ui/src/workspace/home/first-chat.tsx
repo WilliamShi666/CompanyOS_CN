@@ -161,7 +161,7 @@ function Starter({
         onClick={() => onPick(text)}
         aria-label={hint ? text : undefined}
         aria-describedby={hint ? hintId : undefined}
-        className="hover:bg-hover active:bg-active focus-visible:ring-ring duration-fast flex min-h-11 w-full items-center rounded-md px-3 py-2 text-left transition-colors outline-none focus-visible:ring-2"
+        className="hover:bg-hover active:bg-active focus-visible:ring-ring duration-fast flex min-h-11 w-full items-center rounded-lg px-3 py-2 text-left transition-colors outline-none focus-visible:ring-2"
       >
         {/* The button centres this line in the row; the line keeps the glyph
             on the first words when the message wraps. */}

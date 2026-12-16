@@ -334,7 +334,7 @@ function SessionLedgerLevel({
       filters={filters}
       listTitle={tI18nComplete.raw('text9db6713e88de')}
       controls={
-        <Button variant="ghost" size="sm" asChild>
+        <Button variant="ghost" asChild>
           <Link href={`/workspaces/${projectId}/sessions/${sessionId}`}>
             {tI18nComplete.raw('textb205bb47f81a')}
           </Link>

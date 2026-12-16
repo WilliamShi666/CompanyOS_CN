@@ -4,6 +4,9 @@ import {
   MANIFEST_SECTION_ACTIONS,
   MANIFEST_WRITE_ACTIONS,
   UNLISTED_SECTION_ACTION,
+  agentsChangedByConfig,
+  bytesOutsideSectionsChanged,
+  ownFileAgents,
   refusesSelfMerge,
   requiredManifestActions,
   resolveChangeRequestBase,
@@ -301,6 +304,24 @@ describe('requiredManifestActions — a merge needs what the direct route assert
     const changed = `${base.replace('["project.read"]', 'all')}connectors:\n  - slug: desk\n    provider: mcp\n    url: https://desk.example.test/mcp\n`;
     expect(requiredManifestActions(base, changed)).toEqual(['project.agent.write', 'project.connector.write']);
   });
+
+  test('adding or removing only the agent folder entry of `imports` is an agent write; any other imports change is a settings write', () => {
+    const root = 'skills:\n  triage: skills/triage\n';
+    const one = `${root}imports:\n  - team/shared.yaml\n`;
+    // The first agent file adds `agents/`, the last one removes it (path_access on).
+    expect(requiredManifestActions(root, `${root}imports:\n  - agents/\n`)).toEqual(['project.agent.write']);
+    expect(requiredManifestActions(`${root}imports:\n  - agents/\n`, root)).toEqual(['project.agent.write']);
+    expect(requiredManifestActions(one, `${root}imports:\n  - team/shared.yaml\n  - agents/\n`)).toEqual(['project.agent.write']);
+    // Beside a manifest in a folder, the entry is that folder's `agents/`.
+    expect(requiredManifestActions(root, `${root}imports:\n  - config/agents/\n`, 'config/kortix.yaml')).toEqual(['project.agent.write']);
+    expect(requiredManifestActions(root, `${root}imports:\n  - agents/\n`, 'config/kortix.yaml')).toEqual(['project.settings.write']);
+    // Anything else: another entry, another spelling, a reorder, or `agents/` with another entry.
+    expect(requiredManifestActions(root, one)).toEqual(['project.settings.write']);
+    expect(requiredManifestActions(root, `${root}imports:\n  - agents\n`)).toEqual(['project.settings.write']);
+    expect(requiredManifestActions(`${root}imports:\n  - a.yaml\n  - agents/\n`, `${root}imports:\n  - agents/\n  - a.yaml\n`)).toEqual(['project.settings.write']);
+    expect(requiredManifestActions(root, `${root}imports:\n  - agents/\n  - team/shared.yaml\n`)).toEqual(['project.settings.write']);
+    expect(requiredManifestActions(`${root}imports:\n  - agents/\n`, `${root}imports:\n  - agents/\n  - agents/delta.yaml\n`)).toEqual(['project.settings.write']);
+  });
 });
 
 describe('secretMergeRefusal — a person may override, an agent may not', () => {
@@ -356,5 +377,221 @@ describe('secretMergeRefusal — a person may override, an agent may not', () =>
     expect(refusal?.status).toBe(403);
     expect(refusal?.body.code).toBe('CR_SECRET_OVERRIDE_REFUSED');
     expect(refusal?.body.findings).toEqual(scan.findings);
+  });
+});
+
+describe('agentsChangedByConfig: which agents a config change configures', () => {
+  const yaml = (body: string) => body.trim() + '\n';
+  const base = yaml(`
+default_agent: worker
+agents:
+  worker: { description: w, prompt_file: agents/worker.md }
+  sales: { description: s, prompt_file: ./agents/sales.md }
+triggers:
+  - { slug: nightly, type: cron, cron: '0 9 * * *', prompt: p, agent: sales }
+  - { slug: hourly, type: cron, cron: '0 * * * *', prompt: p }
+`);
+
+  test('an agent entry that changes, by name', () => {
+    expect(agentsChangedByConfig(base, base.replace('description: s', 'description: s2'), [])).toEqual(['sales']);
+    expect(agentsChangedByConfig(base, base, [])).toEqual([]);
+  });
+
+  test('a prompt file that changes belongs to its agent', () => {
+    expect(agentsChangedByConfig(base, base, ['agents/sales.md'])).toEqual(['sales']);
+    expect(agentsChangedByConfig(base, base, ['agents/worker.md', 'README.md'])).toEqual(['worker']);
+  });
+
+  test('a changed trigger configures the agent it runs, before and after; no agent = the default agent', () => {
+    expect(agentsChangedByConfig(base, base.replace("prompt: p, agent: sales", "prompt: p2, agent: sales"), [])).toEqual(['sales']);
+    expect(agentsChangedByConfig(base, base.replace("agent: sales }", "agent: worker }"), [])).toEqual(['sales', 'worker']);
+    expect(agentsChangedByConfig(base, base.replace("cron: '0 * * * *', prompt: p }", "cron: '5 * * * *', prompt: p }"), [])).toEqual(['worker']);
+  });
+
+  test('a trigger in the on:/run: form configures the agent its run names, never the default agent', () => {
+    const runForm = yaml(`
+default_agent: worker
+agents:
+  worker: { skills: none }
+  sales: { skills: none }
+triggers:
+  - { slug: nightly, on: { cron: '0 * * * *' }, run: { agent: sales, prompt: p } }
+  - { slug: site, on: { cron: '0 * * * *' }, run: { app: site, path: /hook } }
+`);
+    expect(agentsChangedByConfig(runForm, runForm.replace('prompt: p }', 'prompt: p2 }'), [])).toEqual(['sales']);
+    // An app target runs no agent.
+    expect(agentsChangedByConfig(runForm, runForm.replace('path: /hook', 'path: /hook2'), [])).toEqual([]);
+    // An `agent` that is not a name may be any agent's.
+    expect(agentsChangedByConfig(runForm, runForm.replace('agent: sales', 'agent: [sales]'), [])).toEqual(['*', 'sales']);
+  });
+
+  test('an unreadable side fails closed with null', () => {
+    expect(agentsChangedByConfig(base, 'agents: [unclosed', [])).toBeNull();
+  });
+
+  const registries = yaml(`
+default_agent: worker
+skills:
+  report: skills/report
+  shared: skills/shared
+tools:
+  lookup: tools/lookup.ts
+agents:
+  worker: { skills: [report, shared], tools: none }
+  sales: { skills: [shared] }
+`);
+
+  test('a skill or tool file configures each agent that holds it; a tool grant left out holds every tool', () => {
+    expect(agentsChangedByConfig(registries, registries, ['skills/report/SKILL.md'])).toEqual(['worker']);
+    expect(agentsChangedByConfig(registries, registries, ['skills/shared/SKILL.md'])).toEqual(['sales', 'worker']);
+    expect(agentsChangedByConfig(registries, registries, ['tools/lookup.ts'])).toEqual(['sales']);
+  });
+
+  test('a changed registry entry configures its holders', () => {
+    expect(agentsChangedByConfig(registries, registries.replace('report: skills/report', 'report: skills/report2'), [])).toEqual(['worker']);
+  });
+
+  test('a changed default agent, or a config-folder file no registry names, configures every agent', () => {
+    expect(agentsChangedByConfig(registries, registries.replace('default_agent: worker', 'default_agent: sales'), [])).toEqual(['*']);
+    expect(agentsChangedByConfig(registries, registries, ['skills/unregistered/SKILL.md'])).toEqual(['*']);
+    expect(agentsChangedByConfig(registries, registries, ['.agents/notes.md'])).toEqual(['*']);
+    // Root instructions reach every agent; so do the other fixed config folders.
+    expect(agentsChangedByConfig(registries, registries, ['AGENTS.md'])).toEqual(['*']);
+    expect(agentsChangedByConfig(registries, registries, ['CLAUDE.md'])).toEqual(['*']);
+    // Also when an agent names it as its prompt file.
+    const rootPrompt = base.replace('prompt_file: agents/worker.md', 'prompt_file: AGENTS.md');
+    expect(agentsChangedByConfig(rootPrompt, rootPrompt, ['AGENTS.md'])).toContain('*');
+    expect(agentsChangedByConfig(registries, registries, ['workflows/ship.md'])).toEqual(['*']);
+    // A code file anywhere outside workspace content may be a local tool's import.
+    expect(agentsChangedByConfig(registries, registries, ['src/lib/lookup-client.ts'])).toEqual(['*']);
+    expect(agentsChangedByConfig(registries, registries, ['apps/site/src/x.ts', 'README.md'])).toEqual([]);
+  });
+
+  test('without a local tool or extension module, a code repository\'s own files are not config', () => {
+    const plain = yaml(`
+agents:
+  worker: { skills: none }
+`);
+    expect(agentsChangedByConfig(plain, plain, ['src/tools/x.ts', 'README.md', 'package.json'])).toEqual([]);
+  });
+
+  test('a file only an agent release ships (a skill links to it) configures every agent; without the closure it is nobody\'s', () => {
+    const plain = yaml(`
+agents:
+  worker: { skills: none }
+`);
+    expect(agentsChangedByConfig(plain, plain, ['docs/brand/voice.md'])).toEqual([]);
+    expect(agentsChangedByConfig(plain, plain, ['docs/brand/voice.md'], null, new Set(['docs/brand/voice.md']))).toEqual(['*']);
+  });
+
+  test('a file the manifest references by path configures every agent unless an agent entry names it', () => {
+    const referenced = yaml(`
+environments:
+  base: { dockerfile: infra/Dockerfile }
+agents:
+  worker: { skills: none }
+`);
+    expect(agentsChangedByConfig(referenced, referenced, ['infra/Dockerfile'])).toEqual(['*']);
+  });
+
+  test('an extension in pi\'s object form traces to its module folder and configures each holder', () => {
+    const withExt = registries + "extensions:\n  notes: { pi: { source: extensions/notes } }\n";
+    const held = withExt.replace('sales: { skills: [shared] }', 'sales: { skills: [shared], extensions: [notes] }');
+    expect(agentsChangedByConfig(held, held, ['extensions/notes/index.ts'])).toEqual(['sales']);
+  });
+
+  test('any other top-level key that changes (built-in agents, connectors, project) is every agent\'s config', () => {
+    expect(agentsChangedByConfig(registries, registries + 'builtin_agents: { mykortix: false }\n', [])).toEqual(['*']);
+    expect(agentsChangedByConfig(registries, registries + 'project: { name: renamed }\n', [])).toEqual(['*']);
+  });
+
+  test('a change to any rule, a connector\'s or the workspace\'s, is every agent\'s config', () => {
+    const withRules = registries + "connectors:\n  kortix: { policies: [] }\npolicies: []\n";
+    expect(agentsChangedByConfig(withRules, withRules.replace('kortix: { policies: [] }', "kortix: { policies: [{ match: '@agents', action: always_run }] }"), [])).toEqual(['*']);
+    expect(agentsChangedByConfig(withRules, withRules.replace('\npolicies: []', "\npolicies: [{ match: 'kortix.@agents', action: block }]"), [])).toEqual(['*']);
+  });
+});
+
+describe('requiredManifestActions, origin-aware (path_access on: Drive-style Access Plan A3.1)', () => {
+  // The merged manifest: `alpha` is declared in agents/alpha.yaml (its own file), `beta` in kortix.yaml.
+  const merged = (alpha: string, beta = '    prompt: b\n', extra = '') => `agents:\n  alpha:\n${alpha}  beta:\n${beta}${extra}`;
+  const own = { before: new Set(['alpha']), after: new Set(['alpha']) };
+  const base = merged('    prompt: a\n    connectors: [gmail]\n');
+
+  test('an agent declared in its own file takes no section action: its file\'s level decided its entry', () => {
+    expect(requiredManifestActions(base, merged('    prompt: changed\n    connectors: [gmail]\n'), 'kortix.yaml', own)).toEqual([]);
+    expect(requiredManifestActions(base, merged('    prompt: a\n    connectors: [gmail, slack]\n'), 'kortix.yaml', own)).toEqual([]);
+    // Flag off (no origins): today's answer.
+    expect(requiredManifestActions(base, merged('    prompt: changed\n    connectors: [gmail]\n'), 'kortix.yaml')).toEqual(['project.agent.write']);
+  });
+
+  test('an agent declared elsewhere (the root, or another agent\'s file) still asks project.agent.write', () => {
+    expect(requiredManifestActions(base, merged('    prompt: a\n    connectors: [gmail]\n', '    prompt: other\n'), 'kortix.yaml', own)).toEqual(['project.agent.write']);
+    // A foreign agent added through alpha's file: its origin is not its own file.
+    const foreign = { before: new Set(['alpha']), after: new Set(['alpha']) };
+    expect(requiredManifestActions(base, `${base}  gamma:\n    prompt: g\n`, 'kortix.yaml', foreign)).toEqual(['project.agent.write']);
+    // An agent that moves out of its own file into the root.
+    expect(requiredManifestActions(base, base, 'kortix.yaml', { before: new Set(['alpha']), after: new Set() })).toEqual(['project.agent.write']);
+  });
+
+  test('T5: a collection smuggled into an agent file still asks its section action (connectors: project.connector.write)', () => {
+    const smuggled = `${base}connectors:\n  gmail:\n    type: composio\n`;
+    expect(requiredManifestActions(base, smuggled, 'kortix.yaml', own)).toEqual(['project.connector.write']);
+  });
+
+  test('the field actions see every agent: policy_sets asks project.connector.write, environment project.sandbox.write', () => {
+    expect(requiredManifestActions(base, merged('    prompt: a\n    connectors: [gmail]\n    policy_sets: { gmail: strict }\n'), 'kortix.yaml', own)).toEqual(['project.connector.write']);
+    expect(requiredManifestActions(base, merged('    prompt: a\n    connectors: [gmail]\n    environment: big\n'), 'kortix.yaml', own)).toEqual(['project.sandbox.write']);
+  });
+
+  test('PR2a round 2: an inline set edit and an accounts edit ask project.connector.write, as a named set does', () => {
+    const inline = (action: string) => `    prompt: a\n    policy_sets:\n      kortix:\n        policies:\n          - { match: "@agents", action: ${action} }\n`;
+    expect(requiredManifestActions(merged(inline('block')), merged(inline('always_run')), 'kortix.yaml', own)).toEqual(['project.connector.write']);
+    const accounts = (set: string) => `    prompt: a\n    connectors: [gmail]\n    accounts:\n      gmail:\n        - { account: Team, policy_set: ${set} }\n`;
+    expect(requiredManifestActions(base, merged(accounts('read_only')), 'kortix.yaml', own)).toEqual(['project.connector.write']);
+    expect(requiredManifestActions(merged(accounts('read_only')), merged(accounts('outreach')), 'kortix.yaml', own)).toEqual(['project.connector.write']);
+    // Flag off (no origins): the agents section's action as well.
+    expect(requiredManifestActions(merged(accounts('read_only')), merged(accounts('outreach')), 'kortix.yaml')).toEqual(['project.agent.write', 'project.connector.write']);
+    // A prompt edit beside them asks nothing more.
+    expect(requiredManifestActions(merged(accounts('read_only')), merged(accounts('read_only')).replace('prompt: a', 'prompt: b'), 'kortix.yaml', own)).toEqual([]);
+  });
+
+  test('a root section still asks its action', () => {
+    expect(requiredManifestActions(base, `${base}apps:\n  site: {}\n`, 'kortix.yaml', own)).toEqual(['project.app.write']);
+  });
+
+  test('ownFileAgents: an entry whose origin is <agent folder>/<name>.yaml or .yml beside the root', () => {
+    const origins = { alpha: 'agents/alpha.yaml', beta: 'kortix.yaml', gamma: 'agents/alpha.yaml', delta: 'agents/delta.yml' };
+    expect([...ownFileAgents(origins, 'kortix.yaml')].sort()).toEqual(['alpha', 'delta']);
+    expect([...ownFileAgents({ alpha: 'config/agents/alpha.yaml', beta: 'agents/beta.yaml' }, 'config/kortix.yaml')]).toEqual(['alpha']);
+    expect([...ownFileAgents(undefined, 'kortix.yaml')]).toEqual([]);
+  });
+});
+
+describe('bytesOutsideSectionsChanged (AD29, security review 2): bytes no changed section accounts for', () => {
+  const root = '# Synthetic root\ndefault_agent: worker\nimports:\n  - agents/\n# the project\nproject:\n  name: Synthetic\n';
+
+  test('a comment, a quote or the formatting of an unchanged section, or of the text before the first: true', () => {
+    expect(bytesOutsideSectionsChanged(root, root.replace('# the project', '# edited by a reader'))).toBe(true);
+    expect(bytesOutsideSectionsChanged(root, root.replace('# Synthetic root', '# Edited'))).toBe(true);
+    expect(bytesOutsideSectionsChanged(root, root.replace('name: Synthetic', "name: 'Synthetic'"))).toBe(true);
+    expect(bytesOutsideSectionsChanged(root, root.replace('  - agents/', '    - agents/'))).toBe(true);
+    expect(bytesOutsideSectionsChanged(`# lead\n\n${root}`, `# other lead\n\n${root}`)).toBe(true);
+  });
+
+  test('a section whose data changes owns its bytes and the comment lines directly above it: false', () => {
+    expect(bytesOutsideSectionsChanged(root, root)).toBe(false);
+    expect(bytesOutsideSectionsChanged(root, root.replace('name: Synthetic', 'name: Renamed'))).toBe(false);
+    expect(bytesOutsideSectionsChanged(root, root.replace('name: Synthetic', 'name: Renamed').replace('# the project', '# renamed'))).toBe(false);
+    expect(bytesOutsideSectionsChanged(root, `${root}triggers: []\n`)).toBe(false);
+    expect(bytesOutsideSectionsChanged(`${root}triggers: []\n`, root)).toBe(false);
+    expect(bytesOutsideSectionsChanged(root, root.trimEnd())).toBe(false);
+    expect(bytesOutsideSectionsChanged(null, root)).toBe(false);
+  });
+
+  test('a data change does not cover a comment of another section; a side that is no block map or no YAML: true', () => {
+    expect(bytesOutsideSectionsChanged(root, root.replace('name: Synthetic', 'name: Renamed').replace('# Synthetic root', '# x'))).toBe(true);
+    expect(bytesOutsideSectionsChanged('{a: 1}\n', '{a: 1} # c\n')).toBe(true);
+    expect(bytesOutsideSectionsChanged(root, `${root}: [\n`)).toBe(true);
   });
 });

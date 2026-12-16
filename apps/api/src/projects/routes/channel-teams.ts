@@ -325,6 +325,10 @@ export function registerChannelTeamsRoutes(): void {
       const result = await downloadTeamsFile(projectId, c.req.query('url') ?? '');
       if (!result.ok) return c.json({ error: result.error }, result.status as 400 | 403 | 404 | 413);
       c.header('Content-Type', result.contentType);
+      // A downloaded channel file is data, never a page on the API origin.
+      c.header('Content-Disposition', 'attachment');
+      c.header('X-Content-Type-Options', 'nosniff');
+      c.header('Content-Security-Policy', "default-src 'none'; sandbox");
       return c.body(new Uint8Array(result.body));
     },
   );
@@ -472,7 +476,7 @@ export function registerChannelTeamsRoutes(): void {
             .passthrough(),
           'File delivered (consent card, inline image, or team-drive link)',
         ),
-        ...errors(400, 403, 404, 409),
+        ...errors(400, 403, 404, 409, 415),
       },
     }),
     async (c) => {
@@ -504,7 +508,7 @@ export function registerChannelTeamsRoutes(): void {
             : undefined,
         teamGroupId: typeof body.team_group_id === 'string' && body.team_group_id ? body.team_group_id : undefined,
       });
-      if (!result.ok) return c.json({ error: result.error }, result.status as 400 | 404 | 409);
+      if (!result.ok) return c.json({ error: result.error, ...(result.code ? { code: result.code } : {}) }, result.status as 400 | 404 | 409 | 415);
       return c.json(result);
     },
   );

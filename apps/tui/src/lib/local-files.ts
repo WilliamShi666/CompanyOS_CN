@@ -11,7 +11,7 @@
  * file. `/etc/hosts is broken`, an API route and a relative path stay text.
  */
 
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readFileSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, extname } from 'node:path';
 
@@ -210,10 +210,19 @@ export function mimeForPath(path: string): string {
 /** The file's bytes now, as a `File` to upload. Throws a sentence a toast can show. */
 export function readLocalFile(path: string): File {
   const name = basename(path);
-  const size = statSync(path).size;
-  if (size === 0) throw new Error(`${name} is empty`);
-  if (size > MAX_PROMPT_ATTACHMENT_BYTES) throw new Error(`${name} is over 50 MiB`);
-  return new File([readFileSync(path)], name, { type: mimeForPath(path) });
+  // One descriptor for the size check and the read: a file swapped between
+  // the two can not slip past the size limit.
+  const fd = openSync(path, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    if (size === 0) throw new Error(`${name} is empty`);
+    if (size > MAX_PROMPT_ATTACHMENT_BYTES) throw new Error(`${name} is over 50 MiB`);
+    const bytes = readFileSync(fd);
+    if (bytes.length > MAX_PROMPT_ATTACHMENT_BYTES) throw new Error(`${name} is over 50 MiB`);
+    return new File([bytes], name, { type: mimeForPath(path) });
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** The clipboard's image as PNG (a screenshot taken to the clipboard), or null. */

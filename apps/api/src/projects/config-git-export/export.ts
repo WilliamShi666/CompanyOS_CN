@@ -151,7 +151,7 @@ import { gitAuthorName, gitManifestValidator, type ManifestValidator } from '../
 import type { ConfigTreeEntry } from '../config-source/types';
 import { servableVolumeHead } from '../config-source/volume';
 import { authorKindOf, configTreePages, findConfigVolume, readConfigFileBytes, statConfigFileMode, type ConfigVolume } from '../config-volume';
-import { CONFIG_IMPORT_AUTHOR } from '../config-volume/import';
+import { CONFIG_IMPORT_AUTHOR, unexportedHead } from '../config-volume/import';
 import { indexedPaths, versionRecords, type ConfigPathChange } from '../config-volume/paths';
 import { RepoFileNotFoundError } from '../git/files';
 import type { GitBackedProject } from '../git/types';
@@ -927,6 +927,9 @@ export async function flushConfigExportBeforeOff(projectId: string): Promise<boo
   try {
     const [project] = await db.select({ repoUrl: projectsView.repoUrl }).from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
     if (!project?.repoUrl) return true;
+    // Git holds every version already (no volume, an import at the head, or a head the export delivered): no wait.
+    // A failed Platinum read (a head the path index lacks) leaves the answer to the wait below.
+    if ((await unexportedHead(projectId).catch(() => undefined)) === null) return true;
     await makeConfigExportDue(projectId);
     for (;;) {
       const [row] = await db

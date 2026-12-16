@@ -19,7 +19,7 @@ export const KORTIX_PLATFORM_TOOL_NAMES = [
   'kortix_access',
   'kortix_usage',
   'kortix_change_requests',
-  // What My Kortix remembers about the person (apps/kortix-sandbox-agent-server/src/services/tools/platform/kortix_memory.ts).
+  // Retired 2026-12-09 (My Kortix runs `kortix memory.me.agent.*`); listed so older transcripts keep their card.
   'kortix_memory',
 ] as const;
 export type KortixPlatformToolName = (typeof KORTIX_PLATFORM_TOOL_NAMES)[number];

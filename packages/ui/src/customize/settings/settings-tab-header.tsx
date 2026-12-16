@@ -57,7 +57,7 @@ export function SettingsTabHeader({
   if (!item && !pageTitle) return null;
 
   const docs = item?.docsHref ? (
-    <Button asChild variant="secondary" size="sm" className="gap-1.5">
+    <Button asChild variant="secondary" className="gap-1.5">
       {/* New tab: a settings pane opens over live work, and following a link
           in place would discard whatever the person was doing behind it. */}
       <Link href={item.docsHref} target="_blank" rel="noreferrer">

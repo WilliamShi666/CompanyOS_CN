@@ -50,7 +50,6 @@ export function McpTab() {
             <Button
               type="button"
               variant="secondary"
-              size="sm"
               className="gap-1.5"
               onClick={() => copy(url)}
             >
@@ -66,7 +65,7 @@ export function McpTab() {
         <SettingsRowGroup>
           {CLIENTS.map((client) => (
             <div key={client.id} className="flex items-center gap-3 px-4 py-3">
-              <span className="bg-muted flex size-9 shrink-0 items-center justify-center rounded-sm">
+              <span className="bg-muted flex size-9 shrink-0 items-center justify-center rounded-md">
                 <client.Logo className="size-5" />
               </span>
               <div className="min-w-0 flex-1 space-y-0.5">

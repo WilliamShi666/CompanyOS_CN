@@ -49,8 +49,10 @@ async function workspaceName(projectId: string): Promise<string | null> {
 
 /** `admin/layout.tsx`: "Workspace settings · <name>", and the template every section fills. */
 export async function workspaceSettingsMetadata(projectId: string): Promise<Metadata> {
-  const t = await getTranslations('workspaces.settings');
-  const workspace = await workspaceName(projectId);
+  const [t, workspace] = await Promise.all([
+    getTranslations('workspaces.settings'),
+    workspaceName(projectId),
+  ]);
   const settings = t('title');
   return {
     title: {

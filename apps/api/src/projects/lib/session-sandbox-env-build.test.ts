@@ -4,6 +4,7 @@ let dbHarness: string | null = 'pi';
 let piBundleCalls = 0;
 let selectedCompileCalls = 0;
 let fullCompileCalls = 0;
+let workspaceObserveCalls = 0;
 let mockManifestRaw: Record<string, unknown> = {};
 let warnMessages: Array<{ msg: string; meta?: unknown }> = [];
 
@@ -67,7 +68,16 @@ mock.module('./compile-agent-config', () => ({
   manifestPiCodemode: () => null,
   manifestPiContext: () => null,
   manifestPiPackages: () => ['npm:pi-web-access@0.30.0'],
-  manifestWorkspaceSetup: () => null,
+  manifestWorkspaceSetup: realCompile.manifestWorkspaceSetup,
+  observeWorkspaceManifest: async (
+    _p: unknown,
+    _r: unknown,
+    opts?: { onManifest?: (raw: Record<string, unknown>) => void },
+  ) => {
+    workspaceObserveCalls++;
+    const { agents: _agents, default_agent: _defaultAgent, ...workspace } = mockManifestRaw;
+    opts?.onManifest?.(workspace);
+  },
   resolveCompiledAgentConfigForSession: async (
     _p: unknown,
     _r: unknown,
@@ -159,6 +169,7 @@ describe('buildSessionSandboxEnvVars — Finding #10 policyRead before piPackage
     piBundleCalls = 0;
     selectedCompileCalls = 0;
     fullCompileCalls = 0;
+    workspaceObserveCalls = 0;
     mockManifestRaw = {};
     warnMessages = [];
   });
@@ -179,9 +190,18 @@ describe('buildSessionSandboxEnvVars — Finding #10 policyRead before piPackage
     expect(env.KORTIX_PI_PACKAGES_BUNDLE_URL).toBe('https://bucket.example/bundle.tar.gz');
   });
 
-  test('My Kortix reads workspace environment from kortix.yaml without throwing Agent "mykortix" is not declared', async () => {
-    dbHarness = 'pi';
+  test('My Kortix observes workspace environment from kortix.yaml without compiling agents or throwing undeclared', async () => {
+    dbHarness = 'claude-code';
     mockManifestRaw = {
+      default_agent: 'worker',
+      agents: { worker: { model: 'kortix/test' } },
+      default_environment: 'dev',
+      environments: {
+        dev: {
+          repos: [{ path: '/workspace/app' }],
+          setup: ['echo ready'],
+        },
+      },
       env: { required: ['SYNTHETIC_REQUIRED_SECRET'] },
     };
     const env = await buildSessionSandboxEnvVars({
@@ -190,11 +210,21 @@ describe('buildSessionSandboxEnvVars — Finding #10 policyRead before piPackage
       platformMetaAgent: true,
     });
     expect(selectedCompileCalls).toBe(0);
-    expect(fullCompileCalls).toBe(1);
+    expect(fullCompileCalls).toBe(0);
+    expect(workspaceObserveCalls).toBe(1);
     expect(
       warnMessages.filter((w) => w.msg.includes('My Kortix could not read the workspace environment')),
     ).toEqual([]);
     expect(env.KORTIX_META_AGENT).toBe('1');
+    expect(env.KORTIX_HARNESS).toBe('claude-code');
     expect(env.KORTIX_COMPILED_AGENT_CONFIG).toBeTruthy();
+    expect(env.KORTIX_REQUIRED_SECRETS).toBe('SYNTHETIC_REQUIRED_SECRET');
+    expect(env.KORTIX_WORKSPACE_SETUP).toBeTruthy();
+    const decodedSetup = JSON.parse(Buffer.from(env.KORTIX_WORKSPACE_SETUP!, 'base64').toString('utf8'));
+    expect(decodedSetup).toEqual({
+      version: 1,
+      repos: [{ path: '/workspace/app' }],
+      setup: [{ run: 'echo ready' }],
+    });
   });
 });

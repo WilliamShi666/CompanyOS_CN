@@ -44,7 +44,7 @@ export function ChatQueueLines({
             <button
               type="button"
               onClick={() => onRetry(row.id)}
-              className="text-foreground focus-visible:ring-ring shrink-0 rounded-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2"
+              className="text-foreground focus-visible:ring-ring shrink-0 rounded-md font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2"
             >
               {t('retry')}
             </button>
@@ -60,7 +60,7 @@ export function ChatQueueLines({
             onClick={onResume}
             disabled={resumePending}
             aria-busy={resumePending || undefined}
-            className="text-foreground focus-visible:ring-ring rounded-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 disabled:opacity-50"
+            className="text-foreground focus-visible:ring-ring rounded-md font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 disabled:opacity-50"
           >
             {t('resume')}
           </button>

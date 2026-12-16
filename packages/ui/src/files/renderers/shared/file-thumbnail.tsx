@@ -105,7 +105,7 @@ export function FileThumbnail({
   return (
     <div
       className={cx(
-        'group bg-background text-foreground overflow-hidden rounded-lg border',
+        'group bg-background text-foreground overflow-hidden rounded-xl border',
         className,
       )}
     >

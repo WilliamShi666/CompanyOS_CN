@@ -31,7 +31,7 @@ const BADGE_CLASS: Record<BadgeTone, string> = {
 
 /** The badge's classes, for a host chip that must look exactly like a genui badge. */
 export const genuiBadgeClass = (tone: BadgeTone) =>
-  cn('inline-flex w-fit items-center rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap', BADGE_CLASS[tone]);
+  cn('inline-flex w-fit items-center rounded-lg px-2 py-0.5 text-xs font-medium whitespace-nowrap', BADGE_CLASS[tone]);
 
 export function GenuiBadge({ props }: GenuiComponentProps) {
   return (
@@ -44,7 +44,7 @@ export function GenuiBadge({ props }: GenuiComponentProps) {
 export function GenuiCallout({ props }: GenuiComponentProps) {
   const callout = CALLOUT[props.tone as keyof typeof CALLOUT] ?? CALLOUT.info;
   return (
-    <div role="note" className={cn('flex gap-2.5 rounded-lg px-3.5 py-2.5', callout.well)}>
+    <div role="note" className={cn('flex gap-2.5 rounded-xl px-3.5 py-2.5', callout.well)}>
       {/* mt-0.5 centers the 16px glyph on the first 20px line, of the title or of the body. */}
       <callout.icon className={cn('mt-0.5 size-4 shrink-0', callout.glyph)} weight="fill" aria-hidden />
       <div className="flex min-w-0 flex-col text-sm">
@@ -59,7 +59,7 @@ export function GenuiCallout({ props }: GenuiComponentProps) {
 export const GenuiImageGridContext = createContext<false | 'lead' | 'tile'>(false);
 
 const IMAGE_CONTROL =
-  'bg-background/90 text-foreground hover:bg-background duration-fast flex size-7 items-center justify-center rounded-md transition-colors';
+  'bg-background/90 text-foreground hover:bg-background duration-fast flex size-7 items-center justify-center rounded-lg transition-colors';
 
 export function GenuiImage({ props }: GenuiComponentProps) {
   const t = useTranslations('genui');
@@ -69,7 +69,7 @@ export function GenuiImage({ props }: GenuiComponentProps) {
   if (props.text && !inGrid) {
     return (
       <figure className="flex items-start gap-4">
-        <span className="bg-muted w-28 shrink-0 overflow-hidden rounded-lg sm:w-40 [&_img]:w-full [&_img]:rounded-none [&_img]:outline-0 [&>span]:block">
+        <span className="bg-muted w-28 shrink-0 overflow-hidden rounded-xl sm:w-40 [&_img]:w-full [&_img]:rounded-none [&_img]:outline-0 [&>span]:block">
           <MarkdownImage src={src} alt={props.alt} flush />
         </span>
         <figcaption className="text-foreground min-w-0 text-sm text-pretty">{props.text}</figcaption>
@@ -81,7 +81,7 @@ export function GenuiImage({ props }: GenuiComponentProps) {
       className={cn(
         // A single image sits in the terminal surface in both themes: a photo reads the same on light and
         // dark. A gallery tile takes the muted well, so a transparent product shot is not boxed in black.
-        'group/image relative flex items-center justify-center overflow-hidden rounded-lg',
+        'group/image relative flex items-center justify-center overflow-hidden rounded-xl',
         inGrid ? 'bg-muted' : 'bg-terminal-surface',
         '[&_img]:rounded-none [&_img]:outline-0',
         inGrid ? 'size-full [&>span]:size-full [&_img]:size-full [&_img]:object-cover' : 'max-h-[420px] [&_img]:max-h-[420px] [&_img]:w-auto',
@@ -97,7 +97,7 @@ export function GenuiImage({ props }: GenuiComponentProps) {
       {props.caption ? (
         <figcaption
           className={cn(
-            'bg-terminal-surface/80 text-terminal-fg absolute bottom-2.5 left-2.5 max-w-[calc(100%-1.25rem)] truncate rounded-md px-2 py-1 text-xs',
+            'bg-terminal-surface/80 text-terminal-fg absolute bottom-2.5 left-2.5 max-w-[calc(100%-1.25rem)] truncate rounded-lg px-2 py-1 text-xs',
             // A gallery tile shows its caption on hover or focus; the lead and a single image always show theirs.
             inGrid === 'tile' && 'opacity-0 transition-opacity group-focus-within/image:opacity-100 group-hover/image:opacity-100',
           )}

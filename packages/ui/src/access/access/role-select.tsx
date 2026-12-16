@@ -254,7 +254,7 @@ export function useAccountRoles(accountId: string, enabled = true) {
 
 export interface RoleSelectProps {
   /** Trigger height. `md` (h-10) matches an `Input` beside it in a form. */
-  size?: 'sm' | 'md';
+  size?: 'md' | 'lg';
   scope: RoleScope;
   accountId: string;
   value: RoleValue;
@@ -280,6 +280,8 @@ export interface RoleSelectProps {
    */
   builtinRoles?: Array<AccountRole | ProjectRole>;
   id?: string;
+  /** The trigger's accessible name when no `<label htmlFor>` names it. */
+  ariaLabel?: string;
   className?: string;
   placeholder?: string;
 }
@@ -296,6 +298,7 @@ export function RoleSelect({
   canManageRoles = false,
   builtinRoles,
   id,
+  ariaLabel,
   className,
   placeholder,
   size,
@@ -327,7 +330,7 @@ export function RoleSelect({
     value.kind === 'custom' && !customRoles.some((r) => r.role_id === value.roleId);
 
   if (rbacEnabled && rolesQuery.isLoading && value.kind === 'custom') {
-    return <Skeleton className={className ?? 'h-9 w-full rounded-lg'} />;
+    return <Skeleton className={className ?? 'h-9 w-full rounded-xl'} />;
   }
 
   return (
@@ -336,7 +339,7 @@ export function RoleSelect({
       onValueChange={(next) => onChange(selectValueToRoleValue(next))}
       disabled={disabled}
     >
-      <SelectTrigger id={id} size={size} className={className}>
+      <SelectTrigger id={id} aria-label={ariaLabel} size={size} className={className}>
         <SelectValue placeholder={resolvedPlaceholder} />
       </SelectTrigger>
       <SelectContent>

@@ -3,7 +3,7 @@
 import { useTranslations } from '@/i18n/use-translations';
 import { suggestSpaceIcon } from '@kortix/shared';
 import type { ArtifactFolder } from '@kortix/sdk';
-import { useArtifactFolderMutations, useArtifactMutations, useWorkspaceApps } from '@kortix/sdk/react';
+import { useArtifactFolderMutations, useArtifactFolders, useArtifactMutations, useWorkspaceApps } from '@kortix/sdk/react';
 import { Button } from '@kortix/ui/button';
 import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
 import {
@@ -17,14 +17,13 @@ import {
   DropdownMenuTrigger,
 } from '@kortix/ui/dropdown-menu';
 import { EntityAvatar } from '@kortix/ui/entity-avatar';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@kortix/ui/input-group';
+import { Input } from '@kortix/ui/input';
 import { Label } from '@kortix/ui/label';
 import Loading from '@kortix/ui/loading';
 import {
   Modal,
   ModalBody,
   ModalContent,
-  ModalDescription,
   ModalFooter,
   ModalHeader,
   ModalTitle,
@@ -34,11 +33,13 @@ import {
   ProjectIconField,
   type ProjectIconValue,
 } from '@kortix/ui/workspace/projects/modal/project-icon-field';
-import { CaretLeftIcon, DotsThreeIcon, FolderIcon, PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react';
+import { CaretDownIcon, CaretLeftIcon, DotsThreeIcon, FolderIcon, FolderSimpleDashedIcon, PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react';
+import { KIND_GLYPH } from '@kortix/ui/kind-glyphs';
+import type { LibraryKind } from '@/features/apps/apps-library';
 import { cn } from '@kortix/ui';
 import { useRef, useState } from 'react';
 
-import { LIBRARY_ROW, ROW_ACTIONS, isLibraryDrag, readLibraryDrag } from './artifact-card';
+import { CARD, CARD_ACTIONS, CARD_ACTIONS_VARIANT, CARD_FOOTER, CARD_PREVIEW, LIBRARY_ROW, isLibraryDrag, readLibraryDrag } from './artifact-card';
 import { FolderMenuIcon, FolderTreeRadioItems, ROOT_FOLDER, folderSubtree } from './artifact-folder-tree';
 
 /** The drag type of a folder tile. Its id rides in `draggedFolder`: a dragover cannot read the payload. */
@@ -132,6 +133,8 @@ export function ArtifactFolderEditor({
   );
   const displayedIcon = icon ?? (name.trim() ? suggestSpaceIcon(name) : { glyph: { name: 'Folder', color: 'grey' } });
   const pending = mutations.create.isPending || mutations.update.isPending;
+  // A new folder lands in the open folder; the footer's picker moves it anywhere before it exists.
+  const [parentId, setParentId] = useState<string | null>(parent?.folder_id ?? null);
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     const input = {
@@ -141,7 +144,7 @@ export function ArtifactFolderEditor({
     };
     try {
       if (folder) await mutations.update.mutateAsync({ folderId: folder.folder_id, ...input });
-      else await mutations.create.mutateAsync({ ...input, parent_folder_id: parent?.folder_id ?? null });
+      else await mutations.create.mutateAsync({ ...input, parent_folder_id: parentId });
       successToast(t(folder ? 'folderSaved' : 'folderCreated'));
       onClose();
     } catch {
@@ -158,31 +161,22 @@ export function ArtifactFolderEditor({
       <ModalContent className="lg:max-w-sm">
         <ModalHeader>
           <ModalTitle>{t(folder ? 'editFolder' : 'newFolder')}</ModalTitle>
-          {/* A subfolder says where it lands: the open folder, with its own icon. */}
-          {!folder && parent ? (
-            <ModalDescription className="flex min-w-0 items-center gap-1.5">
-              <span className="shrink-0">{t('folderCreateIn')}</span>
-              <FolderMenuIcon folder={parent} />
-              <span className="text-foreground truncate font-medium" title={parent.name}>{parent.name}</span>
-            </ModalDescription>
-          ) : null}
         </ModalHeader>
         <form onSubmit={submit}>
           <ModalBody>
-            <Label htmlFor="artifact-folder-name" className="sr-only">{t('folderName')}</Label>
-            <InputGroup className="h-12">
-              <InputGroupAddon className="pl-1.5 has-[>button]:ml-0">
-                <ProjectIconField
-                  ariaLabel={t('folderIcon')}
-                  value={displayedIcon}
-                  onChange={(emoji) => setIcon({ emoji })}
-                  onGlyphChange={(glyph) => setIcon({ glyph })}
-                  onClear={icon ? () => setIcon(null) : undefined}
-                  disabled={pending}
-                  triggerClassName="size-9 border-0 shadow-none"
-                />
-              </InputGroupAddon>
-              <InputGroupInput
+            {/* The icon is its own control beside the name, both one height (33px). */}
+            <div className="flex items-center gap-2">
+              <ProjectIconField
+                ariaLabel={t('folderIcon')}
+                value={displayedIcon}
+                onChange={(emoji) => setIcon({ emoji })}
+                onGlyphChange={(glyph) => setIcon({ glyph })}
+                onClear={icon ? () => setIcon(null) : undefined}
+                disabled={pending}
+                triggerClassName="shrink-0"
+              />
+              <Label htmlFor="artifact-folder-name" className="sr-only">{t('folderName')}</Label>
+              <Input
                 id="artifact-folder-name"
                 autoFocus
                 required
@@ -191,13 +185,13 @@ export function ArtifactFolderEditor({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 disabled={pending}
+                className="min-w-0 flex-1"
               />
-            </InputGroup>
+            </div>
           </ModalBody>
-          <ModalFooter>
-            <Button type="button" variant="outline-ghost" onClick={onClose} disabled={pending}>
-              {t('cancel')}
-            </Button>
+          {/* No Cancel: the × closes. Where it lands sits at the left, the one action at the right. */}
+          <ModalFooter className="sm:justify-between"> {/* audit:allow the user asked for no Cancel and the location picker at the footer left */}
+            {folder ? <span /> : <FolderParentPicker projectId={projectId} value={parentId} onChange={setParentId} disabled={pending} />}
             <Button type="submit" disabled={pending || !name.trim()} aria-busy={pending}>
               {pending ? <Loading className="size-4" /> : null}
               {t(folder ? 'saveFolder' : 'createFolder')}
@@ -206,6 +200,37 @@ export function ArtifactFolderEditor({
         </form>
       </ModalContent>
     </Modal>
+  );
+}
+
+/** The footer's "where it lands": the chosen folder (or the top level) with its icon; the menu is the folder tree. */
+function FolderParentPicker({
+  projectId,
+  value,
+  onChange,
+  disabled,
+}: {
+  projectId: string;
+  value: string | null;
+  onChange: (folderId: string | null) => void;
+  disabled?: boolean;
+}) {
+  const t = useTranslations('artifacts');
+  const folders = useArtifactFolders(projectId).data ?? [];
+  const current = value ? folders.find((f) => f.folder_id === value) : undefined;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="ghost" disabled={disabled} aria-label={t('folderCreateIn')} className="-ms-2 min-w-0 max-w-56">
+          {current ? <FolderMenuIcon folder={current} /> : <FolderSimpleDashedIcon className="text-muted-foreground" />}
+          <span className="truncate">{current?.name ?? t('folderRoot')}</span>
+          <CaretDownIcon className="text-muted-foreground" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-64 overflow-y-auto">
+        <FolderTreeRadioItems folders={folders} value={value ?? ROOT_FOLDER} onValueChange={onChange} />
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -234,18 +259,25 @@ function useFolderDrag(folder: ArtifactFolder, folders: ArtifactFolder[]) {
   };
 }
 
+/** One thing a folder holds, as its card previews it. */
+export type FolderPreviewItem = { key: string; name: string; kind: LibraryKind | 'folder' };
+
 export function ArtifactFolderTile({
   folder,
+  contents = [],
   folders,
   projectId,
   onOpen,
 }: {
   folder: ArtifactFolder;
+  /** Its first level: up to four fill the well, the rest are counted. */
+  contents?: FolderPreviewItem[];
   /** Every folder: what a drag of this one may not land in. */
   folders: ArtifactFolder[];
   projectId: string;
   onOpen: () => void;
 }) {
+  const tApps = useTranslations('appsList');
   const drop = useArtifactDropTarget(projectId, folder.folder_id, folder.name);
   const { dragging, props: dragProps } = useFolderDrag(folder, folders);
   return (
@@ -254,26 +286,48 @@ export function ArtifactFolderTile({
       {...dragProps}
       data-drop-over={drop.over || undefined}
       aria-busy={drop.pending || undefined}
-      className={`bg-secondary/50 data-[drop-over]:bg-secondary data-[drop-over]:ring-ring flex min-w-0 items-center gap-2 rounded-md px-3 py-2 transition-[background-color,opacity] data-[drop-over]:ring-2 ${dragging ? 'opacity-40' : ''}`}
+      data-kind="folder"
+      className={cn(CARD, 'transition-opacity', dragging && 'opacity-40')}
     >
-      <button
-        type="button"
-        className="focus-visible:outline-ring flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md text-start focus-visible:outline-2"
-        onClick={onOpen}
-      >
-        <EntityAvatar
-          emoji={folder.icon}
-          glyph={folder.icon_glyph}
-          icon={FolderIcon}
-          label={folder.name}
-          size="md"
-        />
-        <span className="truncate text-sm font-medium" title={folder.name}>
-          {folder.name}
+      {/* The folder's well: what it holds at its first level, one slot each, empty slots dashed. */}
+      <div className={cn(CARD_PREVIEW, 'group-data-[drop-over]:ring-ring grid grid-cols-2 grid-rows-2 gap-2 p-3 group-data-[drop-over]:ring-2')}>
+        {[0, 1, 2, 3].map((slot) => {
+          const item = contents[slot];
+          if (!item) return <span key={slot} aria-hidden className="border-foreground/40 rounded-lg border border-dashed" />;
+          const more = slot === 3 && contents.length > 4 ? contents.length - 3 : 0;
+          const Glyph = item.kind === 'folder' ? null : KIND_GLYPH[item.kind];
+          return (
+            <span key={item.key} aria-hidden className="bg-background flex min-w-0 items-center gap-2 rounded-lg px-2.5 text-xs">
+              {more ? (
+                <span className="text-muted-foreground">{tApps('folderMore', { count: more })}</span>
+              ) : (
+                <>
+                  {Glyph ? <Glyph /> : <FolderIcon weight="fill" className="text-muted-foreground size-4 shrink-0" />}
+                  <span className="truncate">{item.name}</span>
+                </>
+              )}
+            </span>
+          );
+        })}
+        {drop.pending ? <Loading className="text-muted-foreground absolute inset-0 m-auto size-4" /> : null}
+        <span className={cn('z-10 flex rounded-lg', CARD_ACTIONS)}>
+          <ArtifactFolderActions folder={folder} folders={folders} projectId={projectId} variant={CARD_ACTIONS_VARIANT} />
         </span>
-        {drop.pending ? <Loading className="text-muted-foreground ms-auto size-3.5 shrink-0" /> : null}
-      </button>
-      <ArtifactFolderActions folder={folder} folders={folders} projectId={projectId} />
+      </div>
+      <div className={cn(CARD_FOOTER, 'items-center gap-3')}>
+        <EntityAvatar emoji={folder.icon} glyph={folder.icon_glyph} icon={FolderIcon} label={folder.name} size="md" />
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <button
+            type="button"
+            onClick={onOpen}
+            title={folder.name}
+            className="focus-visible:after:ring-ring truncate text-start text-sm outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2"
+          >
+            {folder.name}
+          </button>
+          <span className="text-muted-foreground text-xs">{tApps('kind.folder')}</span>
+        </span>
+      </div>
     </div>
   );
 }
@@ -302,25 +356,23 @@ export function ArtifactFolderRow({
       data-kind="folder"
       className={cn(LIBRARY_ROW, 'data-[drop-over]:bg-secondary data-[drop-over]:ring-ring data-[drop-over]:ring-2 data-[drop-over]:ring-inset', dragging && 'opacity-40')}
     >
-      <span className="flex w-5 shrink-0 justify-center">
+      <span className="flex size-8 shrink-0 items-center justify-center">
         {drop.pending ? (
           <Loading className="text-muted-foreground size-3.5" />
         ) : (
-          <EntityAvatar emoji={folder.icon} glyph={folder.icon_glyph} icon={FolderIcon} label={folder.name} size="xs" />
+          <EntityAvatar emoji={folder.icon} glyph={folder.icon_glyph} icon={FolderIcon} label={folder.name} size="sm" />
         )}
       </span>
       <button
         type="button"
         onClick={onOpen}
-        className="focus-visible:after:ring-ring min-w-0 flex-1 truncate text-start text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-2"
+        className="focus-visible:after:ring-ring min-w-0 flex-1 truncate text-start text-sm outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2"
         title={folder.name}
       >
         {folder.name}
       </button>
-      <span className="text-muted-foreground w-20 shrink-0 text-xs">{tApps('kind.folder')}</span>
-      <span className="hidden w-28 shrink-0 sm:block" />
-      <span className="hidden w-32 shrink-0 md:block" />
-      <span className={cn('relative z-10 flex w-7 shrink-0 justify-end has-[[data-state=open]]:opacity-100', ROW_ACTIONS)}>
+      <span className="text-muted-foreground hidden shrink-0 text-xs sm:inline">{tApps('kind.folder')}</span>
+      <span className="relative z-10 flex shrink-0">
         <ArtifactFolderActions folder={folder} folders={folders} projectId={projectId} />
       </span>
     </li>
@@ -355,7 +407,7 @@ export function ArtifactFolderCrumb({
       // No padding: the text lines up with the page title it replaces. The hit
       // area, focus ring and drop highlight are an ::after around the text,
       // painted behind it (`isolate` keeps -z inside the button).
-      className="text-muted-foreground hover:text-foreground data-[drop-over]:text-foreground focus-visible:after:ring-ring data-[drop-over]:after:bg-secondary data-[drop-over]:after:ring-ring relative isolate flex max-w-40 min-w-0 shrink items-center gap-1 text-sm outline-none after:absolute after:-inset-x-2 after:-inset-y-2.5 after:-z-10 after:rounded-md after:content-[''] focus-visible:after:ring-2 data-[drop-over]:after:ring-2"
+      className="text-muted-foreground hover:text-foreground data-[drop-over]:text-foreground focus-visible:after:ring-ring data-[drop-over]:after:bg-secondary data-[drop-over]:after:ring-ring relative isolate flex max-w-40 min-w-0 shrink items-center gap-1 text-sm outline-none after:absolute after:-inset-x-2 after:-inset-y-2.5 after:-z-10 after:rounded-lg after:content-[''] focus-visible:after:ring-2 data-[drop-over]:after:ring-2"
     >
       {drop.pending ? <Loading className="size-3.5 shrink-0" /> : back ? <CaretLeftIcon className="size-4 shrink-0 sm:hidden" aria-hidden /> : null}
       <span className={back ? 'max-sm:sr-only truncate' : 'truncate'} title={name}>{name}</span>
@@ -367,10 +419,13 @@ export function ArtifactFolderActions({
   folder,
   folders,
   projectId,
+  variant = 'ghost',
 }: {
   folder: ArtifactFolder;
   folders: ArtifactFolder[];
   projectId: string;
+  /** `secondary-outline` on a folder card's preview; `ghost` in a row or a header. */
+  variant?: 'ghost' | typeof CARD_ACTIONS_VARIANT;
 }) {
   const t = useTranslations('artifacts');
   const mutations = useArtifactFolderMutations(projectId);
@@ -381,8 +436,8 @@ export function ArtifactFolderActions({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
-              size="icon-sm"
-              variant="ghost"
+              size="icon"
+              variant={variant}
               aria-label={t('folderActions', { name: folder.name })}
             >
               <DotsThreeIcon className="size-4" />

@@ -138,7 +138,7 @@ function FilePathCode({ text, children }: { text: string; children: React.ReactN
       className={cn(
         INLINE_CODE,
         'hover:text-foreground cursor-pointer transition-colors',
-        'focus-visible:ring-ring rounded-sm focus-visible:ring-2 focus-visible:outline-none',
+        'focus-visible:ring-ring rounded-md focus-visible:ring-2 focus-visible:outline-none',
       )}
     >
       {children}

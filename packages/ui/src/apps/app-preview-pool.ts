@@ -80,6 +80,8 @@ function move(target: HTMLElement, frame: HTMLIFrameElement) {
   target.appendChild(frame);
 }
 
+const PORTAL_MUTATION_ATTRS = ['style', 'class', 'hidden', 'inert', 'data-state'];
+
 /** Old engines must never disconnect an artifact document, even for one turn. */
 function stationaryPortal(entry: Entry) {
   const host = document.createElement('div');
@@ -87,54 +89,151 @@ function stationaryPortal(entry: Entry) {
   document.body.appendChild(host);
   host.appendChild(entry.frame);
   let raf = 0;
+  let animRaf = 0;
+  let activeMotions = 0;
+  let listening = false;
   let observed: HTMLElement | undefined;
-  const observer = new ResizeObserver(() => sync());
+  let observedAncestors: HTMLElement[] = [];
+
+  const stopMotionLoop = () => {
+    activeMotions = 0;
+    if (animRaf) {
+      cancelAnimationFrame(animRaf);
+      animRaf = 0;
+    }
+  };
+  const scheduleSync = () => {
+    if (raf || entry.claims.length === 0) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      sync();
+    });
+  };
+  const tickMotionLoop = () => {
+    animRaf = 0;
+    if (activeMotions <= 0 || entry.claims.length === 0) {
+      activeMotions = 0;
+      return;
+    }
+    sync();
+    if (activeMotions > 0 && entry.claims.length > 0) {
+      animRaf = requestAnimationFrame(tickMotionLoop);
+    }
+  };
+  const onMotionStart = (event: Event) => {
+    if (event.target !== event.currentTarget || entry.claims.length === 0) return;
+    activeMotions += 1;
+    if (!animRaf) {
+      animRaf = requestAnimationFrame(tickMotionLoop);
+    }
+  };
+  const onMotionEnd = (event: Event) => {
+    if (event.target !== event.currentTarget) return;
+    if (activeMotions > 0) activeMotions -= 1;
+    if (activeMotions === 0 && animRaf) {
+      cancelAnimationFrame(animRaf);
+      animRaf = 0;
+    }
+    scheduleSync();
+  };
+  const mutationObserver =
+    typeof MutationObserver !== 'undefined' ? new MutationObserver(scheduleSync) : null;
+  const detachAncestors = () => {
+    mutationObserver?.disconnect();
+    for (const node of observedAncestors) {
+      node.removeEventListener?.('transitionrun', onMotionStart);
+      node.removeEventListener?.('animationstart', onMotionStart);
+      node.removeEventListener?.('transitionend', onMotionEnd);
+      node.removeEventListener?.('transitioncancel', onMotionEnd);
+      node.removeEventListener?.('animationend', onMotionEnd);
+      node.removeEventListener?.('animationcancel', onMotionEnd);
+    }
+    observedAncestors = [];
+    stopMotionLoop();
+  };
+  const attachAncestors = (slot: HTMLElement) => {
+    for (let node: HTMLElement | null = slot; node; node = node.parentElement) {
+      observedAncestors.push(node);
+      mutationObserver?.observe(node, { attributes: true, attributeFilter: PORTAL_MUTATION_ATTRS });
+      node.addEventListener?.('transitionrun', onMotionStart);
+      node.addEventListener?.('animationstart', onMotionStart);
+      node.addEventListener?.('transitionend', onMotionEnd);
+      node.addEventListener?.('transitioncancel', onMotionEnd);
+      node.addEventListener?.('animationend', onMotionEnd);
+      node.addEventListener?.('animationcancel', onMotionEnd);
+    }
+  };
+  const setListening = (next: boolean) => {
+    if (listening === next) return;
+    listening = next;
+    if (next) {
+      window.addEventListener('scroll', scheduleSync, { capture: true, passive: true });
+      window.addEventListener('resize', scheduleSync, { passive: true });
+    } else {
+      window.removeEventListener('scroll', scheduleSync, true);
+      window.removeEventListener('resize', scheduleSync);
+    }
+  };
+  const observer = new ResizeObserver(scheduleSync);
   const sync = () => {
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
     const claim = entry.claims.at(-1);
     const slot = claim?.slot;
     if (observed !== slot) {
       observer.disconnect();
-      if (slot) observer.observe(slot);
+      detachAncestors();
+      if (slot) {
+        observer.observe(slot);
+        attachAncestors(slot);
+      }
       observed = slot;
     }
-    let visible = !!slot?.isConnected;
+    if (!claim || !slot?.isConnected) {
+      setListening(false);
+      stopMotionLoop();
+      Object.assign(host.style, { visibility: 'hidden', opacity: '1', zIndex: 'auto' });
+      entry.frame.style.pointerEvents = 'none';
+      entry.frame.tabIndex = -1;
+      return;
+    }
+    setListening(true);
+    let visible = true;
     let opacity = 1;
     let zIndex = 'auto';
     let pointer = true;
     let left = 0, top = 0, right = window.innerWidth, bottom = window.innerHeight;
-    if (slot) {
-      const rect = slot.getBoundingClientRect();
-      Object.assign(host.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
-      visible &&= rect.width > 0 && rect.height > 0;
-      for (let node: HTMLElement | null = slot; node; node = node.parentElement) {
-        const style = getComputedStyle(node);
-        visible &&= !node.inert && !node.hidden && style.display !== 'none' && style.visibility === 'visible' && style.contentVisibility !== 'hidden';
-        opacity *= Number(style.opacity);
-        pointer &&= style.pointerEvents !== 'none';
-        if (zIndex === 'auto' && style.zIndex !== 'auto') zIndex = style.zIndex;
-        if (node !== slot) {
-          const bounds = node.getBoundingClientRect();
-          if (/(hidden|clip|auto|scroll)/.test(style.overflowX)) { left = Math.max(left, bounds.left); right = Math.min(right, bounds.right); }
-          if (/(hidden|clip|auto|scroll)/.test(style.overflowY)) { top = Math.max(top, bounds.top); bottom = Math.min(bottom, bounds.bottom); }
-        }
+    const rect = slot.getBoundingClientRect();
+    Object.assign(host.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+    visible &&= rect.width > 0 && rect.height > 0;
+    for (let node: HTMLElement | null = slot; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      visible &&= !node.inert && !node.hidden && style.display !== 'none' && style.visibility === 'visible' && style.contentVisibility !== 'hidden';
+      opacity *= Number(style.opacity);
+      pointer &&= style.pointerEvents !== 'none';
+      if (zIndex === 'auto' && style.zIndex !== 'auto') zIndex = style.zIndex;
+      if (node !== slot) {
+        const bounds = node.getBoundingClientRect();
+        if (/(hidden|clip|auto|scroll)/.test(style.overflowX)) { left = Math.max(left, bounds.left); right = Math.min(right, bounds.right); }
+        if (/(hidden|clip|auto|scroll)/.test(style.overflowY)) { top = Math.max(top, bounds.top); bottom = Math.min(bottom, bounds.bottom); }
       }
-      host.style.clipPath = `inset(${Math.max(0, top - rect.top)}px ${Math.max(0, rect.right - right)}px ${Math.max(0, rect.bottom - bottom)}px ${Math.max(0, left - rect.left)}px)`;
     }
+    host.style.clipPath = `inset(${Math.max(0, top - rect.top)}px ${Math.max(0, rect.right - right)}px ${Math.max(0, rect.bottom - bottom)}px ${Math.max(0, left - rect.left)}px)`;
     visible &&= opacity > 0;
     Object.assign(host.style, { visibility: visible ? 'visible' : 'hidden', opacity: String(opacity), zIndex });
-    entry.frame.style.pointerEvents = visible && pointer && claim?.placement.interactive ? 'auto' : 'none';
-    entry.frame.tabIndex = visible && claim?.placement.interactive ? 0 : -1;
+    entry.frame.style.pointerEvents = visible && pointer && claim.placement.interactive ? 'auto' : 'none';
+    entry.frame.tabIndex = visible && claim.placement.interactive ? 0 : -1;
   };
-  // Track ancestor animations/visibility too: ResizeObserver alone sees neither.
-  const tick = () => { sync(); raf = requestAnimationFrame(tick); };
-  window.addEventListener('scroll', sync, true);
-  window.addEventListener('resize', sync);
-  raf = requestAnimationFrame(tick);
   return { host, sync, stop: () => {
     observer.disconnect();
-    cancelAnimationFrame(raf);
-    window.removeEventListener('scroll', sync, true);
-    window.removeEventListener('resize', sync);
+    detachAncestors();
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+    setListening(false);
     host.remove();
   } };
 }
@@ -297,6 +396,12 @@ function subscribe(listener: () => void) {
 /** The frame's load status, or null before it exists. */
 export function frameStatus(key: string): FrameStatus | null {
   return entries.get(key)?.status ?? null;
+}
+
+/** The live pooled iframe element for `key`, if created and connected. */
+export function getFrameElement(key: string): HTMLIFrameElement | null {
+  const frame = entries.get(key)?.frame ?? null;
+  return frame?.isConnected ? frame : null;
 }
 
 export function useFrameStatus(key: string): FrameStatus | null {

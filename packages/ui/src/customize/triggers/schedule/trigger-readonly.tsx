@@ -32,7 +32,7 @@ export function TriggerReadOnly({
   const conditions = conditionsToRows(trigger.filter);
   const when = [describeWhen(trigger), describeNextRun(trigger)].filter(Boolean);
   return (
-    <section className="bg-popover rounded-md border px-4 py-4">
+    <section className="bg-popover rounded-lg border px-4 py-4">
       <PropertyList
         rows={[
           { label: t.raw('textcf9c7aa24a26'), value: when.join(' · ') },

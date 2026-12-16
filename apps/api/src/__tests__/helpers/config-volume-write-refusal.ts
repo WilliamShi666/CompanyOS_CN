@@ -27,6 +27,7 @@ import { seedProject } from './integration-fixtures';
 import { insertIntoView } from './compat-views';
 import { createAccountToken } from '../../repositories/account-tokens';
 import { resetConfigSourceWarnings } from '../../projects/config-source';
+import { allowAgentsToConfigureOthers } from './agent-boundary-rule';
 import { app } from '../../index';
 
 const V1 = `vc_${'1'.padStart(26, '0')}`;
@@ -140,6 +141,7 @@ export function writeRefusalFixtures(fake: FakePlatinum, suite: { prefix: string
       .where(eq(projects.projectId, projectId));
     resetConfigSourceWarnings();
     const [row] = await db.select({ accountId: projects.accountId }).from(projects).where(eq(projects.projectId, projectId));
+    await allowAgentsToConfigureOthers(projectId, row!.accountId);
     const owner = crypto.randomUUID();
     await db.execute(
       sql`INSERT INTO auth.users (id, email, instance_id, aud, role) VALUES (${owner}::uuid, ${`cvwr-${owner.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated')`,

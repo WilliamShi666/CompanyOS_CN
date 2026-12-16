@@ -181,7 +181,7 @@ export function GlyphPicker({
                       aria-pressed={name === selected}
                       onClick={() => onGlyphSelect({ name, color: resolved })}
                       className={cn(
-                        'flex h-9 cursor-pointer items-center justify-center rounded-md',
+                        'flex h-9 cursor-pointer items-center justify-center rounded-lg',
                         'transition-[background-color,scale] duration-fast active:scale-[0.94]',
                         'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none',
                         glyphForeground(resolved),
@@ -341,7 +341,7 @@ export function CustomColor({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuetext={hex}
-          className="relative h-32 flex-1 cursor-crosshair touch-none rounded-md"
+          className="relative h-32 flex-1 cursor-crosshair touch-none rounded-lg"
           style={{
             background: `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, ${hsvToHex({ h: hsv.h, s: 1, v: 1 })})`,
           }}

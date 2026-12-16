@@ -6,6 +6,8 @@ import { MOUNTED_ATTRIBUTE, SETTINGS_ENTRY_ATTRIBUTE } from './desktop-tabs-gate
 import { closeOthers, closeTab, closeToRight, EMPTY_PROJECT_TABS, keepTab, openBlankTab, openTab, readProjectTabs, reopenClosed, setPinned, syncPath, useDesktopTabsStore } from './desktop-tabs-store';
 import { newTabPath, isSettingsGroup, pathGroup, tabRoute } from './tab-route';
 const isMac = () => typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
+const PREFETCH_TTL_MS = 25_000;
+const MRU_PREFETCH_LIMIT = 3;
 
 export function useDesktopTabNavigation(projectId: string) {
   const router = useRouter();
@@ -16,6 +18,27 @@ export function useDesktopTabNavigation(projectId: string) {
   const pathname = search ? `${path}?${search}` : path;
   const project = useDesktopTabsStore((s) => s.byProject[projectId] ?? EMPTY_PROJECT_TABS);
   const update = useDesktopTabsStore((s) => s.update);
+
+  // Deduplicate router.prefetch() calls per path for 25s so rapid tab switches
+  // never fire O(N) concurrent RSC prefetches.
+  const prefetchedAtRef = useRef<Map<string, number>>(new Map());
+  const prefetchTab = useCallback(
+    (targetPath: string) => {
+      if (!tabRoute(targetPath, projectId)) return;
+      const now = Date.now();
+      const map = prefetchedAtRef.current;
+      const last = map.get(targetPath);
+      if (last !== undefined && now - last < PREFETCH_TTL_MS) return;
+      map.set(targetPath, now);
+      if (map.size > 64) {
+        for (const [key, ts] of map) {
+          if (now - ts >= PREFETCH_TTL_MS) map.delete(key);
+        }
+      }
+      router.prefetch(targetPath);
+    },
+    [projectId, router],
+  );
 
   // A link click whose page has not arrived yet. When the person switches or
   // opens a tab before it lands, that navigation belongs to the tab it started
@@ -76,7 +99,7 @@ export function useDesktopTabNavigation(projectId: string) {
       e.preventDefault();
       e.stopPropagation();
       update(projectId, (s) => openTab(s, target, null, true));
-      router.prefetch(target);
+      prefetchTab(target);
     };
     document.addEventListener('click', onOpenInBackground, { capture: true });
     document.addEventListener('auxclick', onOpenInBackground, { capture: true });
@@ -84,7 +107,7 @@ export function useDesktopTabNavigation(projectId: string) {
       document.removeEventListener('click', onOpenInBackground, { capture: true });
       document.removeEventListener('auxclick', onOpenInBackground, { capture: true });
     };
-  }, [projectId, router, update]);
+  }, [prefetchTab, projectId, update]);
 
   // The window moved: the active tab follows it, or the tab already there
   // takes focus. Paths outside this project (a full-screen frame) are ignored.
@@ -115,19 +138,74 @@ export function useDesktopTabNavigation(projectId: string) {
     update(projectId, (s) => syncPath(s, pathname, (p) => pathGroup(p, projectId), replaced));
   }, [path, pathname, projectId, router, update]);
 
-  // Warm every background tab's route: a click is a client transition, never a
-  // cold load. Keyed on the inactive tabs, so a navigation in the active tab
-  // does not re-run it.
-  // Same guard as `go`: a stored path is prefetched only when it is a page of
-  // this project.
-  const prefetchPaths = project.tabs
-    .filter((tab) => tab.id !== project.activeId && tabRoute(tab.path, projectId))
-    .map((tab) => tab.path);
-  // A JSON array, not a joined string: no path can split into two.
-  const pathsKey = JSON.stringify(prefetchPaths);
+  // Warm only newly opened background tabs and the top MRU inactive tabs via
+  // requestIdleCallback (deduplicated with a 25s TTL). Remaining tabs prefetch
+  // on hover in DesktopTabStrip, eliminating the O(N) prefetch storm on every
+  // tab switch.
+  const seenTabIdsRef = useRef<{ projectId: string; ids: Set<string> }>({
+    projectId,
+    ids: new Set(),
+  });
   useEffect(() => {
-    for (const path of JSON.parse(pathsKey) as string[]) router.prefetch(path);
-  }, [pathsKey, router]);
+    if (seenTabIdsRef.current.projectId !== projectId) {
+      seenTabIdsRef.current = { projectId, ids: new Set() };
+    }
+    const seen = seenTabIdsRef.current.ids;
+    const targets: string[] = [];
+    const queued = new Set<string>();
+    const enqueue = (tabPath: string) => {
+      if (queued.has(tabPath) || !tabRoute(tabPath, projectId)) return;
+      queued.add(tabPath);
+      targets.push(tabPath);
+    };
+
+    const byId = new Map(project.tabs.map((tab) => [tab.id, tab]));
+    // 1. Newly opened background tabs.
+    for (const tab of project.tabs) {
+      if (!seen.has(tab.id) && tab.id !== project.activeId) {
+        enqueue(tab.path);
+      }
+    }
+    // Sync seen set to current tabs.
+    seen.clear();
+    for (const tab of project.tabs) seen.add(tab.id);
+
+    // 2. Top MRU inactive tabs (most recent first).
+    let mruCount = 0;
+    const recent = project.recent ?? [];
+    for (let i = recent.length - 1; i >= 0 && mruCount < MRU_PREFETCH_LIMIT; i--) {
+      const id = recent[i];
+      if (id === project.activeId) continue;
+      const tab = byId.get(id);
+      if (!tab) continue;
+      enqueue(tab.path);
+      mruCount += 1;
+    }
+    // Fill remaining MRU slots from open inactive tabs when `recent` is short.
+    if (mruCount < MRU_PREFETCH_LIMIT) {
+      for (const tab of project.tabs) {
+        if (mruCount >= MRU_PREFETCH_LIMIT) break;
+        if (tab.id === project.activeId) continue;
+        if (!queued.has(tab.path)) {
+          enqueue(tab.path);
+          mruCount += 1;
+        }
+      }
+    }
+
+    if (targets.length === 0) return;
+
+    const run = () => {
+      for (const target of targets) prefetchTab(target);
+    };
+
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      const handle = window.requestIdleCallback(run, { timeout: 1_500 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = setTimeout(run, 150);
+    return () => clearTimeout(timer);
+  }, [prefetchTab, project.activeId, project.recent, project.tabs, projectId]);
 
   // Read through a ref so every handler below stays referentially stable and
   // the memoised tabs do not re-render on each navigation.
@@ -356,5 +434,18 @@ export function useDesktopTabNavigation(projectId: string) {
     };
   }, [activate, close, cycle, openNew, projectId, reopen]);
 
-  return { pathname, activate, close, openNew, reopen, newToRight, duplicate, keep, pin, closeOthersOf, closeRightOf };
+  return {
+    pathname,
+    activate,
+    close,
+    openNew,
+    reopen,
+    newToRight,
+    duplicate,
+    keep,
+    pin,
+    closeOthersOf,
+    closeRightOf,
+    prefetchTab,
+  };
 }

@@ -24,6 +24,16 @@ import { diagnosticsText, formatBytes, usageMinutes, versionView, type VersionSt
 import { deviceStatus } from './device-status';
 import { StatusLabel } from './device-status-label';
 
+const PERCENT_FORMATS = new Map<string, Intl.NumberFormat>();
+function getPercentFormat(locale: string): Intl.NumberFormat {
+  let formatter = PERCENT_FORMATS.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 });
+    PERCENT_FORMATS.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /** The version and, when it matters, its update state: "0.14.19 · Update failed". */
 export function VersionBadge({ device }: { device: CaptureDevice }) {
   const t = useTranslations('capture.devices');
@@ -106,7 +116,8 @@ export function DeviceDetailsModal({
   const machine = d?.machine ?? null;
   const resources = d?.resources ?? null;
   // A percentage of one core: 100 % is one core fully busy.
-  const percent = (value: number) => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(value / 100);
+  const percentFormat = getPercentFormat(locale);
+  const percent = (value: number) => percentFormat.format(value / 100);
 
   return (
     <Modal open={device !== null} onOpenChange={(open) => (open ? null : onClose())}>
@@ -281,10 +292,10 @@ export function DeviceDetailsModal({
           </ModalBody>
         ) : null}
         <ModalFooter className="sm:justify-between">
-          <Button variant="outline-ghost" size="sm" onClick={onClose}>
+          <Button variant="outline" onClick={onClose}>
             {t('close')}
           </Button>
-          <Button size="sm" className="gap-1.5" disabled={!device} onClick={() => device && copy(diagnosticsText(device, name))}>
+          <Button className="gap-1.5" disabled={!device} onClick={() => device && copy(diagnosticsText(device, name))}>
             {copied ? <CheckIcon className="text-kortix-green size-3.5 shrink-0" /> : <Copy className="size-3.5 shrink-0" />}
             {copied ? t('copied') : t('copy')}
           </Button>

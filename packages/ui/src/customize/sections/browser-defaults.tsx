@@ -54,10 +54,10 @@ export function WorkspaceBrowserDefaults({ projectId }: { projectId: string }) {
     <section className="space-y-3" data-testid="workspace-browser-defaults">
       <SettingsSubsectionHeader title={t('title')} description={t('description')} />
       {!draft || !defaults.data ? (
-        <Skeleton className="h-48 rounded-md" />
+        <Skeleton className="h-48 rounded-lg" />
       ) : (
         <form
-          className="bg-popover space-y-3 rounded-md border p-4"
+          className="bg-popover space-y-3 rounded-lg border p-4"
           onSubmit={(e) => {
             e.preventDefault();
             if (canEdit && !update.isPending) save();
@@ -83,7 +83,7 @@ export function WorkspaceBrowserDefaults({ projectId }: { projectId: string }) {
           ) : null}
           {canEdit ? (
             <div className="flex justify-end">
-              <Button type="submit" size="sm" disabled={update.isPending} data-testid="workspace-browser-defaults-save">
+              <Button type="submit" disabled={update.isPending} data-testid="workspace-browser-defaults-save">
                 {update.isPending ? t('saving') : t('save')}
               </Button>
             </div>

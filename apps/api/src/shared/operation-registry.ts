@@ -166,21 +166,25 @@ export function allOperations(): CatalogOperation[] {
 }
 
 /**
- * The operation of the request and the route path that serves it: the last
- * matched route that is an operation. The router matched every route before
- * the first middleware ran, so a middleware sees the handler's route too.
+ * The operation of the request and the route path that serves it: of the
+ * matched routes that are operations, the most specific (fewest path
+ * parameters: `/triggers/activation` over `/triggers/:slug`, which both
+ * match), then the last. The router matched every route before the first
+ * middleware ran, so a middleware sees the handler's route too.
  */
 export function requestOperation(c: Context): { operation: Operation; path: string } | null {
   // HEAD is served by the GET route.
   const method = c.req.method.toUpperCase() === 'HEAD' ? 'GET' : c.req.method.toUpperCase();
   const routes = matchedRoutes(c);
-  for (let i = routes.length - 1; i >= 0; i--) {
-    const r = routes[i]!;
+  let best: { operation: Operation; path: string; params: number } | null = null;
+  for (const r of routes) {
     if (r.method !== method && r.method !== 'ALL') continue;
     const operation = registry.get(routeKey(method, r.path));
-    if (operation) return { operation, path: r.path };
+    if (!operation) continue;
+    const params = r.path.split('/').filter((segment) => segment.startsWith(':')).length;
+    if (!best || params <= best.params) best = { operation, path: r.path, params };
   }
-  return null;
+  return best ? { operation: best.operation, path: best.path } : null;
 }
 
 /** The path parameters of `requestPath` under the route path `routePath` (`/x/:id` → `{ id }`). */

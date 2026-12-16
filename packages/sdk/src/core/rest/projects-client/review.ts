@@ -74,6 +74,11 @@ export interface ReviewItemsPage {
   /** Null on the last page. Absent on a server older than KRTX-2316, which
    *  returned the whole inbox in one response. */
   next_cursor?: string | null;
+  /**
+   * Every open change the caller may read that is low risk and ready to merge
+   * now, on every page (not only this one). Absent on an older server.
+   */
+  low_risk_ready_total?: number;
 }
 
 /**
@@ -110,6 +115,8 @@ export async function listReviewItems(
 export interface ReviewSummary {
   needs_you_total: number;
   needs_you_by_session: Record<string, number>;
+  /** How many items the Waiting and Done segments hold. Absent from an older server. */
+  segment_totals?: { waiting: number; done: number };
 }
 
 /**

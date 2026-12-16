@@ -38,6 +38,7 @@ import { SurfaceContext } from '@/components/kortix/surface-context';
 import { useToast } from '@/components/kortix/toast-provider';
 import { DetailRows } from '@/components/review/ReviewDetailSheet';
 import { ReviewBody } from '@/components/review/ReviewItemBody';
+import { RiskSignal } from '@/components/review/RiskSignal';
 import { REVIEW_KIND_ICONS } from '@/components/review/review-icons';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -54,7 +55,10 @@ import {
 import { useChangeRequestDiff, useChangeRequestMergePreview } from '@/lib/projects/hooks';
 import { reviewDetailRows } from '@/lib/review/review-detail';
 import { formatReviewAge, reviewItemTone, reviewKindLabel, reviewVerdictLabel } from '@/lib/review/review-meta';
-import { reviewSwipeVerdicts } from '@/lib/review/review-swipe';
+import { reviewSwipeVerdicts, swipeRightConfirms } from '@/lib/review/review-swipe';
+import { riskLevelKey, riskReasonLine } from '@/lib/review/review-risk';
+import type { ReviewedAccept } from '@/lib/review/review-verdict';
+import { useReviewedAccept } from '@/lib/review/use-review';
 import { THEME, withAlpha } from '@/lib/utils/theme';
 
 /** How long a verdict waits for Undo before it is sent. */
@@ -77,10 +81,15 @@ const CARD_RADIUS = 28;
 
 type Direction = 'left' | 'right';
 
-interface Staged {
+/** A decided card: its verdict, its text, and what an accept captured at the swipe. */
+interface Decided {
   item: ReviewItem;
   verdict: ReviewVerdict;
   text?: string;
+  reviewed?: ReviewedAccept;
+}
+
+interface Staged extends Decided {
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -92,11 +101,21 @@ interface ReviewSwipeDeckProps {
   allows: (item: ReviewItem, verdict: ReviewVerdict) => boolean;
   /**
    * Sends a verdict. Runs after the Undo window. `text`: a decision's answer
-   * or what should change. The card stays hidden until the promise settles.
+   * or what should change. `reviewed`: for a change's accept, the revision of
+   * the diff the card showed at the swipe (Drive-style Access Plan A6.9),
+   * never one read when the window ends. The card stays hidden until the
+   * promise settles.
    */
-  onDecide: (item: ReviewItem, verdict: ReviewVerdict, text?: string) => Promise<unknown> | void;
+  onDecide: (
+    item: ReviewItem,
+    verdict: ReviewVerdict,
+    text?: string,
+    reviewed?: ReviewedAccept,
+  ) => Promise<unknown> | void;
   /** Opens one item's detail sheet. */
   onOpen: (item: ReviewItem) => void;
+  /** A right swipe that asks first (`swipeRightConfirms`): the sheet's Merge confirm, without the sheet. */
+  onConfirmMerge: (item: ReviewItem) => void;
   /** A left swipe on a change or an output: the sheet asks what should change. */
   onSendBack: (item: ReviewItem) => void;
   /** Bottom inset: the pinned segment bar covers this much of the page. */
@@ -115,6 +134,7 @@ export function ReviewSwipeDeck({
   allows,
   onDecide,
   onOpen,
+  onConfirmMerge,
   onSendBack,
   bottomInset,
   onShowDone,
@@ -133,9 +153,10 @@ export function ReviewSwipeDeck({
   stagedRef.current = staged;
   const onDecideRef = React.useRef(onDecide);
   onDecideRef.current = onDecide;
+  const capture = useReviewedAccept(projectId);
   // A verdict accepted while its card still flies off: registered at once,
   // so leaving the page mid-animation still sends it.
-  const flyingRef = React.useRef<{ item: ReviewItem; verdict: ReviewVerdict; text?: string } | null>(null);
+  const flyingRef = React.useRef<Decided | null>(null);
   const cardRef = React.useRef<CardHandle>(null);
   // A drag's progress toward a decision, 0..1: the card under it grows into place.
   const progress = useSharedValue(0);
@@ -147,10 +168,10 @@ export function ReviewSwipeDeck({
       // Consumed here: a fly-off completion queued before the unmount finds
       // no flight and sends nothing twice.
       flyingRef.current = null;
-      if (flying) onDecideRef.current(flying.item, flying.verdict, flying.text);
+      if (flying) onDecideRef.current(flying.item, flying.verdict, flying.text, flying.reviewed);
       for (const entry of stagedRef.current.values()) {
         clearTimeout(entry.timer);
-        onDecideRef.current(entry.item, entry.verdict, entry.text);
+        onDecideRef.current(entry.item, entry.verdict, entry.text, entry.reviewed);
       }
     },
     [],
@@ -177,7 +198,7 @@ export function ReviewSwipeDeck({
   }, []);
 
   const stage = React.useCallback(
-    (item: ReviewItem, verdict: ReviewVerdict, text?: string) => {
+    ({ item, verdict, text, reviewed }: Decided) => {
       flyingRef.current = null;
       progress.value = 0;
       // One timer per item: a second stage replaces the first, never runs beside it.
@@ -186,7 +207,7 @@ export function ReviewSwipeDeck({
       const timer = setTimeout(() => {
         setSending((prev) => new Set(prev).add(item.id));
         unstage(item.id);
-        void Promise.resolve(onDecideRef.current(item, verdict, text)).finally(() =>
+        void Promise.resolve(onDecideRef.current(item, verdict, text, reviewed)).finally(() =>
           setSending((prev) => {
             const next = new Set(prev);
             next.delete(item.id);
@@ -194,7 +215,7 @@ export function ReviewSwipeDeck({
           }),
         );
       }, UNDO_MS);
-      setStaged((prev) => new Map(prev).set(item.id, { item, verdict, text, timer }));
+      setStaged((prev) => new Map(prev).set(item.id, { item, verdict, text, reviewed, timer }));
       toast.info(
         t('review.deck.verdictToast', {
           verdict: reviewVerdictLabel(item.kind, verdict, t),
@@ -222,15 +243,27 @@ export function ReviewSwipeDeck({
     [progress, t, toast, unstage],
   );
 
-  /** Registers the verdict of a card that starts to leave. False while one already flies. */
-  const accept = React.useCallback((item: ReviewItem, dir: Direction) => {
-    if (flyingRef.current) return false;
-    const sides = reviewSwipeVerdicts(item.kind);
-    const verdict = dir === 'right' ? sides.right : sides.left;
-    if (!verdict) return false;
-    flyingRef.current = { item, verdict };
-    return true;
-  }, []);
+  /**
+   * Registers the verdict of a card that starts to leave. False while one
+   * already flies. A change's accept captures here, at the swipe, the revision
+   * of the diff the card shows: the Undo window sends that one.
+   */
+  const accept = React.useCallback(
+    (item: ReviewItem, dir: Direction) => {
+      if (flyingRef.current) return false;
+      const sides = reviewSwipeVerdicts(item.kind);
+      const verdict = dir === 'right' ? sides.right : sides.left;
+      if (!verdict) return false;
+      // A high-risk or unrated merge asks first: the card stays, and the Merge confirm opens.
+      if (dir === 'right' && swipeRightConfirms(item)) {
+        onConfirmMerge(item);
+        return false;
+      }
+      flyingRef.current = { item, verdict, reviewed: capture(item.id, verdict) };
+      return true;
+    },
+    [capture, onConfirmMerge],
+  );
 
   /**
    * Stages the pending flight of `itemId` exactly once. The fly-off's end and
@@ -241,7 +274,7 @@ export function ReviewSwipeDeck({
     (itemId: string) => {
       const flying = flyingRef.current;
       if (!flying || flying.item.id !== itemId) return;
-      stage(flying.item, flying.verdict, flying.text);
+      stage(flying);
     },
     [stage],
   );
@@ -294,6 +327,9 @@ export function ReviewSwipeDeck({
           yesLabel={yes ? reviewVerdictLabel(top.kind, yes, t) : null}
           noLabel={no ? reviewVerdictLabel(top.kind, no, t) : null}
           sendsBack={no === 'changes'}
+          // A high-risk or unrated merge asks first: a right swipe returns the card and opens the Merge confirm.
+          confirmsRight={yes === 'approve' && swipeRightConfirms(top)}
+          onConfirmRight={() => onConfirmMerge(top)}
           onSendBack={() => onSendBack(top)}
           canAnswer={allows(top, 'answer')}
           progress={progress}
@@ -432,13 +468,16 @@ const SwipeCard = React.forwardRef<
     onAccepted: (dir: Direction) => void;
     /** Left means "send it back": the card returns and the sheet asks what should change. */
     sendsBack: boolean;
+    /** Right asks first (a high-risk or unrated merge): the card returns and `onConfirmRight` runs. */
+    confirmsRight: boolean;
+    onConfirmRight: () => void;
     onSendBack: () => void;
     onSwiped: (dir: Direction) => void;
     onAnswer: (text: string | undefined) => void;
     onOpen: () => void;
   }
 >(function SwipeCard(
-  { projectId, item, yesLabel, noLabel, sendsBack, onSendBack, canAnswer, progress, onAccepted, onSwiped, onAnswer, onOpen },
+  { projectId, item, yesLabel, noLabel, sendsBack, confirmsRight, onConfirmRight, onSendBack, canAnswer, progress, onAccepted, onSwiped, onAnswer, onOpen },
   ref,
 ) {
   const { t } = useTranslation();
@@ -509,6 +548,12 @@ const SwipeCard = React.forwardRef<
         scheduleOnRN(onSendBack);
         return;
       }
+      if (right && confirmsRight) {
+        tx.value = withSpring(0, { ...RETURN_SPRING, velocity: e.velocityX });
+        progress.value = withTiming(0, { duration: 160 });
+        scheduleOnRN(onConfirmRight);
+        return;
+      }
       if (right || left) {
         const dir: Direction = right ? 'right' : 'left';
         flying.value = true;
@@ -563,7 +608,9 @@ const SwipeCard = React.forwardRef<
           ...(canLeft ? [{ name: 'no', label: noLabel ?? '' }] : []),
         ]}
         onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === 'yes') {
+          if (event.nativeEvent.actionName === 'yes' && confirmsRight) {
+            onConfirmRight();
+          } else if (event.nativeEvent.actionName === 'yes') {
             onAccepted('right');
             fling('right', () => onSwiped('right'));
           } else if (event.nativeEvent.actionName === 'no' && sendsBack) {
@@ -652,10 +699,12 @@ function CardContent({
   const { t } = useTranslation();
   const accent = THEME.accent[isDark ? 'dark' : 'light'];
   const tone = reviewItemTone(item.kind, item.status);
+  // A change reads its risk as the list does: signal bars, level, reason.
+  const riskReason = item.kind === 'change' ? riskReasonLine(item) : null;
   const tint = tone === 'muted' ? THEME[isDark ? 'dark' : 'light'].mutedForeground : accent[tone];
   // A change's diff and merge preview, as the detail sheet reads them (cached).
   const crId = item.kind === 'change' ? (item.detail.crId ?? null) : null;
-  const diffQuery = useChangeRequestDiff(projectId, crId);
+  const diffQuery = useChangeRequestDiff(projectId, crId, item.kind === 'change' ? item.detail.advanced?.headRef : undefined);
   const previewQuery = useChangeRequestMergePreview(projectId, crId, true);
   const rows = React.useMemo(
     () => reviewDetailRows(item, { diff: diffQuery.data, preview: previewQuery.data, t }),
@@ -689,7 +738,14 @@ function CardContent({
             {item.title}
           </Text>
           {item.summary ? <Text className="text-base leading-6 text-muted-foreground">{item.summary}</Text> : null}
-          {item.risk === 'high' ? (
+          {item.kind === 'change' ? (
+            <View className="flex-row items-center gap-1.5 pt-1">
+              <RiskSignal risk={item.risk} pending={item.status === 'needs_you'} />
+              <Text variant="muted" className="flex-1 text-[13px]">
+                {t(riskLevelKey(item.risk)) + (riskReason ? ` · ${t(riskReason.key, riskReason.values)}` : '')}
+              </Text>
+            </View>
+          ) : item.risk === 'high' ? (
             <View className="flex-row items-center gap-1.5 pt-1">
               <Icon as={WarningIcon} size={16} color={accent.orange} />
               <Text variant="muted" className="text-[13px]">

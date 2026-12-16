@@ -29,7 +29,7 @@ export function ClaudeConnectionSlot({ action, className = 'mt-2' }: { action: '
   return (
     <div className={className}>
       {modal}
-      <Button size="sm" className="active:scale-[0.96]" onClick={() => openConnectProvider('providers')}>
+      <Button className="active:scale-[0.96]" onClick={() => openConnectProvider('providers')}>
         {t(action === 'reconnect' ? 'reconnectClaude' : 'connectClaude')}
       </Button>
     </div>

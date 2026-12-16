@@ -40,10 +40,37 @@ describe('kortix apps stage', () => {
     mkdirSync(tmp);
     const r = await runCli(['apps', 'stage', 'storefront'], { env: { HOME: home, TMPDIR: tmp } });
     expect(r.code).toBe(0);
-    expect(r.stdout).toBe(`${join(tmp, 'kortix-build', 'storefront')}\n`);
-    expect(readFileSync(join(tmp, 'kortix-build', 'storefront', 'index.html'), 'utf8')).toBe('<!doctype html>');
+    const root = join(tmp, `kortix-build-${process.getuid!()}`);
+    expect(r.stdout).toBe(`${join(root, 'storefront')}\n`);
+    expect(readFileSync(join(root, 'storefront', 'index.html'), 'utf8')).toBe('<!doctype html>');
+    expect(statSync(root).mode & 0o777).toBe(0o700);
     // Bun keeps its own cache in HOME, so git status there is not empty: the check is that stage wrote nothing in HOME.
     expect(existsSync(join(home, '.cache', 'kortix'))).toBe(false);
+  });
+
+  test('a temp directory stage folder another user could reach is refused: open to others, or a link', async () => {
+    writeFile(join(source(), 'index.html'), '<!doctype html>');
+    const home = join(box.tmp, 'home-under-git');
+    writeFile(join(home, 'README.md'), 'home');
+    git(home, 'init', '-q', '-b', 'main');
+    git(home, 'add', '-A');
+    git(home, 'commit', '-q', '-m', 'home');
+    const tmp = join(box.tmp, 'shared-tmp');
+    const root = join(tmp, `kortix-build-${process.getuid!()}`);
+    mkdirSync(root, { recursive: true });
+    chmodSync(root, 0o777);
+    const open = await runCli(['apps', 'stage', 'storefront'], { env: { HOME: home, TMPDIR: tmp } });
+    expect(open.code).not.toBe(0);
+    expect(open.stderr).toContain('not private to you');
+    expect(existsSync(join(root, 'storefront'))).toBe(false);
+
+    rmSync(root, { recursive: true });
+    const elsewhere = join(box.tmp, 'planted');
+    mkdirSync(elsewhere, { mode: 0o700 });
+    symlinkSync(elsewhere, root);
+    const linked = await runCli(['apps', 'stage', 'storefront'], { env: { HOME: home, TMPDIR: tmp } });
+    expect(linked.code).not.toBe(0);
+    expect(existsSync(join(elsewhere, 'storefront'))).toBe(false);
   });
 
   test('a mount path that is a symlink: a --to inside the real source folder is refused, and nothing is made there', async () => {

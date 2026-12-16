@@ -36,7 +36,7 @@ let abortFetchImpl: (url: string, init: Record<string, unknown>) => Promise<Resp
 const originalFetch = globalThis.fetch;
 
 mock.module('../../../config', () => ({
-  config: { ALLOWED_SANDBOX_PROVIDERS: ['platinum'] },
+  config: { ALLOWED_SANDBOX_PROVIDERS: ['platinum'], runsProvider: (name: string) => name === 'platinum' },
 }));
 
 const updater = (table: unknown) => ({

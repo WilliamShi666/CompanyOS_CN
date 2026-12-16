@@ -44,7 +44,7 @@ import {
   isPersonRoleDenial,
   isPreviewSandboxDenied,
 } from './shared/dead-credential-log';
-import { inspectDatabaseError } from './shared/database-errors';
+import { inspectDatabaseError, isDatabaseUnavailableError } from './shared/database-errors';
 import { logWindowDecision, logWindowWarnDecision } from './shared/log-window';
 import {
   CONNECTORS_PROVIDER_UNAVAILABLE_CODE,
@@ -454,12 +454,16 @@ function handleDatabaseOrUnknownError(
         schema: databaseError.schema,
       });
     }
+    // The database refused the connection (a rotated password, the pooler's
+    // authentication breaker): no statement ran. Answer a typed, retryable 503
+    // so clients retry and do not report every request (KRTX-5538).
+    const unavailable = isDatabaseUnavailableError(err);
     appLogger.error(
-      `${method} ${path} -> 500 [DB ${databaseError.severity || 'ERROR'} ${databaseError.pgCode || '?'}]`,
+      `${method} ${path} -> ${unavailable ? 503 : 500} [DB ${databaseError.severity || 'ERROR'} ${databaseError.pgCode || '?'}]`,
       {
         method,
         path,
-        errorType: isPoolExhaustion ? 'database-pool-exhaustion' : 'database',
+        errorType: unavailable ? 'database-unavailable' : isPoolExhaustion ? 'database-pool-exhaustion' : 'database',
         transient: isPoolExhaustion || undefined,
         outerErrorType: databaseError.outerName,
         causeErrorType: databaseError.causeName,
@@ -473,6 +477,15 @@ function handleDatabaseOrUnknownError(
         causeMessage: databaseError.causeMessage?.split('\n')[0] ?? null,
       },
     );
+    if (unavailable) {
+      c.header('Retry-After', '10');
+      return c.json({
+        error: true,
+        message: 'Kortix is briefly unavailable. Try again in a moment.',
+        status: 503,
+        code: 'database_unavailable',
+      }, 503);
+    }
   } else {
     // Generic unhandled error — capture to Sentry + structured log
     captureException(err, { method, path, errorType: errName });

@@ -6,7 +6,7 @@ import { ArrowRightIcon, MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/r
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 
 import { Button } from '@kortix/ui/button';
 import { EntityAvatar } from '@kortix/ui/entity-avatar';
@@ -22,7 +22,6 @@ import { useLocale, useTranslations } from '@/i18n/use-translations';
 import { performSignOut } from '@/lib/auth/perform-sign-out';
 import { useSignedOutRedirect } from '@/lib/auth/use-signed-out-redirect';
 import { isAccountCreationRestricted } from '@/lib/config';
-import { showWorkspaceSurveys } from '@/lib/analytics/survey-gate';
 import { isModifiedClick } from '@kortix/ui/internal/lib/navigation/modified-click';
 import { writeLastProjectId } from '@kortix/ui/internal/lib/onboarding/last-project-cookie';
 import { cn } from '@kortix/ui';
@@ -147,7 +146,7 @@ export function ProjectSelectorView(props: ProjectSelectorViewProps) {
                 <p className="text-sm font-medium">{t('loadErrorTitle')}</p>
                 <p className="text-muted-foreground text-xs">{t('loadErrorBody')}</p>
               </div>
-              <Button size="sm" variant="outline" onClick={props.onRetryAll}>
+              <Button variant="outline" onClick={props.onRetryAll}>
                 {t('retry')}
               </Button>
             </div>
@@ -255,7 +254,7 @@ function InviteRow({
   const role = KNOWN_ROLES.has(invite.initial_role) ? t(`role.${invite.initial_role}`) : null;
 
   return (
-    <li className="bg-popover flex items-center gap-3 border rounded-md px-4 py-3" data-testid="selector-invite">
+    <li className="bg-popover flex items-center gap-3 border rounded-lg px-4 py-3" data-testid="selector-invite">
       <EntityAvatar label={title} size="lg" />
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="text-foreground truncate text-sm font-medium">{title}</p>
@@ -267,7 +266,6 @@ function InviteRow({
         </InlineMeta>
       </div>
       <Button
-        size="sm"
         disabled={disabled}
         aria-busy={joining || undefined}
         onClick={() => onJoin(invite)}
@@ -307,7 +305,7 @@ function WorkspaceRowLink({
         : t('setupRequired');
     return (
       <li
-        className="bg-popover flex items-center gap-3 border rounded-md px-4 py-2.5"
+        className="bg-popover flex items-center gap-3 border rounded-lg px-4 py-2.5"
         data-testid="selector-project"
         data-state={row.state}
       >
@@ -317,7 +315,6 @@ function WorkspaceRowLink({
           <span className="text-muted-foreground block truncate text-xs">{meta}</span>
         </span>
         <Button
-          size="sm"
           variant="outline"
           disabled={acting || !onStateAction}
           aria-busy={acting || undefined}
@@ -336,7 +333,7 @@ function WorkspaceRowLink({
         href={`/workspaces/${project.project_id}${connectComputer ? '/settings/computer' : ''}`}
         onClick={(event) => onOpen(event, row)}
         data-testid="selector-project"
-        className="group bg-popover hover:bg-hover focus-visible:ring-ring duration-fast flex items-center gap-3 border rounded-md px-4 py-2.5 transition-colors outline-none focus-visible:ring-2"
+        className="group bg-popover hover:bg-hover focus-visible:ring-ring duration-fast flex items-center gap-3 border rounded-lg px-4 py-2.5 transition-colors outline-none focus-visible:ring-2"
       >
         <EntityAvatar label={project.name} glyph={project.icon_glyph} emoji={project.icon} size="md" />
         <span className="min-w-0 flex-1 space-y-0.5">
@@ -367,16 +364,6 @@ export function ProjectSelector({ connectComputer }: { connectComputer?: boolean
   const setSelectedAccountId = useCurrentAccountStore((state) => state.setSelectedAccountId);
   const data = useProjectSelectorData();
   const { data: adminRole } = useAdminRole();
-  const workspaceCount = data.workspaces.length;
-
-  /**
-   * A survey may pop only after the person's first workspace exists
-   * (`survey-gate.ts`): PostHog's automatic display pinned this page behind
-   * the acquisition modal for a zero-workspace account.
-   */
-  useEffect(() => {
-    showWorkspaceSurveys(workspaceCount);
-  }, [workspaceCount]);
 
   const [openingProjectId, setOpeningProjectId] = useState<string | null>(null);
   // Never cleared: `performSignOut` replaces the document.

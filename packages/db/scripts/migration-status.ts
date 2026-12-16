@@ -1,6 +1,10 @@
 import { readdirSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import { readDatabase } from './catalog';
+import {
+  planUpstreamSyncCompat,
+  verifyUpstreamSyncCompatArtifacts,
+} from './upstream-sync-ledger-compat';
 
 /**
  * `migrate.ts status`: which migrations has this database not applied yet?
@@ -79,12 +83,20 @@ interface MigrationStatusPlan {
 export function planMigrationStatus(
   fileNames: readonly string[],
   ledgerNames: readonly string[],
-  { checkOrder }: { checkOrder: boolean },
+  { checkOrder, verifyCompatArtifacts }: { checkOrder: boolean; verifyCompatArtifacts?: () => void },
 ): MigrationStatusPlan {
   if (checkOrder) {
     const len = Math.min(ledgerNames.length, fileNames.length);
     for (let i = 0; i < len; i += 1) {
       if (ledgerNames[i] !== fileNames[i]) {
+        const compatPlan = planUpstreamSyncCompat(
+          ledgerNames.map((name) => ({ name, runOn: new Date(0) })),
+          fileNames,
+        );
+        if (compatPlan.kind === 'upgrade') {
+          verifyCompatArtifacts?.();
+          break;
+        }
         throw new Error(
           `Not run migration ${fileNames[i]} is preceding already run migration ${ledgerNames[i]}`,
         );
@@ -102,5 +114,8 @@ export async function readMigrationStatus(options: {
 }): Promise<MigrationStatusPlan> {
   const fileNames = migrationNamesInRunOrder(options.migrationsDir);
   const { ledger } = await readDatabase(options.databaseUrl);
-  return planMigrationStatus(fileNames, ledger, { checkOrder: options.checkOrder });
+  return planMigrationStatus(fileNames, ledger, {
+    checkOrder: options.checkOrder,
+    verifyCompatArtifacts: () => verifyUpstreamSyncCompatArtifacts(options.migrationsDir),
+  });
 }

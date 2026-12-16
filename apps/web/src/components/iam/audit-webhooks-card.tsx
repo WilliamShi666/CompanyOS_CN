@@ -108,7 +108,6 @@ export function AuditWebhooksCard({ accountId, canManage }: AuditWebhooksCardPro
         {canManage && (
           <Button
             onClick={() => setCreateOpen(true)}
-            size="sm"
             variant="secondary"
             className="shrink-0 gap-1.5"
           >
@@ -120,8 +119,8 @@ export function AuditWebhooksCard({ accountId, canManage }: AuditWebhooksCardPro
 
       {hooksQuery.isLoading && (
         <div className="space-y-2">
-          <Skeleton className="h-12 rounded-md" />
-          <Skeleton className="h-12 rounded-md" />
+          <Skeleton className="h-12 rounded-lg" />
+          <Skeleton className="h-12 rounded-lg" />
         </div>
       )}
 
@@ -134,7 +133,7 @@ export function AuditWebhooksCard({ accountId, canManage }: AuditWebhooksCardPro
           title={tI18nComplete.raw('text0418b096409c')}
           description={hooksQuery.error instanceof Error ? hooksQuery.error.message : undefined}
           action={
-            <Button variant="outline" size="sm" onClick={() => hooksQuery.refetch()}>
+            <Button variant="outline" onClick={() => hooksQuery.refetch()}>
               {tI18nComplete.raw('text942087cc2d41')}
             </Button>
           }
@@ -350,7 +349,7 @@ function CreateAuditWebhookDialog({
               />
             </ModalBody>
             <ModalFooter>
-              <Button size="sm" onClick={() => close(false)} className="gap-1.5">
+              <Button onClick={() => close(false)} className="gap-1.5">
                 <Check className="size-3.5 shrink-0" />
                 {tI18nComplete.raw('text11a6767d5674')}
               </Button>
@@ -444,8 +443,7 @@ function CreateAuditWebhookDialog({
             <ModalFooter className="sm:justify-between">
               <Button
                 type="button"
-                variant="outline-ghost"
-                size="sm"
+                variant="outline"
                 onClick={() => close(false)}
                 disabled={mutation.isPending}
               >
@@ -453,7 +451,6 @@ function CreateAuditWebhookDialog({
               </Button>
               <Button
                 type="submit"
-                size="sm"
                 disabled={!name.trim() || !url.trim() || mutation.isPending}
                 className="gap-1.5"
               >

@@ -58,8 +58,8 @@ export function ConnectorEvents({
   if (isLoading) {
     return (
       <div className="space-y-1" aria-busy>
-        <Skeleton className="h-14 rounded-md" />
-        <Skeleton className="h-14 rounded-md" />
+        <Skeleton className="h-14 rounded-lg" />
+        <Skeleton className="h-14 rounded-lg" />
       </div>
     );
   }
@@ -67,9 +67,9 @@ export function ConnectorEvents({
   return (
     <section className="space-y-3">
       <p className="text-muted-foreground text-xs text-pretty">{t('intro')}</p>
-      <ul className="bg-card border-border flex flex-col rounded-lg border p-1">
+      <ul className="bg-card border-border flex flex-col rounded-xl border p-1">
         {events.map((event) => (
-          <li key={event.type} className="flex min-h-14 items-center gap-3 rounded-md px-3 py-2">
+          <li key={event.type} className="flex min-h-14 items-center gap-3 rounded-lg px-3 py-2">
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="flex min-w-0 items-baseline gap-2">
                 <span className="text-foreground shrink-0 text-sm">{event.title}</span>
@@ -82,7 +82,6 @@ export function ConnectorEvents({
             {controls.canCreate ? (
               <Button
                 variant="outline"
-                size="sm"
                 className="shrink-0 gap-1.5"
                 aria-label={t('createTriggerFor', { event: event.title })}
                 onClick={() => setCreating(event.type)}

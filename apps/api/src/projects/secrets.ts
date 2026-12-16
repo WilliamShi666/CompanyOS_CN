@@ -74,16 +74,12 @@ export async function writeSharedProjectSecret(input: {
     .onConflictDoUpdate({
       target: [projectSecrets.projectId, projectSecrets.identifier],
       targetWhere: isNull(projectSecrets.ownerUserId),
+      // A re-submit writes the value only: how an existing secret is
+      // delivered (`scope`, `strategy`, `consumer`) was set on first insert,
+      // and a link must not move it out of the sandboxes that use it.
       set: {
         name: input.name,
         valueEnc: encryptProjectSecret(input.projectId, input.value),
-        ...(serverSide
-          ? {
-              scope: 'connector' as const,
-              strategy: 'broker' as const,
-              consumer: 'connector' as const,
-            }
-          : {}),
         rotatedAt: now,
         updatedAt: now,
       },

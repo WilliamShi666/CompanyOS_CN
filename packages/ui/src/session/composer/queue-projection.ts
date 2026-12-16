@@ -8,6 +8,7 @@ import {
 } from '@kortix/sdk';
 import { isOptimisticSessionPrompt } from '@kortix/sdk/react';
 import { neutralizePastedTags, splitPastedContent } from '@kortix/shared';
+import { stripKortixSystemTags } from '../../internal/lib/utils/kortix-system-tags';
 import {
   parseAgentMentionReferences,
   parseFileMentionReferences,
@@ -95,7 +96,7 @@ interface QueueProjection {
 }
 
 /** A prompt's visible words: the transport blocks the send path appends
- *  (pastes, reply context, upload refs, mention refs) stripped back out. */
+ *  (pastes, reply context, upload refs, mention refs, platform context) stripped back out. */
 export function cleanPromptText(text: string): {
   text: string;
   fileCount: number;
@@ -109,7 +110,8 @@ export function cleanPromptText(text: string): {
   const withoutFiles = parseFileMentionReferences(withoutSessions).cleanText;
   const withoutAgents = parseAgentMentionReferences(withoutFiles).cleanText;
   return {
-    text: withoutAgents.trim(),
+    // Platform context (`<kortix_system>`, e.g. an Agent thread's session-context note) is never the person's words.
+    text: stripKortixSystemTags(withoutAgents).trim(),
     fileCount: uploads.files.length,
     ...(pastes.length > 0 ? { pasteCount: pastes.length } : {}),
   };

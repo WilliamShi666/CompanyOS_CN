@@ -349,7 +349,7 @@ function NoticeRows({ items, width }: { items: readonly NoticeItem[]; width: num
             onMouseDown={() => nav.peek({ sessionId: notice.sessionId, title: who })}
           >
             <text wrapMode="none">
-              <span fg={bad ? theme.danger : theme.brand}>{'◇ '}</span>
+              <span fg={bad ? theme.faint : theme.brand}>{'◇ '}</span>
               <span fg={theme.fg}>{who}</span>
               <span fg={theme.dim}>{` ${verb}`}</span>
               <span fg={theme.faint}>

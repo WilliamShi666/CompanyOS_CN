@@ -52,7 +52,7 @@ export function SessionPendingApprovalsIndicator({ sessionId }: { sessionId: str
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           aria-label={tI18nComplete('text33dd5a127fb6', {
             value0: pending.length,
             value1: pending.length === 1 ? '' : 's',
@@ -99,7 +99,7 @@ export function SessionPendingApprovalsIndicator({ sessionId }: { sessionId: str
                 </p>
                 <div className="mt-2 flex items-center gap-1.5">
                   {a.approval_url ? (
-                    <Button size="sm" asChild>
+                    <Button asChild>
                       {/* A new tab, as the ArrowSquareOut icon promises. In the same
                           tab this is a document load that tears down the live
                           session — SSE stream, transcript and sandbox panel. */}
@@ -109,7 +109,7 @@ export function SessionPendingApprovalsIndicator({ sessionId }: { sessionId: str
                       </a>
                     </Button>
                   ) : (
-                    <Button size="sm" onClick={openAudit}>
+                    <Button onClick={openAudit}>
                       {tI18nComplete.raw('textf517096df65f')}
                     </Button>
                   )}
@@ -120,7 +120,7 @@ export function SessionPendingApprovalsIndicator({ sessionId }: { sessionId: str
         </div>
 
         <div className="border-border flex items-center justify-end border-t px-3 py-2.5">
-          <Button variant="ghost" size="sm" onClick={openAudit}>
+          <Button variant="ghost" onClick={openAudit}>
             {tI18nComplete.raw('text8b2e3db6128a')}
           </Button>
         </div>

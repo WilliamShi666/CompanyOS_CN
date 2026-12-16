@@ -1094,13 +1094,25 @@ export class ObjectDriveStorageBackend implements DriveStorageBackend {
   }
 
   async makeFolder(volume: DriveVolume, rawPath: string): Promise<void> {
+    await this.createFolderInternal(volume, rawPath, true);
+  }
+
+  async createFolder(volume: DriveVolume, rawPath: string): Promise<boolean> {
+    return this.createFolderInternal(volume, rawPath, false);
+  }
+
+  private async createFolderInternal(
+    volume: DriveVolume,
+    rawPath: string,
+    throwOnFileConflict: boolean,
+  ): Promise<boolean> {
     this.assertAvailable();
     await assertDriveWritable(volume);
     const path = canonicalPath(rawPath);
-    if (path === '/') return;
+    if (path === '/') return false;
     const driveId = await this.resolveDriveId(volume);
 
-    await withDbTransaction(async () => {
+    const created = await withDbTransaction(async () => {
       await this.lockDrive(driveId);
       const [existing] = await db
         .select({ entryType: driveEntries.entryType })
@@ -1108,8 +1120,11 @@ export class ObjectDriveStorageBackend implements DriveStorageBackend {
         .where(and(eq(driveEntries.driveId, driveId), eq(driveEntries.path, path)))
         .limit(1);
       if (existing) {
-        if (existing.entryType === 'dir') return;
-        throw new DriveStorageError(409, 'A file with that name already exists', 'path_exists');
+        if (existing.entryType === 'dir') return false;
+        if (throwOnFileConflict) {
+          throw new DriveStorageError(409, 'A file with that name already exists', 'path_exists');
+        }
+        return false;
       }
 
       const { parentId, createdAt } = await this.nextCommitMeta(driveId);
@@ -1157,9 +1172,11 @@ export class ObjectDriveStorageBackend implements DriveStorageBackend {
         mode: 0o755,
         mtimeMs: nowMs,
       });
+      return true;
     });
 
-    bustVolumeListCache(volume.name);
+    if (created) bustVolumeListCache(volume.name);
+    return created;
   }
 
   async moveFile(volume: DriveVolume, rawSrc: string, rawDst: string): Promise<void> {

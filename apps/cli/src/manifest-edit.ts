@@ -1,11 +1,12 @@
 import { closeSync, constants, existsSync, ftruncateSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { parseDocument, stringify as stringifyYaml } from 'yaml';
-import { fixManifestText, legacyFormatOf, manifestCandidatePaths, parseManifestText } from '@kortix/manifest-schema';
+import { MANIFEST_DOCUMENT_OPTIONS, MANIFEST_YAML_OPTIONS, fixManifestText, legacyFormatOf, manifestCandidatePaths, parseManifestText } from '@kortix/manifest-schema';
 import { resolveLocalManifestImports } from './manifest-imports.ts';
 import { legacyWriteRefusal } from './manifest-legacy.ts';
 
 type YamlDocument = ReturnType<typeof parseDocument>;
+
 type YamlComments = { commentBefore?: string | null; comment?: string | null };
 
 /**
@@ -17,6 +18,8 @@ type YamlComments = { commentBefore?: string | null; comment?: string | null };
  * Edits are text surgery or go through the `yaml` package's Document API
  * (mutating the parsed AST in place), which preserves comments natively.
  * Every write saves the latest shape, comments kept (`writeManifest` → `fixManifestText`).
+ * A multi-line string is written as a literal block, never folded
+ * (`MANIFEST_YAML_OPTIONS`, `MANIFEST_DOCUMENT_OPTIONS`).
  */
 
 /** Resolve the on-disk manifest (kortix.yaml, else kortix.yml), or the
@@ -214,7 +217,7 @@ export function appendArrayBlock(section: string, fields: Record<string, unknown
     entry[k] = v;
   }
   doc.addIn(path, doc.createNode(entry));
-  writeManifestText(doc.toString(), cwd);
+  writeManifestText(doc.toString(MANIFEST_DOCUMENT_OPTIONS), cwd);
 }
 
 /** Remove the `section` list entry whose `field` equals `value`. Returns false if not found. */
@@ -228,7 +231,7 @@ export function removeArrayBlock(section: string, field: string, value: string, 
   const range = seq.items?.[idx]?.range;
   if (!range) {
     doc.deleteIn([...path, idx]);
-    writeManifest(file, doc.toString());
+    writeManifest(file, doc.toString(MANIFEST_DOCUMENT_OPTIONS));
     return true;
   }
   const text = readFileSync(file, 'utf8');
@@ -273,14 +276,14 @@ export function setScalarInArrayBlock(
     replaceScalarNode(file, readFileSync(file, 'utf8'), valueNode.range, value);
   } else {
     doc.setIn([...path, idx, key], value);
-    writeManifest(file, doc.toString());
+    writeManifest(file, doc.toString(MANIFEST_DOCUMENT_OPTIONS));
   }
   return true;
 }
 
 function renderYamlScalar(value: string | number | boolean): string {
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return stringifyYaml(value).trimEnd();
+  return stringifyYaml(value, MANIFEST_YAML_OPTIONS).trimEnd();
 }
 
 /** Write `file` with `text[start, end)` replaced by `replacement`. */
@@ -340,13 +343,14 @@ export function setTableScalar(
   }
   ensureYamlMapPath(doc, path);
   doc.setIn([...path, key], value);
-  writeManifestText(doc.toString(), cwd);
+  writeManifestText(doc.toString(MANIFEST_DOCUMENT_OPTIONS), cwd);
 }
 
 function renderYamlSequenceItem(fields: Record<string, unknown>, indent: string): string {
-  const lines = stringifyYaml(fields).trimEnd().split('\n');
+  const lines = stringifyYaml(fields, MANIFEST_YAML_OPTIONS).trimEnd().split('\n');
+  // A blank line is a blank line of a block scalar: it stays empty, no trailing spaces.
   return lines
-    .map((line, index) => `${indent}${index === 0 ? '- ' : '  '}${line}\n`)
+    .map((line, index) => (line === '' ? '\n' : `${indent}${index === 0 ? '- ' : '  '}${line}\n`))
     .join('');
 }
 
@@ -415,7 +419,7 @@ export function setYamlMapEntry(
     fresh.comment = old?.comment;
     if (comment) fresh.get(key, true).comment = ` ${comment}`;
     doc.set(map, fresh);
-    writeManifest(file, doc.toString());
+    writeManifest(file, doc.toString(MANIFEST_DOCUMENT_OPTIONS));
     return 'added';
   }
   const separator = text.length === 0 || text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n';
@@ -437,7 +441,7 @@ export function addManifestImport(file: string, path: string): 'added' | 'presen
   if (listed.some((entry) => entry.replace(/\/$/, '') === path.replace(/\/$/, ''))) return 'present';
   if (listed.length > 0) doc.addIn(['imports'], path);
   else doc.set('imports', [path]);
-  writeManifest(file, doc.toString());
+  writeManifest(file, doc.toString(MANIFEST_DOCUMENT_OPTIONS));
   return 'added';
 }
 
@@ -466,7 +470,7 @@ export function editEnvironment(
   if (fields === null) {
     if (!exists) return 'absent';
     doc.deleteIn(['environments', name]);
-    writeManifest(file, doc.toString({ lineWidth: 0, flowCollectionPadding: false }));
+    writeManifest(file, doc.toString(MANIFEST_DOCUMENT_OPTIONS));
     return 'removed';
   }
   if (!exists || !current || typeof current !== 'object' || !('set' in current)) {
@@ -479,6 +483,6 @@ export function editEnvironment(
       else doc.setIn(['environments', name, key], doc.createNode(value));
     }
   }
-  writeManifest(file, doc.toString({ lineWidth: 0, flowCollectionPadding: false }));
+  writeManifest(file, doc.toString(MANIFEST_DOCUMENT_OPTIONS));
   return exists ? 'updated' : 'created';
 }

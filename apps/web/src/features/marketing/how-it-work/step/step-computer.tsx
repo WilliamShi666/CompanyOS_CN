@@ -518,7 +518,7 @@ function Block({ children, className }: { children: ReactNode; className?: strin
 function UserTurn({ prompt }: { prompt: string }): ReactNode {
   return (
     <Block className="ml-auto flex w-full max-w-[80%] justify-end">
-      <div className="bg-secondary text-foreground flex max-w-full flex-col rounded-lg px-3.5 py-2.5 text-[0.9rem] leading-[22px] font-medium wrap-break-word whitespace-pre-wrap select-none">
+      <div className="bg-secondary text-foreground flex max-w-full flex-col rounded-xl px-3.5 py-2.5 text-[0.9rem] leading-[22px] font-medium wrap-break-word whitespace-pre-wrap select-none">
         {prompt}
       </div>
     </Block>

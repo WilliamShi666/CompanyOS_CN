@@ -55,7 +55,7 @@ export function ToolActionBar({
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               type="button"
               aria-label={menuLabel}
               className="active:scale-[0.96]"
@@ -81,7 +81,7 @@ export function ToolActionBar({
           <Hint label={refreshLabel} side="top">
             <Button
               variant="secondary"
-              size="icon-sm"
+              size="icon"
               type="button"
               onClick={onRefresh}
               aria-label={refreshLabel}
@@ -93,7 +93,7 @@ export function ToolActionBar({
           <Hint label={secondaryLabel} side="top">
             <Button
               variant="secondary"
-              size="icon-sm"
+              size="icon"
               type="button"
               onClick={onSecondary}
               disabled={secondaryDisabled}

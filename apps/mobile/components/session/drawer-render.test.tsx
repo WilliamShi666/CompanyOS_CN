@@ -23,6 +23,14 @@ let appCount = 0;
 // The project stores a Drive (`useFeatureFlag(id, 'artifacts')`).
 let artifactsAvailable = false;
 let paged: Record<string, any> = {};
+/** The options of each list's latest read, by its starter or view. */
+const pagedOptions: Record<string, any> = {};
+// iOS with the native context menu: `useSessionContextMenu` answers a menu.
+let nativeMenuOn = false;
+const nativeActions = [{ id: 'rename', title: 'Rename', section: 0 }];
+// The same actions as named screen-reader actions (`useSessionContextMenu`).
+const a11yActions = [{ name: 'rename', label: 'Rename' }];
+const ranA11y: string[] = [];
 const VirtualList = (props: any) => {
   // A virtualised list renders each cell as a PureComponent: a cell re-renders
   // only when its item or `renderItem` changes.
@@ -65,8 +73,10 @@ const fakes: Record<string, Record<string, unknown>> = {
     useAccounts: () => ({ data: [] }),
     // The Pinned query is keyed by its view, the three sections by their
     // starter. A test that sets no Pinned page gets an empty one.
-    useProjectSessionsPaged: (_: string, options: { startedBy?: string; view?: string }) =>
-      paged[options.view ?? options.startedBy ?? ''] ?? page([]),
+    useProjectSessionsPaged: (_: string, options: { startedBy?: string; view?: string }) => {
+      pagedOptions[options.view ?? options.startedBy ?? ''] = options;
+      return paged[options.view ?? options.startedBy ?? ''] ?? page([]);
+    },
   },
   '@kortix/sdk/react': {
     useCans: (_: unknown, actions: string[]) =>
@@ -85,6 +95,21 @@ const fakes: Record<string, Record<string, unknown>> = {
   },
   '@/lib/ui/font-scale': { BUTTON_LABEL_MAX_FONT_SCALE: { sm: 1, lg: 1 }, maxFontScaleForBox: () => 1 },
   '@/lib/haptics': { haptics: { tap() {}, selection() {} } },
+  '@/modules/kortix-context-menu': { NativeContextMenu: host('NativeContextMenu') },
+  '@/components/session/use-session-actions': {
+    useSessionContextMenu: () =>
+      nativeMenuOn
+        ? {
+            actions: nativeActions,
+            onPressAction() {},
+            accessibilityActions: a11yActions,
+            runAccessibilityAction: (name: string) => {
+              ranA11y.push(name);
+              return true;
+            },
+          }
+        : null,
+  },
 };
 const profile = { avatarUrl: null, displayName: 'Me' };
 const real = new Set([
@@ -155,6 +180,7 @@ beforeEach(() => {
   held = null;
   appCount = 0;
   artifactsAvailable = false;
+  nativeMenuOn = false;
   // `p-1` is expanded below: its children block shows.
   paged = {
     me: page([row('s-1'), row('s-2'), row('p-1', { child_count: 2 })]),
@@ -194,6 +220,49 @@ const handlers = {
 };
 
 describe('ProjectLeftDrawer renders', () => {
+  test('iOS: the native context menu owns a row long press; elsewhere the row opens the sheet', async () => {
+    const props = { projectId: 'proj', ...handlers, open: true };
+    const rowFor = (id: string) =>
+      tree.root.find((node: any) => node.type === 'Pressable' && String(node.props.accessibilityLabel).startsWith(`${id}, `));
+    await act(async () => {
+      tree = create(React.createElement(Drawer.ProjectLeftDrawer, props));
+    });
+    expect(typeof rowFor('s-1').props.onLongPress).toBe('function');
+    expect(tree.root.findAll((node: any) => node.type === 'NativeContextMenu')).toHaveLength(0);
+    await act(async () => tree.unmount());
+
+    nativeMenuOn = true;
+    await act(async () => {
+      tree = create(React.createElement(Drawer.ProjectLeftDrawer, props));
+    });
+    expect(rowFor('s-1').props.onLongPress).toBeUndefined();
+    // The tap still opens the session (its navigation waits a frame).
+    const realRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = ((callback: () => void) => {
+      callback();
+      return 0;
+    }) as typeof requestAnimationFrame;
+    calls.length = 0;
+    try {
+      await act(async () => rowFor('s-1').props.onPress());
+    } finally {
+      globalThis.requestAnimationFrame = realRaf;
+    }
+    expect(calls).toContain('session:s-1');
+    const menus = tree.root.findAll((node: any) => node.type === 'NativeContextMenu');
+    expect(menus.length).toBeGreaterThan(0);
+    expect(menus[0].props.actions).toBe(nativeActions);
+    expect(menus[0].props.previewCornerRadius).toBe(12);
+    // VoiceOver cannot long-press the menu open: its actions are the row's
+    // named actions, and a double tap (`activate`) still opens the session.
+    const s1 = rowFor('s-1');
+    expect(s1.props.accessibilityActions).toEqual([{ name: 'activate' }, ...a11yActions]);
+    expect(s1.props.accessibilityHint).toBeUndefined();
+    ranA11y.length = 0;
+    await act(async () => s1.props.onAccessibilityAction({ nativeEvent: { actionName: 'rename' } }));
+    expect(ranA11y).toEqual(['rename']);
+  });
+
   test('opening and closing re-renders no session row and no Previous chats', async () => {
     const { useSessionTreeStore, parentKey, sectionKey } = await import('@/stores/session-tree-store');
     useSessionTreeStore.getState().setChoice(parentKey('proj', 'p-1'), true);
@@ -214,6 +283,37 @@ describe('ProjectLeftDrawer renders', () => {
     await act(async () => tree.update(React.createElement(Drawer.ProjectLeftDrawer, { ...props, open: false })));
     expect(renders.mark).toBe(before.mark);
     expect(childrenProps.at(-1).showLoader).toBe(false);
+  });
+
+  test('the open starts the slide first: the poll and the side reads switch on one frame later', async () => {
+    const frames: Array<() => void> = [];
+    const realRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = ((callback: () => void) => {
+      frames.push(callback);
+      return frames.length;
+    }) as typeof requestAnimationFrame;
+    try {
+      const props = { projectId: 'proj', ...handlers, open: false };
+      await act(async () => {
+        tree = create(React.createElement(Drawer.ProjectLeftDrawer, props));
+      });
+      expect(pagedOptions.me.poll).toBe(false);
+      expect(pagedOptions.others.enabled).toBe(false);
+      await act(async () => tree.update(React.createElement(Drawer.ProjectLeftDrawer, { ...props, open: true })));
+      // The opening commit only starts the slide: the queries do not change yet.
+      expect(pagedOptions.me.poll).toBe(false);
+      expect(pagedOptions.others.enabled).toBe(false);
+      await act(async () => frames.splice(0).forEach((frame) => frame()));
+      expect(pagedOptions.me.poll).toBe(true);
+      expect(pagedOptions.others.enabled).toBe(true);
+      expect(pagedOptions.automated.enabled).toBe(true);
+      // A close stops the poll in the closing commit; the side reads stay loaded.
+      await act(async () => tree.update(React.createElement(Drawer.ProjectLeftDrawer, { ...props, open: false })));
+      expect(pagedOptions.me.poll).toBe(false);
+      expect(pagedOptions.others.enabled).toBe(true);
+    } finally {
+      globalThis.requestAnimationFrame = realRaf;
+    }
   });
 
   test('a new session on screen re-renders only the rows it touches', async () => {

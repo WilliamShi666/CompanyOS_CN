@@ -31,7 +31,7 @@ describe('SandBandHero characterization', () => {
   test('the hero keeps its CTAs and the band with the session window', () => {
     const html = renderToStaticMarkup(<SandBandHero />);
     expect(html).toContain('Talk to sales');
-    expect(html).toContain('Start for free');
+    expect(html).toContain('Sign up');
     expect(html).toContain('id="demo"');
   });
 
@@ -39,6 +39,6 @@ describe('SandBandHero characterization', () => {
     const html = renderToStaticMarkup(<SandBandHero />);
     expect(html).toContain('Set up with your coding agent');
     // Sign-up stays the primary button; the setup link comes after it.
-    expect(html.indexOf('Start for free')).toBeLessThan(html.indexOf('Set up with your coding agent'));
+    expect(html.indexOf('Sign up')).toBeLessThan(html.indexOf('Set up with your coding agent'));
   });
 });

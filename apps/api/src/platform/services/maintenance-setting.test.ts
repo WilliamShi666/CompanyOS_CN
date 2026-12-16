@@ -2,7 +2,7 @@ import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 
 import { DEFAULT_MAINTENANCE, maintenanceSetting, readMaintenance } from './maintenance-setting';
 
-// The notice scripts/ci-maintenance-banner.sh raises; PUT /v1/system/maintenance stamps updatedAt.
+// The notice scripts/ci-rollout-notice.ts raises, with updatedAt stamped at the write.
 const RAISED_AT = '2026-12-07T19:16:14.527Z';
 const raisedMs = Date.parse(RAISED_AT);
 const LIFETIME_MS = 3 * 3_600_000;

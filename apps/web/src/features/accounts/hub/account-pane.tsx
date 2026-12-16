@@ -32,7 +32,8 @@ import type { AccountPaneWidth } from '@kortix/ui/internal/account-hub/sections'
 const WIDTH_CLASS: Record<AccountPaneWidth, string> = {
   default: 'max-w-2xl',
   wide: 'max-w-3xl',
-  list: 'max-w-4xl',
+  // The library pages' column (`CapabilityPageShell`): the title sits at the same x as on Agents.
+  list: 'max-w-5xl',
   full: 'max-w-6xl',
   fluid: 'max-w-none',
 };
@@ -75,7 +76,6 @@ export function AccountPane({
           <Button
             asChild
             variant="ghost"
-            size="xs"
             className="text-muted-foreground hover:text-foreground -ml-2 gap-1 text-xs"
           >
             <HubLink to={back.to}>
@@ -88,14 +88,14 @@ export function AccountPane({
       <div
         className={cn(
           'px-4 pb-12',
-          // `sm:px-12` on every pane. A fluid table hangs its select gutter
+          // `sm:px-12` on every pane. The Members table hangs its select gutter
           // and hover fill `9` steps outside the content edge (`member-table.tsx`);
           // `px-9` left nothing between that fill and the sidebar border.
           'sm:px-12',
           back ? 'md:pt-12' : 'pt-12',
         )}
       >
-        {/* A fluid pane is a working table: its toolbar sits close under the title. */}
+        {/* A table or list pane is a working page: its toolbar sits close under the title. */}
         <div
           className={cn(
             // A container: the members grid follows the pane's width, not the
@@ -125,24 +125,24 @@ export function AccountPaneSkeleton({ withTitle = false }: { withTitle?: boolean
     <div className="space-y-10" aria-hidden>
       {withTitle ? (
         <div className="space-y-2">
-          <Skeleton className="h-7 w-40 rounded-md" />
-          <Skeleton className="h-4 w-64 rounded-md" />
+          <Skeleton className="h-7 w-40 rounded-lg" />
+          <Skeleton className="h-4 w-64 rounded-lg" />
         </div>
       ) : null}
       {SKELETON_SECTIONS.map((rows, s) => (
         <section key={s} className="space-y-3">
           <div className="space-y-1.5">
-            <Skeleton className="h-3.5 w-20 rounded-sm" />
-            {s > 0 ? <Skeleton className="h-3 w-56 rounded-sm" /> : null}
+            <Skeleton className="h-3.5 w-20 rounded-md" />
+            {s > 0 ? <Skeleton className="h-3 w-56 rounded-md" /> : null}
           </div>
-          <div className="divide-y rounded-lg border">
+          <div className="divide-y rounded-xl border">
             {rows.map((row, i) => (
               <div key={i} className="flex items-center gap-4 px-4 py-4">
                 <div className="min-w-0 flex-1 space-y-2">
-                  <Skeleton className={cn('h-3.5 rounded-sm', row.titleWidth)} />
-                  <Skeleton className={cn('h-3 rounded-sm', row.bodyWidth)} />
+                  <Skeleton className={cn('h-3.5 rounded-md', row.titleWidth)} />
+                  <Skeleton className={cn('h-3 rounded-md', row.bodyWidth)} />
                 </div>
-                <Skeleton className={cn('shrink-0 rounded-md', row.control)} />
+                <Skeleton className={cn('shrink-0 rounded-lg', row.control)} />
               </div>
             ))}
           </div>

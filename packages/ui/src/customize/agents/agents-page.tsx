@@ -189,7 +189,9 @@ export function AgentsPage({ projectId }: { projectId: string }) {
   );
 
   const newButton = canWrite ? (
-    <Button size="sm" onClick={() => setCreating(true)} className="gap-1.5">
+    // The header row holds the 33px search and select: the button takes no size, so it is 33px too.
+    // `secondary`, the create action of every admin page header (Skills' New, Triggers' New trigger).
+    <Button variant="secondary" onClick={() => setCreating(true)} className="gap-1.5">
       <PlusIcon className="size-4" />
       {t('newAgent')}
     </Button>
@@ -203,7 +205,7 @@ export function AgentsPage({ projectId }: { projectId: string }) {
           size="sm"
           title={t('agentsLoadError')}
           action={
-            <Button variant="outline" size="sm" onClick={() => void detailQuery.refetch()}>
+            <Button variant="outline" onClick={() => void detailQuery.refetch()}>
               {tI18nComplete.raw('text942087cc2d41')}
             </Button>
           }
@@ -263,7 +265,6 @@ export function AgentsPage({ projectId }: { projectId: string }) {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               variant="popover"
-              size="sm"
             />
             {query ? <InputGroupSearchClear onClick={() => setQuery('')} /> : null}
           </InputGroupSearch>
@@ -385,11 +386,7 @@ function DefaultAgentSelector({
         onValueChange={(agentName) => mutation.mutate(agentName)}
         disabled={!canWrite || mutation.isPending}
       >
-        <SelectTrigger
-          aria-label={tI18nComplete.raw('text94da52ecd6c5')}
-          className="h-9 w-44 shrink-0"
-          size="sm"
-        >
+        <SelectTrigger aria-label={tI18nComplete.raw('text94da52ecd6c5')} className="w-44 shrink-0">
           <SelectValue />
         </SelectTrigger>
         <SelectContent align="end">

@@ -43,6 +43,19 @@ describe('behaviorBlock', () => {
   test('a block without behavior stays without it', () => {
     expect(behaviorBlock({ secrets: 'all' } as never)).toEqual({ secrets: 'all' } as never);
   });
+
+  test('the draft keeps the inline own set and the accounts the save sends back', () => {
+    const served = {
+      policy_sets: { gmail: { policies: [{ match: 'send_*', action: 'block' }] }, slack: 'read_only' },
+      accounts: { gmail: [{ account: 'Inbox', policy_set: 'own', default: true }] },
+      opencode: { mode: 'primary' },
+    } as never;
+    expect(behaviorBlock(served)).toEqual({
+      policy_sets: { gmail: { policies: [{ match: 'send_*', action: 'block' }] }, slack: 'read_only' },
+      accounts: { gmail: [{ account: 'Inbox', policy_set: 'own', default: true }] },
+      behavior: { mode: 'primary' },
+    } as never);
+  });
 });
 
 describe('registry grants — subagents, commands, extensions', () => {
@@ -77,27 +90,20 @@ describe('registry grants — subagents, commands, extensions', () => {
     { name: 'off', mode: 'subagent', description: null, enabled: false },
   ];
 
-  test('options come from the manifest registries and the declared subagents', () => {
+  test('options come from the manifest registries', () => {
     const options = registryGrantOptions({ manifest_raw: manifest, agents }, 'lead');
     expect(options.commands.map((o) => [o.id, o.description])).toEqual([
       ['summarize', undefined],
       ['weekly-report', 'Write the weekly report.'],
     ]);
     expect(options.extensions.map((o) => o.id)).toEqual(['audit']);
-    // Any declared, enabled agent can be a subagent, a primary one too — never the agent itself.
-    expect(options.subagents.map((o) => [o.id, o.description])).toEqual([
-      ['helper', undefined],
-      ['researcher', 'Looks things up.'],
-    ]);
-    expect(registryGrantOptions({ manifest_raw: manifest, agents }, 'helper').subagents.map((o) => o.id)).toEqual([
-      'lead',
-      'researcher',
-    ]);
+    // Which agents an agent calls is no grant: a rule on its Kortix page.
+    expect(Object.keys(options).sort()).toEqual(['commands', 'extensions']);
   });
 
   test('a manifest that does not parse yields empty registries, never a throw', () => {
     const options = registryGrantOptions({ manifest_raw: 'commands: [unclosed', agents: [] }, 'lead');
-    expect(options).toEqual({ subagents: [], commands: [], extensions: [] });
+    expect(options).toEqual({ commands: [], extensions: [] });
     expect(registryGrantOptions({ manifest_raw: null, agents: [] }, 'lead').commands).toEqual([]);
   });
 });

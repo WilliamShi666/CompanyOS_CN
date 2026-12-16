@@ -176,7 +176,7 @@ export function ShareAccessBody({
         onOpenChange(next);
       }}
     >
-      <ModalContent className="sm:max-w-md">
+      <ModalContent className="lg:max-w-md">
         <ModalHeader>
           <ModalTitle>{t('shareTitle', { label: object.label })}</ModalTitle>
           <ModalDescription>
@@ -200,7 +200,7 @@ export function ShareAccessBody({
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="size-8 shrink-0"
+                        className="shrink-0"
                         aria-label={t('remove', { name: privateOwner.label })}
                         disabled={save.isPending}
                         onClick={() => setKeepOwner(false)}
@@ -211,7 +211,6 @@ export function ShareAccessBody({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
                         disabled={save.isPending}
                         onClick={() => setKeepOwner(true)}
                       >
@@ -266,7 +265,6 @@ export function ShareAccessBody({
                           <Button
                             type="button"
                             variant="ghost"
-                            size="sm"
                             disabled={save.isPending}
                             onClick={() => toggleRemoved(grant.grant_id)}
                           >
@@ -277,7 +275,7 @@ export function ShareAccessBody({
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className="size-8 shrink-0"
+                            className="shrink-0"
                             aria-label={t('remove', { name: label })}
                             disabled={save.isPending}
                             onClick={() => toggleRemoved(grant.grant_id)}
@@ -329,8 +327,7 @@ export function ShareAccessBody({
         <ModalFooter className="sm:justify-between">
           <Button
             type="button"
-            variant="outline-ghost"
-            size="sm"
+            variant="outline"
             disabled={save.isPending}
             onClick={() => onOpenChange(false)}
           >
@@ -338,7 +335,6 @@ export function ShareAccessBody({
           </Button>
           <Button
             type="button"
-            size="sm"
             className="gap-1.5"
             disabled={!dirty || save.isPending}
             onClick={() => save.mutate()}
@@ -366,7 +362,7 @@ function AudienceRow({
   action?: React.ReactNode;
 }) {
   return (
-    <li className="bg-popover flex items-center gap-2.5 rounded-md border px-3 py-2">
+    <li className="bg-popover flex items-center gap-2.5 rounded-lg border px-3 py-2">
       {avatar}
       <span className="min-w-0 flex-1">
         <span

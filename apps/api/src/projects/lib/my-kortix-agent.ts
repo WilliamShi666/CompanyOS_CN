@@ -145,8 +145,8 @@ export { MY_KORTIX_PROMPT } from './my-kortix-prompt';
 /**
  * My Kortix's compiled config: an agent like any other, whose definition the platform supplies.
  * It runs on the same harness with the same tools; the platform is the `kortix` CLI through bash.
- * `kortix_tools` names the Kortix tools every agent gets plus `kortix_memory`, the one platform tool
- * with no CLI command: the person's memory, whose index reaches each turn (apps/api memory/my-memory.ts).
+ * `kortix_tools` names the Kortix tools every agent gets. Its memory of the person is the CLI too
+ * (`kortix memory.me.agent.*`); the index reaches each turn (apps/api memory/my-memory.ts).
  */
 export function buildMyKortixConfig(): string {
   return JSON.stringify({
@@ -157,7 +157,7 @@ export function buildMyKortixConfig(): string {
         prompt: MY_KORTIX_PROMPT,
       },
     },
-    kortix_tools: [...KORTIX_TOOL_NAMES, 'kortix_memory'],
+    kortix_tools: [...KORTIX_TOOL_NAMES],
   });
 }
 /**

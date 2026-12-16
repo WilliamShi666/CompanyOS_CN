@@ -164,7 +164,7 @@ function AboutPane({ space, onEdit, onArchive }: { space: ProjectSpace; onEdit: 
             <p className="text-sm font-medium">{t('archiveTitle')}</p>
             <p className="text-muted-foreground text-xs text-pretty">{t('archiveHint')}</p>
           </div>
-          <Button variant="destructive" size="sm" onClick={onArchive}>
+          <Button variant="destructive" onClick={onArchive}>
             {t('archive')}
           </Button>
         </div>
@@ -210,12 +210,12 @@ function MembersPane({ projectId, space, onAdd }: { projectId: string; space: Pr
             aria-label={t('find')}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            size="sm"
+            size="md"
           />
           <InputGroupSearchClear onClick={() => setQuery('')} />
         </InputGroupSearch>
         {canAdd ? (
-          <Button size="sm" variant="secondary" className="shrink-0 gap-1.5" onClick={onAdd}>
+          <Button variant="secondary" className="shrink-0 gap-1.5" onClick={onAdd}>
             <PlusIcon className="size-4 shrink-0" />
             {t('addMembers')}
           </Button>
@@ -274,7 +274,7 @@ function MakePrivateButton({ projectId, space }: { projectId: string; space: Pro
   const name = space.slug ?? space.name;
   return (
     <>
-      <Button variant="outline" size="sm" className="shrink-0" onClick={() => setOpen(true)}>
+      <Button variant="outline" className="shrink-0" onClick={() => setOpen(true)}>
         {t('makePrivate')}
       </Button>
       <ConfirmDialog
@@ -333,7 +333,6 @@ function LeaveRow({ projectId, space }: { projectId: string | null; space: Proje
       </div>
       <Button
         variant="outline"
-        size="sm"
         disabled={leave.isPending}
         aria-busy={leave.isPending || undefined}
         onClick={() => (isPrivate ? setConfirming(true) : run())}
@@ -405,7 +404,7 @@ function PersonMenu({ projectId, space, person }: { projectId: string; space: Pr
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="text-muted-foreground shrink-0"
           aria-label={t('personMenu', { person: person.name })}
           disabled={pending}
@@ -466,7 +465,7 @@ function EditButton({ field, onClick }: { field: string; onClick: () => void }) 
   const label = t('editField', { field });
   return (
     <Hint label={label} side="left">
-      <Button variant="ghost" size="icon-sm" className="text-muted-foreground shrink-0" aria-label={label} onClick={onClick}>
+      <Button variant="ghost" size="icon" className="text-muted-foreground shrink-0" aria-label={label} onClick={onClick}>
         <PencilSimpleIcon className="size-3.5" />
       </Button>
     </Hint>

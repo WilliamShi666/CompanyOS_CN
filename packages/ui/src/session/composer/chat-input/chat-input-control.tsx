@@ -399,7 +399,8 @@ export function ChatInputControl({
     ...(extraItems.length > 0 ? [MORE_ROW] : []),
     ...(moreOpen ? extraItems.map((item) => item.id) : []),
   ];
-  const visible = items.filter((item) => listIds.includes(item.id));
+  const listIdSet = new Set(listIds);
+  const visible = items.filter((item) => listIdSet.has(item.id));
   const active = visible.find((item) => item.id === activeId) ?? visible[0];
 
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -666,7 +667,7 @@ export function ChatInputControl({
               <MagnifyingGlassIcon />
             </InputGroupSearchIcon>
             <InputGroupSearchInput
-              size="sm"
+              size="md"
               data-chat-input-search=""
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -738,9 +739,8 @@ export function ChatInputControl({
           ref={triggerRef}
           type="button"
           variant="ghost"
-          size="sm"
           aria-label={[`${t('chatInput')}: ${agentLabel}`, ...spokenParts].join(' · ')}
-          className="text-muted-foreground data-[state=open]:text-foreground hit-area-y-3 min-w-0 rounded-lg"
+          className="text-muted-foreground data-[state=open]:text-foreground hit-area-y-3 min-w-0 rounded-full"
         >
           <AgentMark slug={displayedName ?? agentLabel} />
           <span className={cn('max-w-[7rem] truncate', triggerLabelClassName)}>{agentLabel}</span>
@@ -780,7 +780,7 @@ export function ChatInputControl({
         // The composer card's surface and corners: the panel reads as the
         // composer grown upward, not as a menu beside it.
         className={cn(
-          'bg-background overflow-hidden rounded-xl p-0',
+          'bg-background overflow-hidden rounded-2xl p-0',
           PANEL_WIDTH,
           // A dialog opened from inside sits above: the panel steps out of its way.
           suspended && 'invisible',
@@ -849,7 +849,7 @@ export function ChatInputControl({
                       tabIndex={-1}
                       data-row-id={MORE_ROW}
                       onClick={() => toggleMore()}
-                      className="focus-visible:ring-ring hover:bg-hover text-foreground flex min-h-7 w-full min-w-0 shrink-0 items-center gap-2 rounded-md px-2 py-1 text-left text-sm outline-none focus-visible:ring-2"
+                      className="focus-visible:ring-ring hover:bg-hover text-foreground flex min-h-7 w-full min-w-0 shrink-0 items-center gap-2 rounded-lg px-2 py-1 text-left text-sm outline-none focus-visible:ring-2"
                     >
                       <span className="flex size-4 shrink-0 items-center justify-center">
                         <CaretRightIcon
@@ -893,7 +893,7 @@ export function ChatInputControl({
                       if (hoverTimer.current) clearTimeout(hoverTimer.current);
                     }}
                     className={cn(
-                      'focus-visible:ring-ring text-foreground flex min-h-7 w-full min-w-0 shrink-0 items-center gap-2 rounded-md py-1 pr-2 text-left text-sm outline-none focus-visible:ring-2',
+                      'focus-visible:ring-ring text-foreground flex min-h-7 w-full min-w-0 shrink-0 items-center gap-2 rounded-lg py-1 pr-2 text-left text-sm outline-none focus-visible:ring-2',
                       // Rows under "More" step in by one icon, so they read as its children.
                       item.extra ? 'pl-6' : 'pl-2',
                       selected ? 'bg-active' : 'hover:bg-hover',
@@ -937,7 +937,6 @@ export function ChatInputControl({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="xs"
                         disabled={saving}
                         onClick={active.onReset}
                         className="-mt-0.5 -mr-1.5 shrink-0"
@@ -984,7 +983,6 @@ export function ChatInputControl({
               </p>
               <Button
                 type="button"
-                size="xs"
                 disabled={saving || overrides.saveDisabled}
                 onClick={() => void saveAndClose()}
               >

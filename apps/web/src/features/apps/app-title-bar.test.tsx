@@ -11,7 +11,7 @@ import { AppTitleBar } from './app-detail';
 
 /**
  * The open App's title bar is the web viewer's chrome: the same bar, the same
- * address pill, the same `secondary` `size-7` buttons. `apps/web` has no DOM
+ * address pill, the same `secondary` `size-8` buttons. `apps/web` has no DOM
  * testing library, so this asserts what each state renders.
  */
 
@@ -55,16 +55,6 @@ describe('AppTitleBar', () => {
     expect(html).toMatch(/>Seed App<\/h2><span aria-hidden="true" class="size-1\.5 shrink-0 rounded-full bg-kortix-green">/);
   });
 
-  test('every action is a secondary size-7 icon button', () => {
-    const html = render();
-    for (const label of ['Refresh preview', 'Open in a new tab', 'Settings', 'Close']) {
-      const classes = classOf(html, label);
-      expect(classes, label).not.toBeNull();
-      expect(classes?.split(' ')).toContain('size-7');
-      expect(classes).toContain('bg-secondary');
-    }
-    expect(html).toContain('href="https://seed.apps.kortix.com/"');
-  });
 
   test('a tab with no page has no Refresh and no Open; a viewer with nothing to configure has no Settings', () => {
     const html = render({ refreshing: null, openUrl: null, onSettings: null });

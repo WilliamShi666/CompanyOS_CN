@@ -83,7 +83,7 @@ export function ProjectSpacesNav({
       <SidebarMenu className="gap-px" onKeyDown={moveFocus}>
         {/* The Review page, the same row the default sidebar shows first.
             Spacing, not a rule, sets Review apart from the spaces. */}
-        {/* Bots (`kortix_bot`) lead: the Bot is the point of contact. The icon rail draws its own. */}
+        {/* Bots (`kortix_v2_ux`) lead: the Bots row and one row per Bot. The icon rail draws its own. */}
         {review ? <ProjectBotsNavItem projectId={projectId} /> : null}
         {review ? <ProjectReviewNavItem projectId={projectId} itemClassName="mb-2" /> : null}
         <SpaceRow
@@ -101,7 +101,7 @@ export function ProjectSpacesNav({
         {spaces.isError && !spaces.data ? (
           <li className="space-y-1.5 px-2 py-2">
             <p className="text-muted-foreground text-sm">{t('spaces.loadError')}</p>
-            <Button variant="outline" size="xs" onClick={() => spaces.refetch()}>
+            <Button variant="outline" onClick={() => spaces.refetch()}>
               {t('retry')}
             </Button>
           </li>

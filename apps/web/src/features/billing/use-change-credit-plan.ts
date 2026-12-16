@@ -15,6 +15,16 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { confirmPendingPlanPayment, loadStripeJs } from './confirm-plan-payment';
 
+const USD_FORMATS = new Map<string, Intl.NumberFormat>();
+function getUsdFormat(locale: string): Intl.NumberFormat {
+  let formatter = USD_FORMATS.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD' });
+    USD_FORMATS.set(locale, formatter);
+  }
+  return formatter;
+}
+
 /**
  * Choose or change the credits plan: `POST /v1/billing/plan` through the SDK's
  * `useSetBillingPlan`, then the one outcome the response names.
@@ -22,7 +32,8 @@ import { confirmPendingPlanPayment, loadStripeJs } from './confirm-plan-payment'
  * - `checkout_created`: the account has no paid subscription. Go to Stripe
  *   Checkout.
  * - `updated`: the subscription changed in place; `change` says how. A raise
- *   (`raised`) is charged now and adds the prorated credits at once; a cut
+ *   (`raised`) is charged now and adds the prorated credits at once; a trial
+ *   converted to paid (`converted`) is charged the plan and adds its credits; a cut
  *   (`scheduled`) applies at the next renewal; `kept` cancels a scheduled cut.
  * - `unchanged`: the amount equals the current one.
  * - `payment_pending`: the raise needs the payer. Stripe.js confirms it on the
@@ -79,10 +90,10 @@ export function useChangeCreditPlan() {
           });
         } else if (result.change === 'kept') {
           successToast(t('kept'), { description: t('keptDescription', { amount }) });
-        } else if (result.change === 'raised') {
+        } else if (result.change === 'raised' || result.change === 'converted') {
           successToast(t('raised', { amount }), {
             description: t('raisedDescription', {
-              due: new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD' }).format(result.charged_usd ?? 0),
+              due: getUsdFormat(locale).format(result.charged_usd ?? 0),
               credits: formatCredits(result.credits_added ?? 0, { locale }),
             }),
           });

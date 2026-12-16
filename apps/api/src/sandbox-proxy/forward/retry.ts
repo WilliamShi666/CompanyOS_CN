@@ -1,5 +1,7 @@
 import { HTTPException } from 'hono/http-exception';
 import { logger } from '../../lib/logger';
+import { setContextField } from '../../lib/request-context';
+import { PlatinumHttpError } from '../../shared/platinum';
 import { ingressTargetUrl } from '../../platform/providers/ingress-url';
 import { DEAD_CREDENTIAL_BURST_SUPPRESSED } from '../../shared/dead-credential-log';
 import { logWindowDecision, logWindowWarnDecision } from '../../shared/log-window';
@@ -127,6 +129,7 @@ export async function forwardWithRetry(
   // the 60s ALB idle timeout severs the connection (→ Cloudflare's bare 502).
   const proxyStartedAt = Date.now();
   const proxyDeadlineAt = proxyStartedAt + PROXY_RETRY_BUDGET_MS;
+  setContextField('proxy_attempts', '0');
 
   // `isSseEventStreamRequest` is computed earlier now (see the R2 comment
   // above `prefetchedIngress`) — its streams still get a byte-counting
@@ -250,9 +253,11 @@ async function forwardAttempt(
   // (shouldFailFast renews the slot), so a revived box is served again.
   if (!plan.nonReplayableWrite && shouldFailFast(dialKey)) {
     state.lastAttemptHop = portFailureHop(upstreamPort);
+    setContextField('proxy_last_failure', 'dial_dead');
     reportDialDeadFastFail(sandboxId, port);
     return giveUpForward(req, state);
   }
+  setContextField('proxy_attempts', String(attempt + 1));
   state.lastAttemptHop = 'provider_ingress';
   if (req.isSseEventStreamRequest && attempt === 0 && shouldBypassIngressCache(plan.sseStallKey)) {
     console.warn(
@@ -492,6 +497,7 @@ async function handleUpstreamFailureStatus(
   }
 
   if (classification?.kind === 'not-running') {
+    setContextField('proxy_last_failure', `not_running_${upstream.status}`);
     if (attempt >= MAX_RETRIES && promptDedupeKey) {
       releasePromptDelivery(promptDedupeKey);
     }
@@ -509,6 +515,7 @@ async function handleUpstreamFailureStatus(
   }
 
   if (classification?.kind === 'dead') {
+    setContextField('proxy_last_failure', `dead_${upstream.status}`);
     state.sawDeadSignal = true;
     const shouldRetryDead = classification.safeToRetryWrite && attempt < MAX_RETRIES;
     if (!shouldRetryDead && promptDedupeKey) {
@@ -516,13 +523,13 @@ async function handleUpstreamFailureStatus(
     }
     if (shouldRetryDead) {
       if (!state.wakeTriggered) {
-        console.warn(
+        logger.warn(
           `[PREVIEW] Sandbox ${sandboxId} is stopped/archived (${classification.reason ?? 'provider'}), triggering wake`,
         );
         await wakeSandbox(sandboxId);
         state.wakeTriggered = true;
       } else {
-        console.warn(
+        logger.warn(
           `[PREVIEW] Sandbox ${sandboxId} still booting (attempt ${attempt + 1}/${MAX_RETRIES + 1})`,
         );
       }
@@ -547,7 +554,13 @@ async function handleUpstreamFailureStatus(
   }
 
   if (classification?.kind === 'edge-refused' || (!classification && (upstream.status === 502 || upstream.status === 503))) {
+    setContextField('proxy_last_failure', `upstream_${upstream.status}`);
     const edgeRefused = classification?.kind === 'edge-refused';
+    // The edge answered for a refused daemon port: the daemon is dead on a
+    // running box. Start its relaunch now; waiting for the next `/start` or
+    // reaper tick left uploads 502ing for minutes (KRTX-4438). Dynamic import:
+    // the repair wiring must stay out of this module's static graph
+    // (module-graph.test.ts).
     if (edgeRefused && upstream.status === 502 && portFailureHop(upstreamPort) === 'daemon') {
       void import('../../projects/surface')
         .then(({ repairDeadDaemonOnEdgeRefusal }) => repairDeadDaemonOnEdgeRefusal(req.record.sandboxId))
@@ -558,7 +571,7 @@ async function handleUpstreamFailureStatus(
           }),
         );
     }
-    const canRetryEdgeRefusal = edgeRefused && classification.safeToRetryWrite;
+    const canRetryEdgeRefusal = edgeRefused && classification?.safeToRetryWrite === true;
     if ((!nonReplayableWrite || canRetryEdgeRefusal) && attempt < MAX_RETRIES) {
       logger.info(
         `[PREVIEW] Sandbox ${sandboxId}:${port} returned ${upstream.status} (port not ready, attempt ${attempt + 1}/${MAX_RETRIES + 1})`,
@@ -621,6 +634,14 @@ async function recoverFromAttemptError(
   err: unknown,
 ): Promise<'stop' | 'next'> {
   const { sandboxId, port, method, remainingPath } = req;
+  // The completion line must distinguish a provider refusal, a dial timeout,
+  // and a skipped dial without retaining arbitrary provider/error content.
+  const failure = err instanceof PlatinumHttpError ? `provider_http_${err.status}`
+    : err instanceof DOMException && err.message === PROXY_CONNECT_TIMEOUT_MESSAGE ? 'connect_timeout'
+    : isConnectionRefusedError(err) ? 'connection_refused'
+    : err instanceof Error && err.name === 'TimeoutError' ? 'timeout'
+    : 'other';
+  setContextField('proxy_last_failure', failure);
   console.warn(
     `[PREVIEW] Attempt ${attempt + 1}/${MAX_RETRIES + 1} failed for ${sandboxId}:${port}: ${(err as Error).message || err}`,
   );

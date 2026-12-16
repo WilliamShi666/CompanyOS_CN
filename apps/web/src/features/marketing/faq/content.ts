@@ -43,11 +43,12 @@
  *  - PRICE. Managed cloud is credits: one paid plan sold in tiers from $50 a month,
  *    1 credit = $0.01, unlimited members sharing one pool —
  *    `apps/web/src/features/billing/pricing-plans.ts`, the `credits` entry of
- *    `PRICING_PLANS`. Its `free` entry is $0 with "500 credits / month on your
- *    first workspace" and no workspace cap; managed models are in the `credits` entry only. This FAQ names no dollar plan: amounts live on
+ *    `PRICING_PLANS`. Its `trial` entry is the signup trial: 7 days, 500
+ *    credits, a card required (`SIGNUP_TRIAL_TERMS`; the API's `SIGNUP_TRIAL`
+ *    in tiers.ts), and managed models, because the trial is the Credits plan. This FAQ names no dollar plan: amounts live on
  *    /pricing and in the plan picker. (Cited by plan id, not line number — the
  *    ids are stable, the line numbers were not.) Never write "seat" or "per
- *    seat", and never invent a discount, a trial length or a usage rate.
+ *    seat", and never invent a discount, another trial length or a usage rate.
  *  - MODELS. The ChatGPT subscription path is REAL — Codex device-grant OAuth,
  *    `apps/api/src/projects/codex-device-auth.ts`. There is NO Cursor auth path
  *    and no Claude-subscription auth path anywhere in the codebase, however
@@ -140,7 +141,7 @@ export const faq = {
       id: 'price',
       question: 'What does it cost?',
       answer:
-        'Free is $0: 500 credits a month on your first workspace and every feature, with your own key or ChatGPT subscription for models. Kortix-managed models need a paid plan. Paid plans are credits: pick a monthly amount, members are free and unlimited, and one pool covers the whole workspace. With self-hosting, you run the infrastructure and pay for your own compute and models.',
+        'A new workspace starts with a 7-day free trial: 500 credits and managed models. A card is required, and nothing is charged until the trial ends. Then the trial becomes the Credits plan until you cancel. Paid plans are credits: pick a monthly amount, members are free and unlimited, and one pool covers the whole workspace. With self-hosting, you run the infrastructure and pay for your own compute and models.',
     },
   ] satisfies readonly FaqItem[],
 } as const;

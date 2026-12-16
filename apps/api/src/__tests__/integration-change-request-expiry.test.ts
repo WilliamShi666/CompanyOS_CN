@@ -355,7 +355,7 @@ describe('turning the flag on does not close the backlog at once', () => {
       const session = await seedSession(late, OWNER);
       const backlog = await seedRequest(late, { originSessionId: session, headRef: `session/${session}`, createdAt: new Date(Date.now() - 20 * DAY) });
 
-      const row = await writeProjectFeatureFlag(late.project_id, 'change_request_lifecycle', true);
+      const row = await writeProjectFeatureFlag(late.project_id, 'change_request_lifecycle', true, { operatorChecked: true });
       await toggleEffectsSettled();
       const onAt = row!.updatedAt;
       const [stored] = await db.select({ metadata: projectsView.metadata }).from(projectsView).where(eq(projectsView.projectId, late.project_id));

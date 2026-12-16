@@ -354,6 +354,40 @@ describe('loadProjectConfig: manifest_health', () => {
     expect(config.manifest_raw).toBeNull();
   });
 
+  const agentFile = (name: string) => `agents:\n  ${name}:\n    prompt: |\n      You are ${name}.\n\n      Answer in one line.\n    tools: "*"\n`;
+  const pushAgentFiles = async (files: Record<string, string>) => {
+    await remove(['.kortix/triggers/nightly.yaml'], 'drop the seed trigger');
+    await push({ 'kortix.yaml': 'default_agent: lead\nimports:\n  - agents/\n', ...files }, 'one file per agent');
+  };
+
+  test('one file per agent under agents/ is ok, each agent attributed to its file', async () => {
+    await pushAgentFiles({ 'agents/lead.yaml': agentFile('lead'), 'agents/writer.yml': agentFile('writer') });
+    const config = await loadProjectConfig(project);
+    expect(config.manifest_health).toEqual({ path: 'kortix.yaml', state: 'ok', errors: 0, warnings: 0, issues: [] });
+    expect(config.agents.map((agent) => agent.path)).toEqual(['agents/lead.yaml#agents.lead', 'agents/writer.yml#agents.writer']);
+  });
+
+  test('an agent file keyed differently from its name is a warning at its file and line', async () => {
+    await pushAgentFiles({ 'agents/lead.yaml': agentFile('lead'), 'agents/writer.yml': agentFile('editor') });
+    const config = await loadProjectConfig(project);
+    expect(config.manifest_health).toEqual({
+      path: 'kortix.yaml',
+      state: 'issues',
+      errors: 0,
+      warnings: 1,
+      issues: [
+        {
+          path: 'agents.editor',
+          severity: 'warning',
+          file: 'agents/writer.yml',
+          line: 2,
+          column: 3,
+          message: 'agents/writer.yml is an agent file: it holds one agent, keyed "writer". Rename agent "editor" to "writer", or rename the file to agents/editor.yml.',
+        },
+      ],
+    });
+  });
+
   test('a YAML manifest beside a leftover kortix.toml warns that the TOML is not read', async () => {
     await push({ 'kortix.toml': '[project]\nname = "leftover"\n' }, 'a leftover toml');
     const config = await loadProjectConfig(project);
@@ -397,8 +431,10 @@ describe('a legacy format still works', () => {
     const { resolveCompiledAgentConfigForSession } = await import('../lib/compile-agent-config');
     const compiled = JSON.parse((await resolveCompiledAgentConfigForSession(project))!) as { agent: Record<string, { prompt?: string; permission?: unknown }>; manifest_issues?: unknown };
     expect(compiled.agent.lead?.prompt).toBe('You lead.\n');
-    // The opencode.jsonc permission is copied onto the agent; v2 granted no skill or subagent the agent omits.
-    expect(compiled.agent.lead?.permission).toMatchObject({ bash: 'ask', skill: 'deny', task: 'deny' });
+    // The opencode.jsonc permission is copied onto the agent; v2 granted no skill the agent omits.
+    // Calling another agent is a Kortix rule (`@call`), not a `task` permission (deprecation `agent-subagents`).
+    expect(compiled.agent.lead?.permission).toMatchObject({ bash: 'ask', skill: 'deny' });
+    expect((compiled.agent.lead?.permission as Record<string, unknown>).task).not.toBe('deny');
     expect(compiled.manifest_issues).toBeUndefined();
   });
 

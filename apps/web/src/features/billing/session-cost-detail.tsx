@@ -72,9 +72,9 @@ export function SessionCostDetailContent({
   if (isLoading || !detail) {
     return (
       <div className="space-y-2" aria-label={tI18nComplete.raw('text40d9b64dde44')}>
-        <Skeleton className="h-9 w-full rounded-md" />
-        <Skeleton className="h-9 w-full rounded-md" />
-        <Skeleton className="h-9 w-full rounded-md" />
+        <Skeleton className="h-9 w-full rounded-lg" />
+        <Skeleton className="h-9 w-full rounded-lg" />
+        <Skeleton className="h-9 w-full rounded-lg" />
       </div>
     );
   }
@@ -116,7 +116,7 @@ export function SessionCostDetailContent({
             <div
               key={`${entry.kind}:${entry.id}`}
               role="row"
-              className={cn(ROW, 'hover:bg-muted/60 h-11 rounded-md transition-colors')}
+              className={cn(ROW, 'hover:bg-muted/60 h-11 rounded-lg transition-colors')}
             >
               <span role="cell" className="flex min-w-0 flex-1 items-baseline gap-2">
                 {entry.kind === 'llm' ? (

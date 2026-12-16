@@ -91,6 +91,8 @@ export function MobileToolDrawer({
       onClose={closeMobileTool}
       title={localizedTitle}
       icon={meta && <meta.Icon />}
+      // An Artifact draws its own header with its name and close: a second "Browser" row above it is noise.
+      hideHeader={!!artifactUrl}
     >
         <div className="min-h-0 flex-1 overflow-hidden">
           {booting && <SessionBootStatus projectId={projectId} sessionId={projectSessionId} />}
@@ -101,7 +103,7 @@ export function MobileToolDrawer({
               projectSessionId={projectSessionId}
             />
           )}
-          {artifactUrl && <ArtifactPanelPreview key={artifactUrl} url={artifactUrl} onClose={closeMobileTool} />}
+          {artifactUrl && <ArtifactPanelPreview key={artifactUrl} url={artifactUrl} onClose={closeMobileTool} sessionId={projectSessionId} />}
           {!booting && view === 'browser' && !artifactUrl && (
             <BrowserPanel
               tabId={sessionPreviewTabId(sessionId)}

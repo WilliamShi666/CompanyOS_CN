@@ -13,7 +13,6 @@ interface ChangeRequestRevertButtonProps {
   cr: ChangeRequest;
   /** `canRevertChangeRequest`: whether to show the Revert trigger now. */
   canRevert: boolean;
-  size?: 'sm';
   /** Wraps the trigger in the caller's chrome (a footer bar); the default is the bare button. */
   renderTrigger?: (trigger: ReactNode) => ReactNode;
 }
@@ -31,7 +30,7 @@ interface ChangeRequestRevertButtonProps {
  * another person reverted it first that read turns `canRevert` false while
  * the dialog still shows the message. The dialog stays until it is closed.
  */
-export function ChangeRequestRevertButton({ cr, canRevert, size, renderTrigger }: ChangeRequestRevertButtonProps) {
+export function ChangeRequestRevertButton({ cr, canRevert, renderTrigger }: ChangeRequestRevertButtonProps) {
   const t = useTranslations('sessionUi.changeRequest');
   const revert = useRevertChangeRequest();
   const [confirming, setConfirming] = useState(false);
@@ -51,7 +50,6 @@ export function ChangeRequestRevertButton({ cr, canRevert, size, renderTrigger }
   const trigger = (
     <Button
       variant="outline"
-      size={size}
       disabled={revert.isPending}
       onClick={() => {
         setError(null);

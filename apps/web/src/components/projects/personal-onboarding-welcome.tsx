@@ -106,7 +106,7 @@ export function PersonalOnboardingWelcome({ projectId }: { projectId?: string } 
               transition={{ ...enterTransition, delay: motionOff ? 0 : 0.04 }}
               className="flex items-center gap-3 pe-8"
             >
-              <div className="bg-muted size-10 shrink-0 overflow-hidden rounded-md">
+              <div className="bg-muted size-10 shrink-0 overflow-hidden rounded-lg">
                 <Image
                   src="/marko.png"
                   alt={tI18nHardcoded.raw('i18nComplete.text2219a1d40514')}
@@ -165,7 +165,6 @@ export function PersonalOnboardingWelcome({ projectId }: { projectId?: string } 
               className="flex w-full flex-col gap-2"
             >
               <Button
-                size="sm"
                 className="w-full active:scale-[0.96]"
                 onClick={() => setQualifierOpen(true)}
               >
@@ -175,7 +174,7 @@ export function PersonalOnboardingWelcome({ projectId }: { projectId?: string } 
                 )}
               </Button>
               <div className="grid grid-cols-2 gap-2">
-                <Button asChild size="sm" variant="outline" className="w-full active:scale-[0.96]">
+                <Button asChild variant="outline" className="w-full active:scale-[0.96]">
                   <Link href={`https://wa.me/${MARKO_WHATSAPP}`} target="_blank" rel="noreferrer">
                     <WhatsApp className="size-3.5" />
                     {tI18nHardcoded.raw('i18nComplete.text6a40edf1fc87')}
@@ -184,7 +183,6 @@ export function PersonalOnboardingWelcome({ projectId }: { projectId?: string } 
                 <div className="min-w-0">
                   <Hint label={MARKO_EMAIL} side="top">
                     <Button
-                      size="sm"
                       variant="outline"
                       onClick={copyEmail}
                       className="w-full active:scale-[0.96]"

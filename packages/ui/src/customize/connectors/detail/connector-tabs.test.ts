@@ -153,3 +153,12 @@ describe('connectorTabs', () => {
     }
   });
 });
+
+describe('a built-in connector (Kortix, Kortix Toolbox)', () => {
+  test('has no Accounts or Settings: a call acts as its caller, there is nothing to add or set; it opens on Tools & rules', () => {
+    for (const slug of ['kortix', 'kortix_toolbox']) {
+      expect(connectorTabs(conn({ slug, provider: 'mcp' }), { canWrite: true })).toEqual(['tools', 'agents']);
+      expect(connectorTabs(conn({ slug, provider: 'mcp' }), { canWrite: false })).toEqual(['agents']);
+    }
+  });
+});

@@ -38,7 +38,7 @@ export function AppCreate({
   className,
 }: {
   projectId: string;
-  /** The template tabs offered. With the `library` flag off, Apps only: one kind, no tab row. */
+  /** The template tabs offered. One kind shows no tab row. */
   kinds?: readonly AppCreateKind[];
   /** The template tab it opens on (`/apps/new?kind=slides` from an empty Slides tab). */
   initialKind?: AppCreateKind;
@@ -176,7 +176,7 @@ function TemplateCard({
       disabled={disabled}
       aria-current={picked ? 'true' : undefined}
       className={cn(
-        'group bg-background flex w-full flex-col overflow-hidden rounded-lg border text-left outline-none',
+        'group bg-background flex w-full flex-col overflow-hidden rounded-xl border text-left outline-none',
         'focus-visible:ring-ring/50 focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-60',
       )}
       data-testid="app-template"
@@ -287,7 +287,7 @@ function Dot({ size, tone, hue, className }: { size: 'size-1' | 'size-1.5' | 'si
 }
 
 function Surface({ className, children }: { className?: string; children?: ReactNode }) {
-  return <span className={cn('bg-background flex rounded-sm border', className)}>{children}</span>;
+  return <span className={cn('bg-background flex rounded-md border', className)}>{children}</span>;
 }
 
 const BAR_HEIGHTS = ['h-3', 'h-5', 'h-4', 'h-7', 'h-6', 'h-9', 'h-8', 'h-11', 'h-10', 'h-12'] as const;
@@ -300,7 +300,7 @@ function Bars({ count, hue, className }: { count: number; hue: Hue; className?: 
         <span
           key={index}
           className={cn(
-            'w-1.5 rounded-t-sm',
+            'w-1.5 rounded-t-md',
             FADE,
             GROW_Y,
             BAR_HEIGHTS[index % BAR_HEIGHTS.length],
@@ -360,9 +360,9 @@ function TemplateArt({ art, hue }: { art: AppTemplateArt; hue: Hue }) {
               <Dot size="size-2.5" hue={hue} />
               <Line w={w} hue={hue} />
               {index === 2 ? (
-                <span className="ml-6 size-2.5 rounded-sm border" />
+                <span className="ml-6 size-2.5 rounded-md border" />
               ) : (
-                <span className={cn('ml-6 size-2.5 rounded-sm', FADE, index === 0 ? SOLID[hue] : cn('bg-border', WAKE[hue], index === 3 && POP))} />
+                <span className={cn('ml-6 size-2.5 rounded-md', FADE, index === 0 ? SOLID[hue] : cn('bg-border', WAKE[hue], index === 3 && POP))} />
               )}
             </span>
           ))}
@@ -379,7 +379,7 @@ function TemplateArt({ art, hue }: { art: AppTemplateArt; hue: Hue }) {
               </Surface>
             </span>
           ))}
-          <span className={cn('ml-auto h-3 w-10 rounded-sm', SOLID[hue])} />
+          <span className={cn('ml-auto h-3 w-10 rounded-md', SOLID[hue])} />
         </span>
       );
     case 'chart':
@@ -421,7 +421,7 @@ function TemplateArt({ art, hue }: { art: AppTemplateArt; hue: Hue }) {
             <Line w={12} tone="wake" hue={hue} className={TYPE_X} />
           </Surface>
           {[0, 1, 2].map((row) => (
-            <span key={row} className={cn('flex items-center gap-2 rounded-sm px-1.5 py-1', row === 0 && 'bg-background border')}>
+            <span key={row} className={cn('flex items-center gap-2 rounded-md px-1.5 py-1', row === 0 && 'bg-background border')}>
               <Line w={row === 0 ? 16 : 12} strong={row === 0} tone={row === 0 ? 'wake' : undefined} hue={hue} />
               <Line w={6} hue={hue} className="ml-auto" />
             </span>
@@ -483,7 +483,7 @@ function TemplateArt({ art, hue }: { art: AppTemplateArt; hue: Hue }) {
             <span
               key={index}
               className={cn(
-                'size-4 rounded-sm',
+                'size-4 rounded-md',
                 FADE,
                 index === 2 ? SOLID[hue] : [9, 11, 18].includes(index) ? cn('bg-border', WAKE[hue], index === 11 && POP) : 'bg-background border',
               )}

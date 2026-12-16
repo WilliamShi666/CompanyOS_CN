@@ -46,6 +46,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { ConnectingScreen } from '@/components/dashboard/connecting-screen';
 import { AccessHelp } from '@/components/iam/access-help';
 import { WorkspaceAccessRequests } from '@/components/iam/workspace-access-requests';
+import { GrantRequestsSection } from '@kortix/ui/access';
 import { WorkspaceAccessSection } from '@/features/workspace/settings/workspace-access-section';
 import { AddGitHubAccountDialog } from '@kortix/ui/access/iam/add-github-account-dialog';
 import { WorkspaceKeysSection } from '@kortix/ui/customize/settings/tabs/workspace-keys';
@@ -135,6 +136,7 @@ import { useAccountPanelId, useHubSearchParams } from '@kortix/ui/internal/accou
 import { AccountPane, AccountPaneSkeleton } from './account-pane';
 import { MemberTableHead, MemberTableRow, ROLE_TONE, memberHandle, type RoleTone } from './member-table';
 import { pendingInviteExpiryLines } from './pending-invite-expiry';
+import { WorkspaceAgentRows } from './workspace-agent-rows';
 import { type AccountSection, localizedAccountPaneMeta, paneWidth } from '@kortix/ui/internal/account-hub/sections';
 import { useAccountDetail } from '@kortix/ui/internal/account-hub/use-account-detail';
 import { useAccountHubSection } from '@kortix/ui/internal/account-hub/use-account-hub-access';
@@ -397,7 +399,7 @@ export function AccountHubContent({
           title={tI18nComplete.raw('text25eea22ea61b')}
           description={(accountQuery.error as Error).message}
           action={
-            <Button variant="outline" size="sm" onClick={() => accountQuery.refetch()}>
+            <Button variant="outline" onClick={() => accountQuery.refetch()}>
               {tI18nComplete.raw('text942087cc2d41')}
             </Button>
           }
@@ -462,6 +464,15 @@ export function AccountHubContent({
               />
             ) : (
               <>
+              {workspaceId ? (
+                <GrantRequestsSection
+                  className="mb-8"
+                  workspaceId={workspaceId}
+                  currentUserId={user.id}
+                  personEmail={(userId) => members.find((member) => member.user_id === userId)?.email}
+                  highlightId={pageSearchParams?.get('request')}
+                />
+              ) : null}
               {workspaceId && account.project_count <= 1 ? (
                 <div className="mb-8">
                   <WorkspaceAccessRequests
@@ -518,7 +529,7 @@ export function AccountHubContent({
 
           {activeSection === 'groups' && sectionVisible.groups ? (
             entitlementsLoading ? (
-              <Skeleton className="h-64 w-full rounded-md" />
+              <Skeleton className="h-64 w-full rounded-lg" />
             ) : (
               <GroupsTab
                 accountId={account.account_id}
@@ -541,7 +552,7 @@ export function AccountHubContent({
 
           {activeSection === 'roles' && sectionVisible.roles ? (
             entitlementsLoading ? (
-              <Skeleton className="h-64 w-full rounded-md" />
+              <Skeleton className="h-64 w-full rounded-lg" />
             ) : (
               <RolesTab
                 accountId={account.account_id}
@@ -554,7 +565,7 @@ export function AccountHubContent({
           {activeSection === 'audit' && canReadAudit ? (
             <div className="space-y-10">
               {entitlementsLoading ? (
-                <Skeleton className="h-64 w-full rounded-md" />
+                <Skeleton className="h-64 w-full rounded-lg" />
               ) : auditEnabled ? (
                 <AuditTab
                   accountId={account.account_id}
@@ -628,7 +639,7 @@ export function AccountHubContent({
           {activeSection === 'identity' && canWriteAccount && !activeSetup ? (
             <div className="space-y-10">
               {entitlementsLoading ? (
-                <Skeleton className="h-40 w-full rounded-md" />
+                <Skeleton className="h-40 w-full rounded-lg" />
               ) : enterpriseIdentityEnabled ? (
                 <>
                   <SsoCard accountId={account.account_id} canManage={canWriteAccount} />
@@ -646,7 +657,7 @@ export function AccountHubContent({
               mirroring the server's 402 on the write routes. */}
           {activeSection === 'branding' && sectionVisible.branding ? (
             entitlementsLoading ? (
-              <Skeleton className="h-64 w-full rounded-md" />
+              <Skeleton className="h-64 w-full rounded-lg" />
             ) : brandingEnabled ? (
               <BrandingTab accountId={account.account_id} canManage={canWriteAccount} />
             ) : (
@@ -730,7 +741,7 @@ function GitHubConnectionCard({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-xs"
+                size="icon"
                 aria-label={tI18nComplete.raw('text83ce6bad47b6')}
                 className="text-muted-foreground hover:text-foreground"
               >
@@ -756,7 +767,7 @@ function GitHubConnectionCard({
       />
 
       {installationsQuery.isLoading ? (
-        <Skeleton className="h-15 w-full rounded-lg" />
+        <Skeleton className="h-15 w-full rounded-xl" />
       ) : installationsQuery.isError ? (
         <BannerAlert variant="warning" ><BannerAlertMedia><Github /></BannerAlertMedia><BannerAlertTitle>{tI18nComplete.raw('textd3a118da5b46')}</BannerAlertTitle><BannerAlertDescription>
           {(installationsQuery.error as Error).message}
@@ -807,7 +818,7 @@ function GitHubConnectionCard({
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   {installation.installation_url ? (
-                    <Button asChild variant="ghost" size="sm" className="gap-1.5">
+                    <Button asChild variant="ghost" className="gap-1.5">
                       <a
                         href={installation.installation_url}
                         target="_blank"
@@ -822,7 +833,6 @@ function GitHubConnectionCard({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
                       className="gap-1.5"
                       onClick={() =>
                         setDisconnectTarget({
@@ -879,8 +889,8 @@ function GitHubConnectionCard({
 
 // ============================== MEMBERS ==============================
 
-type MemberFilter = 'all' | AccountRole | 'invited';
-const MEMBER_FILTERS: readonly MemberFilter[] = ['all', 'owner', 'admin', 'member', 'invited'];
+type MemberFilter = 'all' | AccountRole | 'invited' | 'agents';
+const MEMBER_FILTERS: readonly MemberFilter[] = ['all', 'owner', 'admin', 'member', 'agents', 'invited'];
 /** "Owner" / "Admin" / "Member" — the short role names. */
 const ACCOUNT_ROLE_KEY: Record<AccountRole, string> = {
   owner: 'text4b1b8aa3608a',
@@ -1091,7 +1101,7 @@ function MembersCard({
     const byRole =
       roleFilter === 'all'
         ? filtered
-        : roleFilter === 'invited'
+        : roleFilter === 'invited' || roleFilter === 'agents'
           ? []
           : filtered.filter((m) => m.account_role === roleFilter);
     return [...byRole].sort((a, b) => {
@@ -1283,12 +1293,14 @@ function MembersCard({
     value.kind === 'builtin'
       ? tWorkspaceRoles(`${value.role}.label`)
       : roleValueLabel('project', value, rolesQuery.data, tI18nComplete);
+  const tAgentRole = useTranslations('agentRole');
   const filterLabel: Record<MemberFilter, string> = {
     all: tI18nComplete.raw('texta52ace420f21'),
     owner: tI18nComplete.raw(ACCOUNT_ROLE_KEY.owner),
     admin: tI18nComplete.raw(ACCOUNT_ROLE_KEY.admin),
     member: tI18nComplete.raw(ACCOUNT_ROLE_KEY.member),
     invited: tI18nComplete.raw('text63b17becd812'),
+    agents: tAgentRole('filterAgents'),
   };
 
   return (
@@ -1314,7 +1326,7 @@ function MembersCard({
           title={tI18nComplete.raw('texte0447514873e')}
           description={error?.message}
           action={
-            <Button variant="outline" size="sm" onClick={onRetry}>
+            <Button variant="outline" onClick={onRetry}>
               {tI18nComplete.raw('text942087cc2d41')}
             </Button>
           }
@@ -1324,7 +1336,7 @@ function MembersCard({
       {isLoading ? (
         <div className="space-y-1">
           {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-11 w-full rounded-lg" />
+            <Skeleton key={i} className="h-11 w-full rounded-xl" />
           ))}
         </div>
       ) : null}
@@ -1340,7 +1352,6 @@ function MembersCard({
                 <Search className="size-4" />
               </InputGroupSearchIcon>
               <InputGroupSearchInput
-                size="sm"
                 className="pl-8 text-sm"
                 placeholder={tI18nComplete.raw('text6497fc6f8400')}
                 value={search}
@@ -1362,7 +1373,7 @@ function MembersCard({
             </Select>
             <div className="ml-auto flex shrink-0 items-center gap-3">
             {canInvite ? (
-              <Button className="shrink-0 gap-1.5" onClick={onInvite}>
+              <Button variant="secondary" className="shrink-0 gap-1.5" onClick={onInvite}>
                 <Plus className="size-3.5" />
                 {tI18nComplete.raw('text1fd9ae1607aa')}
               </Button>
@@ -1559,6 +1570,17 @@ function MembersCard({
                     />
                   );
                 })}
+                {/* The agents, beside the people: the same role column. */}
+                {workspaceId && (roleFilter === 'all' || roleFilter === 'agents') ? (
+                  <WorkspaceAgentRows
+                    accountId={account.account_id}
+                    workspaceId={workspaceId}
+                    search={search}
+                    canManage={canUpdateRole}
+                    rbacEnabled={rbacEnabled}
+                    roles={rolesQuery.data}
+                  />
+                ) : null}
                 {showInvites ? (
                   <PendingInvitesSection
                     accountId={account.account_id}
@@ -1570,7 +1592,7 @@ function MembersCard({
             </div>
           )}
 
-          {members.length > 0 && sorted.length === 0 && roleFilter !== 'invited' ? (
+          {members.length > 0 && sorted.length === 0 && roleFilter !== 'invited' && roleFilter !== 'agents' ? (
             <p className="text-muted-foreground px-3 py-6 text-center text-xs">
               {tI18nComplete.raw('text4caa18882dc4')}
               {search.trim()}”.

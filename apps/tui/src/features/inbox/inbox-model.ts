@@ -33,6 +33,7 @@ export const KIND_LABEL: Record<InboxNotificationKind, string> = {
   mention: 'Mentions',
   channel_failed: 'Channel failing',
   channel_recovered: 'Channel working again',
+  review_waiting: 'Changes waiting for review',
   message: 'Message',
 };
 
@@ -45,6 +46,7 @@ const NEEDS_YOU: ReadonlySet<InboxNotificationKind> = new Set([
   'capture_device_down',
   'mention',
   'channel_failed',
+  'review_waiting',
 ]);
 
 /** One-column glyph by kind. Color is for the glyph only; the shape names the kind. */
@@ -61,6 +63,7 @@ const KIND_MARK: Record<InboxNotificationKind, { glyph: string; tone: InboxTone 
   mention: { glyph: '@', tone: 'busy' },
   channel_failed: { glyph: '!', tone: 'bad' },
   channel_recovered: { glyph: '✓', tone: 'ok' },
+  review_waiting: { glyph: '±', tone: 'busy' },
   message: { glyph: '"', tone: 'idle' },
 };
 

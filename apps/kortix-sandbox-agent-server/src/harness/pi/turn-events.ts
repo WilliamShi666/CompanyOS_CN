@@ -22,6 +22,7 @@ import type {
   RuntimeToolRef,
 } from '@kortix/api-contract/transcript'
 import { turnErrorCode } from '../shared/turn-relay'
+import { isContentFilterStop } from './transient-retry'
 
 export type TurnEventEmission = KortixSessionEvent & {
   /** Fold into the transcript, keep off the bus (the full-text twin of a delta). */
@@ -173,7 +174,7 @@ function providerOfModel(model: string | undefined): string | undefined {
 
 /** The `error` of a terminal pi assistant message, with its `TurnErrorCode`, or undefined. */
 export function assistantMessageError(
-  message: Pick<PiAssistantMessage, 'stopReason' | 'errorMessage'> & { provider?: string; model?: string },
+  message: Pick<PiAssistantMessage, 'stopReason' | 'errorMessage' | 'rawStopReason'> & { provider?: string; model?: string },
 ): KortixMessageError | undefined {
   const detail = typeof message.errorMessage === 'string' && message.errorMessage.trim() ? message.errorMessage.trim() : null
   // A Claude subscription login is missing or Anthropic refused it: the person fixes it in Kortix.
@@ -190,6 +191,13 @@ export function assistantMessageError(
       code: 'output_length',
     }
   if (message.stopReason !== 'error') return undefined
+  if (isContentFilterStop(message)) {
+    return {
+      name: 'ContentFilterError',
+      data: { message: `The model provider's content filter stopped this reply (${message.rawStopReason}). It is not retried automatically.` },
+      code: 'content_filter',
+    }
+  }
   // pi-ai's own provider patterns; with no context window it reads only the error text.
   if (isContextOverflow(message as PiAssistantMessage)) {
     return { name: 'ContextOverflowError', data: { message: detail ?? 'The conversation is too long for the model' }, code: 'context_length' }

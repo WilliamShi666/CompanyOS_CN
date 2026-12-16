@@ -25,6 +25,8 @@ import { SESSION_PROMPT_REASONS } from './wire-values';
 export * from './memory';
 export * from './goals';
 export * from './bots';
+export * from './board';
+export * from './needs-you';
 export * from './evals';
 export * from './harness-registry';
 export * from './multi-agent-projection';
@@ -81,25 +83,34 @@ export const FeatureFlagMapSchema = z.object({
   spaces_proactive: z.boolean(),
   program_agents: z.boolean(),
   evals: z.boolean(),
-  desktop_tabs: z.boolean(),
   review_swipe: z.boolean(),
   platinum_cache: z.boolean(),
+  managed_pi: z.boolean(),
   sidebar_rail: z.boolean(),
+  /** v2 UX: Agents you chat with one to one and Channels on the Board. Off: today's product. Off by default. */
+  kortix_v2_ux: z.boolean(),
+  /** Withdrawn into `kortix_v2_ux` (2026-12-15): always equal to it, sent for released clients and boxes. */
   kortix_bot: z.boolean(),
   agent_rail: z.boolean(),
   config_volume: z.boolean(),
   change_request_automerge: z.boolean(),
   change_request_lifecycle: z.boolean(),
+  /** Drive-style access: read, write or manage on single files and folders of config and Files. Operator-only, needs `config_volume`. */
+  path_access: z.boolean(),
   /** Kortix Vault: a per-agent password manager (logins, passwords, 2FA keys, recovery codes, notes). Off by default. */
   agent_vault: z.boolean(),
   /** Kortix Agentic Payments: payment cards for agents with limits and a ledger. Work in progress, off by default. */
   agent_payments: z.boolean(),
   /** Platinum browser: agents browse in a Platinum browser a person can watch and take over, through the Browser connector (a fresh browser, or a saved website account). Work in progress, off by default. */
   platinum_browser: z.boolean(),
-  /** Library: Apps and artifacts in one page at /apps. Client-only, off by default. */
-  library: z.boolean(),
   /** Untrusted sessions: a session that read a message from outside the workspace asks a person before every write. Off by default. */
   untrusted_sessions: z.boolean(),
+  /** Artifact editors: docs, sheets and slides open as editors, and Create makes them. Off: they open read-only. Off by default. */
+  artifact_feature_flag: z.boolean(),
+  /** Canvas: the canvas artifact type, its editor, its ops API, `kortix canvas` and the kortix-canvas skill. Off by default. */
+  canvas: z.boolean(),
+  /** Review reminders and the stale dismiss of waiting change requests. Off by default. */
+  review_automation: z.boolean(),
 });
 export type FeatureFlagMap = z.infer<typeof FeatureFlagMapSchema>;
 
@@ -256,6 +267,10 @@ export const ProjectSchema = z.object({
     secrets_egress: z.literal(true).optional(),
     /** Not a flag since 2026-12-07 (the desktop title-bar toolbar is on for every project); always `true` for older SDK and web clients. */
     desktop_toolbar: z.literal(true).optional(),
+    /** Not a flag since 2026-12-15 (the desktop tab strip is on for every project; each person turns it off in Preferences); always `true` for older SDK and web clients. */
+    desktop_tabs: z.literal(true).optional(),
+    /** Not a flag since 2026-12-15 (Review is the workspace home for every project); always `true` for older SDK, web and mobile clients. */
+    review_home: z.literal(true).optional(),
     /** Not a flag since 2026-11-03 (warm sessions were removed); always `false` for older SDK, web and mobile clients, which pre-create a session only while it is true. */
     warm_sessions: z.literal(false).optional(),
     /** Not a flag since 2026-11-02 (every project has a Drive); `true` wherever the platform stores a Drive (Platinum), for older SDK, CLI and hosts. */
@@ -874,17 +889,22 @@ export const OAuth2ResponseFieldMapSchema = z
 export type OAuth2ResponseFieldMap = z.infer<typeof OAuth2ResponseFieldMapSchema>;
 
 /** A sign-in's return page: https, http on loopback, or the Kortix app's
- *  `kortix:` scheme (mobile and desktop). The API also checks the origin. */
+ *  `kortix:` scheme (mobile and desktop). The API also checks the origin.
+ *  The refine runs after a failed `.url()` check too, so it must not throw. */
 const OAuth2RedirectUrlSchema = z
   .string()
   .url()
   .refine((value) => {
-    const url = new URL(value);
-    return (
-      url.protocol === 'https:' ||
-      url.protocol === 'kortix:' ||
-      (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))
-    );
+    try {
+      const url = new URL(value);
+      return (
+        url.protocol === 'https:' ||
+        url.protocol === 'kortix:' ||
+        (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))
+      );
+    } catch {
+      return false;
+    }
   }, 'redirect URI must use https (or kortix:) except on loopback');
 
 export const OAuth2TokenEndpointAuthMethodSchema = z.enum([
@@ -1181,6 +1201,32 @@ export const SessionMetadataInputSchema = JsonObjectSchema.refine(
 /** The context the CLI's worker contract rides in, and its schema cap. */
 export const SESSION_INITIAL_CONTEXT_MAX_CHARS = 8_192;
 
+/** The most paths one file scope names (`file_scope`, Drive-style Access Plan A5.5). */
+export const FILE_SCOPE_MAX_PATHS = 100;
+
+/**
+ * Which of the person's own files (their folder `/Users/<name>`) a session's
+ * agent sees, with `path_access` on (decisions AD24, AD25): paths relative to
+ * that folder, a folder covering what is in it. `[]`: none of them. The
+ * folder's `Memory` stays in every scope (AD25 clarification).
+ */
+export const FileScopeSchema = z.array(z.string().min(1).max(1024)).max(FILE_SCOPE_MAX_PATHS);
+
+/**
+ * A person's saved file scope for one agent: what a new session of that agent
+ * sees of their own folder when its create names no `file_scope`. `null`: no
+ * default saved, the whole folder.
+ */
+export const AgentFileScopeSchema = z.object({
+  agent_name: z.string(),
+  file_scope: FileScopeSchema.nullable(),
+  updated_at: z.string().nullable(),
+});
+export type AgentFileScope = z.infer<typeof AgentFileScopeSchema>;
+
+/** `PUT …/agents/:agentName/file-scope`: a list saves it, `null` removes it. */
+export const AgentFileScopeInputSchema = z.object({ file_scope: FileScopeSchema.nullable() }).strict();
+
 /** Authoritative public body for POST /v1/projects/:projectId/sessions. */
 export const SessionCreateInputSchema = z
   .object({
@@ -1229,6 +1275,16 @@ export const SessionCreateInputSchema = z
      * `group_not_found`.
      */
     group_id: z.string().uuid().nullable().optional(),
+    /**
+     * Which of the launcher's own files the session's agent sees
+     * ({@link FileScopeSchema}). Read only while the workspace's
+     * `path_access` flag is on; with it off, a list answers 400
+     * `file_scope_unavailable` and `null` changes nothing. Absent: the person's saved default for the
+     * session's agent (`GET …/agents/:agentName/file-scope`), else the whole
+     * folder. `null`: the whole folder, whatever the default says. `[]`: none.
+     * It applies only while the session is the person's own private session.
+     */
+    file_scope: FileScopeSchema.nullable().optional(),
     session_id: z
       .string()
       .regex(
@@ -2775,12 +2831,16 @@ export type SessionPrompt = z.infer<typeof SessionPromptSchema>;
  * A prompt the runtime accepted that the session log does not hold yet, or the session's
  * `initial_prompt`. It left the inbox (`prompts`) at delivery; the log holds it once the box
  * journals it (pi: every 5 s while a turn runs). Until then this is the only durable record
- * a client can draw it from. `message_id` is the id the log will hold it under.
+ * a client can draw it from. `message_id` is the id the log will hold it under. It leaves the
+ * list as soon as the log holds that id (a tombstone counts as held).
  */
 export const SessionSentPromptSchema = z.object({
+  /** The placed message id: the id the log holds (or will hold) the prompt under. */
   message_id: z.string(),
   /** The id the prompt was sent under (a client's optimistic message) when the server re-minted it; else null. */
   wire_message_id: z.string().nullable(),
+  /** The id the client named the send with (the inbox row's `client_message_id`); null for an `initial_prompt`. Absent from an older API. */
+  client_message_id: z.string().nullable().optional(),
   /** The inbox row; null for the `initial_prompt` of a session create. */
   prompt_id: z.string().nullable(),
   text: z.string(),
@@ -2790,10 +2850,28 @@ export const SessionSentPromptSchema = z.object({
 });
 export type SessionSentPrompt = z.infer<typeof SessionSentPromptSchema>;
 
+/**
+ * The ids of a prompt sent under a `client_message_id`, for a short grace (2 min) after its
+ * delivery, whether or not the log holds it yet. The server can re-mint a prompt's id at
+ * delivery; this pairs the client's id with the id the log holds. Ids only: a client never
+ * draws a message from it.
+ */
+export const SessionSentPairSchema = z.object({
+  /** The id the client named the send with. */
+  client_message_id: z.string(),
+  /** The placed message id: the id the log holds (or will hold) the prompt under. */
+  message_id: z.string(),
+  /** The id the prompt was sent under when the server re-minted it; else null. */
+  wire_message_id: z.string().nullable(),
+});
+export type SessionSentPair = z.infer<typeof SessionSentPairSchema>;
+
 export const SessionPromptListSchema = z.object({
   prompts: z.array(SessionPromptSchema),
   /** Accepted prompts the session log does not hold yet, oldest first. An older API omits it. */
   sent: z.array(SessionSentPromptSchema).optional(),
+  /** Id pairings of the sends delivered in the last 2 min, held by the log or not. An older API omits it. */
+  paired: z.array(SessionSentPairSchema).optional(),
   observed_at: z.string(),
 });
 export type SessionPromptList = z.infer<typeof SessionPromptListSchema>;
@@ -3030,8 +3108,24 @@ export const ChangeRequestSchema = z.object({
    *  title (`200`, project flag `change_request_lifecycle`). Absent when the
    *  create wrote a new request (`201`) and on every other read. */
   updated: z.boolean().optional(),
+  /** Set when the review stale dismiss closed it after `after_days` without activity. */
+  auto_dismissed: z.object({ at: z.string(), after_days: z.number() }).nullable().optional(),
 });
 export type ChangeRequest = z.infer<typeof ChangeRequestSchema>;
+
+/** Why a person dismissed a change (`POST …/close` body `reason`, review v2 C7). */
+export const ChangeRequestDismissReasonSchema = z.enum(['agent_could_merge', 'not_my_area', 'duplicate', 'not_wanted']);
+export type ChangeRequestDismissReason = z.infer<typeof ChangeRequestDismissReasonSchema>;
+
+
+/** `POST …/change-requests/:crId/reply` (review v2 C5). */
+export const ChangeRequestReplyResultSchema = z.object({
+  sent: z.literal(true),
+  session_id: z.string(),
+  prompt_id: z.string(),
+  deduped: z.boolean(),
+});
+export type ChangeRequestReplyResult = z.infer<typeof ChangeRequestReplyResultSchema>;
 
 /** `GET /v1/projects/:id/change-requests`: an envelope, not a bare array. One
  *  page, newest first; `next_cursor` is the next page's `cursor`, null on the

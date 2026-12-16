@@ -183,6 +183,8 @@ test('full screen opens without a loading state when the card already loaded the
   expect(images.map((image) => image.props.source)).toEqual([CARD_SOURCE]);
   // At the measured ratio at once, with no loader and no "Loading image...".
   expect(images[0]!.props.style).toMatchObject({ width: 368, height: 368 / (1254 / 836) });
+  // Workspace images stay memory-only so authenticated customer files are never written to shared disk cache.
+  expect(images[0]!.props.cachePolicy).toBe('memory');
   expect(tree!.root.findAll((node) => (node.type as string) === 'loader')).toHaveLength(0);
   expect(texts().join(' ')).not.toContain('Loading image');
   expect(reads.filter(Boolean)).toEqual([]);

@@ -5,12 +5,23 @@ import type { Metadata } from 'next';
 import Link from '@/components/site-link';
 import { getTranslations } from '@/i18n/get-translations';
 import { ARTIFACT_FRAME_ALLOW, ARTIFACT_IFRAME_SANDBOX } from '@kortix/ui/artifacts';
+import { KIND_GLYPH, artifactKindOf } from '@kortix/ui/kind-glyphs';
+
+import { PublicDeckBody, PublicDeckControls, PublicDeckProvider } from '@/features/artifacts/deck/deck-public';
 
 import { SHARE_FILE_IFRAME_CLASS } from '../../session/[token]/share-layout';
 import { ShareChrome, ShareHeader, ShareUnavailable } from '../../share-chrome';
 
 import { loadPublicArtifact } from './public-artifact';
-import { PublicArtifactDeck, PublicArtifactDownload, PublicArtifactFile } from './public-artifact-file';
+import {
+  PublicArtifactDeck,
+  PublicArtifactDownload,
+  PublicArtifactFile,
+  PublicArtifactUpdated,
+  PublicPptxPresent,
+  PublicPptxProvider,
+  PublicPptxView,
+} from './public-artifact-file';
 
 type PublicArtifactRouteProps = {
   params: Promise<{ locale: string; id: string }>;
@@ -20,9 +31,10 @@ type PublicArtifactRouteProps = {
 const ROBOTS: Metadata['robots'] = { index: false, follow: false };
 
 export async function generateMetadata({ params }: PublicArtifactRouteProps): Promise<Metadata> {
-  const { id } = await params;
-  const t = await getTranslations('artifacts');
-  const result = await loadPublicArtifact(id);
+  const [t, result] = await Promise.all([
+    getTranslations('artifacts'),
+    params.then(({ id }) => loadPublicArtifact(id)),
+  ]);
   if (result.kind !== 'shared') return { title: t('notFoundTitle'), robots: ROBOTS };
   const { title, description } = result.artifact;
   return {
@@ -39,9 +51,10 @@ export async function generateMetadata({ params }: PublicArtifactRouteProps): Pr
  * (see ARTIFACT_IFRAME_SANDBOX); it never runs with this site's origin.
  */
 export default async function PublicArtifactPage({ params }: PublicArtifactRouteProps) {
-  const { id } = await params;
-  const t = await getTranslations('artifacts');
-  const result = await loadPublicArtifact(id);
+  const [t, result] = await Promise.all([
+    getTranslations('artifacts'),
+    params.then(({ id }) => loadPublicArtifact(id)),
+  ]);
 
   if (result.kind !== 'shared') {
     return (
@@ -54,34 +67,53 @@ export default async function PublicArtifactPage({ params }: PublicArtifactRoute
   }
 
   const { artifact } = result;
+  const kind = artifactKindOf(artifact);
+  const Glyph = KIND_GLYPH[kind];
   // A real document (.pptx, .xlsx, .pdf, …) opens in the Files viewer, with its Download beside Try Kortix.
   const file = artifact.type === 'file' && artifact.entry ? artifact.entry : null;
-  return (
+  // An HTML deck opens in the deck viewer: one slide at a time, the grid, and Present.
+  const deck = !file && artifact.kind === 'slides';
+  // A PowerPoint file opens as slides too, with the same Present.
+  const pptx = !!file && /\.pptx$/i.test(file);
+  const page = (
     <ShareChrome
       header={
         <ShareHeader
           title={artifact.title}
+          icon={<Glyph />}
+          meta={<PublicArtifactUpdated at={artifact.updated_at} />}
           actions={
-            <ButtonGroup>
-              {artifact.entry ? (
-                <PublicArtifactDownload contentUrl={artifact.content_url} entry={artifact.entry} files={artifact.files} />
-              ) : null}
-              <Button size="sm" variant="secondary" asChild>
-                <Link href="/">{t('tryKortix')}</Link>
-              </Button>
-            </ButtonGroup>
+            <div className="flex items-center gap-2">
+              {deck ? <PublicDeckControls /> : pptx ? <PublicPptxPresent /> : null}
+              <ButtonGroup>
+                {artifact.entry ? (
+                  <PublicArtifactDownload contentUrl={artifact.content_url} entry={artifact.entry} files={artifact.files} />
+                ) : null}
+                <Button variant="secondary" asChild>
+                  <Link href="/">{t('tryKortix')}</Link>
+                </Button>
+              </ButtonGroup>
+            </div>
           }
         />
       }
-      sheetClassName="bg-background border-border relative min-h-0 flex-1 overflow-hidden rounded-t-md border-x border-t"
+      sheetClassName="bg-background border-border relative min-h-0 flex-1 overflow-hidden rounded-t-lg border-x border-t"
     >
-      {file ? (
+      {pptx && file ? (
+        <PublicPptxView contentUrl={artifact.content_url} entry={file} />
+      ) : file ? (
         <PublicArtifactFile contentUrl={artifact.content_url} entry={file} />
-      ) : artifact.kind === 'slides' ? (
-        <PublicArtifactDeck
-          contentUrl={artifact.content_url}
+      ) : deck ? (
+        <PublicDeckBody
+          artifactId={artifact.artifact_id}
           title={artifact.title}
-          frameKey={`public:${artifact.artifact_id}:${artifact.updated_at}`}
+          fallback={
+            <PublicArtifactDeck
+              contentUrl={artifact.content_url}
+              title={artifact.title}
+              frameKey={`public:${artifact.artifact_id}:${artifact.updated_at}`}
+            />
+          }
         />
       ) : (
         <iframe
@@ -95,4 +127,6 @@ export default async function PublicArtifactPage({ params }: PublicArtifactRoute
       )}
     </ShareChrome>
   );
+  if (deck) return <PublicDeckProvider contentUrl={artifact.content_url}>{page}</PublicDeckProvider>;
+  return pptx ? <PublicPptxProvider>{page}</PublicPptxProvider> : page;
 }

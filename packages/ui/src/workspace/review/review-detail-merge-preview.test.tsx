@@ -139,7 +139,7 @@ function buttons(): HTMLButtonElement[] {
 }
 
 describe('ReviewDetail merge-preview readiness (BUG-01)', () => {
-  test('surfaces enabled Ship it immediately when diff proves fast-forward even while merge-preview is loading', () => {
+  test('surfaces enabled Merge it immediately when diff proves fast-forward even while merge-preview is loading', () => {
     const baseSha = 'a'.repeat(40);
     const headSha = 'b'.repeat(40);
     diffState = {
@@ -166,12 +166,12 @@ describe('ReviewDetail merge-preview readiness (BUG-01)', () => {
 
     const labels = buttons().map((b) => b.textContent?.trim() ?? '');
     expect(labels.some((l) => l.includes('Checking'))).toBe(false);
-    const shipBtn = buttons().find((b) => b.textContent?.includes('Ship it'));
-    expect(shipBtn).toBeDefined();
-    expect(shipBtn?.disabled).toBe(false);
+    const mergeBtn = buttons().find((b) => b.textContent?.includes('Merge it'));
+    expect(mergeBtn).toBeDefined();
+    expect(mergeBtn?.disabled).toBe(false);
   });
 
-  test('stays on Checking… while merge-preview is loading for a diverged CR (merge_base !== base_sha)', () => {
+  test('never stalls Merge it behind Checking… while merge-preview is loading for a diverged CR', () => {
     diffState = {
       isLoading: false,
       isError: false,
@@ -194,12 +194,12 @@ describe('ReviewDetail merge-preview readiness (BUG-01)', () => {
 
     mount('needs_you');
 
-    const checkingBtn = buttons().find((b) => b.textContent?.includes('Checking…'));
-    expect(checkingBtn).toBeDefined();
-    expect(checkingBtn?.disabled).toBe(true);
+    const mergeBtn = buttons().find((b) => b.textContent?.includes('Merge it'));
+    expect(mergeBtn).toBeDefined();
+    expect(mergeBtn?.disabled).toBe(false);
   });
 
-  test('surfaces Retry check warning and keeps Ship it clickable when merge-preview fails on a diverged CR', () => {
+  test('surfaces Retry check warning and keeps Merge it clickable when merge-preview fails on a diverged CR', () => {
     let refetched = 0;
     diffState = {
       isLoading: false,
@@ -234,9 +234,9 @@ describe('ReviewDetail merge-preview readiness (BUG-01)', () => {
 
     const labels = buttons().map((b) => b.textContent?.trim() ?? '');
     expect(labels.some((l) => l.includes('Checking'))).toBe(false);
-    const shipBtn = buttons().find((b) => b.textContent?.includes('Ship it'));
-    expect(shipBtn).toBeDefined();
-    expect(shipBtn?.disabled).toBe(false);
+    const mergeBtn = buttons().find((b) => b.textContent?.includes('Merge it'));
+    expect(mergeBtn).toBeDefined();
+    expect(mergeBtn?.disabled).toBe(false);
 
     const retryBtn = buttons().find((b) => b.textContent?.includes('Retry check'));
     expect(retryBtn).toBeDefined();

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { UiProvider, defaultUiNavigation } from '@kortix/ui/providers/ui-provider';
 import { createElement, forwardRef, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { Button } from '@kortix/ui/button';
 
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
 
@@ -25,6 +26,8 @@ Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, con
  */
 
 const requests: { method: string; path: string; body: string }[] = [];
+/** What the next `POST /v1/workspaces` answers instead of the created project, once. */
+let createFailure: Response | null = null;
 configureKortix({
   backendUrl: 'https://create-form.example.test/v1',
   getToken: async () => 'synthetic-token',
@@ -36,6 +39,9 @@ configureKortix({
       return Response.json({ configured: true, operator: false });
     }
     if (url.pathname === '/v1/workspaces' && method === 'POST') {
+      const failure = createFailure;
+      createFailure = null;
+      if (failure) return failure;
       return new Response(
         'data: {"type":"done","project":{"project_id":"created-project","account_id":"user-1"}}\n\n',
         { headers: { 'Content-Type': 'text/event-stream' } },
@@ -57,7 +63,6 @@ mock.module('@/features/providers/auth-provider', () => ({
   useAuth: () => ({ user: { id: 'user-1', email: 'pr-demo@example.test', user_metadata: {} }, isLoading: false }),
 }));
 mock.module('@/lib/auth/use-signed-out-redirect', () => ({ useSignedOutRedirect: () => {} }));
-mock.module('@/lib/analytics/survey-gate', () => ({ showWorkspaceSurveys: () => {} }));
 // A first workspace: no workspace, no invite, nothing to source GitHub from.
 mock.module('@kortix/ui/workspace/sidebar/use-workspace-directory', () => ({
   useWorkspaceDirectory: () => ({
@@ -182,13 +187,30 @@ async function submitAndReadCreate(renderer: ReactTestRenderer): Promise<Record<
     form.props.onSubmit({ preventDefault: () => {} });
   });
   await settle();
+  const bodies = createBodies();
+  expect(bodies).toHaveLength(1);
+  return bodies[0] ?? {};
+}
+
+/** The body of every write the form sent; each must be the create. */
+function createBodies(): Record<string, unknown>[] {
   const writes = requests.filter((request) => request.method !== 'GET');
-  expect(writes.map((request) => `${request.method} ${request.path}`)).toEqual(['POST /v1/workspaces']);
-  return JSON.parse(writes[0]?.body ?? '{}');
+  for (const write of writes) expect(`${write.method} ${write.path}`).toBe('POST /v1/workspaces');
+  return writes.map((write) => JSON.parse(write.body));
+}
+
+/** The one rendered `role="alert"` whose text includes `text`: the create error, not the trial checkout's. */
+function alertShowing(renderer: ReactTestRenderer, text: string): ReactTestInstance {
+  const shows = (node: ReactTestInstance) =>
+    node.children.some((child) => typeof child === 'string' && child.includes(text));
+  return renderer.root.find(
+    (node) => node.type === 'div' && node.props.role === 'alert' && node.findAll(shows).length > 0,
+  );
 }
 
 beforeEach(() => {
   requests.length = 0;
+  createFailure = null;
 });
 
 for (const route of ROUTES) {
@@ -243,6 +265,42 @@ for (const route of ROUTES) {
       const body = await submitAndReadCreate(renderer);
       expect(body.data_boundary).toBe('eu');
       await act(async () => renderer.unmount());
+    });
+
+    test('a failed create shows a muted Try again in its alert that resends the failed request with its idempotency key', async () => {
+      createFailure = Response.json({ error: 'Bad Gateway' }, { status: 502 });
+      const renderer = await renderRoute(route);
+      try {
+        const failed = await submitAndReadCreate(renderer);
+        expect(failed.idempotency_key).toEqual(expect.any(String));
+
+        // Try again resends the attempt that failed, not what the field holds now.
+        await act(async () => {
+          renderer.root.findByProps({ id: 'workspace-name' }).props.onChange({ target: { value: 'Harbor Lantern Two' } });
+        });
+        const retry = alertShowing(renderer, 'Bad Gateway').findByType(Button);
+        expect(retry.props).toMatchObject({ type: 'button', variant: 'ghost' });
+        expect(retry.props.className).toBe('text-muted-foreground hover:text-foreground');
+        const button = retry.findByType('button');
+        expect(button.props.disabled).toBeFalsy();
+        await act(async () => button.props.onClick({ preventDefault: () => {} }));
+        await settle();
+        expect(createBodies()).toEqual([failed, failed]);
+      } finally {
+        await act(async () => renderer.unmount());
+      }
+    });
+
+    test('a create that no retry can fix shows its reason with no Try again', async () => {
+      createFailure = Response.json({ error: 'Managed git is not configured on this server' }, { status: 503 });
+      const renderer = await renderRoute(route);
+      try {
+        await submitAndReadCreate(renderer);
+        const alert = alertShowing(renderer, "Managed git isn't set up on this server.");
+        expect(alert.findAllByType('button')).toHaveLength(0);
+      } finally {
+        await act(async () => renderer.unmount());
+      }
     });
   });
 }

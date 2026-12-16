@@ -32,6 +32,11 @@ interface RecordedDenial {
   action?: string;
   /** The fence's `check` (credential_fence_refused only). */
   check?: string;
+  /** Why the server refused, when the code alone does not say it
+   *  (`git_needs_manage` on session_repository_access_denied). */
+  reason?: string;
+  /** The exact `kortix access ask …` line the server sent: a grant fixes this refusal. */
+  ask?: string;
   /** The credential the refused request carried (host + token, memory only).
    *  The footer resolves the identity FROM it. The active host's identity is a
    *  DIFFERENT credential — inside a sandbox it is the injected session token
@@ -47,6 +52,11 @@ export interface DenialDetail {
   action?: string;
   /** The fence's `check` on a credential_fence_refused body. */
   check?: string;
+  /** `git_needs_manage` on a session_repository_access_denied body: Drive-style
+   *  access is on and git is admin-only, so no grant fixes it. */
+  reason?: string;
+  /** The `kortix access ask …` line of a refusal a grant can fix (`request_access`). */
+  ask?: string;
 }
 
 let denial: RecordedDenial | null = null;
@@ -63,6 +73,8 @@ const FENCE_CHECK_TAG = '[check=token-project-scope:';
  *  The API decides it again from the current kortix.yaml before it refuses, so
  *  a merged grant is the fix: no new token and no new session. */
 export const SESSION_REPOSITORY_ACCESS_DENIED = 'session_repository_access_denied';
+/** The `reason` of that refusal while Drive-style access is on: git is admin-only. */
+const GIT_NEEDS_MANAGE = 'git_needs_manage';
 const REPOSITORY_DENIAL_MESSAGE = 'session workspace does not allow repository access';
 
 /**
@@ -84,6 +96,8 @@ export function recordPermissionDenial(
     ...(typeof detail?.code === 'string' ? { code: detail.code } : {}),
     ...(typeof detail?.action === 'string' ? { action: detail.action } : {}),
     ...(typeof detail?.check === 'string' ? { check: detail.check } : {}),
+    ...(typeof detail?.reason === 'string' ? { reason: detail.reason } : {}),
+    ...(typeof detail?.ask === 'string' ? { ask: detail.ask } : {}),
     ...(credential ? { credential } : {}),
   };
 }
@@ -110,11 +124,37 @@ export function denialDetailFromBody(body: unknown): DenialDetail {
         ? toWorkspaceAction(record.action)
         : undefined;
   const check = typeof record.check === 'string' ? record.check : undefined;
+  const reason = typeof record.reason === 'string' ? record.reason : undefined;
+  const ask = askLineOf(record);
   return {
     ...(code ? { code } : {}),
     ...(action ? { action } : {}),
     ...(check ? { check } : {}),
+    ...(reason ? { reason } : {}),
+    ...(ask ? { ask } : {}),
   };
+}
+
+const ASK_PREFIX = 'kortix access ask ';
+const ASK_LEVELS = new Set(['use', 'read', 'write', 'manage']);
+
+/**
+ * The ask line of a refusal a grant can fix. The server sends it as `ask`;
+ * a body with only `request_access` gets the same line built here. A line
+ * that is not a `kortix access ask` command, or that carries terminal
+ * control characters, is dropped: the footer prints it verbatim.
+ */
+function askLineOf(record: Record<string, unknown>): string | undefined {
+  if (typeof record.ask === 'string') {
+    return record.ask.startsWith(ASK_PREFIX) && !hasTerminalControl(record.ask) ? record.ask : undefined;
+  }
+  const request = record.request_access;
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return undefined;
+  const { resource_type: type, resource_id: id, level } = request as Record<string, unknown>;
+  if (typeof type !== 'string' || !/^[a-z_]+$/.test(type) || typeof id !== 'string' || !id || hasTerminalControl(id)) return undefined;
+  const word = /^[A-Za-z0-9._:/@*-]+$/.test(id) ? id : `'${id.replaceAll("'", "'\\''")}'`;
+  const levelFlag = typeof level === 'string' && level !== 'use' && ASK_LEVELS.has(level) ? ` --level ${level}` : '';
+  return `${ASK_PREFIX}${type} ${word}${levelFlag} --reason "<why>"`;
 }
 
 /**
@@ -188,7 +228,14 @@ function credentialFixLine(pending: RecordedDenial, workspaceName?: string | nul
   return null;
 }
 
+/** The fix line for any refusal the server says a grant fixes: its exact ask line. */
+function askFixLine(pending: RecordedDenial): string | null {
+  return pending.ask ? `ask for it: ${C.cyan}${pending.ask}${C.reset}${C.dim} (a person who may grant it approves)${C.reset}` : null;
+}
+
 function agentFixLine(agent: string, pending: RecordedDenial, granted?: string[] | 'all' | null): string {
+  const askLine = askFixLine(pending);
+  if (askLine) return askLine;
   const actionText = pending.action ? `${C.cyan}${pending.action}${C.reset}` : 'the action';
   const credentialLine = credentialFixLine(pending);
   if (credentialLine) return credentialLine;
@@ -212,8 +259,8 @@ function agentFixLine(agent: string, pending: RecordedDenial, granted?: string[]
     case undefined:
     case 'agent_scope_insufficient':
       return (
-        `add ${actionText} to ${C.cyan}agents.${agent}.kortix_permissions${C.reset}` +
-        `${C.dim} in kortix.yaml, then merge${C.reset}`
+        `ask for it: ${C.cyan}kortix access ask permission ${pending.action ?? '<action>'} --reason "…"${C.reset}` +
+        `${C.dim} (it adds ${actionText} to agents.${agent}.kortix_permissions once a person allows it)${C.reset}`
       );
     case 'CR_AGENT_GOVERNANCE_CHANGE':
       // Servers before the permissions-only model refuse every agent merge of
@@ -280,6 +327,8 @@ export function writeMachineError(error: {
   status?: number;
   code?: string;
   action?: string;
+  /** The `kortix access ask …` line of a refusal a grant can fix. */
+  ask?: string;
   execution_id?: string | null;
   approval_url?: string | null;
   conflicts?: string[];
@@ -310,6 +359,7 @@ export async function printPermissionDenialIdentity(): Promise<void> {
       status: pending.status,
       ...(pending.code ? { code: pending.code } : {}),
       ...(pending.action ? { action: pending.action } : {}),
+      ...(pending.ask ? { ask: pending.ask } : {}),
     });
     return;
   }
@@ -330,14 +380,19 @@ export async function printPermissionDenialIdentity(): Promise<void> {
   if (pending.code === SESSION_REPOSITORY_ACCESS_DENIED) {
     // Two layers: the token's scopes allowed the call; the workspace policy refused it.
     if (identity.agent) lines.push(`  ${C.dim}token     ${C.reset}scopes ${formatGrantList(identity.permissions)} (not the cause)`);
-    lines.push(`  ${C.dim}workspace ${C.reset}repository access denied: the current kortix.yaml gives this session no repository access`);
-    lines.push(`  ${C.dim}fix       ${C.reset}merge project.gitops.read into the agent's kortix_permissions; this session uses it from its next call (the person who started it must be able to read the files)`);
+    if (pending.reason === GIT_NEEDS_MANAGE) {
+      lines.push(`  ${C.dim}workspace ${C.reset}repository access denied: git is admin-only while Drive-style access is on, and no grant changes it`);
+      lines.push(`  ${C.dim}fix       ${C.reset}read and change files with \`kortix config pull\` and \`kortix config push\`, or in Files`);
+    } else {
+      lines.push(`  ${C.dim}workspace ${C.reset}repository access denied: the current kortix.yaml gives this session no repository access`);
+      lines.push(`  ${C.dim}fix       ${C.reset}merge project.gitops.read into the agent's kortix_permissions; this session uses it from its next call (the person who started it must be able to read the files)`);
+    }
   } else if (identity.agent) {
     lines.push(`  ${C.dim}granted   ${C.reset}${formatGrantList(identity.permissions)}`);
     lines.push(`  ${C.dim}fix       ${C.reset}${agentFixLine(identity.agent, pending, identity.permissions)}`);
   } else {
     if (identity.userEmail) lines.push(`  ${C.dim}user      ${C.reset}${identity.userEmail}`);
-    const credentialLine = credentialFixLine(pending, identity.workspaceName);
+    const credentialLine = askFixLine(pending) ?? credentialFixLine(pending, identity.workspaceName);
     if (credentialLine) lines.push(`  ${C.dim}fix       ${C.reset}${credentialLine}`);
   }
   process.stderr.write(`${lines.join('\n')}\n`);

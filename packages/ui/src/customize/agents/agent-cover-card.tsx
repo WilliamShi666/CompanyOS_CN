@@ -53,7 +53,7 @@ export function AgentCoverCard({
         aria-describedby={summary ? descriptionId : undefined}
         style={agentMarkVars(slug)}
         className={cn(
-          'group bg-card flex-1 border-border flex flex-col overflow-hidden rounded-md border text-left',
+          'group bg-card flex-1 border-border flex flex-col overflow-hidden rounded-lg border text-left',
           'hover:border-border transition-[border-color] duration-(--duration-normal) ease-out',
           'focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none',
         )}
@@ -61,7 +61,7 @@ export function AgentCoverCard({
         <span className="relative flex h-31 items-center justify-center bg-(--mark-tile)">
           <AgentMarkGlyph slug={slug} size={56} />
           {coverLabel ? (
-            <span className="bg-background/20 absolute top-2.5 left-2.5 rounded-sm px-2 py-0.5 text-xs font-medium text-(--mark-ink) backdrop-blur-sm">
+            <span className="bg-background/25 absolute top-2.5 left-2.5 rounded-md px-2 py-0.5 text-xs font-medium text-(--mark-ink)">
               {coverLabel}
             </span>
           ) : null}

@@ -13,6 +13,8 @@ import { APPROVAL_RERUN_WINDOW_MS } from '../connectors/approval-expiry';
 import { isPlainRecord } from '../connectors/args-preview';
 import type { serializeReviewItem } from './review-items';
 import type { ApprovalResolvers } from './lib/approval-authority';
+import { storedRiskOf } from './change-request-risk';
+import { validRiskOverride } from './change-request-risk-override';
 
 type ReviewItemDTO = ReturnType<typeof serializeReviewItem>;
 type ChangeRequestRow = typeof changeRequests.$inferSelect;
@@ -238,12 +240,101 @@ export const CR_REVIEW_STATUS: Record<ChangeRequestRow['status'], ReviewItemDTO[
   closed: 'rejected',
 };
 
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
+}
+
+/** The value when it is an http or https URL: the client renders it as a link. */
+function httpUrl(value: unknown): string | null {
+  const text = nonEmptyString(value);
+  if (!text) return null;
+  try {
+    const { protocol } = new URL(text);
+    return protocol === 'http:' || protocol === 'https:' ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+function stringLines(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const lines = value.filter((line): line is string => typeof line === 'string' && line.trim() !== '');
+  return lines.length > 0 ? lines : null;
+}
+
+/**
+ * The agent's report (`metadata.outcome`, change-request-outcome.ts) as the
+ * item detail shows it. Absent keys stay absent, so an old row reads as before.
+ */
+function crOutcomeDetail(meta: Record<string, unknown>): Record<string, unknown> {
+  const outcome = isPlainRecord(meta.outcome) ? meta.outcome : null;
+  if (!outcome) return {};
+  const summary = nonEmptyString(outcome.summary);
+  const changed = stringLines(outcome.changed);
+  const checked = stringLines(outcome.checked);
+  const previewUrl = httpUrl(outcome.preview_url);
+  return {
+    ...(summary ? { outcome_summary: summary } : {}),
+    ...(changed ? { what_changed: changed } : {}),
+    ...(checked ? { checked } : {}),
+    ...(previewUrl ? { preview_url: previewUrl } : {}),
+  };
+}
+
+/**
+ * The revert as the item detail shows it: `reverted_at`, from the revert
+ * columns (`revert.reverted_at`). How it was merged is the change request's own
+ * `merge_mode` and `auto_merge`, read from the request.
+ */
+function crHistoryDetail(cr: ChangeRequestRow): Record<string, unknown> {
+  const reverted = cr.status === 'merged' && cr.revertCommitSha && cr.revertedAt ? cr.revertedAt.toISOString() : null;
+  return reverted ? { reverted_at: reverted } : {};
+}
+
+/** The agent's choices (`metadata.outcome.options`, C6), each with `recommended` set. */
+function crOptionsDetail(meta: Record<string, unknown>): Record<string, unknown> {
+  const outcome = isPlainRecord(meta.outcome) ? meta.outcome : null;
+  if (!outcome || !Array.isArray(outcome.options)) return {};
+  const options = outcome.options
+    .filter((option): option is Record<string, unknown> => isPlainRecord(option) && nonEmptyString(option.label) !== null)
+    .slice(0, 3)
+    .map((option) => ({ label: option.label as string, recommended: option.recommended === true }));
+  return options.length > 0 ? { options } : {};
+}
+
+/**
+ * What people did on the change in review v2: replies to the agent (C5,
+ * `metadata.replies`), the dismissal reason (C7, `metadata.dismissal`, on a
+ * closed change only).
+ */
+function crPeopleDetail(cr: ChangeRequestRow, meta: Record<string, unknown>): Record<string, unknown> {
+  const replies = Array.isArray(meta.replies)
+    ? meta.replies
+        .filter((reply): reply is Record<string, unknown> => isPlainRecord(reply) && nonEmptyString(reply.at) !== null)
+        .map((reply) => ({ at: reply.at as string, by: nonEmptyString(reply.by), mode: reply.mode === 'changes' ? 'changes' : 'ask' }))
+    : [];
+  const dismissal = cr.status === 'closed' && isPlainRecord(meta.dismissal) ? meta.dismissal : null;
+  const reason = nonEmptyString(dismissal?.reason);
+  return {
+    ...(replies.length > 0 ? { replies } : {}),
+    ...(dismissal && (reason || nonEmptyString(dismissal.note))
+      ? { dismissal: { reason, note: nonEmptyString(dismissal.note), by: nonEmptyString(dismissal.by), at: nonEmptyString(dismissal.at) } }
+      : {}),
+  };
+}
+
 /** A Change Request, presented as a `change` review item. */
 export function changeRequestToReviewItem(cr: ChangeRequestRow): ReviewItemDTO {
-  const rc = (cr.metadata as Record<string, unknown> | null)?.requested_changes;
+  const meta = isPlainRecord(cr.metadata) ? cr.metadata : {};
+  const rc = meta.requested_changes;
   const requested = (Array.isArray(rc) ? rc : []) as Array<{ text?: string }>;
   const lastFeedback = requested.length > 0 ? (requested[requested.length - 1].text ?? null) : null;
   const status = CR_REVIEW_STATUS[cr.status] ?? 'needs_you';
+  // An open change shows its latest rating even while a new one is computed
+  // (the row must not jump); a closed or merged one shows the rating it had.
+  const risk = storedRiskOf(cr.metadata, null);
+  // A person's level for this head (C9) wins over the computed one until the next push.
+  const override = cr.status === 'open' ? validRiskOverride(meta, cr.headCommitSha) : null;
   return {
     review_item_id: `${CR_ID_PREFIX}${cr.crId}`,
     account_id: cr.accountId,
@@ -251,8 +342,9 @@ export function changeRequestToReviewItem(cr: ChangeRequestRow): ReviewItemDTO {
     origin_session_id: cr.originSessionId,
     kind: 'change',
     status,
-    // Heuristic until the diff size is available; the friendly UI re-derives.
-    risk: 'medium',
+    // The stored rating (change-request-risk.ts). Until the first one is
+    // computed the change reads as medium: never low on no evidence.
+    risk: override?.level ?? risk?.level ?? 'medium',
     source: 'web',
     title: cr.title,
     summary: `#${cr.number} · ${cr.headRef} → ${cr.baseRef}`,
@@ -263,6 +355,27 @@ export function changeRequestToReviewItem(cr: ChangeRequestRow): ReviewItemDTO {
       head_ref: cr.headRef,
       description: cr.description,
       requested_changes: requested,
+      ...(risk
+        ? {
+            risk_reasons: risk.reasons,
+            ready: risk.ready,
+            blocked: risk.blocked,
+            files_changed: risk.files_changed,
+            lines_changed: risk.lines_changed,
+            risk_head_sha: risk.head_sha,
+            file_kinds: risk.file_kinds ?? [],
+          }
+        : {}),
+      ...crOutcomeDetail(meta),
+      ...crOptionsDetail(meta),
+      ...crHistoryDetail(cr),
+      ...crPeopleDetail(cr, meta),
+      ...(override
+        ? {
+            risk_override: { level: override.level, by: override.by, by_name: override.by_name, at: override.at, note: override.note },
+            computed_risk: risk?.level ?? null,
+          }
+        : {}),
     },
     agent: '',
     created_by: cr.createdBy,

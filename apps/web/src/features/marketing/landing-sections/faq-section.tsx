@@ -47,7 +47,7 @@ export function FaqSection({
               link: (chunks) => (
                 <Link
                   href="/contact"
-                  className="text-foreground hover:text-muted-foreground outline-ring duration-normal rounded-sm underline-offset-4 transition-colors ease-out hover:underline focus-visible:outline-2 focus-visible:outline-offset-2"
+                  className="text-foreground hover:text-muted-foreground outline-ring duration-normal rounded-md underline-offset-4 transition-colors ease-out hover:underline focus-visible:outline-2 focus-visible:outline-offset-2"
                 >
                   {chunks}
                 </Link>
@@ -79,7 +79,7 @@ export function FaqSection({
               id={item.id}
               className="group scroll-mt-16 py-6 first:pt-0 last:pb-0"
             >
-              <summary className="text-foreground outline-ring flex w-full cursor-pointer list-none items-start justify-between rounded-sm text-left text-lg select-none focus-visible:outline-2 focus-visible:outline-offset-4 [&::-webkit-details-marker]:hidden">
+              <summary className="text-foreground outline-ring flex w-full cursor-pointer list-none items-start justify-between rounded-md text-left text-lg select-none focus-visible:outline-2 focus-visible:outline-offset-4 [&::-webkit-details-marker]:hidden">
                 <span className="pr-8 text-pretty">{item.question}</span>
                 <PlusIcon
                   aria-hidden

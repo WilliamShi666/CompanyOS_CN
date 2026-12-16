@@ -20,7 +20,7 @@
 import { isPrimaryAgent, type AgentCapabilityGrant, type AgentConfigBlock, type ProjectConfigSummary } from '@kortix/sdk';
 import { EyedropperIcon, PencilSimpleIcon } from '@phosphor-icons/react';
 import { useAgentFeedback, useFeatureFlag } from '@kortix/sdk/react';
-import { useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useState } from 'react';
 
 import { useTranslations as useI18nTranslations } from '../../i18n';
 import { agentDisplayName } from '../../internal/components/agent-mark';
@@ -44,49 +44,18 @@ import {
   type AgentDraft,
   useLocalizedAgentConfigCatalog,
 } from '../sections/view/agent-editor';
+import { AgentFileScopeSection } from './agent-file-scope-section';
 import { AgentInstructions } from './agent-instructions';
+import { radioStep } from './radio-step';
 
 type Agent = ProjectConfigSummary['agents'][number];
 
 export { SECTION_ICON } from '../sections/view/agent-config-sections';
 
-/** The grant a block holds for one Access view. Drives has none in the block; `tools` omitted is every tool. */
-export function grantOf(block: AgentConfigBlock, view: AgentConfigSectionKey): AgentCapabilityGrant | undefined {
-  switch (view) {
-    case 'actions':
-      return block.kortix_permissions ?? block.kortix_cli;
-    case 'skills':
-    case 'connectors':
-    case 'secrets':
-    case 'apps':
-    case 'subagents':
-    case 'commands':
-    case 'extensions':
-      return block[view];
-    case 'tools': {
-      // `codemode: off` removes codemode as an exclude does, so the counts agree.
-      const tools = block.tools ?? 'all';
-      if (block.codemode !== 'off') return tools;
-      if (tools === 'all') return { exclude: ['codemode'] };
-      if (typeof tools === 'object' && !Array.isArray(tools) && 'exclude' in tools) {
-        return tools.exclude.includes('codemode') ? tools : { exclude: [...tools.exclude, 'codemode'] };
-      }
-      return Array.isArray(tools) ? tools.filter((id) => id !== 'codemode') : tools;
-    }
-    default:
-      return undefined;
-  }
-}
-
 /** How many ids a grant names: `all` (also `{ exclude }`: all but some), a number, or 0 for None. */
 export function grantCount(value: AgentCapabilityGrant | undefined): number | 'all' {
   if (value === 'all' || (value !== undefined && !Array.isArray(value) && typeof value === 'object')) return 'all';
   return Array.isArray(value) ? value.length : 0;
-}
-
-/** The names `{ exclude }` leaves out, else none. */
-export function grantExcluded(value: AgentCapabilityGrant | undefined): string[] {
-  return value !== undefined && !Array.isArray(value) && typeof value === 'object' ? value.exclude : [];
 }
 
 export interface OverviewFacts {
@@ -122,7 +91,7 @@ export function AboutDescription({
   const t = useI18nTranslations('agentEditor.page');
   const tTabs = useI18nTranslations('agentEditor.tabs');
   const [editing, setEditing] = useState<string | null>(null);
-  const box = 'bg-popover block w-full rounded-md border px-3 py-2.5 text-left text-sm text-pretty';
+  const box = 'bg-popover block w-full rounded-lg border px-3 py-2.5 text-left text-sm text-pretty';
   if (!onChange) {
     return value ? (
       <p className={cn(box, 'text-foreground')}>
@@ -217,7 +186,6 @@ function NewSpaceInput({ onDone }: { onDone: (slug: string | null) => void }) {
   return (
     <Input
       autoFocus
-      size="sm"
       aria-label={t('newSpace')}
       placeholder={t('newSpacePlaceholder')}
       value={value}
@@ -241,7 +209,7 @@ function NewSpaceInput({ onDone }: { onDone: (slug: string | null) => void }) {
  * picked with the system picker. kortix.yaml stores a hex, so each swatch
  * carries the hex of its token (`visual-system.json` `color.accents`).
  */
-const AGENT_COLORS = [
+export const AGENT_COLORS = [
   { name: 'colorBlue', token: 'bg-kortix-blue', hex: '#2b91f7' }, // audit:allow stored value, the token's hex
   { name: 'colorGreen', token: 'bg-kortix-green', hex: '#199338' }, // audit:allow stored value, the token's hex
   { name: 'colorYellow', token: 'bg-kortix-yellow', hex: '#cca300' }, // audit:allow stored value, the token's hex
@@ -253,7 +221,7 @@ const AGENT_COLORS = [
 const HEX = /^#[0-9a-f]{6}$/;
 
 const SWATCH = cn(
-  'size-5 shrink-0 cursor-pointer rounded-sm',
+  'size-5 shrink-0 cursor-pointer rounded-md',
   'ring-offset-background transition-[scale,box-shadow] duration-fast active:scale-[0.96]',
   'focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none',
 );
@@ -271,7 +239,7 @@ function colorFace(value: string | undefined, t: ReturnType<typeof useI18nTransl
 }
 
 /** Swatches, then a hex field whose eyedropper opens the system picker. */
-function AgentColorField({ value, onChange }: { value: string | undefined; onChange: (next: string | undefined) => void }) {
+export function AgentColorField({ value, onChange }: { value: string | undefined; onChange: (next: string | undefined) => void }) {
   const t = useI18nTranslations('agentEditor.tabs');
   const current = value?.toLowerCase();
   const [typed, setTyped] = useState<string | null>(null);
@@ -281,12 +249,25 @@ function AgentColorField({ value, onChange }: { value: string | undefined; onCha
     else if (HEX.test(hex)) onChange(hex);
     setTyped(null);
   };
+  // Arrow keys move the choice across the swatches, as a radio group does (`radioStep`).
+  const swatches: Array<string | undefined> = [undefined, ...AGENT_COLORS.map((c) => c.hex)];
+  const checkedIndex = Math.max(0, swatches.indexOf(current));
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+    const index = swatches.indexOf(current);
+    const next = radioStep(event.key, index < 0 ? 0 : index, swatches.length, rtl);
+    if (next === null) return;
+    event.preventDefault();
+    onChange(swatches[next]);
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+  };
   return (
     <div className="space-y-2">
-      <div role="radiogroup" aria-label={t('color')} className="flex items-center gap-1.5">
+      <div role="radiogroup" aria-label={t('color')} className="flex items-center gap-1.5" onKeyDown={onKeyDown}>
         <button
           type="button"
           role="radio"
+          tabIndex={checkedIndex === 0 ? 0 : -1}
           aria-checked={!current}
           aria-label={t('colorNone')}
           onClick={() => onChange(undefined)}
@@ -297,6 +278,7 @@ function AgentColorField({ value, onChange }: { value: string | undefined; onCha
             key={c.hex}
             type="button"
             role="radio"
+            tabIndex={checkedIndex === swatches.indexOf(c.hex) ? 0 : -1}
             aria-checked={current === c.hex}
             aria-label={t(c.name)}
             onClick={() => onChange(c.hex)}
@@ -304,7 +286,7 @@ function AgentColorField({ value, onChange }: { value: string | undefined; onCha
           />
         ))}
       </div>
-      <div className="bg-secondary flex h-7 items-center gap-1.5 rounded-md px-2">
+      <div className="bg-secondary flex h-7 items-center gap-1.5 rounded-lg px-2">
         <span className="text-muted-foreground font-mono text-xs">#</span>
         <input
           aria-label={t('color')}
@@ -350,7 +332,7 @@ function SourceValue({ value }: { value: string }) {
  * is saved. A title per group, rows in one
  * bordered group, no sentence under a title.
  */
-function OverviewSettings({
+export function OverviewSettings({
   agent,
   config,
   block,
@@ -358,6 +340,8 @@ function OverviewSettings({
   showSpace,
   sourcePath,
   projectId,
+  identityElsewhere = false,
+  environment,
 }: {
   agent: Agent;
   config: ProjectConfigSummary;
@@ -368,9 +352,18 @@ function OverviewSettings({
   sourcePath: string;
   /** The Reactions row (`channels`): 👍/👎 people left on this agent's replies. */
   projectId?: string;
+  /**
+   * The one agent editor's General row: its identity card edits the color,
+   * so no Color row here, and the sidebar switch reads "In sidebar".
+   */
+  identityElsewhere?: boolean;
+  /** The agent's environment rows, after Space (the simple editor, `kortix_v2_ux` on). */
+  environment?: ReactNode;
 }) {
   const t = useI18nTranslations('agentEditor.tabs');
   const tPrimary = useI18nTranslations('agentPrimary');
+  const tSettings = useI18nTranslations('agentSettings.general');
+  const primaryLabel = identityElsewhere ? tSettings('inSidebar') : tPrimary('showInSidebar');
   const behavior = block.behavior ?? {};
   const enabled = block.enabled !== false;
   const primary = isPrimaryAgent(behavior);
@@ -398,11 +391,11 @@ function OverviewSettings({
             )}
           </div>
         </SettingRow>
-        <SettingRow label={tPrimary('showInSidebar')} help={tPrimary('showInSidebarHelp')}>
+        <SettingRow label={primaryLabel} help={tPrimary('showInSidebarHelp')}>
           <div className="flex sm:justify-end">
             {editor ? (
               <Switch
-                aria-label={tPrimary('showInSidebar')}
+                aria-label={primaryLabel}
                 checked={primary}
                 onCheckedChange={(v) => {
                   editor.setOc('primary', v);
@@ -434,7 +427,7 @@ function OverviewSettings({
                     editor.set('space', v === PROJECT_WIDE ? undefined : v);
                   }}
                 >
-                  <SelectTrigger aria-label={t('space')} size="sm" className="w-full">
+                  <SelectTrigger aria-label={t('space')} className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -455,16 +448,19 @@ function OverviewSettings({
             )}
           </SettingRow>
         ) : null}
-        <SettingRow label={t('color')} help={t('colorHelp')}>
-          {editor ? (
-            <AgentColorField value={behavior.color} onChange={(next) => editor.setOc('color', next)} />
-          ) : (
-            <span className="text-foreground flex items-center gap-2 text-sm sm:justify-end">
-              <span className={cn('size-3.5 shrink-0 rounded-sm', face.swatch)} style={face.style} />
-              {face.label}
-            </span>
-          )}
-        </SettingRow>
+        {environment}
+        {identityElsewhere ? null : (
+          <SettingRow label={t('color')} help={t('colorHelp')}>
+            {editor ? (
+              <AgentColorField value={behavior.color} onChange={(next) => editor.setOc('color', next)} />
+            ) : (
+              <span className="text-foreground flex items-center gap-2 text-sm sm:justify-end">
+                <span className={cn('size-3.5 shrink-0 rounded-md', face.swatch)} style={face.style} />
+                {face.label}
+              </span>
+            )}
+          </SettingRow>
+        )}
         {projectId ? <AgentFeedbackRow projectId={projectId} agentName={agent.name} /> : null}
       </EditorSection>
 
@@ -548,6 +544,13 @@ export function AgentOverview({
             sourcePath={sourcePath}
             projectId={projectId}
           />
+          {projectId ? (
+            <AgentFileScopeSection
+              projectId={projectId}
+              agentName={agent.name}
+              agentLabel={agentDisplayName(agent.name, agent.title)}
+            />
+          ) : null}
         </div>
       </EditorSectionStyleProvider>
     );

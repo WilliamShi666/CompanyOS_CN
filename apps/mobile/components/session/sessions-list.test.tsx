@@ -38,12 +38,20 @@ const fakes: Record<string, Record<string, unknown>> = {
     SettingsGroup: host('Group'),
     SettingsGroupItem: host('GroupItem'),
     SettingsRow: (props: any) =>
-      React.createElement('Row', { label: props.label, value: props.value, accessibilityLabel: props.accessibilityLabel }),
+      React.createElement('Row', {
+        label: props.label,
+        value: props.value,
+        accessibilityLabel: props.accessibilityLabel,
+        onLongPress: props.onLongPress,
+        namedActions: props.namedActions,
+        onNamedAction: props.onNamedAction,
+      }),
   },
   '@/components/kortix/page-content': { PageContent: host('Content') },
   '@/components/kortix/pinned-bar': { PinnedBar: Empty, usePinnedBarInset: () => 0 },
   '@/components/session/ProjectRoutes': {
     useProjectRoute: () => route,
+    useProjectDrawerOpen: () => false,
     useCoveringRoute: () => openSession,
   },
   '@/lib/projects/hooks': {
@@ -81,7 +89,25 @@ const fakes: Record<string, Record<string, unknown>> = {
     }),
   },
 };
-const route = { projectId: 'p-1', openDrawer() {}, newSession() {}, openSessionActions() {}, isDrawerOpen: false };
+// iOS with the native context menu: `useSessionContextMenu` answers a menu.
+let nativeMenuOn = false;
+const ranA11y: string[] = [];
+fakes['@/modules/kortix-context-menu'] = { NativeContextMenu: host('NativeContextMenu') };
+fakes['@/components/session/use-session-actions'] = {
+  useSessionContextMenu: () =>
+    nativeMenuOn
+      ? {
+          actions: [{ id: 'rename', title: 'Rename', section: 0 }],
+          onPressAction() {},
+          accessibilityActions: [{ name: 'rename', label: 'Rename' }, { name: 'delete', label: 'Delete' }],
+          runAccessibilityAction: (name: string) => {
+            ranA11y.push(name);
+            return true;
+          },
+        }
+      : null,
+};
+const route = { projectId: 'p-1', openDrawer() {}, newSession() {}, openSessionActions() {} };
 const openSession = () => {};
 const review = { total: 0, items: [] };
 const needsInput: { data?: { total: number; sessions: Record<string, number> } } = {};
@@ -217,6 +243,27 @@ describe('Sessions page list', () => {
     expect(pagedOptions).toMatchObject({ parent: 'root', startedBy: 'automated' });
     await act(async () => chip('All')[0].props.onPress());
     expect(pagedOptions).toMatchObject({ parent: 'root', startedBy: 'humans' });
+  });
+
+  test('iOS native menu: the row keeps its actions for VoiceOver as named actions', async () => {
+    paged = pagedOf([session('a', Date.now())]);
+    await render(React.createElement(Page.ProjectSessionsPage));
+    const rowOf = () => tree.root.find((node: any) => node.type === 'Row' && node.props.label === 'a');
+    // Android / no native menu: the long press opens the sheet; no extra actions.
+    expect(typeof rowOf().props.onLongPress).toBe('function');
+    expect(rowOf().props.namedActions).toBeUndefined();
+    await act(async () => tree.unmount());
+    nativeMenuOn = true;
+    ranA11y.length = 0;
+    try {
+      await render(React.createElement(Page.ProjectSessionsPage));
+      expect(rowOf().props.onLongPress).toBeUndefined();
+      expect(rowOf().props.namedActions).toEqual([{ name: 'rename', label: 'Rename' }, { name: 'delete', label: 'Delete' }]);
+      await act(async () => rowOf().props.onNamedAction('delete'));
+      expect(ranA11y).toEqual(['delete']);
+    } finally {
+      nativeMenuOn = false;
+    }
   });
 
   test('one group shows no title', async () => {

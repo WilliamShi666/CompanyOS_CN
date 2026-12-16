@@ -90,8 +90,7 @@ function PermissionPromptInline({ permission, onReply }: PermissionPromptInlineP
         <Button
           disabled={replying}
           onClick={() => void handleReply('reject')}
-          variant="muted"
-          size="xs"
+          variant="secondary"
           className="hover:text-destructive hover:bg-destructive/10"
         >
           {tHardcodedUi.raw('i18nComplete.text05a2d7332eb9')}
@@ -100,11 +99,10 @@ function PermissionPromptInline({ permission, onReply }: PermissionPromptInlineP
           disabled={replying}
           onClick={() => void handleReply('always')}
           variant="outline"
-          size="xs"
         >
           {tHardcodedUi.raw('componentsSessionToolRenderers.line8026JsxTextAllowAlways')}
         </Button>
-        <Button disabled={replying} onClick={() => void handleReply('once')} variant="default" size="xs">
+        <Button disabled={replying} onClick={() => void handleReply('once')} variant="default">
           {tHardcodedUi.raw('componentsSessionToolRenderers.line8034JsxTextAllowOnce')}
         </Button>
       </div>

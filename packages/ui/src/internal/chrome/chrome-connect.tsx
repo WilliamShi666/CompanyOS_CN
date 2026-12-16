@@ -132,7 +132,7 @@ function StepTile({
   return (
     <span
       className={cn(
-        'flex size-10 shrink-0 items-center justify-center rounded-sm',
+        'flex size-10 shrink-0 items-center justify-center rounded-md',
         done ? 'bg-kortix-green/15' : 'bg-muted text-muted-foreground',
       )}
     >
@@ -171,7 +171,7 @@ export function ChromeCopyLink({
   return (
     <Button
       variant={variant}
-      size={size}
+      size={size === 'lg' ? 'lg' : 'default'}
       className={cn('gap-1.5', className)}
       onClick={async () => {
         if (!(await copy(chromeSettingsLink(window.location.origin)))) errorToast(t('copyFailed'));
@@ -204,7 +204,7 @@ export function ChromeInstallActions({
   const full = size === 'lg' ? 'w-full' : '';
 
   const connectButton = (
-    <Button size={size} className={full} disabled={connect.isPending} onClick={() => connect.mutate()}>
+    <Button size={size === 'lg' ? 'lg' : 'default'} className={full} disabled={connect.isPending} onClick={() => connect.mutate()}>
       {connect.isPending ? <Loading className="size-4 shrink-0" /> : null}
       {connect.isPending ? t('connecting') : t('connect')}
     </Button>
@@ -214,7 +214,7 @@ export function ChromeInstallActions({
 
   return (
     <div className={cn('space-y-2', className)}>
-      <Button asChild size={size} className={full} aria-disabled={checking}>
+      <Button asChild size={size === 'lg' ? 'lg' : 'default'} className={full} aria-disabled={checking}>
         <a
           href={KORTIX_EXTENSION_STORE_URL}
           target="_blank"
@@ -410,7 +410,7 @@ export function ChromeConnectModal({
         <div className="grid sm:grid-cols-5 lg:min-h-128">
           <div
             aria-hidden="true"
-            className="dark bg-background relative isolate flex h-48 items-center justify-center overflow-hidden rounded-t-xl border-b sm:col-span-2 sm:h-auto sm:rounded-tr-none sm:border-r sm:border-b-0 lg:rounded-bl-xl"
+            className="dark bg-background relative isolate flex h-48 items-center justify-center overflow-hidden rounded-t-2xl border-b sm:col-span-2 sm:h-auto sm:rounded-tr-none sm:border-r sm:border-b-0 lg:rounded-bl-2xl"
           >
             <BeamsShader />
             <span className="bg-foreground text-background relative flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium">

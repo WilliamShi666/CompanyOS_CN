@@ -1,8 +1,8 @@
 'use client';
 
 import type { SessionLogMessage } from '@kortix/sdk';
-import type { UseSessionResult } from '@kortix/sdk/react';
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useRuntimeAgents, useRuntimeConfig, useRuntimeProviders, useSessionModelSelection, type UseSessionResult } from '@kortix/sdk/react';
+import { useCallback, useMemo, type KeyboardEvent, type MouseEvent } from 'react';
 
 import { useTranslations } from '../../i18n';
 import { appendMentionRefs } from '../../internal/lib/project-preamble';
@@ -13,9 +13,7 @@ import type { AttachmentSubmission } from '../../session/composer/attachment-sub
 import { SessionChatInput, type AttachedFile, type TrackedMention } from '../../session/composer/session-chat-input';
 import { COMPOSER_EDITOR_SELECTOR } from '../../session/composer/esc-to-stop';
 import { promptFileParts } from '../../session/composer/uploaded-file-refs';
-import { QuestionPrompt, type QuestionAction, type QuestionPromptHandle } from '../../session/prompts/question-prompt';
-import { SessionApprovalPrompt } from '../../session/prompts/session-approval-prompt';
-import { SessionPermissionPrompt } from '../../session/prompts/session-permission-prompt';
+import type { BotAsk } from './bot-asks';
 import { withReply } from './bot-conversation-items';
 import { Close } from '../../icons/close';
 
@@ -26,10 +24,11 @@ export interface BotOutgoing {
   files?: Array<{ filename: string; mime: string }>;
   /**
    * Set when files came with it: waits for the uploads, then posts the text
-   * and the files. Rejects (after a toast) when an upload or the post failed.
-   * Absent for a text-only message, which the host sends itself.
+   * and the files under the host's ids, so the host matches the delivered
+   * message as it matches a text send. Rejects (after a toast) when an upload
+   * or the post failed. Absent for a text-only message, which the host sends itself.
    */
-  deliver?: () => Promise<void>;
+  deliver?: (ids: { clientMessageId: string; messageId: string }) => Promise<void>;
 }
 
 /** A composer file's name and type: what a sent bubble draws while the file uploads. */
@@ -63,8 +62,9 @@ export function focusBotComposer(): void {
  * send on the right. The draft is kept per Bot session (`draftScope`).
  *
  * While the Bot waits on the person (a question, a permission or a connector
- * approval), the ask docks above the card the way the session page docks it,
- * and the person answers in place.
+ * approval), the ask sits at the end of the conversation (`BotAsks`), as on the
+ * session page. The card stays a plain field: typed text asks the Bot about
+ * the question, and the card's own controls answer it.
  *
  * A reply shows as a muted row directly above the card, outside it, so the
  * card keeps its size and shape: who it answers and one line of the message. The send carries the quote as a leading
@@ -74,9 +74,15 @@ export function focusBotComposer(): void {
  * Esc in an empty field cancels a reply first; otherwise Esc stops a running
  * turn. Text typed with nothing focused goes to the field (the composer's own
  * `useComposerFocus`).
+ *
+ * The Bot's model is resolved as the session page resolves it (its pin, else
+ * the workspace default). With no usable model the send is refused the same
+ * way: Send opens the provider setup or the plan upgrade instead (`modelRequired`).
  */
 export function BotComposer({
   session,
+  agentName,
+  disabled = false,
   placeholder,
   onSend,
   onStop,
@@ -84,8 +90,15 @@ export function BotComposer({
   replyTo = null,
   onReplyChange,
   messages,
+  ask,
 }: {
   session: UseSessionResult;
+  /** The Bot's agent (its slug): its model pin decides whether a model is ready. */
+  agentName: string;
+  /** Nothing sends: the chat's current session is not confirmed yet. */
+  disabled?: boolean;
+  /** What the Bot waits on (`useBotAsk`): the composer locks to its question. */
+  ask: BotAsk;
   /** The chat's messages: Up and Down in an empty field walk back through what the person sent. */
   messages?: SessionLogMessage[];
   placeholder: string;
@@ -102,11 +115,23 @@ export function BotComposer({
 }) {
   const t = useTranslations('botPage');
   const tQuestion = useTranslations('questionPrompt');
-  const { projectId, sessionId, runtimeSessionId } = session;
+  const { projectId, sessionId } = session;
   // Files go out through the prompt route, the same path a sub-agent message takes:
   // the upload handles, then the words. It needs no runtime, so a file sent while
   // the Bot's computer starts is not held back.
   const steer = useSteerSession(projectId);
+  const { data: agents } = useRuntimeAgents({ projectId });
+  const { data: providers, isLoading: providersLoading, isError: providersFailed, refetch: refetchProviders } = useRuntimeProviders();
+  const { data: config } = useRuntimeConfig();
+  const local = useSessionModelSelection({
+    agents,
+    providers,
+    config,
+    sessionId,
+    projectSessionId: sessionId,
+    boundAgentName: agentName,
+    defaultAgentName: agentName,
+  });
 
   // The words and the files as one post: a text-only message the host sends itself.
   const post = useCallback(
@@ -119,10 +144,10 @@ export function BotComposer({
       await onSend({
         text: message,
         files: files.map(attachedFileMeta),
-        deliver: async () => {
+        deliver: async (ids) => {
           try {
             const parts = promptFileParts(files, attachments ? await attachments.whenReady() : []);
-            await steer.mutateAsync({ sessionId, text: message, files: parts });
+            await steer.mutateAsync({ sessionId, text: message, files: parts, ids });
             attachments?.release();
           } catch (error) {
             errorToast(t('chat.sendFailed'), { description: error instanceof Error ? error.message : undefined });
@@ -150,55 +175,7 @@ export function BotComposer({
     [post, replyTo, onReplyChange],
   );
 
-  // The ask the Bot waits on, docked above the card as on the session page.
-  const question = session.questions[0] ?? null;
-  const questionRef = useRef<QuestionPromptHandle>(null);
-  const [questionAction, setQuestionAction] = useState<{ label: string | null; canAct: boolean }>({ label: null, canAct: true });
-  const onActionChange = useCallback(
-    (action: QuestionAction, canAct: boolean) =>
-      setQuestionAction({
-        label: action === 'next' ? tQuestion('nextQuestion') : action === 'submit' ? tQuestion('submitAnswers') : null,
-        canAct,
-      }),
-    [tQuestion],
-  );
-  const [approvalDocked, setApprovalDocked] = useState(false);
-  const permissions = session.permissions;
-  const { answerQuestion, rejectQuestion, answerPermission, cancel } = session;
-
-  const inputSlot = (
-    <>
-      <SessionApprovalPrompt onDockedChange={setApprovalDocked} />
-      {runtimeSessionId ? (
-        <SessionPermissionPrompt
-          sessionId={runtimeSessionId}
-          permissions={permissions}
-          onReply={(requestId, reply) => answerPermission(requestId, reply)}
-        />
-      ) : null}
-      {question ? (
-        <div className="w-full">
-          <QuestionPrompt
-            key={question.id}
-            ref={questionRef}
-            request={question}
-            onReply={(requestId, answers) => answerQuestion(requestId, answers)}
-            onReject={(requestId) => {
-              // Dismissing a question ends the turn it holds, as on the session page.
-              void rejectQuestion(requestId)
-                .catch(() => undefined)
-                .finally(() => void cancel());
-            }}
-            onDiscuss={(text) => steer.mutateAsync({ sessionId, text })}
-            onActionChange={onActionChange}
-          />
-        </div>
-      ) : null}
-    </>
-  );
-
   const draftScope = useMemo(() => ({ kind: 'session' as const, sessionId }), [sessionId]);
-  const docked = !!question || approvalDocked || permissions.length > 0;
 
   // Esc in an empty field cancels a reply first. ProseMirror marks every Esc in the
   // editor handled, so this reads the field, not `defaultPrevented`: an open `@` menu
@@ -223,13 +200,22 @@ export function BotComposer({
       <SessionChatInput
         // One row (attach, field, mic, send) that grows into a card as text wraps.
         inline
-        cardClassName={docked ? BOT_CARD_DOCKED_CLASS : BOT_CARD_CLASS}
+        cardClassName={BOT_CARD_CLASS}
         projectId={projectId}
         sessionId={sessionId}
         draftScope={draftScope}
         hideAgentPicker
         hideModelPicker
         hideContextMeter
+        disabled={disabled}
+        providers={providers}
+        agents={local.agent.list}
+        selectedAgent={agentName}
+        models={local.model.list}
+        selectedModel={local.model.currentKey ?? null}
+        modelRequired
+        modelsLoading={providersLoading}
+        onRetryModels={providersFailed && !providers ? () => void refetchProviders() : undefined}
         messages={messages}
         underbarPlacement="inline"
         slashMenuPlacement="above"
@@ -244,14 +230,19 @@ export function BotComposer({
         canStop={!!onStop}
         isSending={steer.isPending}
         onSend={handleSend}
-        inputSlot={inputSlot}
-        questionActive={docked}
-        lockForQuestion={!!question}
-        lockForApproval={permissions.length > 0 && session.isBusy}
-        onCustomAnswer={(text) => questionRef.current?.submitCustomAnswer(text)}
-        questionButtonLabel={question ? questionAction.label : null}
-        questionCanAct={questionAction.canAct}
-        onQuestionAction={() => questionRef.current?.performAction()}
+        // The ask sits at the end of the conversation (`BotAsks`); the field asks the Bot about it.
+        lockForQuestion={ask.questionLive}
+        questionPlaceholder={ask.questionLive ? tQuestion('clarifyPlaceholder') : null}
+        lockForApproval={session.permissions.length > 0 && session.isBusy}
+        onCustomAnswer={(text) => {
+          // The field clears on send; a clarification that fails to send gets its text back (`BotAsks`).
+          // One already in flight: the question would decline this one, so its text goes back now.
+          if (!ask.noteClarification(text)) return;
+          ask.questionRef.current?.submitCustomAnswer(text);
+        }}
+        questionButtonLabel={ask.question ? ask.actionLabel : null}
+        questionCanAct={ask.canAct}
+        onQuestionAction={() => ask.questionRef.current?.performAction()}
       />
     </div>
   );
@@ -265,15 +256,13 @@ function isEmptyField(target: EventTarget): boolean {
 }
 
 /**
- * The Bot card: a pill while it is one row, the card's own `rounded-xl` once
+ * The Bot card: a pill while it is one row, the card's own `rounded-2xl` once
  * the text wraps (`data-composer-collapsed` is the shared card's one-row
  * state). The attach button takes the round shape of the mic and send
  * buttons beside it: three `size-8` circles with `size-4` glyphs on one line.
  */
 const BOT_CARD_CLASS =
   'data-[composer-collapsed]:rounded-full [&_.kortix-composer-underbar_button]:rounded-full';
-/** A docked ask keeps the tray's inset `rounded-lg` card: no pill inside it. */
-const BOT_CARD_DOCKED_CLASS = '[&_.kortix-composer-underbar_button]:rounded-full';
 
 /**
  * The reply waiting to go out, directly above the card: who it answers, one
@@ -296,7 +285,7 @@ function ReplyChip({ target, onCancel }: { target: BotReplyTarget; onCancel: () 
         </span>
         <span className="text-muted-foreground">{` ${target.quote.replace(/\s+/g, ' ')}`}</span>
       </p>
-      <Button variant="ghost" size="icon-xs" className="text-muted-foreground rounded-full" aria-label={t('chat.cancelReply')} onClick={cancel}>
+      <Button variant="ghost" size="icon" className="text-muted-foreground rounded-full" aria-label={t('chat.cancelReply')} onClick={cancel}>
         <Close />
       </Button>
     </div>

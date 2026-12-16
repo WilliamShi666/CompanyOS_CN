@@ -303,7 +303,7 @@ describe('AgentDrivesSection mount contract (Bug #1)', () => {
     await renderSection(undefined);
 
     await act(async () => {
-      findButton('Mount folder').click();
+      findButton('Add folder').click();
     });
     await flush();
 
@@ -335,7 +335,7 @@ describe('AgentDrivesSection mount contract (Bug #1)', () => {
     await renderSection('cs-triage');
 
     await act(async () => {
-      findButton('Mount folder').click();
+      findButton('Add folder').click();
     });
     await flush();
 
@@ -411,7 +411,7 @@ describe('AgentDrivesSection mount contract (Bug #1)', () => {
     await renderSection(undefined);
 
     await act(async () => {
-      findButton('Mount folder').click();
+      findButton('Add folder').click();
     });
     await flush();
 

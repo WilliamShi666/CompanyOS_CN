@@ -14,7 +14,6 @@
 
 import {
   burstSummaryLabel,
-  normalizeActivityToolName,
   sessionLogBurstRunning,
   sessionLogBurstSteps,
   sessionLogBurstSummary,
@@ -118,44 +117,6 @@ export function burstView(
     title: burstSummaryLabel(summary, running),
     hidden: steps.length === 0,
   };
-}
-
-// ─── Step rows ───────────────────────────────────────────────────────────────
-
-export type ActivityIconKey =
-  | 'read'
-  | 'edit'
-  | 'shell'
-  | 'search'
-  | 'list'
-  | 'web'
-  | 'delegate'
-  | 'skill'
-  | 'generic';
-
-const ICON_KEY_BY_TOOL: Record<string, ActivityIconKey> = {
-  read: 'read',
-  write: 'edit',
-  edit: 'edit',
-  apply_patch: 'edit',
-  bash: 'shell',
-  glob: 'search',
-  grep: 'search',
-  list: 'list',
-  web_search: 'web',
-  websearch: 'web',
-  webfetch: 'web',
-  web_fetch: 'web',
-  scrape: 'web',
-  scrape_webpage: 'web',
-  task: 'delegate',
-  skill: 'skill',
-};
-
-/** Web `activity-step.tsx` `ICONS` table, as keys. */
-export function activityIconKey(block: SessionLogBlock): ActivityIconKey {
-  if (block.type !== 'tool_call') return 'generic';
-  return ICON_KEY_BY_TOOL[normalizeActivityToolName(block.name)] ?? 'generic';
 }
 
 // ─── Errors ──────────────────────────────────────────────────────────────────

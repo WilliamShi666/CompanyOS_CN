@@ -64,7 +64,8 @@ Create a workspace, run a session, connect an app and invite your team. You do a
 ### What you need
 
 - A Kortix account. Sign up at [kortix.com](https://kortix.com).
-- Nothing else. Kortix can host your workspace's repository, so you do not need a GitHub account.
+- A card, for the 7-day free trial on kortix.com. Nothing is charged on the day you start it. You can cancel before it ends.
+- No GitHub account. Kortix can host your workspace's repository.
 
 <a id="agent-led-setup" />
 <a id="easy-setup" />
@@ -120,7 +121,11 @@ To run the same steps yourself, see [Set up an existing repository](/docs/develo
 
 ### Create your first workspace
 
-A workspace is backed by one git repository. It holds your agents, skills, memory and connector settings. Kortix does not create one for you.
+A workspace is backed by one git repository. It holds your agents, skills, memory and connector settings.
+
+**New on kortix.com.** Kortix creates your first workspace while you answer two questions. Then you set it up: pick your tools, sign in to them, and invite your team. You can skip every step and do it later in **Workspace settings**. The last step starts the free trial. Teammates you named get their email once the trial runs. Then the workspace opens on your first chat.
+
+**Another workspace, or your own Kortix instance.** Create it yourself:
 
 <Steps>
 <Step title="Open Create a workspace">
@@ -526,13 +531,42 @@ Drive holds files that outlive a session. Every person has their own folder, **M
 
 ### Folders
 
-- **My files.** Your own folder. Only you and the people you share it with see it. Workspace admins open it only when a workspace owner turns on **Admins can open private sessions, channels and folders** under **Workspace settings** → **General**. The folder lists each admin who opened it. In a private session that you started, it opens as `/drives/me` and as `~/Desktop`, so the agent reads your context and saves its work where you look.
+- **My files.** Your own folder. Only you and the people you share it with see it. Workspace admins open it only when a workspace owner turns on **Admins can open private sessions, channels and folders** under **Workspace settings** → **General**. The folder lists each admin who opened it. In a private session that you started, it opens as `/drives/me` and as `~/Desktop`, so the agent reads your context and saves its work where you look. With Drive-style access on, you choose which of your files a session sees: all of them, some files and folders, or none. A picked file arrives in the session as a copy, and a save goes back to Drive. Your **Memory** folder reaches every session, whatever you choose, so your personal memory keeps working. In a private channel's thread, Memory is read-only, like the rest of your folder. Choose it in the new-session composer with **Your files**: **All your files**, **None of your files**, or **Choose files…**, which picks files and folders of **My files**. That choice is for one session. To save your own default for an agent, open the agent, then **Basics** → **Your sessions** → **Your files**. It applies only to sessions you start and changes no one else's. From the CLI, `kortix sessions new --files plan.md,notes/`, `--no-files` or `--all-files` changes it for one session. A session that an agent starts for you, such as the sessions of a goal it starts, never sees more of your files than the agent's own session. The one addition is the goal's own folder, `Goals/<goal>` in **My files**: the goal's sessions always read and write it, and no other session does. When you leave a workspace or are removed, your saved choices there are deleted. When a member leaves the workspace or is removed, their folder is never given to a new member.
 - **Shared Drives.** With shared Drives on, a workspace admin creates a Drive and adds agents to it. Every session of those agents opens the Drive, and everyone who may use one of those agents can open it in Drive. Admins also see **All files**, the whole folder tree. Shared Drives are experimental and off by default. Turn them on in **Workspace admin** → **Feature flags** → **Shared drives**.
 - **What a session opens.** A private session that you started opens **My files**. A session another person can reach does not: a shared session, a session in a Space they see, a session that one of those started, or a fork of one of those. A session also stops opening it when another person sends it a message (an admin, a teammate, a Bot chat member), answers its question, reacts to its message, gives change request feedback or approves its connector call with a note, or when a trigger, an email or another person's agent sends it work. This includes a trigger that you set on your own private session: after it runs once, that session no longer opens **My files**. A session that email, Telegram, Discord or a phone call prompts never opens it. Once another person could reach a session, it never opens your **My files** again, even after you stop sharing it. If the folder is still in that session's computer, your next message removes it first. If your folder cannot leave a running session, the session does not take another person's message until the folder is gone. A session in a private channel's thread also opens that channel's folder. With shared Drives on, a session also opens the Drives of its agent. The file `/drives/README.md` in the session lists what is open.
 - **Search.** `kortix search <words>` finds files by name and by text in every folder you may open, including folders a session did not open. In a session, it searches the folders that session may use.
 - **Large files.** Drive takes a file of any size, up to the workspace's storage limit: in the web app, with `kortix drive put <local> <path>`, or through the API. A file over 64 MiB uploads in 1 MiB blocks, and only the blocks that Drive does not have yet are sent. The file appears when its last block arrives.
 
 Every workspace has a Drive. Its files are stored on [Platinum](https://www.platinum.dev), where sessions run.
+
+### Share agents, skills and setup
+
+With Drive-style access on, the workspace setup is in Drive too, and you share it like files. Drive-style access comes with [config versions](/docs/developers#config-versions): a workspace whose config is served from its versions has it.
+
+The setup is one folder, `/Config`. It holds the workspace's setup with the same paths as its repository, so Drive, `kortix config pull` and git show the same files.
+
+| Path | What it holds |
+| --- | --- |
+| `/Config/kortix.yaml` | The workspace settings. |
+| `/Config/agents` | One file for each agent, such as `/Config/agents/support.yaml`. |
+| `/Config/skills` | One folder for each skill, such as `/Config/skills/triage`. |
+| `/Config/workflows` and the other folders | The rest of the setup. |
+
+Open a file or folder, then choose **Share**. Add people, teams or agents, and pick a level. Access to a folder covers everything in it, `/Config` included. Access only adds: a file inside a folder never has less access than the folder.
+
+| Level | What it allows |
+| --- | --- |
+| **Can view** | Open it. A change you save becomes a suggestion, and someone who can edit accepts it. |
+| **Can edit** | Save changes directly, and accept suggestions. |
+| **Can share** | Edit, and change who has access. On an agent's file, also change what the agent may use: its connectors, secrets, Apps, tools and Kortix permissions. |
+
+- **Access to `/Config` covers the whole setup.** To share only the workspace settings, share `/Config/kortix.yaml` or `/Config/workflows`, not `/Config`. A new file or folder directly in `/Config` starts with the access of `/Config`. Share it to open it wider.
+- **General access** sets one level for everyone in the workspace, or for everyone with a role. In `/Config/agents`, **Everyone in the workspace** applies only to the agents each person may use.
+- **Owners and admins** see, edit and share everything. Cloning, fetching and pushing the workspace repository needs **Can share** on `/Config`. Everyone else works in Drive, or with `kortix config pull` and `kortix config push`.
+- **Agents follow the same rules as people.** A session's computer holds only the setup files its agent may read. An agent whose **Kortix permissions** leave out reading files reads only `/Config/agents`, whatever is shared with it.
+- **Edit on an agent's file is powerful.** Whoever can edit `/Config/agents/<name>.yaml` can change what that agent does with its own access. Give edit only to people who may use all of that access.
+- **A new workspace starts closed.** Until someone shares the setup, only owners, admins and the workspace's creator see it. A new agent can view its own file, and the other agents' files only when it may edit agents. When its Kortix permissions include reading files, it can also view the rest of `/Config`.
+- **`/Config` is a reserved name.** With Drive-style access on, Drive does not take a top-level folder named `Config`, in any case or spelled with look-alike letters. `/Agents/<agent>` is each agent's own folder for its files, not setup.
 
 ### Memory
 
@@ -1643,6 +1677,31 @@ Owners and admins set the workspace's sign-in rules under **Workspace settings**
 
 Each person can see and sign out their own devices under **Settings** → **Security**.
 
+#### Change or reset your password
+
+A password change ends every other way in to your account. It works the same
+when you change the password in the app, reset it from **Forgot password?** on
+the sign-in page, or an admin sets it. Kortix signs out at once:
+
+- every other browser, desktop and mobile app that is signed in as you;
+- every CLI signed in with `kortix login`;
+- every app and MCP client you allowed with **Sign in with Kortix**, including
+  Kortix in Chrome. Each one asks you to sign in again;
+- every Kortix Capture computer you signed in, and every computer you connected.
+
+Open App and preview tabs ask you to open them from Kortix again. The browser
+or app where you made the change stays signed in.
+
+Keys you made on purpose keep working: personal and workspace keys, service
+account keys, gateway keys, and computers IT enrolled with an enrollment
+token. Revoke a key under **Preferences** → **Personal keys** or **Workspace
+settings** → **API keys** if it may be exposed.
+
+When you sign in with Google, Apple or GitHub, that provider holds your
+password, and a change there does not reach Kortix. Sign out your other Kortix
+sessions with **Sign out other devices** under **Settings** → **Security**.
+Revoke CLI logins and connected apps under **Preferences** → **Personal keys**.
+
 ### Admin access to private work
 
 Private sessions, private channels and each person's own folder in Drive are private to their owners, workspace admins included. So is a person's own ChatGPT or Claude login, unless they share it. By default an admin:
@@ -1686,7 +1745,7 @@ While it is on, sandboxes, files and web search stay in the EU, and Composio con
 | Connectors | Composio connectors are refused. Connectors that call their service directly, such as Google, still work. |
 | AI models | Every model and provider still works, with a warning when you set one up. Kortix models and Claude and ChatGPT subscription logins run in the United States. Your own Amazon Bedrock key in an `eu-*` region keeps data in the EU with a bare or `eu.` model id. Any other provider keeps data where that provider and your setup put it. |
 | Channels | Slack, Microsoft Teams, Telegram, Discord, email and phone still work. Messages pass through the service you connect: where it keeps them depends on that service and your plan with it. Kortix email inboxes (Resend) and phone numbers (Telnyx) run in the United States. |
-| Web search and page fetch | From January 13, 2027, searches run on Staan, in the EU; until then agents can't search the web. If Staan fails, the search fails: it never goes to a service outside the EU. Kortix reads web pages itself, in the EU: HTML and text pages up to 2 MB, without running JavaScript, so a PDF can't be read. Image search and website crawls are refused. |
+| Web search and page fetch | Agents can't search the web: no search service in the EU is set up yet, and a search never goes to a service outside the EU. Kortix reads web pages itself, in the EU: HTML and text pages up to 2 MB, without running JavaScript, so a PDF can't be read. Image search and website crawls are refused. |
 | Dictation | Still works. It runs on a speech service in the United States. |
 | Push notifications | Notifications to the Kortix mobile app still work. Every app's notifications reach iPhones through Apple and Android phones through Google; ours get there through Expo, in the United States. Browser notifications are encrypted: only your browser can read them. |
 

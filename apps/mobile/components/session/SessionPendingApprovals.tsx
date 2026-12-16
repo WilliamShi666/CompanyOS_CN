@@ -18,10 +18,18 @@ import { sessionApprovals } from '@/lib/session/session-approvals';
 export function SessionPendingApprovals({
   projectId,
   sessionId,
-}: { projectId: string; sessionId: string }) {
+  isBusy = false,
+  streamConnected = false,
+}: {
+  projectId: string;
+  sessionId: string;
+  isBusy?: boolean;
+  streamConnected?: boolean;
+}) {
   const { t } = useTranslation();
   const sheet = useRef<ReviewDetailSheetRef>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [sheetMounted, setSheetMounted] = useState(false);
   const [resolved, setResolved] = useState<ReadonlySet<string>>(new Set());
   const client = useQueryClient();
   const queryKey = ['mobile-session-approvals', projectId, sessionId] as const;
@@ -38,10 +46,13 @@ export function SessionPendingApprovals({
       readSessionAudit(projectId, sessionId, client.getQueryData<SessionAudit>(queryKey), 100, {
         showErrors: false,
       }),
-    refetchInterval: (query) =>
-      query.state.data?.actions.some((action) => action.status === 'pending_approval')
-        ? 5_000
-        : 15_000,
+    refetchInterval: (query) => {
+      const hasPending =
+        query.state.data?.actions.some((action) => action.status === 'pending_approval') ?? false;
+      if (hasPending) return 5_000;
+      if (isBusy || !streamConnected) return 15_000;
+      return false;
+    },
     refetchOnReconnect: 'always',
     refetchOnWindowFocus: 'always',
   });
@@ -65,6 +76,17 @@ export function SessionPendingApprovals({
     pending.findIndex((item) => item.id === selectedId),
   );
   const current = pending[index];
+  // Mount the detail sheet lazily only once this session actually has a pending
+  // approval (keeping it mounted across dismissal so close animations and null
+  // item resets work cleanly), avoiding a duplicate mounted bottom sheet on
+  // every idle session.
+  const shouldMountSheet = pending.length > 0 || selected !== null;
+  const showSheet = sheetMounted || shouldMountSheet;
+  useEffect(() => {
+    if (shouldMountSheet && !sheetMounted) {
+      setSheetMounted(true);
+    }
+  }, [shouldMountSheet, sheetMounted]);
   useEffect(() => {
     if (selectedId && !selected) sheet.current?.close();
   }, [selectedId, selected]);
@@ -121,13 +143,15 @@ export function SessionPendingApprovals({
           </View>
         </View>
       ) : null}
-      <ReviewDetailSheet
-        ref={sheet}
-        projectId={projectId}
-        item={selected}
-        requireLiveApproval
-        onApprovalResolved={(id) => setResolved((previous) => new Set([...previous, id]))}
-      />
+      {showSheet ? (
+        <ReviewDetailSheet
+          ref={sheet}
+          projectId={projectId}
+          item={selected}
+          requireLiveApproval
+          onApprovalResolved={(id) => setResolved((previous) => new Set([...previous, id]))}
+        />
+      ) : null}
     </>
   );
 }

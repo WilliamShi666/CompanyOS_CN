@@ -96,6 +96,7 @@ test('a connector naming a website login leaves the login a login and reports th
   expect(result.errors).toContainEqual({
     slug: 'leak-mcp',
     error: expect.stringContaining('auth.secret CRM_LOGIN is a website login'),
+    file: 'kortix.yaml',
   });
   // The ordinary secret a connector names is still confined, as before.
   expect(await row('API_TOKEN')).toEqual({ scope: 'connector', strategy: 'broker', consumer: 'connector' });

@@ -161,7 +161,7 @@ export function GitHubAppRepositoryFields({
         </div>
       )}
       <div className="space-y-2">
-        <Button variant="outline" size="sm" onClick={verify} disabled={verifying || disabled}>
+        <Button variant="outline" onClick={verify} disabled={verifying || disabled}>
           {verifying ? tRepo('verifying') : value.proof ? tRepo('verifyAgain') : tRepo('verify')}
         </Button>
         {/* An existing repository's installation is its owner's: without a
@@ -172,7 +172,7 @@ export function GitHubAppRepositoryFields({
           <div className="space-y-2">
             <p className="text-muted-foreground text-xs">{tRepo('noInstallation')}</p>
             {value.installUrl ? (
-              <Button variant="outline" size="sm" className="w-fit" asChild>
+              <Button variant="outline" className="w-fit" asChild>
                 <a href={value.installUrl} target="_blank" rel="noopener noreferrer">
                   {tRepo('installApp')}
                 </a>

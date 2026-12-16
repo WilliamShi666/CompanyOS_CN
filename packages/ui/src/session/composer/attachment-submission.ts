@@ -170,7 +170,13 @@ export function attachmentsBlockSend(
  * Why an upload or a painted send failed, in the terms the UI words and acts on.
  * `connection` is every failure the same File can recover from on Retry.
  */
-export type AttachmentFailureReason = 'billing' | 'budget' | 'tooLarge' | 'expired' | 'connection';
+export type AttachmentFailureReason =
+  | 'billing'
+  | 'budget'
+  | 'tooLarge'
+  | 'fileType'
+  | 'expired'
+  | 'connection';
 
 export function attachmentFailureReason(error: unknown): AttachmentFailureReason {
   // Read by field, not `instanceof`: a page can hold two copies of the SDK error classes.
@@ -179,11 +185,13 @@ export function attachmentFailureReason(error: unknown): AttachmentFailureReason
   if (code === 'attachment_budget_exceeded') return 'budget';
   if (status === 413 || code === 'attachment_size_limit' || code === 'attachment_message_limit')
     return 'tooLarge';
+  // The API's upload type policy: a program, or bytes that are not what the name says.
+  if (status === 415) return 'fileType';
   if (code === 'attachment_expired' || code === 'attachment_not_found') return 'expired';
   return 'connection';
 }
 
-/** Retry sends the same File again. A refusal (billing, budget, size, expiry) answers the same way. */
+/** Retry sends the same File again. A refusal (billing, budget, size, file type, expiry) answers the same way. */
 export function attachmentFailureRetryable(reason: AttachmentFailureReason): boolean {
   return reason === 'connection';
 }
@@ -196,6 +204,7 @@ export const SENT_FAILURE_COPY = {
   billing: 'billingRequired',
   budget: 'budgetExceeded',
   tooLarge: 'tooLarge',
+  fileType: 'fileType',
   expired: 'expired',
   connection: 'checkConnection',
 } as const satisfies Record<AttachmentFailureReason, string>;

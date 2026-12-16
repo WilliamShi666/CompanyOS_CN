@@ -176,8 +176,7 @@ const drawerStyles = StyleSheet.create({
     fontFamily: 'Roobert-Medium',
   },
   textContent: {
-    fontSize: TYPE.body.fontSize,
-    lineHeight: TYPE.body.lineHeight,
+    ...TYPE.body,
     fontFamily: 'Roobert-Regular',
   },
 });

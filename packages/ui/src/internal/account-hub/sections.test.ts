@@ -68,10 +68,9 @@ describe('the catalog', () => {
     expect(ACCOUNT_HUB_TRANSLATION_KEYS[PANE_META.audit?.description ?? '']).toBeDefined();
   });
 
-  test('members and project tables fill the pane; other tables share one list column; forms stay narrow', () => {
-    expect(paneWidth('members')).toBe('fluid');
+  test('project tables fill the pane; the People pages, Usage and API keys share one list column; forms stay narrow', () => {
     expect(paneWidth('access-projects')).toBe('fluid');
-    for (const section of ['groups', 'roles', 'audit', 'transactions'] as const) {
+    for (const section of ['members', 'groups', 'roles', 'identity', 'audit', 'transactions', 'tokens'] as const) {
       expect(paneWidth(section)).toBe('list');
     }
     expect(paneWidth('settings')).toBe('default');

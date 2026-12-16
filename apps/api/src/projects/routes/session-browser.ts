@@ -245,6 +245,7 @@ export function registerSessionBrowserRoutes(): void {
               account: connectionId,
               agentPrincipal: agentPrincipal ? { onBehalfOfUserId: agentPrincipal.onBehalfOfUserId, agentId: agentPrincipal.agentId ?? null } : null,
             });
+            // The agent's access rows are read where the session's browser is found (session-context.ts `currentBrowser`).
             return outcome.kind === 'ok' && outcome.connection.connectionId === connectionId;
           },
         });
@@ -408,7 +409,7 @@ export function registerSessionBrowserRoutes(): void {
       if ('refusal' in person) return person.refusal as never;
       c.header('Cache-Control', 'no-store');
       try {
-        return c.json(await takeOverSessionBrowser({ projectId: person.loaded.row.projectId, sessionId: person.sessionId, personName: null, mayUseAccount: person.mayUseAccount }),
+        return c.json(await takeOverSessionBrowser({ projectId: person.loaded.row.projectId, sessionId: person.sessionId, mayUseAccount: person.mayUseAccount }),
           200,
         );
       } catch (error) {

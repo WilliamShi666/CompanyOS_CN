@@ -7,8 +7,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
  * The floating card both the `@` and `/` menus render into.
  *
  * Design-system compliance (`.agents/skills/kortix-design-system/SKILL.md`):
- *  - `rounded-md`, not `rounded-xl` — "Never: rounded-xl / rounded-2xl on app
- *    containers". The previous menus used `rounded-xl` with `rounded-lg` rows,
+ *  - `rounded-lg`, not `rounded-2xl` — "Never: rounded-2xl / rounded-3xl on app
+ *    containers". The previous menus used `rounded-2xl` with `rounded-xl` rows,
  *    which is also nested rounding, banned by the same rule.
  *  - Overlays pair the elevation ladder's `shadow-md` WITH a hairline border.
  *
@@ -34,7 +34,7 @@ export function MenuCard({
       ref={cardRef}
       style={style}
       className={cn(
-        'bg-popover text-popover-foreground overflow-hidden rounded-md border shadow-xs',
+        'bg-popover text-popover-foreground overflow-hidden rounded-lg border shadow-xs',
         className,
       )}
     >
@@ -87,7 +87,7 @@ export function MenuTipFrame({
         <div
           role="tooltip"
           style={{ top }}
-          className="bg-foreground text-background pointer-events-none absolute left-full z-10 ml-2 hidden w-max max-w-72 rounded-sm px-2 py-1 text-xs text-pretty break-words sm:block"
+          className="bg-foreground text-background pointer-events-none absolute left-full z-10 ml-2 hidden w-max max-w-72 rounded-md px-2 py-1 text-xs text-pretty break-words sm:block"
         >
           {tip}
         </div>
@@ -195,7 +195,7 @@ export function MenuRow({ id, selected, onSelect, onHover, children, className, 
         pointerInside.current = false;
       }}
       className={cn(
-        'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors',
+        'flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors',
         // Coarse pointers get a 44px-tall target without changing the desktop
         // rhythm — the rows are 32px on a mouse.
         'min-h-8 pointer-coarse:min-h-11',

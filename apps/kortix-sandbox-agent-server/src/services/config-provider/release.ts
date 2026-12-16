@@ -57,6 +57,8 @@ export function manifestFromDescriptor(descriptor: ConfigReleaseDescriptor, rele
     compiled_governance: descriptor.compiled_governance,
     compiled_governance_etag: descriptor.compiled_governance_etag,
     agent_repoint_reason: agentRepointSentence(descriptor),
+    // Only a release under a session view carries it, so every other manifest stays as before.
+    ...(descriptor.view ? { view_key: descriptor.view.key } : {}),
   }
 }
 

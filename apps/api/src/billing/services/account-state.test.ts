@@ -468,6 +468,15 @@ describe('buildMinimalAccountState — plan changes', () => {
     expect(end.getTime() - Date.now()).toBeLessThanOrEqual(31 * 86_400_000);
   });
 
+  // A trial's billing_cycle_anchor is its end (KRTX-5516): the first charge
+  // is at the anchor, not one month after it.
+  test('current_period_end of a trialing subscription is the trial end, its future anchor', async () => {
+    const trialEnd = new Date(Date.now() + 7 * 86_400_000);
+    account = creditAccount({ tier: 'credits', planMonthlyUsd: '50', stripeSubscriptionId: 'sub_trial', billingCycleAnchor: trialEnd.toISOString() });
+    const state = await buildMinimalAccountState('acct-1');
+    expect(state.subscription.current_period_end).toBe(Math.floor(trialEnd.getTime() / 1000));
+  });
+
   test('no live subscription: no period end, no scheduled change', async () => {
     account = creditAccount({ tier: 'free' });
     const state = await buildMinimalAccountState('acct-1');

@@ -13,6 +13,13 @@ import { resolveDriveStorageBackendKind } from './volumes';
 /** The box env var that turns the daemon's drive sync on. */
 export const DRIVE_SYNC_ENV = 'KORTIX_DRIVE_SYNC';
 
+/**
+ * Set with {@link DRIVE_SYNC_ENV} on a Platinum box that holds copies of
+ * single files its person picked (drives/own-files.ts): its daemon asks for
+ * them (`/mounts?copies=1`) and syncs only them, beside the mounted folders.
+ */
+export const DRIVE_COPIES_ENV = 'KORTIX_DRIVE_COPIES';
+
 /** The sandbox metadata key that marks a box whose drives are synced, not mounted. */
 export const DRIVE_SYNC_METADATA_KEY = 'driveSync';
 
@@ -29,7 +36,7 @@ export function driveSyncEnabled(): boolean {
 }
 
 export function isDriveSyncBox(row: { provider: string; metadata: unknown } | null | undefined): boolean {
-  if (!row || row.provider === 'platinum') return false;
+  if (!row || row.provider === 'platinum' || row.provider === 'managed_pi') return false;
   return (row.metadata as Record<string, unknown> | null | undefined)?.[DRIVE_SYNC_METADATA_KEY] === true;
 }
 

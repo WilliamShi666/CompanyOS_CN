@@ -1135,6 +1135,7 @@ describe('Phase 3 integration: workflows, commands/skills, applyEnvironment, and
     expect(deniedCmdRes.status).toBe(403)
     expect(deniedCmdRes.body).toEqual({
       error: 'command_not_enabled',
+      code: 'command_not_enabled',
       command: 'deploy',
       agent: 'coder',
     })

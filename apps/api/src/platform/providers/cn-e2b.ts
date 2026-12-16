@@ -1362,15 +1362,14 @@ export class CnE2bProvider implements SandboxProvider {
       request.transport === 'websocket' && isPtyWebSocketPath(request.path);
     const effectivePort =
       isOpencodePort(request.port) || ptyWebsocket ? AGENT_PORT : request.port;
+    // Daemon WebSockets carry the signed user context in X-Kortix-User-Context
+    // only, never as a query parameter (CASA ADA 2.1.1).
     const websocket =
       request.transport === 'websocket'
         ? {
             keepaliveMs: this.capabilities.wsKeepaliveMs,
             ...(cfg.wsProactiveRotateMs > 0
               ? { proactiveRotateMs: cfg.wsProactiveRotateMs }
-              : {}),
-            ...(effectivePort === AGENT_PORT
-              ? { userContextQueryParam: '__kortix_user_context' }
               : {}),
             ...(ptyWebsocket ? { queryDefaults: { cursor: '0' } } : {}),
           }

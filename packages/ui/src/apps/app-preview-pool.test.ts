@@ -309,3 +309,152 @@ test('claimed thumbnail dimensions belong to its canvas classes, not pool defaul
   expect(frame.style.height).toBeUndefined();
   release();
 });
+
+test('stationaryPortal tracks ancestor attribute mutations and drives rAF only while a transition is active', async () => {
+  const pool = await import('./app-preview-pool');
+  const moveBefore = FakeElement.prototype.moveBefore;
+  delete (FakeElement.prototype as Partial<FakeElement>).moveBefore;
+
+  const savedGlobals = {
+    window: (globalThis as Record<string, unknown>).window,
+    ResizeObserver: (globalThis as Record<string, unknown>).ResizeObserver,
+    MutationObserver: (globalThis as Record<string, unknown>).MutationObserver,
+    requestAnimationFrame: (globalThis as Record<string, unknown>).requestAnimationFrame,
+    cancelAnimationFrame: (globalThis as Record<string, unknown>).cancelAnimationFrame,
+    getComputedStyle: (globalThis as Record<string, unknown>).getComputedStyle,
+  };
+
+  let nextRafId = 1;
+  const rafQueue = new Map<number, () => void>();
+  const flushRaf = () => {
+    const pending = [...rafQueue.entries()];
+    rafQueue.clear();
+    for (const [, cb] of pending) cb();
+  };
+
+  const mutationCallbacks: Array<() => void> = [];
+  const observedMutations: Array<{ target: unknown; options: unknown }> = [];
+  class FakeMutationObserver {
+    constructor(private readonly cb: () => void) {
+      mutationCallbacks.push(cb);
+    }
+    observe(target: unknown, options: unknown) {
+      observedMutations.push({ target, options });
+    }
+    disconnect() {
+      observedMutations.length = 0;
+    }
+  }
+  class FakeResizeObserver {
+    observe() {}
+    disconnect() {}
+  }
+
+  // Upgrade FakeElement instances for this test with full multi-listener support + rect.
+  class PortalElement extends FakeElement {
+    hidden = false;
+    inert = false;
+    rect = { left: 10, top: 20, right: 310, bottom: 220, width: 300, height: 200 };
+    multiListeners = new Map<string, Set<(event: unknown) => void>>();
+    getBoundingClientRect() { return this.rect; }
+    override addEventListener(name: string, listener: (event?: unknown) => void) {
+      super.addEventListener(name, listener as () => void);
+      let set = this.multiListeners.get(name);
+      if (!set) { set = new Set(); this.multiListeners.set(name, set); }
+      set.add(listener);
+    }
+    removeEventListener(name: string, listener: (event?: unknown) => void) {
+      this.multiListeners.get(name)?.delete(listener);
+    }
+    dispatch(name: string, target: unknown = this) {
+      for (const fn of this.multiListeners.get(name) ?? []) {
+        fn({ target, currentTarget: this });
+      }
+    }
+  }
+
+  Object.assign(globalThis, {
+    window: {
+      innerWidth: 1280,
+      innerHeight: 720,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
+    ResizeObserver: FakeResizeObserver,
+    MutationObserver: FakeMutationObserver,
+    requestAnimationFrame: (cb: () => void) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id: number) => {
+      rafQueue.delete(id);
+    },
+    getComputedStyle: (node: PortalElement) => ({
+      display: node.hidden ? 'none' : 'block',
+      visibility: 'visible',
+      contentVisibility: 'visible',
+      opacity: '1',
+      pointerEvents: 'auto',
+      zIndex: 'auto',
+      overflowX: 'visible',
+      overflowY: 'visible',
+    }),
+  });
+
+  try {
+    (body as unknown as { getBoundingClientRect?: () => unknown }).getBoundingClientRect = () => ({
+      left: 0, top: 0, right: 1280, bottom: 720, width: 1280, height: 720,
+    });
+    pool.ensureFrame('artifact:portal:1', 'https://portal.example.test/', attributes);
+    const parent = new PortalElement('div');
+    const slot = new PortalElement('div');
+    body.appendChild(parent);
+    parent.appendChild(slot);
+
+    const release = pool.claimFrame('artifact:portal:1', slot as unknown as HTMLElement, modal);
+    const frame = frames().find((f) => f.dataset.frameKey === 'artifact:portal:1')!;
+    const host = frame.parentElement!;
+    expect(host.style.visibility).toBe('visible');
+    expect(observedMutations.some((o) => o.target === parent)).toBe(true);
+    // Idle after claim: zero rAF loop running.
+    expect(rafQueue.size).toBe(0);
+
+    // Ancestor becomes hidden -> MutationObserver schedules sync -> portal hides cleanly.
+    parent.hidden = true;
+    mutationCallbacks.forEach((cb) => cb());
+    expect(rafQueue.size).toBe(1);
+    flushRaf();
+    expect(host.style.visibility).toBe('hidden');
+    expect(rafQueue.size).toBe(0);
+
+    // Restore visibility and simulate a CSS transition sliding the ancestor.
+    parent.hidden = false;
+    mutationCallbacks.forEach((cb) => cb());
+    flushRaf();
+    expect(host.style.visibility).toBe('visible');
+
+    parent.dispatch('transitionrun');
+    expect(rafQueue.size).toBe(1);
+    slot.rect = { left: 50, top: 20, right: 350, bottom: 220, width: 300, height: 200 };
+    flushRaf();
+    expect(host.style.left).toBe('50px');
+    // Still animating -> next rAF frame is scheduled.
+    expect(rafQueue.size).toBe(1);
+
+    // Transition ends -> loop stops and only one final sync runs.
+    parent.dispatch('transitionend');
+    slot.rect = { left: 100, top: 20, right: 400, bottom: 220, width: 300, height: 200 };
+    flushRaf();
+    expect(host.style.left).toBe('100px');
+    expect(rafQueue.size).toBe(0);
+
+    release();
+  } finally {
+    FakeElement.prototype.moveBefore = moveBefore;
+    for (const [name, value] of Object.entries(savedGlobals)) {
+      if (value === undefined) delete (globalThis as Record<string, unknown>)[name];
+      else (globalThis as Record<string, unknown>)[name] = value;
+    }
+  }
+});

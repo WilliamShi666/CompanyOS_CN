@@ -10,6 +10,7 @@ import {
   ChatCircleIcon,
   CheckCircleIcon,
   QuestionIcon,
+  GitPullRequestIcon,
   ShareNetworkIcon,
   ShieldCheckIcon,
   SlidersHorizontalIcon,
@@ -45,6 +46,8 @@ const KIND_ICON: Record<InboxNotificationKind, AppIcon> = {
   capture_device_recovered: ArrowCounterClockwiseIcon,
   channel_failed: XCircleIcon,
   channel_recovered: ArrowCounterClockwiseIcon,
+  // Proposed changes waiting for review (flag `review_automation`).
+  review_waiting: GitPullRequestIcon,
   // Retired with Rooms (2026-11) and the calendar (2026-12-04); the SDK type still carries the kinds.
   message: ChatCircleIcon,
   mention: CalendarIcon,
@@ -113,7 +116,7 @@ export default function NotificationsScreen() {
   // feature flag hides while the flag is off in every workspace. The list is read from the
   // cache the app shell fills (enabled false): no request of its own.
   const workspaces = useWorkspaces(false);
-  const hiddenKinds = hiddenNotificationKinds(record.data, workspaces.rows.map((row) => row.project));
+  const hiddenKinds = new Set(hiddenNotificationKinds(record.data, workspaces.rows.map((row) => row.project)));
 
   return (
     <SettingsPage>
@@ -126,7 +129,7 @@ export default function NotificationsScreen() {
       {preferences.enabled &&
         (kinds ? (
           <SettingsGroup title={t('notifications.push', 'Push')}>
-            {INBOX_NOTIFICATION_KINDS.filter((kind) => !hiddenKinds.includes(kind)).map((kind) => {
+            {INBOX_NOTIFICATION_KINDS.filter((kind) => !hiddenKinds.has(kind)).map((kind) => {
               const deviceKey = DEVICE_KIND_SWITCH[kind];
               const checked = (kinds[kind]?.push ?? true) && (!deviceKey || preferences[deviceKey]);
               const kindText = t(`notifications.kind.${kind}`, KIND_LABEL[kind]);
@@ -193,13 +196,25 @@ function GeneralRows({
       <SettingsRow
         icon={BellIcon}
         label={t('notifications.title', 'Notifications')}
-        right={<Switch checked={preferences.enabled} onCheckedChange={onToggleEnabled} />}
+        right={
+          <Switch
+            checked={preferences.enabled}
+            onCheckedChange={onToggleEnabled}
+            accessibilityLabel={t('notifications.title', 'Notifications')}
+          />
+        }
       />
       {preferences.enabled && (
         <SettingsRow
           icon={SpeakerHighIcon}
           label={t('notifications.playSound', 'Play sound')}
-          right={<Switch checked={preferences.playSound} onCheckedChange={onTogglePlaySound} />}
+          right={
+            <Switch
+              checked={preferences.playSound}
+              onCheckedChange={onTogglePlaySound}
+              accessibilityLabel={t('notifications.playSound', 'Play sound')}
+            />
+          }
         />
       )}
     </SettingsGroup>

@@ -15,7 +15,8 @@
  */
 
 import { CheckIcon, MagnifyingGlassIcon, MonitorPlayIcon } from '@phosphor-icons/react';
-import { useCaptureWorkspace } from '@kortix/sdk/react';
+import { qk, useCaptureWorkspace } from '@kortix/sdk/react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 
 import { useLocale, useTranslations } from '../../i18n';
@@ -51,9 +52,11 @@ export function WorkspaceMenuSection({
 }) {
   const t = useTranslations('workspaces.switcher');
   const tCapture = useTranslations('capture.account');
+  const queryClient = useQueryClient();
   const pathname = useUiPathname();
   const { projectId: routeProjectId } = useSessionIds();
-  const { selectedAccountId, setSelectedAccountId } = useCurrentAccountStore();
+  const selectedAccountId = useCurrentAccountStore((s) => s.selectedAccountId);
+  const setSelectedAccountId = useCurrentAccountStore((s) => s.setSelectedAccountId);
   const beginSwitch = useProjectSwitchStore((s) => s.beginSwitch);
   const switchingToProjectId = useProjectSwitchStore((s) => s.targetProjectId);
   const [query, setQuery] = useState('');
@@ -90,7 +93,7 @@ export function WorkspaceMenuSection({
             <MagnifyingGlassIcon />
           </InputGroupSearchIcon>
           <InputGroupSearchInput
-            size="xs"
+            size="sm"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t('find')}
@@ -116,7 +119,7 @@ export function WorkspaceMenuSection({
         {directory.loading ? (
           <div className="space-y-1 p-1">
             {Array.from({ length: 3 }, (_, i) => (
-              <Skeleton key={i} className="h-7 rounded-md" />
+              <Skeleton key={i} className="h-7 rounded-lg" />
             ))}
           </div>
         ) : visible.length === 0 && query.trim() ? (
@@ -180,6 +183,16 @@ export function WorkspaceMenuSection({
                   <Link
                     href={uiRoutes().project(row.workspaceId)}
                     aria-current={active ? 'page' : undefined}
+                    onMouseEnter={() => {
+                      if (!queryClient.getQueryData(qk.project.summary(row.workspaceId))) {
+                        queryClient.setQueryData(qk.project.summary(row.workspaceId), row.project);
+                      }
+                    }}
+                    onPointerDown={() => {
+                      if (!queryClient.getQueryData(qk.project.summary(row.workspaceId))) {
+                        queryClient.setQueryData(qk.project.summary(row.workspaceId), row.project);
+                      }
+                    }}
                     onClick={(event) => startSwitch(event, row)}
                   >
                     <EntityAvatar
@@ -207,7 +220,7 @@ export function WorkspaceMenuSection({
         {directory.failedAccountIds.length > 0 ? (
           <div className="text-muted-foreground flex w-full items-center gap-2 px-2.5 text-xs">
             <span className="min-w-0 flex-1 truncate">{t('loadError')}</span>
-            <Button type="button" variant="ghost" size="sm" onClick={directory.retryFailed} className="shrink-0">
+            <Button type="button" variant="ghost" onClick={directory.retryFailed} className="shrink-0">
               {t('retry')}
             </Button>
           </div>

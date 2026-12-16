@@ -2,7 +2,8 @@ import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { kortixAgentMcpUrl } from './host';
-import { dispatchKortixAgentMcp, setKortixAgentClockForTests, setKortixAgentFlagForTests, toolResult } from './server';
+import { dispatchKortixAgentMcp, setKortixAgentCapabilityForTests, setKortixAgentClockForTests, setKortixAgentFlagForTests, toolResult } from './server';
+import { KORTIX_CALLER_SESSION_HEADER } from './host';
 import { type AccountState, decodeAccountState, encodeAccountState, setAccountStateStoreForTests } from './state';
 import { hotp, totp } from './totp';
 
@@ -39,6 +40,7 @@ afterAll(() => {
   setAccountStateStoreForTests(null);
   setKortixAgentClockForTests(null);
   setKortixAgentFlagForTests(null);
+  setKortixAgentCapabilityForTests(null);
 });
 
 function account(data: Record<string, unknown> = {}, service = 'vault'): string {
@@ -421,4 +423,57 @@ test('a file in a result is carried once: structuredContent holds the bytes, the
   expect(JSON.parse(r.content[0]!.text)).toEqual({ name: 'a.pdf', size: 3000, content_base64: `${bytes.length} base64 characters in structuredContent.content_base64` });
   // Any other result is the same in both shapes.
   expect(toolResult({ ok: true })).toEqual({ content: [{ type: 'text', text: '{"ok":true}' }], structuredContent: { ok: true } });
+});
+
+test('a session whose agent lacks the vault capability is refused before the tool runs; other sessions are not', async () => {
+  const SESSION_WITHOUT = 'ses_withoutvault';
+  const asked: Array<[string, string | null, string]> = [];
+  setKortixAgentCapabilityForTests(async (projectId, sessionId, capability) => {
+    asked.push([projectId, sessionId, capability]);
+    return sessionId !== SESSION_WITHOUT;
+  });
+  try {
+    const send = (session: string | null) =>
+      dispatchKortixAgentMcp(new Request(kortixAgentMcpUrl('vault'), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${account()}`,
+          ...(session ? { [KORTIX_CALLER_SESSION_HEADER]: session } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'add_key', arguments: { uri: EXAMPLE_URI } } }),
+      })).then(async (res) => ((await res.json()) as any).result);
+    const refused = await send(SESSION_WITHOUT);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain('Kortix Vault is off for this agent');
+    expect(stored).toBeNull();
+    const allowed = await send('ses_withvault');
+    expect(allowed.isError).toBeUndefined();
+    expect(allowed.structuredContent).toMatchObject({ issuer: 'Example', result: 'added' });
+    // A call with no session (a person) is asked with none: the check answers it.
+    await send(null);
+    expect(asked).toEqual([
+      [PROJECT, SESSION_WITHOUT, 'vault'],
+      [PROJECT, 'ses_withvault', 'vault'],
+      [PROJECT, null, 'vault'],
+    ]);
+  } finally {
+    setKortixAgentCapabilityForTests(null);
+  }
+});
+
+test('the workspace flag off refuses first, without asking the agent check', async () => {
+  flagOn = false;
+  let asked = 0;
+  setKortixAgentCapabilityForTests(async () => {
+    asked += 1;
+    return true;
+  });
+  try {
+    const result = await call(account(), 'add_key', { uri: EXAMPLE_URI });
+    expect(result.isError).toBe(true);
+    expect(asked).toBe(0);
+  } finally {
+    setKortixAgentCapabilityForTests(null);
+  }
 });

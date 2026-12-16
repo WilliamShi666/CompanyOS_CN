@@ -39,6 +39,8 @@ type CommandRow = {
   lastError: string | null;
   createdAt: Date;
   availableAt: Date;
+  /** NOT NULL in kortix.session_lifecycle_commands: a delivered prompt's delivery time (sent-prompts.ts). */
+  updatedAt: Date;
   /** The member the prompt runs as. Only they edit, send or retry it. */
   actorUserId?: string | null;
 };
@@ -65,6 +67,7 @@ function row(overrides: Partial<CommandRow> = {}): CommandRow {
     lastError: null,
     createdAt: new Date('2026-08-18T00:00:00.000Z'),
     availableAt: new Date('2026-08-18T00:00:00.000Z'),
+    updatedAt: new Date('2026-08-18T00:00:00.000Z'),
     // The caller of every route below sent it.
     actorUserId: USER_ID,
     ...overrides,

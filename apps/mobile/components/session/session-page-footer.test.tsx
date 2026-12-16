@@ -64,6 +64,9 @@ const useAnimatedStyle = (fn: () => Record<string, unknown>) =>
   React.useMemo(() => new Proxy({}, { get: (_target, key) => (typeof key === 'string' ? fn()[key] : undefined) }), []);
 
 const EMPTY_PROMPTS: SessionPrompt[] = [];
+// One object per status, as the store keeps it between renders.
+const BUSY = { type: 'busy' };
+const IDLE = { type: 'idle' };
 let prompts = EMPTY_PROMPTS;
 let sent: SessionSentPrompt[] = [];
 let optimistic = false;
@@ -71,6 +74,8 @@ const calls: string[] = [];
 type LogOptions = { prompts?: { prompts: SessionPrompt[]; sent: SessionSentPrompt[] } };
 let logOptions: LogOptions | undefined;
 let busy = false;
+/** Overrides the busy/idle status the session store reports. */
+let statusOverride: Record<string, unknown> | null = null;
 let thread: unknown = null;
 const query = (data?: unknown) => ({ data, refetch: async () => ({ data }), isLoading: false });
 
@@ -153,7 +158,7 @@ const fakes: Record<string, Record<string, unknown>> = {
     useSessionPromptRequestStore: Object.assign((select: (s: unknown) => unknown) => select({ request: null }), { getState: () => ({ take: () => null }) }),
   },
   '@/lib/session/session-store': {
-    useSessionStatus: () => ({ type: busy ? 'busy' : 'idle' }),
+    useSessionStatus: () => statusOverride ?? (busy ? BUSY : IDLE),
     isOptimisticMessage: () => optimistic,
     usePendingQuestions: () => [],
     usePendingPermissions: () => [],
@@ -200,6 +205,7 @@ await mockGraph(
     'lib/session/turn-body',
     'lib/session/user-message',
     'lib/session/agent-runs',
+    'lib/session/turn-row-store',
     'lib/session/turn-stop',
     'lib/session/composer-config',
     'lib/session/composer-model',
@@ -228,6 +234,7 @@ afterEach(async () => {
   sent = [];
   optimistic = false;
   calls.length = 0;
+  statusOverride = null;
 });
 
 /** `count` exchanges; every user/assistant pair renders as one turn. Busy: the last answer still streams. */
@@ -254,8 +261,8 @@ const numeric = (value: unknown): number => (typeof value === 'number' ? value :
 const styleOf = (node: ReactTestInstance): Record<string, unknown> =>
   Array.isArray(node.props.style) ? Object.assign({}, ...node.props.style) : (node.props.style ?? {});
 const allOf = (type: string) => tree!.root.findAll((node) => node.type === type);
-/** The page's own wrapper View of a row (its gap and, before the fix, its height report). */
-const wrapperOf = (row: ReactTestInstance) => row.findAll((node) => node.parent === row)[0];
+/** The page's own wrapper View of a row (its gap and, before the fix, its height report): the row's first host node, under `TurnRow`. */
+const wrapperOf = (row: ReactTestInstance) => row.findAll((node) => node !== row && typeof node.type === 'string')[0];
 
 /** Play one native layout pass with `turnHeight` per turn; returns the settled geometry. */
 async function layOut(turnHeight: number) {
@@ -322,6 +329,22 @@ for (const isBusy of [false, true]) {
     expect(below).toBe(endPadding);
   });
 }
+
+test('a status change reaches the working turn without a new renderItem', async () => {
+  await mount(3, true);
+  const [list] = allOf('flat-list');
+  const renderItem = list.props.renderItem;
+  statusOverride = { type: 'retry', attempt: 1, message: 'rate limited', next: 0 };
+  // A new `onBack` gets past the page's memo, as a store update re-renders it in the app.
+  await act(async () => {
+    tree!.update(<SessionPage sessionId="ses_test" onBack={() => {}} onOpenDrawer={noop} />);
+  });
+  // A new renderItem would re-render every mounted cell.
+  expect(allOf('flat-list')[0].props.renderItem).toBe(renderItem);
+  const turns = allOf('session-turn');
+  expect(turns.at(-1)!.props.sessionStatus).toEqual(statusOverride);
+  expect(turns.slice(0, -1).map((turn) => turn.props.sessionStatus)).toEqual([undefined, undefined]);
+});
 
 const queued = (id: string, extra: Partial<SessionPrompt> = {}): SessionPrompt => ({
   prompt_id: id, client_message_id: `client_${id}`, message_id: `msg_${id}`,

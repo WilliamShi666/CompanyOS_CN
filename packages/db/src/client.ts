@@ -201,7 +201,8 @@ export function isConnectTimeoutError(error: unknown): boolean {
 }
 
 /**
- * Retry a statement whose connection never established.
+ * Retry a statement whose connection never established, including a pooler
+ * authentication-query timeout.
  *
  * postgres.js has no driver-level retry: when a connection attempt exceeds
  * `connect_timeout`, the query that drew the connection rejects with
@@ -209,7 +210,9 @@ export function isConnectTimeoutError(error: unknown): boolean {
  * degradation (2026-09-15, 2026-10-16 prod) every statement unlucky enough to
  * draw a connecting socket failed hard and paged as `Failed query: <SQL>` —
  * with the SQL of whatever statement was the victim, not of any real query
- * problem.
+ * problem. Supavisor can also reject startup with XX000 and
+ * `(EAUTHQUERY) auth_query secret check timed out`: its authentication query
+ * timed out before the client was authenticated, not during client SQL.
  *
  * The statement provably never reached the server, so exactly ONE fresh
  * attempt on a new connection is safe — no double execution, no duplicate
@@ -230,7 +233,13 @@ function retriedQuery<Q extends object>(freshAttempt: () => Q): Q {
   const ensureChain = () => {
     if (!chain) {
       chain = Promise.resolve(attempt as unknown as Promise<unknown>).catch((error) => {
-        if (!isConnectTimeoutError(error)) throw error;
+        // Supavisor can time out its auth_query before accepting the client.
+        // Match only this startup failure, never generic XX000 SQL errors.
+        const authTimeout =
+          error instanceof Error &&
+          'code' in error && error.code === 'XX000' &&
+          error.message === '(EAUTHQUERY) auth_query secret check timed out';
+        if (!isConnectTimeoutError(error) && !authTimeout) throw error;
         const retry = freshAttempt() as unknown as Q & { values: () => unknown };
         if (valuesShape) retry.values();
         return retry;

@@ -118,8 +118,8 @@ export function BillingTab({
   if (isLoading) {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-32 w-full rounded-md" />
-        <Skeleton className="h-32 w-full rounded-md" />
+        <Skeleton className="h-32 w-full rounded-lg" />
+        <Skeleton className="h-32 w-full rounded-lg" />
       </div>
     );
   }
@@ -191,7 +191,7 @@ export function BillingTab({
         <>
           <AccountOverviewTab accountId={billingAccountId} />
           {accountState ? (
-            <PlanChanger state={accountState} className="bg-popover rounded-md border" />
+            <PlanChanger state={accountState} className="bg-popover rounded-lg border" />
           ) : null}
         </>
       ) : accountState ? (
@@ -265,7 +265,6 @@ export function BillingTab({
             >
               {subscriptionCancelling ? (
                 <Button
-                  size="sm"
                   variant="ghost"
                   className="gap-1.5"
                   onClick={() => reactivateSubscriptionMutation.mutate()}
@@ -279,7 +278,6 @@ export function BillingTab({
               ) : hasActiveSubscription ? (
                 <Button
                   data-settings-search-id="plan-cancel"
-                  size="sm"
                   variant="ghost"
                   className="text-muted-foreground hover:text-foreground"
                   onClick={() => setConfirmingCancel(true)}
@@ -289,7 +287,6 @@ export function BillingTab({
                 </Button>
               ) : null}
               <Button
-                size="sm"
                 variant="outline"
                 className="gap-1.5"
                 onClick={handleManageSubscription}

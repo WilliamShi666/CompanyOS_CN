@@ -183,7 +183,7 @@ export function ReactionPicker({
               <SmileyIcon className="size-3.5 shrink-0" />
             </button>
           ) : (
-            <Button variant="ghost" size="icon-sm" aria-label={t('add')} className="[&_svg]:size-4 [&_svg]:shrink-0">
+            <Button variant="ghost" size="icon" aria-label={t('add')} className="[&_svg]:size-4 [&_svg]:shrink-0">
               <SmileyIcon />
             </Button>
           )}
@@ -203,7 +203,7 @@ export function ReactionPicker({
                 aria-label={t('reactWith', { emoji })}
                 onClick={() => pick(emoji)}
                 className={cn(
-                  'focus-visible:ring-ring flex size-8 items-center justify-center rounded-md text-lg leading-none outline-none focus-visible:ring-2',
+                  'focus-visible:ring-ring flex size-8 items-center justify-center rounded-lg text-lg leading-none outline-none focus-visible:ring-2',
                   'hover:bg-hover duration-fast transition-colors motion-safe:active:scale-[0.96]',
                   mine.has(emoji) && 'bg-foreground/8',
                 )}
@@ -211,7 +211,7 @@ export function ReactionPicker({
                 {emoji}
               </button>
             ))}
-            <Button variant="ghost" size="xs" className="text-muted-foreground ml-0.5" onClick={() => setMore(true)}>
+            <Button variant="ghost" className="text-muted-foreground ml-0.5" onClick={() => setMore(true)}>
               {t('more')}
             </Button>
           </div>
@@ -249,7 +249,7 @@ export function QuickReactions({ sessionId, messageKey, confirm = false }: { ses
           <Hint key={emoji} label={label} side="top">
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={label}
               aria-pressed={mine.has(emoji)}
               onClick={() => ctx.toggle(sessionId, messageKey, emoji, !mine.has(emoji), confirm)}
@@ -318,7 +318,6 @@ export function QuestionChips({ projectId, sessionId, ask, className }: { projec
           <Button
             key={option}
             variant="outline"
-            size="xs"
             aria-pressed={chosen}
             disabled={pending !== null && pending !== option}
             onClick={() => tap(option)}

@@ -60,7 +60,7 @@ function DirectoryStep() {
         {groupRows.map((r) => (
           <li key={r.k} className={row}>
             <div className="flex min-w-0 items-center gap-3">
-              <span className="bg-muted text-foreground flex size-9 shrink-0 items-center justify-center rounded-md">
+              <span className="bg-muted text-foreground flex size-9 shrink-0 items-center justify-center rounded-lg">
                 <UsersThreeIcon className="size-4.5" aria-hidden />
               </span>
               <div className="flex min-w-0 flex-col">
@@ -68,7 +68,7 @@ function DirectoryStep() {
                 <span className="text-muted-foreground text-sm">{r.v}</span>
               </div>
             </div>
-            <span className="text-muted-foreground rounded-sm border px-2 py-0.5 text-xs">
+            <span className="text-muted-foreground rounded-md border px-2 py-0.5 text-xs">
               {tMarketing('texta67b277c1791')}
             </span>
           </li>
@@ -97,7 +97,7 @@ function AccessStep() {
               </span>
               <span className="text-muted-foreground text-sm">{r.agents}</span>
             </div>
-            <span className="text-foreground rounded-sm border px-2 py-0.5 text-sm">{r.role}</span>
+            <span className="text-foreground rounded-md border px-2 py-0.5 text-sm">{r.role}</span>
           </li>
         ))}
       </ul>
@@ -122,7 +122,7 @@ function ApprovalsStep() {
           </div>
           <Status tone="wait">{tMarketing('textb8c209cdead6')}</Status>
         </div>
-        <dl className="bg-muted/50 flex flex-col gap-1 rounded-md px-3 py-2 font-mono text-xs">
+        <dl className="bg-muted/50 flex flex-col gap-1 rounded-lg px-3 py-2 font-mono text-xs">
           {heldCall.args.map((a) => (
             <div key={a.k} className="flex flex-wrap gap-x-2">
               <dt className="text-muted-foreground">{a.k}</dt>
@@ -136,10 +136,10 @@ function ApprovalsStep() {
           </span>
           {/* A picture of the controls, not controls: nothing to click. */}
           <span aria-hidden className="flex gap-2">
-            <span className="text-foreground rounded-md border px-3 py-1 text-sm">
+            <span className="text-foreground rounded-lg border px-3 py-1 text-sm">
               {tMarketing('text05a2d7332eb9')}
             </span>
-            <span className="bg-foreground text-background rounded-md px-3 py-1 text-sm">
+            <span className="bg-foreground text-background rounded-lg px-3 py-1 text-sm">
               {tMarketing('text6007acbe30b2')}
             </span>
           </span>

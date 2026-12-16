@@ -74,7 +74,6 @@ export function ConnectorTriggers({
         <Label>{tI18nComplete.raw('text458ceb31019b')}</Label>
         {controls.canCreate ? (
           <Button
-            size="sm"
             variant="secondary"
             className="gap-1.5"
             onClick={() => setCreating(true)}
@@ -85,7 +84,7 @@ export function ConnectorTriggers({
         ) : null}
       </div>
       {isLoading ? (
-        <Skeleton className="h-14 rounded-md" />
+        <Skeleton className="h-14 rounded-lg" />
       ) : rows.length === 0 ? (
         <p className="text-muted-foreground text-xs text-pretty">
           {tI18nComplete('text974e43358191', {
@@ -97,7 +96,7 @@ export function ConnectorTriggers({
           {rows.map((trigger) => (
             <li
               key={trigger.slug}
-              className="bg-popover flex items-center gap-3 rounded-md border px-4 py-2"
+              className="bg-popover flex items-center gap-3 rounded-lg border px-4 py-2"
             >
               <TriggerTile trigger={trigger} surface="bg-popover" />
               <span className="min-w-0 flex-1">

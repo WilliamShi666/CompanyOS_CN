@@ -84,7 +84,8 @@ const MAX_REFUSAL_PATHS = 200;
 export type ConfigImportRefusal =
   | 'project_not_found'
   | 'config_import_no_repository'
-  | 'config_volume_on'
+  /** The flag is on (or stored on) and the volume holds a version git does not have yet (`importWorkspaceConfigFromGit`). */
+  | 'config_volume_unexported'
   | 'config_import_use_script'
   | 'config_import_head_moved'
   | 'config_import_removes_unsupported'
@@ -128,6 +129,8 @@ export interface ConfigImportRefusalDetail {
   limit_bytes?: number;
   /** Where and why a file does not parse (`config_import_manifest_invalid`). */
   parse_error?: ConfigImportParseError;
+  /** The volume version git does not have yet (`config_volume_unexported`). */
+  version_id?: string;
 }
 
 /** The import refused before it wrote anything. `status` is the HTTP status the route answers. */

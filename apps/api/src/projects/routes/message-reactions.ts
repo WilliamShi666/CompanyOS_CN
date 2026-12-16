@@ -219,7 +219,7 @@ export function registerMessageReactionRoutes(): void {
       if (loaded instanceof Response) return loaded;
       const agentName = c.req.param('agentName')!;
       // An agent outside the caller's agent scope answers as an agent with no reactions, which is the answer for an unknown name too.
-      const hidden = await hiddenResourcesForRequest({ actor: loaded.actor, projectId: loaded.row.projectId });
+      const hidden = await hiddenResourcesForRequest({ actor: loaded.actor, projectId: loaded.row.projectId, row: loaded.row });
       if (hidden?.agent(agentName)) return c.json({ agent: agentName, up: 0, down: 0, days: AGENT_FEEDBACK_DAYS }, 200);
       return c.json({ agent: agentName, ...(await agentFeedback(loaded.row.projectId, agentName)) }, 200);
     },

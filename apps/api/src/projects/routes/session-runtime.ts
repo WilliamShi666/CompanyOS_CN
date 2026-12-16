@@ -20,7 +20,7 @@ import {
   sessionUsesCurrentRepository,
 } from '../lib/repository-generation';
 import { isUuid } from '../../shared/validate';
-import { restartSession, startSession, stopSession } from '../session-lifecycle';
+import { resizeSession, restartSession, startSession, stopSession } from '../session-lifecycle';
 import { START_AWAIT_MAX_MS } from '../session-lifecycle/await-stage';
 import { recoverLostSession } from '../session-lifecycle/recover-lost-session';
 import { stoppedSubagentNotice } from '../subagent-notice';
@@ -30,6 +30,16 @@ import { canStopTurns } from '../session-lifecycle/turn-stop-authority';
 import { ProvisionTimeline } from '../../platform/services/provision-timeline';
 import { capturePersonEvent } from './product-events';
 import { workspaceIdParam } from '../../shared/route-params';
+import { guardSession } from '../lib/http-session-access';
+
+/** `POST .../resize`: the size the session's computer has or gets, GB for memory and disk. */
+const SessionResizeResultSchema = z
+  .object({
+    size: z.object({ cpu: z.number(), memoryGb: z.number(), diskGb: z.number() }),
+    restarting: z.boolean().optional(),
+    restarted: z.boolean().optional(),
+  })
+  .openapi('SessionResizeResult');
 
 export function registerSessionRuntimeRoutes(): void {
   // POST /v1/projects/:projectId/sessions/:sessionId/start
@@ -343,6 +353,85 @@ export function registerSessionRuntimeRoutes(): void {
       });
       if (parentNotice && result.status === 200) trackDetached(parentNotice());
       return c.json(result.body, result.status as any);
+    },
+  );
+
+  // POST /v1/projects/:projectId/sessions/:sessionId/resize
+  // Give the session's computer another size. A box restarts at it (202, then
+  // detached: stop, provider resize, start; /workspace kept). No box yet: the
+  // size waits for the next one (200). The rules are in
+  // session-lifecycle/resize.ts and platform/services/session-box-size.ts.
+
+  projectsApp.openapi(
+    createRoute({
+      method: 'post',
+      path: '/{workspaceId}/sessions/{sessionId}/resize',
+      operationId: 'sessions.resize',
+      'x-kortix-action': PROJECT_ACTIONS.PROJECT_SESSION_START,
+      'x-kortix-exposure': 'agent',
+      tags: ['sessions'],
+      summary: "Resize a session's computer",
+      description:
+        'Sets CPU (vCPU), memory (GB) and disk (GB); at least one. A running computer restarts at the new size: ' +
+        '`202 {size, restarting: true}`, files in /workspace kept, running processes stopped. A session with no computer ' +
+        'saves the size for its next one: `200 {size, restarted: false}`. The disk only grows. A person may go up to ' +
+        '16 vCPU / 32 GB / 100 GB. The session\'s own token resizes only its own session (403 `session_token_other_session`), ' +
+        'up to 8 vCPU / 16 GB / 100 GB or the workspace default environment\'s size when larger (403 `session_size_over_cap`).',
+      ...auth,
+      request: {
+        params: z.object({ workspaceId: z.string(), sessionId: z.string() }),
+        body: {
+          content: {
+            'application/json': {
+              schema: z.object({
+                cpu: z.number().optional().describe('vCPU, a whole number of at least 1'),
+                memory: z.number().optional().describe('Memory in GB, a whole number of at least 1'),
+                disk: z.number().optional().describe('Disk in GB, a whole number; it only grows'),
+              }),
+            },
+          },
+        },
+      },
+      responses: {
+        200: json(SessionResizeResultSchema, 'The size is saved; nothing restarted'),
+        202: json(SessionResizeResultSchema, 'The computer restarts at the new size'),
+        ...errors(400, 403, 404, 409),
+      },
+    }),
+    async (c) => {
+      const projectId = workspaceIdParam(c);
+      const sessionId = c.req.param('sessionId');
+      const binding = await resolveSessionBinding(c, projectId, sessionId, 'session');
+      if (binding.kind === 'error') return binding.response as never;
+      const { loaded } = binding;
+      const caller = isProjectSessionPrincipal(c)
+        ? ({ kind: 'agent', sessionId: callerKortixSessionId(c) ?? '' } as const)
+        : ({ kind: 'person' } as const);
+      // The token rule first: a session token never learns another session's state from this route.
+      if (caller.kind === 'agent' && caller.sessionId !== sessionId) {
+        return c.json(
+          {
+            error: "A session's token resizes only its own session. A person can resize this one.",
+            code: 'session_token_other_session',
+          },
+          403,
+        );
+      }
+      // Write access: the owner or a workspace manager, or the session's own token.
+      const guard = await guardSession(c, loaded, sessionId, 'lifecycle');
+      if (!guard.ok) return c.json({ error: guard.error, ...(guard.code ? { code: guard.code } : {}) }, guard.status);
+      const visible = guard.session;
+      // The restart boots a box for the session's agent: the caller must still be one who may run it.
+      await resolveAndAuthorizeAgent(c, loaded, projectId, null, visible.row.agentName, undefined, visible.row.spaceId, visible.row.sessionId);
+      const body = c.req.valid('json');
+      const result = await resizeSession({
+        loaded,
+        projectId,
+        sessionId,
+        caller,
+        request: { cpu: body.cpu, memoryGb: body.memory, diskGb: body.disk },
+      });
+      return c.json(result.body as never, result.status);
     },
   );
 

@@ -44,7 +44,7 @@ export function PlaceTitle({ projectId, place }: { projectId: string; place: Rai
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2">
       {mine ? (
-        <span className="bg-sidebar-accent text-foreground flex size-5 shrink-0 items-center justify-center rounded-sm">
+        <span className="bg-sidebar-accent text-foreground flex size-5 shrink-0 items-center justify-center rounded-md">
           <KortixLogo variant="icon" size={11} />
         </span>
       ) : (
@@ -159,7 +159,6 @@ function useAgentSettingsLabel(): (key: AgentSettingsKey) => string {
       case 'connectors':
       case 'skills':
       case 'apps':
-      case 'subagents':
       case 'people':
         return tRows(key);
       default:

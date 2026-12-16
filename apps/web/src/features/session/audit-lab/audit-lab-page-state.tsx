@@ -25,7 +25,7 @@ export function AuditLabPageState({ projectId, sessionId }: { projectId: string;
           tone="warning"
           title="This session's computer is gone"
           message="The conversation is saved. Start a new computer to keep working."
-          action={<Button size="sm" variant="outline">Restart</Button>}
+          action={<Button variant="outline">Restart</Button>}
         />
       );
     case 'notice-failed':
@@ -34,7 +34,7 @@ export function AuditLabPageState({ projectId, sessionId }: { projectId: string;
           tone="destructive"
           title="The computer did not start"
           message="The sandbox provider answered 503 three times."
-          action={<Button size="sm" variant="outline">Try again</Button>}
+          action={<Button variant="outline">Try again</Button>}
         />
       );
     default:

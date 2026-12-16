@@ -30,9 +30,12 @@
  * like a desktop browser's infobar: a slim neutral grey bar with an info icon,
  * or a warning icon when the person is needed. The tabs, toolbar and address
  * bar under it are Platinum's live page in the frame, not this component.
- * While the agent waits for the person, Take control sits on that line; the
- * drive link it opens is the handoff's own, so the frame says the person has
- * control and offers Done.
+ * The control action sits at the end of that line, beside what it says, at
+ * every width: Take control, then Return control (Done for the agent's
+ * request). It follows the confirmed result: a failed release keeps Return
+ * control. While the agent waits for the person, the drive link Take control
+ * opens is the handoff's own, so the frame says the person has control and
+ * offers Done.
  */
 
 import { useTranslations } from '../../i18n';
@@ -104,7 +107,8 @@ export function SessionCloudBrowser({
   const watch = useCallback(async () => {
     try {
       const link = await mintLink.mutateAsync('view');
-      setFrame({ url: link.url, mode: 'view', handoffId: null, at: Date.now() });
+      // A takeover that landed while this link minted keeps its drive frame: a view link never takes control away.
+      setFrame((current) => (current?.mode === 'drive' ? current : { url: link.url, mode: 'view', handoffId: null, at: Date.now() }));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -163,16 +167,19 @@ export function SessionCloudBrowser({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onTakeOver reads the latest mutations
   }, [takeoverAsked, live, control, projectSessionId]);
 
-  const onRelease = async () => {
+  // Released: the frame goes, and the effect above mints a view link. A failed release still holds the browser, so
+  // Return control stays, unless the live page itself said the handoff ended.
+  const onRelease = async (ended = false) => {
     try {
       await release.mutateAsync(frame?.handoffId ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      if (!ended) return;
     }
-    await watch();
+    setFrame(null);
   };
   useEffect(() => {
-    handoffEndedRef.current = () => void (control && frame?.handoffId ? onRelease() : watch());
+    handoffEndedRef.current = () => void (control && frame?.handoffId ? onRelease(true) : setFrame(null));
   });
 
   const activity = browser?.activity ?? null;
@@ -199,8 +206,6 @@ export function SessionCloudBrowser({
   // The person is needed: the agent waits for them, or a captcha the browser could not pass.
   const needsYou = activity?.kind === 'waiting' || (!control && activity?.kind === 'captcha_failed');
   const ActivityIcon = needsYou ? WarningCircleIcon : InfoIcon;
-  // The agent waits for the person: Take control sits on the line that asks, and the header holds none.
-  const askInStrip = !!request && !control;
 
   const subtitle = browser
     ? [
@@ -215,29 +220,16 @@ export function SessionCloudBrowser({
   return (
     <div className="bg-background @container/cloudbrowser flex h-full min-h-0 min-w-0 flex-col">
       <div className={cn(SESSION_BAR_CLASS, 'gap-1 px-2')}>
-        <DetailSidebarToggle className="size-7" />
+        <DetailSidebarToggle />
         <BrowserIcon className="text-muted-foreground ml-1 size-3.5 shrink-0" />
         <span className="truncate text-sm font-medium">{t('title')}</span>
         {subtitle && <span className="text-muted-foreground hidden truncate text-xs @md/cloudbrowser:inline">{subtitle}</span>}
         <div className="flex-1" />
-        {live && !askInStrip && (
-          <div className="flex shrink-0 items-center pr-1">
-            <Button
-              variant={control ? 'secondary' : 'default'}
-              size="xs"
-              aria-pressed={control}
-              disabled={takeOver.isPending || release.isPending || heldElsewhere}
-              onClick={control ? onRelease : onTakeOver}
-            >
-              {control ? (request ? t('done') : t('returnControl')) : t('takeOver')}
-            </Button>
-          </div>
-        )}
         <ButtonGroup className="shrink-0">
           <Button
             variant="secondary"
             size="icon"
-            className="size-7"
+           
             disabled={!frame}
             aria-label={t('openTab')}
             onClick={() => frame && window.open(frame.url, '_blank', 'noopener,noreferrer')}
@@ -254,17 +246,19 @@ export function SessionCloudBrowser({
           data-slot="cloud-browser-activity"
           role="status"
           className={cn(
-            'bg-muted border-border flex h-8 shrink-0 items-center gap-2 border-b px-3 text-xs',
+            'bg-muted border-border flex h-10 shrink-0 items-center gap-2 border-b px-3 text-xs',
             needsYou ? 'text-foreground' : 'text-muted-foreground',
           )}
         >
           <ActivityIcon className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate">{activityLine}</span>
-          {askInStrip && (
-            <Button size="xs" className="shrink-0" disabled={takeOver.isPending} onClick={onTakeOver}>
-              {t('takeOver')}
-            </Button>
-          )}
+          <Button
+            aria-pressed={control}
+            disabled={takeOver.isPending || release.isPending || heldElsewhere}
+            onClick={control ? () => void onRelease() : onTakeOver}
+          >
+            {control ? (request ? t('done') : t('returnControl')) : t('takeOver')}
+          </Button>
         </div>
       )}
 
@@ -299,7 +293,7 @@ export function SessionCloudBrowser({
           </Centered>
         )}
         {error && (
-          <div role="alert" className="bg-background/95 text-destructive absolute inset-x-3 bottom-3 rounded-md border px-3 py-2 text-xs">
+          <div role="alert" className="bg-background/95 text-destructive absolute inset-x-3 bottom-3 rounded-lg border px-3 py-2 text-xs">
             {error}
           </div>
         )}

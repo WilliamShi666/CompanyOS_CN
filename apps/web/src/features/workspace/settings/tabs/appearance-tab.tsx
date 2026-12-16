@@ -31,7 +31,7 @@ import {
   ShuffleIcon,
 } from '@phosphor-icons/react';
 import { useTheme } from 'next-themes';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 
 import {
   CommandEmpty,
@@ -254,11 +254,11 @@ function DensityCard({
       aria-checked={isActive}
       data-density={option.id}
       onClick={onSelect}
-      className="group relative cursor-pointer rounded-md text-left"
+      className="group relative cursor-pointer rounded-lg text-left"
     >
       <div
         className={cn(
-          'bg-popover duration-moderate relative h-24 w-full overflow-hidden rounded-md border p-3 transition-colors',
+          'bg-popover duration-moderate relative h-24 w-full overflow-hidden rounded-lg border p-3 transition-colors',
           isActive ? 'border-primary/40' : 'border-border',
         )}
       >
@@ -338,7 +338,7 @@ const DARK_TERMINAL_OPTIONS = INTERFACE_THEME_OPTIONS.filter(
  * to the trigger's end edge because the trigger sits at the right of the
  * settings row.
  */
-function ThemePicker({
+const ThemePicker = memo(function ThemePicker({
   theme,
   themeChoice,
   onThemeChange,
@@ -382,7 +382,7 @@ function ThemePicker({
             <ThemeSwatch value={theme} choice={themeChoice} />
             <span className="truncate">{nameFor(optionFor(theme), copy)}</span>
           </span>
-          <CaretDownIcon className={cn(TRIGGER_CARET_CLASS, TRIGGER_ICON_SIZE.sm)} />
+          <CaretDownIcon className={cn(TRIGGER_CARET_CLASS, TRIGGER_ICON_SIZE.md)} />
         </button>
       </CommandPopoverTrigger>
       <CommandPopoverContent
@@ -400,27 +400,31 @@ function ThemePicker({
           '[&_[cmdk-group-heading]]:!text-muted-foreground [&_[cmdk-group-heading]]:!font-sans [&_[cmdk-group-heading]]:!font-medium [&_[cmdk-group-heading]]:!tracking-normal',
         )}
       >
-        <CommandInput compact placeholder={copy.themeSearch.placeholder} />
-        <CommandList className="max-h-[360px]">
-          <CommandEmpty>{copy.themeSearch.empty}</CommandEmpty>
-          <CommandGroup>{row(optionFor('system'))}</CommandGroup>
-          <CommandSeparator />
-          <CommandGroup heading={copy.themeGroups.kortix}>
-            {KORTIX_OPTIONS.map((option) => row(option))}
-          </CommandGroup>
-          <CommandSeparator />
-          <CommandGroup heading={copy.themeGroups.lightThemes}>
-            {LIGHT_TERMINAL_OPTIONS.map((option) => row(option))}
-          </CommandGroup>
-          <CommandSeparator />
-          <CommandGroup heading={copy.themeGroups.darkThemes}>
-            {DARK_TERMINAL_OPTIONS.map((option) => row(option))}
-          </CommandGroup>
-        </CommandList>
+        {open ? (
+          <>
+            <CommandInput compact placeholder={copy.themeSearch.placeholder} />
+            <CommandList className="max-h-[360px]">
+              <CommandEmpty>{copy.themeSearch.empty}</CommandEmpty>
+              <CommandGroup>{row(optionFor('system'))}</CommandGroup>
+              <CommandSeparator />
+              <CommandGroup heading={copy.themeGroups.kortix}>
+                {KORTIX_OPTIONS.map((option) => row(option))}
+              </CommandGroup>
+              <CommandSeparator />
+              <CommandGroup heading={copy.themeGroups.lightThemes}>
+                {LIGHT_TERMINAL_OPTIONS.map((option) => row(option))}
+              </CommandGroup>
+              <CommandSeparator />
+              <CommandGroup heading={copy.themeGroups.darkThemes}>
+                {DARK_TERMINAL_OPTIONS.map((option) => row(option))}
+              </CommandGroup>
+            </CommandList>
+          </>
+        ) : null}
       </CommandPopoverContent>
     </CommandPopover>
   );
-}
+});
 
 /** Presentational only — no hooks, no store read. Every prop is optional with
  *  a safe default so the bare `<AppearanceTabView />` renders every section. */
@@ -541,7 +545,7 @@ export function AppearanceTabView({
                     <Button
                       type="button"
                       variant="secondary"
-                      size="icon-xs"
+                      size="icon"
                       aria-label={`${copy.custom.editColors}: ${copy.wallpapers[wp.id]}`}
                       className={cn(
                         'duration-moderate absolute top-1.5 right-1.5 transition-opacity focus-visible:opacity-100 group-hover/card:opacity-100 data-[state=open]:opacity-100',
@@ -563,7 +567,7 @@ export function AppearanceTabView({
                 <Button
                   type="button"
                   variant="secondary"
-                  size="icon-xs"
+                  size="icon"
                   aria-label={copy.custom.shuffle}
                   className="absolute top-1.5 left-1.5"
                   onClick={() => {
@@ -594,7 +598,7 @@ export function AppearanceTabView({
                   <Button
                     type="button"
                     variant="secondary"
-                    size="icon-xs"
+                    size="icon"
                     aria-label={copy.custom.editColors}
                     className="absolute top-1.5 right-1.5"
                     onClick={() => onWallpaperSelect('custom')}

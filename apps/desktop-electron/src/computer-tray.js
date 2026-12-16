@@ -13,6 +13,7 @@ const {
   dialog,
   nativeImage,
   net,
+  powerMonitor,
   shell,
   systemPreferences,
 } = require('electron');
@@ -24,7 +25,9 @@ const { isApprovalDialogPath } = require('./nav-rules');
 const { getLocale, t } = require('./i18n');
 
 const FULL_REFRESH_MS = 60_000;
+const STEADY_ONLINE_REFRESH_MS = 5 * 60_000;
 const STATE_POLL_MS = 5_000;
+const HEARTBEAT_MS = 15_000;
 /** R5: a service that stops while the app runs is repaired, at most this often. */
 const REPAIR_EVERY_MS = 5 * 60_000;
 /** The approval page polls every 2 s; closing it right after Approve must not cancel the pairing. */
@@ -146,13 +149,43 @@ function setupComputer(deps) {
     }
   }
 
+  function isSteadyStateOnline(s) {
+    return Boolean(s?.paired && s.state === 'online' && s.serviceActive && !s.paused && !s.needsRepair);
+  }
+
+  let stopped = false;
+  let suspended = false;
+  let screenLocked = false;
+  let statePollTimer = null;
+  let fullRefreshTimer = null;
+  let heartbeatTimer = null;
+
+  const isPollingPaused = () => stopped || suspended || screenLocked;
+  const isHeartbeatPaused = () => stopped || suspended;
+
+  function scheduleNextFullRefresh() {
+    if (fullRefreshTimer) {
+      clearTimeout(fullRefreshTimer);
+      fullRefreshTimer = null;
+    }
+    if (isPollingPaused() || status?.paired !== true) return;
+    const delay = isSteadyStateOnline(status) ? STEADY_ONLINE_REFRESH_MS : FULL_REFRESH_MS;
+    fullRefreshTimer = setTimeout(() => {
+      fullRefreshTimer = null;
+      if (!isPollingPaused() && status?.paired === true) void refresh();
+    }, delay);
+  }
+
   function refresh() {
     refreshing ??= readStatus()
       .then((next) => {
+        const becamePaired = status?.paired !== true && next?.paired === true;
         status = next;
         renderTraySafely();
+        if (becamePaired) void touchDesktopAppHeartbeat();
         if (next?.needsRepair) void repairService();
         followPrompt(next);
+        scheduleNextFullRefresh();
         return next;
       })
       .finally(() => {
@@ -163,8 +196,23 @@ function setupComputer(deps) {
 
   /* ─── Agent home: desktop-app.json and file watch ────────────────────── */
 
-  const watchedDirs = new Set();
+  /** @type {import('node:fs').FSWatcher | null} */
+  let activeWatcher = null;
+  /** @type {string | null} */
+  let watchedDir = null;
   const mtimes = new Map();
+
+  function closeWatcher() {
+    if (activeWatcher) {
+      try {
+        activeWatcher.close();
+      } catch {
+        /* ignore */
+      }
+      activeWatcher = null;
+    }
+    watchedDir = null;
+  }
 
   /**
    * A translocated or disk-image copy runs from a path that disappears; a
@@ -190,44 +238,70 @@ function setupComputer(deps) {
     } catch (error) {
       console.warn(`[kortix] could not record the app for access prompts: ${error}`);
     }
-    if (watchedDirs.has(agentDir)) return;
-    watchedDirs.add(agentDir);
+    if (watchedDir === agentDir && activeWatcher) return;
+    closeWatcher();
+    mtimes.clear();
     try {
-      fs.watch(agentDir, { persistent: false }, (_event, file) => {
+      activeWatcher = fs.watch(agentDir, { persistent: false }, (_event, file) => {
         if (!file || WATCHED_FILES.includes(String(file))) checkFiles();
       });
+      watchedDir = agentDir;
     } catch {
       /* directory missing: the poll covers it */
     }
   }
 
+  // Heartbeat: the agent treats a desktop-app.json older than 30 s as "app
+  // not running", so a reused pid after a reboot does not block the launch.
+  // Decoupled from the 5 s stat poll and runs every 15 s only while paired.
+  // Stays active while screen-locked (machine awake) so agent-tunnel never
+  // spawns a duplicate cold Electron instance; pauses only on suspend/quit.
+  async function touchDesktopAppHeartbeat() {
+    if (!ctx || isHeartbeatPaused() || status?.paired !== true) return;
+    const now = new Date();
+    await fs.promises
+      .utimes(path.join(ctx.agentDir, 'desktop-app.json'), now, now)
+      .catch(() => {});
+  }
+
   // fs.watch reports a change at once where the platform supports it; the
   // mtime poll covers the rest, including a directory that does not exist yet.
-  function checkFiles() {
-    if (!ctx) return;
-    let changed = false;
-    for (const name of WATCHED_FILES) {
-      let mtime = 0;
-      try {
-        mtime = fs.statSync(path.join(ctx.agentDir, name)).mtimeMs;
-      } catch {
-        /* not written */
-      }
-      if (mtimes.get(name) !== mtime) {
-        mtimes.set(name, mtime);
-        changed = true;
-      }
+  // Async I/O keeps the Electron main process event loop unblocked.
+  let checkingFiles = false;
+  let recheckFiles = false;
+  async function checkFiles() {
+    if (!ctx || stopped || suspended) return;
+    if (checkingFiles) {
+      recheckFiles = true;
+      return;
     }
-    // Heartbeat: the agent treats a desktop-app.json older than 30 s as "app
-    // not running", so a reused pid after a reboot does not block the launch.
+    checkingFiles = true;
     try {
-      const now = new Date();
-      fs.utimesSync(path.join(ctx.agentDir, 'desktop-app.json'), now, now);
-    } catch {
-      /* not recorded */
+      let changed = false;
+      const stats = await Promise.all(
+        WATCHED_FILES.map((name) =>
+          fs.promises
+            .stat(path.join(ctx.agentDir, name))
+            .then((st) => st.mtimeMs)
+            .catch(() => 0),
+        ),
+      );
+      for (let i = 0; i < WATCHED_FILES.length; i++) {
+        const name = WATCHED_FILES[i];
+        const mtime = stats[i];
+        if (mtimes.get(name) !== mtime) {
+          mtimes.set(name, mtime);
+          changed = true;
+        }
+      }
+      if (changed && !stopped && !suspended) void refresh();
+    } finally {
+      checkingFiles = false;
+      if (recheckFiles) {
+        recheckFiles = false;
+        if (!stopped && !suspended) void checkFiles();
+      }
     }
-    if (!changed) return;
-    void refresh();
   }
 
   /* ─── Access prompt (A4) ─────────────────────────────────────────────── */
@@ -353,8 +427,10 @@ function setupComputer(deps) {
     toggleKeepAwake: () => void setAccess({ keepAwake: !status?.access?.keepAwake }).catch((e) => dialog.showErrorBox('Kortix', String(e))),
     logs: () => void openLogs().catch((e) => dialog.showErrorBox('Kortix', String(e))),
     toggleLogin: () => {
-      app.setLoginItemSettings({ openAtLogin: !app.getLoginItemSettings().openAtLogin });
-      renderTraySafely();
+      const next = !app.getLoginItemSettings().openAtLogin;
+      app.setLoginItemSettings({ openAtLogin: next });
+      openAtLoginCache = next;
+      renderTraySafely({ forceLoginRead: true });
     },
     disconnect: async () => {
       const { response } = await dialog.showMessageBox({
@@ -378,26 +454,58 @@ function setupComputer(deps) {
     quit: () => app.quit(),
   };
 
-  function renderTray() {
+  let lastTraySignature = null;
+  let openAtLoginCache = null;
+
+  function trayStateSignature(s, openAtLogin, locale) {
+    const access = s?.access ?? null;
+    const now = Date.now();
+    const grantedActive = Boolean(
+      access?.mode === 'ask' && access?.grantedUntil && Date.parse(access.grantedUntil) > now,
+    );
+    return JSON.stringify([
+      Boolean(s?.paired),
+      Boolean(s?.paused),
+      s?.state ?? null,
+      Boolean(s?.serviceActive),
+      access?.mode ?? 'always',
+      grantedActive ? access.grantedUntil : null,
+      Boolean(access?.keepAwake),
+      Boolean(access?.keepAwakeSupported),
+      openAtLogin,
+      locale,
+    ]);
+  }
+
+  function renderTray({ forceLoginRead = false } = {}) {
     if (!status?.paired) {
       tray?.destroy();
       tray = null;
+      lastTraySignature = null;
       return;
     }
+    const loginItemSupported = process.platform === 'darwin' || process.platform === 'win32';
+    if (!tray || forceLoginRead || openAtLoginCache === null) {
+      openAtLoginCache = loginItemSupported ? app.getLoginItemSettings().openAtLogin : false;
+    }
+    const locale = getLocale();
+    const signature = trayStateSignature(status, openAtLoginCache, locale);
+    if (tray && signature === lastTraySignature) return;
+
     if (!tray) {
       tray = new Tray(trayIcon());
       // Windows and Linux: a left click opens the app; the menu is on right click.
       if (process.platform !== 'darwin') tray.on('click', actions.open);
     }
-    const locale = getLocale();
+    lastTraySignature = signature;
     tray.setToolTip(`Kortix — ${computer.statusLabel(status, locale)}`);
     tray.setContextMenu(
       Menu.buildFromTemplate(
         computer.trayMenuTemplate(
           status,
           {
-            openAtLogin: app.getLoginItemSettings().openAtLogin,
-            loginItemSupported: process.platform === 'darwin' || process.platform === 'win32',
+            openAtLogin: openAtLoginCache,
+            loginItemSupported,
             locale,
           },
           actions,
@@ -406,9 +514,9 @@ function setupComputer(deps) {
     );
   }
 
-  function renderTraySafely() {
+  function renderTraySafely(options) {
     try {
-      renderTray();
+      renderTray(options);
     } catch (error) {
       console.warn(`[kortix] tray update failed: ${error}`);
     }
@@ -742,6 +850,45 @@ function setupComputer(deps) {
     }
   }
 
+  function startPollingTimers() {
+    if (isPollingPaused()) return;
+    if (!statePollTimer) statePollTimer = setInterval(checkFiles, STATE_POLL_MS);
+    scheduleNextFullRefresh();
+  }
+
+  function stopPollingTimers() {
+    if (statePollTimer) {
+      clearInterval(statePollTimer);
+      statePollTimer = null;
+    }
+    if (fullRefreshTimer) {
+      clearTimeout(fullRefreshTimer);
+      fullRefreshTimer = null;
+    }
+  }
+
+  function startHeartbeatTimer() {
+    if (isHeartbeatPaused()) return;
+    if (!heartbeatTimer) heartbeatTimer = setInterval(() => void touchDesktopAppHeartbeat(), HEARTBEAT_MS);
+  }
+
+  function stopHeartbeatTimer() {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  }
+
+  function startTimers() {
+    startPollingTimers();
+    startHeartbeatTimer();
+  }
+
+  function stopTimers() {
+    stopPollingTimers();
+    stopHeartbeatTimer();
+  }
+
   function start() {
     const appOrigin = new URL(deps.appUrl()).origin;
     try {
@@ -763,8 +910,55 @@ function setupComputer(deps) {
         console.warn(`[kortix] computer setup: ${error instanceof Error ? error.message : error}`);
         void refresh();
       });
-    setInterval(checkFiles, STATE_POLL_MS);
-    setInterval(() => void refresh(), FULL_REFRESH_MS);
+
+    startTimers();
+
+    const onSuspend = () => {
+      if (suspended || stopped) return;
+      suspended = true;
+      stopTimers();
+    };
+    const onResume = () => {
+      if (!suspended || stopped) return;
+      suspended = false;
+      startHeartbeatTimer();
+      if (status?.paired === true) void touchDesktopAppHeartbeat();
+      if (!screenLocked) {
+        startPollingTimers();
+        void checkFiles();
+        if (status?.paired === true) void refresh();
+      }
+    };
+    const onLockScreen = () => {
+      if (screenLocked || stopped) return;
+      screenLocked = true;
+      stopPollingTimers();
+    };
+    const onUnlockScreen = () => {
+      if (!screenLocked || stopped) return;
+      screenLocked = false;
+      if (!suspended) {
+        startPollingTimers();
+        void checkFiles();
+        if (status?.paired === true) {
+          void touchDesktopAppHeartbeat();
+          void refresh();
+        }
+      }
+    };
+    powerMonitor?.on?.('suspend', onSuspend);
+    powerMonitor?.on?.('lock-screen', onLockScreen);
+    powerMonitor?.on?.('resume', onResume);
+    powerMonitor?.on?.('unlock-screen', onUnlockScreen);
+    app.once('will-quit', () => {
+      stopped = true;
+      stopTimers();
+      closeWatcher();
+      powerMonitor?.removeListener?.('suspend', onSuspend);
+      powerMonitor?.removeListener?.('lock-screen', onLockScreen);
+      powerMonitor?.removeListener?.('resume', onResume);
+      powerMonitor?.removeListener?.('unlock-screen', onUnlockScreen);
+    });
   }
 
   return {

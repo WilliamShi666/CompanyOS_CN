@@ -71,6 +71,7 @@ import { beforeAnswerEnds } from './answer-end';
 import { PushBody, type PackRead } from './push-body';
 import { pushBufferHeld, PUSH_BUFFER_RETRY_AFTER_SECONDS } from './push-buffer-budget';
 import { resolveFeatureFlag } from '../feature-flags/registry';
+import { decideAgentBoundaryFor } from '../connectors/project-policies';
 import {
   MAX_CHECKED_PUSH_BYTES,
   autoMergeAfterPush,
@@ -131,6 +132,11 @@ const projectParam = z.object({
 function unauthorized(c: Context<AppEnv>, message: string) {
   c.header('WWW-Authenticate', 'Basic realm="Kortix Git"');
   return c.text(message, 401);
+}
+
+/** A refusal's stable code (`git_needs_manage`, owner decision M1) as `X-Kortix-Error-Code`; none otherwise. */
+function refusalCodeHeader(auth: Extract<GitProxyAuth, { ok: false }>): Record<string, string> {
+  return auth.code ? { 'X-Kortix-Error-Code': auth.code } : {};
 }
 
 function validProjectIdOrResponse(c: Context<AppEnv>, raw: string): string | Response {
@@ -205,7 +211,7 @@ async function forward(c: Context<AppEnv>, projectId: string, scope: GitScope, s
     if (auth.status === 401) return unauthorized(c, auth.message);
     return new Response(auth.message, {
       status: auth.status,
-      headers: { 'Content-Type': 'text/plain; charset=UTF-8' },
+      headers: { 'Content-Type': 'text/plain; charset=UTF-8', ...refusalCodeHeader(auth) },
     });
   }
   return forwardAuthorized(c, auth, scope, suffix, c.req.raw.body);
@@ -681,6 +687,25 @@ async function gateReceivePack(
       });
     }
   }
+  // A push to the default branch lands without a merge, so nothing checks
+  // whose config it changes: an agent pushes it only when it may configure
+  // every agent (`kortix.@agents`). Otherwise its own branch and a change
+  // request, whose merge checks each agent it changes. The agent is the one
+  // the credential acts as: a session token, or a workspace key minted for it.
+  const actingGrant = refCaller.agentGrant?.agent ? refCaller.agentGrant : (auth.actingAgentGrant ?? null);
+  if (denials.length === 0 && toDefault.length > 0 && actingGrant?.agent) {
+    const boundary = await decideAgentBoundaryFor(auth.project.projectId, actingGrant, ['*']);
+    if (boundary.action !== 'always_run') {
+      for (const u of parsed.updates) {
+        denials.push({
+          ref: u.ref,
+          reason: u.ref === defaultRef
+            ? `pushing ${auth.project.defaultBranch} could change another agent's config unchecked; push your own branch and open a change request`
+            : `not pushed: ${auth.project.defaultBranch} was refused`,
+        });
+      }
+    }
+  }
   // The checks below read the pack: a push to the default branch, and any
   // push to a workspace served from its config volume, is buffered (up to
   // MAX_CHECKED_PUSH_BYTES, under the pack buffer budget), once.
@@ -969,7 +994,7 @@ gitProxyApp.openapi(
     const auth = await authorize(c, projectId, 'read');
     if (!auth.ok) {
       if (auth.status === 401) return unauthorized(c, auth.message);
-      return c.text(auth.message, auth.status as 403 | 404);
+      return c.text(auth.message, auth.status as 403 | 404, refusalCodeHeader(auth));
     }
     const res = await forwardAuthorized(c, auth, 'read', '/git-upload-pack', c.req.raw.body);
     annotateGitTransfer({
@@ -1022,7 +1047,7 @@ gitProxyApp.openapi(
     const auth = await authorize(c, projectId, 'read');
     if (!auth.ok) {
       if (auth.status === 401) return unauthorized(c, auth.message);
-      return c.text(auth.message, auth.status === 404 ? 404 : 403);
+      return c.text(auth.message, auth.status === 404 ? 404 : 403, refusalCodeHeader(auth));
     }
     if (!projectSnapshotStorageConfigured()) {
       return c.json({ error: 'project snapshot storage is not configured' }, 503);
@@ -1065,7 +1090,7 @@ gitProxyApp.openapi(
     const auth = await authorize(c, projectId, 'write');
     if (!auth.ok) {
       if (auth.status === 401) return unauthorized(c, auth.message);
-      return c.text(auth.message, auth.status as 403 | 404);
+      return c.text(auth.message, auth.status as 403 | 404, refusalCodeHeader(auth));
     }
     // The ref-scope resolver reads the agent grant off the request context, the
     // same slot the ordinary auth middleware fills on every non-git route. This

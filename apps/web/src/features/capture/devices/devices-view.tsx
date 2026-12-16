@@ -101,7 +101,6 @@ export function DevicesView({ accountId }: { accountId: string }) {
         <>
           <Button
             variant="ghost"
-            size="sm"
             className="text-muted-foreground gap-1.5"
             onClick={() => setApiOpen(true)}
           >
@@ -112,7 +111,6 @@ export function DevicesView({ accountId }: { accountId: string }) {
           {area.canManage ? (
             <Button
               variant="outline"
-              size="sm"
               className="gap-1.5"
               onClick={() => setRolloutOpen(true)}
             >
@@ -123,7 +121,7 @@ export function DevicesView({ accountId }: { accountId: string }) {
           {/* Kortix Capture is its own app: a person installs it and signs in, or IT rolls it out. */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="sm" className="gap-1.5">
+              <Button className="gap-1.5">
                 <DownloadSimpleIcon className="size-3.5 shrink-0" />
                 {t('getCapture')}
               </Button>
@@ -171,7 +169,7 @@ export function DevicesView({ accountId }: { accountId: string }) {
       {query.isLoading ? (
         <div className="space-y-2" aria-busy>
           {Array.from({ length: 5 }).map((_, i) => (
-            <Skeleton key={i} className="h-12 rounded-md" />
+            <Skeleton key={i} className="h-12 rounded-lg" />
           ))}
         </div>
       ) : query.isError ? (
@@ -179,7 +177,7 @@ export function DevicesView({ accountId }: { accountId: string }) {
           size="sm"
           title={t('loadFailed')}
           action={
-            <Button variant="outline" size="sm" onClick={() => query.refetch()}>
+            <Button variant="outline" onClick={() => query.refetch()}>
               {t('tryAgain')}
             </Button>
           }
@@ -249,7 +247,7 @@ function FleetHealth({
             aria-pressed={active === bucket}
             onClick={() => onPick(active === bucket ? null : bucket)}
             className={cn(
-              'hover:bg-muted flex items-center gap-1.5 rounded-md px-1.5 py-0.5 tabular-nums transition-colors',
+              'hover:bg-muted flex items-center gap-1.5 rounded-lg px-1.5 py-0.5 tabular-nums transition-colors',
               active === bucket ? 'bg-muted text-foreground' : 'text-foreground',
             )}
           >

@@ -71,7 +71,7 @@ export function isAdminNavActive(pathname: string | null, href: string): boolean
  * `SidebarMenuButton`s with tooltips.
  *
  * `variant="sidebar"` (flush), NOT `inset`. `inset` gives the content a
- * `rounded-xl shadow-sm` floating card — the drop shadow and rounded corner Jay
+ * `rounded-2xl shadow-sm` floating card — the drop shadow and rounded corner Jay
  * flagged. Flush has neither: the seam is the panel's own `border-r`, and the
  * collapsed peek is still a floating flyout (that geometry is variant-agnostic,
  * applied only while peeking).
@@ -95,7 +95,7 @@ export function AdminSidebar() {
               href={PROJECT_LANDING_PATH}
               prefetch
               aria-label={tI18nComplete.raw('texta6989680b352')}
-              className="focus-visible:ring-ring flex items-center rounded-md px-1 outline-none focus-visible:ring-2"
+              className="focus-visible:ring-ring flex items-center rounded-lg px-1 outline-none focus-visible:ring-2"
               onClick={() => setOpenMobile(false)}
             >
               <KortixLogo variant="brandmark" size={16} className="text-foreground" />

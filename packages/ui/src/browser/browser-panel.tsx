@@ -516,7 +516,7 @@ export function BrowserPanel({ tabId, projectId, projectSessionId, targetUrl }: 
                   : tI18nComplete('textfdf45589cf20', { value0: port })
               }
               action={
-                <Button variant="outline" size="sm" className="gap-1.5" onClick={handleRefresh}>
+                <Button variant="outline" className="gap-1.5" onClick={handleRefresh}>
                   <RefreshCw className="size-3.5 shrink-0" />
                   {tHardcodedUi.raw('i18nComplete.text942087cc2d41')}
                 </Button>

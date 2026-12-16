@@ -172,7 +172,7 @@ export function PrincipalHover({
   const t = useTranslations('spaces.profile');
   const canOpen = !!openProfile && !!profileParam(principal);
   return (
-    <HoverCard openDelay={400} closeDelay={120}>
+    <HoverCard>
       <HoverCardTrigger asChild>
         <button
           type="button"
@@ -187,7 +187,7 @@ export function PrincipalHover({
               : undefined
           }
           className={cn(
-            'focus-visible:ring-ring inline-flex max-w-full min-w-0 items-center rounded-sm text-left outline-none focus-visible:ring-2',
+            'focus-visible:ring-ring inline-flex max-w-full min-w-0 items-center rounded-md text-left outline-none focus-visible:ring-2',
             canOpen ? 'cursor-pointer' : 'cursor-default',
             className,
           )}
@@ -233,13 +233,13 @@ export function PrincipalRow({
   onOpened?: () => void;
 }) {
   return (
-    <li className={actions ? 'hover:bg-hover flex items-center rounded-md pr-1' : undefined}>
+    <li className={actions ? 'hover:bg-hover flex items-center rounded-lg pr-1' : undefined}>
       <PrincipalHover
         projectId={projectId}
         principal={principal}
         onOpened={onOpened}
         className={cn(
-          'flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1',
+          'flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1',
           actions ? 'flex-1' : 'hover:bg-hover',
         )}
       >
@@ -294,7 +294,7 @@ function AgentSummary({ projectId, name, onOpenProfile }: { projectId: string; n
     <div className="space-y-3 p-4">
       <div className="flex items-start gap-3">
         <span className="relative shrink-0">
-          <AgentMark slug={name} size={28} tile={40} className="rounded-md" />
+          <AgentMark slug={name} size={28} tile={40} className="rounded-lg" />
           {/* Only a real state earns a dot: a paused or switched-off agent. */}
           {paused || off ? (
             <span
@@ -329,7 +329,7 @@ function AgentSummary({ projectId, name, onOpenProfile }: { projectId: string; n
       </p>
       <div className="flex gap-2">
         {chatHref ? (
-          <Button variant="outline" size="sm" className="min-w-0 flex-1 gap-1.5" onClick={() => router.push(chatHref)}>
+          <Button variant="outline" className="min-w-0 flex-1 gap-1.5" onClick={() => router.push(chatHref)}>
             <ChatCircleIcon className="size-3.5 shrink-0" />
             {t('message')}
           </Button>
@@ -338,7 +338,7 @@ function AgentSummary({ projectId, name, onOpenProfile }: { projectId: string; n
           <Hint label={linkLabel} side="top">
             <Button
               variant="outline"
-              size="icon-base"
+              size="icon"
               aria-label={linkLabel}
               onClick={() => void copy(new URL(chatHref, window.location.origin).toString())}
             >
@@ -382,13 +382,13 @@ function PersonSummary({
         {message || onOpenProfile ? (
           <div className="flex gap-2">
             {message ? (
-              <Button variant="outline" size="sm" className="flex-1 gap-1.5" onClick={message}>
+              <Button variant="outline" className="flex-1 gap-1.5" onClick={message}>
                 <ChatCircleIcon className="size-3.5 shrink-0" />
                 {t('message')}
               </Button>
             ) : null}
             {onOpenProfile ? (
-              <Button variant={message ? 'ghost' : 'outline'} size="sm" className="flex-1" onClick={onOpenProfile}>
+              <Button variant={message ? 'ghost' : 'outline'} className="flex-1" onClick={onOpenProfile}>
                 {t('viewProfileShort')}
               </Button>
             ) : null}
@@ -415,7 +415,7 @@ export function ProfilePanel({ projectId, principal, onClose }: { projectId: str
           <h2 className="text-sm font-medium">{t('heading')}</h2>
         </div>
         <Hint label={t('close')} side="bottom">
-          <Button variant="ghost" size="icon-base" aria-label={t('close')} onClick={onClose}>
+          <Button variant="ghost" size="icon" aria-label={t('close')} onClick={onClose}>
             <Close />
           </Button>
         </Hint>
@@ -450,7 +450,7 @@ function AgentProfile({ projectId, name }: { projectId: string; name: string }) 
   return (
     <div className="space-y-5 px-5 pb-6">
       <div className="flex flex-col items-center gap-2 pt-2 text-center">
-        <AgentMark slug={name} size={42} tile={56} className="rounded-md" />
+        <AgentMark slug={name} size={42} tile={56} className="rounded-lg" />
         <h3 className="text-lg font-semibold">{label}</h3>
         <p className="text-muted-foreground text-sm text-pretty">{agent?.description || t('agent')}</p>
       </div>
@@ -487,7 +487,7 @@ function PersonProfile({ projectId, principal }: { projectId: string; principal:
         {role ? <p className="text-muted-foreground text-sm">{role}</p> : null}
       </div>
       {message ? (
-        <Button variant="outline" size="sm" className="w-full gap-1.5" onClick={message}>
+        <Button variant="outline" className="w-full gap-1.5" onClick={message}>
           <ChatCircleIcon className="size-3.5 shrink-0" />
           {t('message')}
         </Button>
@@ -524,7 +524,7 @@ function SpaceLinkRow({ projectId, space, name, tag }: { projectId: string; spac
     <li>
       <Link
         href={href}
-        className="hover:bg-hover focus-visible:ring-ring flex min-h-9 items-center gap-2.5 rounded-md px-2 outline-none focus-visible:ring-2"
+        className="hover:bg-hover focus-visible:ring-ring flex min-h-9 items-center gap-2.5 rounded-lg px-2 outline-none focus-visible:ring-2"
       >
         <SpaceAvatar space={space} size="sm" label={name} projectId={projectId} />
         <span className="min-w-0 flex-1 truncate text-sm">{name}</span>

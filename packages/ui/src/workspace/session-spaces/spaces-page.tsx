@@ -3,7 +3,6 @@
 import type { ProjectSessionGroup } from '@kortix/sdk';
 import { useFeatureFlag, useWorkspaceSessionGroups } from '@kortix/sdk/react';
 import {
-  CaretDownIcon,
   DotsThreeIcon,
   LockSimpleIcon,
   MagnifyingGlassIcon,
@@ -17,17 +16,17 @@ import { useState, type ReactNode } from 'react';
 
 import { FeatureGateScreen } from '../../customize/shared/feature-gate-screen';
 import { useTranslations } from '../../i18n';
-import { ProjectPageHeader } from '../../internal/layout/project-page-header';
+import { SidebarToggle } from '../../internal/layout/sidebar-toggle';
 import { uiRoutes } from '../../lib/routes';
 import { cn } from '../../lib/utils';
 import { Button } from '../../primitives/button';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../primitives/collapsible';
 import { EmptyArt } from '../../primitives/empty-art';
 import { EmptyState } from '../../primitives/empty-state';
 import { ErrorState } from '../../primitives/error-state';
 import { ExpandableSearch } from '../../primitives/expandable-search';
 import { Skeleton } from '../../primitives/skeleton';
 import { SortMenu, useStoredSort } from '../../primitives/sort-menu';
+import { Tabs, TabsList, TabsTrigger } from '../../primitives/tabs';
 import { UiLink as Link, useUiRouter, useUiViewerId } from '../../providers/ui-provider';
 import { SpaceSettingsMenu } from './space-detail-page';
 import { SpaceFormModal } from './space-form-modal';
@@ -40,11 +39,15 @@ type SpaceSort = 'activity' | 'name' | 'created';
 const SORTS: SpaceSort[] = ['activity', 'name', 'created'];
 const SORT_STORAGE_KEY = 'kortix:spaces-sort';
 const SKELETON_KEYS = ['a', 'b', 'c', 'd', 'e'];
+type SpaceScope = 'all' | 'mine' | 'shared';
+const SCOPES: SpaceScope[] = ['all', 'mine', 'shared'];
+/** The Artifacts page's column: one centred width for the title, the toolbar and the list. */
+const PAGE = 'mx-auto w-full max-w-5xl px-4 md:px-10';
 
 /**
- * The workspace's Spaces (flag `session_groups`) as one list: a header bar
- * (sort, search, New space), then the spaces the viewer made and the spaces
- * shared with them, each a collapsible group of one-line rows.
+ * The workspace's Spaces (flag `session_groups`), laid out like the Artifacts page:
+ * a large title, a sticky toolbar (All / Yours / Shared with you, search, sort,
+ * New space), then one list of one-line rows.
  */
 export function SpacesPage({ projectId }: { projectId: string }) {
   const t = useTranslations('sessionSpaces');
@@ -55,6 +58,8 @@ export function SpacesPage({ projectId }: { projectId: string }) {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useStoredSort<SpaceSort>(SORT_STORAGE_KEY, SORTS, 'activity');
   const [creating, setCreating] = useState(false);
+  const [scope, setScope] = useState<SpaceScope>('all');
+  const [stuck, setStuck] = useState(false);
 
   if (flag.isLoading) return null;
   if (!flag.enabled) {
@@ -71,9 +76,9 @@ export function SpacesPage({ projectId }: { projectId: string }) {
       : spaces,
     sort,
   );
-  // Without a known viewer every space counts as theirs: one group, no empty "Shared" header.
-  const mine = shown.filter((space) => !viewerId || space.created_by === viewerId);
-  const shared = shown.filter((space) => viewerId && space.created_by !== viewerId);
+  // Without a known viewer every space counts as theirs.
+  const isMine = (space: ProjectSessionGroup) => !viewerId || space.created_by === viewerId;
+  const inScope = shown.filter((space) => (scope === 'all' ? true : scope === 'mine' ? isMine(space) : !isMine(space)));
   const open = (space: ProjectSessionGroup) => {
     const href = uiRoutes().sessionSpace?.(projectId, space.group_id);
     if (href) router.push(href);
@@ -84,6 +89,7 @@ export function SpacesPage({ projectId }: { projectId: string }) {
     if (href) router.push(`${href}?${SPACE_SETTINGS_PARAM}=general`);
   };
   const sortLabel = { activity: t('sortActivity'), name: t('sortName'), created: t('sortCreated') };
+  const scopeLabel = { all: t('scopeAll'), mine: t('yourSpaces'), shared: t('sharedWithYou') };
 
   let body: ReactNode;
   if (groups.isLoading) {
@@ -91,7 +97,7 @@ export function SpacesPage({ projectId }: { projectId: string }) {
       <ul aria-hidden className="space-y-1 px-3">
         {SKELETON_KEYS.map((key) => (
           <li key={key} className="flex h-11 items-center gap-3">
-            <Skeleton className="size-6 shrink-0 rounded-md py-0" />
+            <Skeleton className="size-6 shrink-0 rounded-lg py-0" />
             <Skeleton className="h-3.5 w-40 py-0" />
           </li>
         ))}
@@ -103,7 +109,7 @@ export function SpacesPage({ projectId }: { projectId: string }) {
         size="sm"
         title={t('loadFailed')}
         action={
-          <Button variant="outline" size="sm" onClick={() => void groups.refetch()}>
+          <Button variant="outline" onClick={() => void groups.refetch()}>
             {t('tryAgain')}
           </Button>
         }
@@ -111,86 +117,79 @@ export function SpacesPage({ projectId }: { projectId: string }) {
     );
   } else if (spaces.length === 0) {
     body = <EmptyState media={<EmptyArt icon={StackIcon} />} title={t('emptyTitle')} description={t('emptyDescription')} />;
-  } else if (shown.length === 0) {
+  } else if (inScope.length === 0) {
     body = (
       <EmptyState media={<EmptyArt icon={MagnifyingGlassIcon} />} title={t('noResultsTitle')} description={t('noResultsDescription')} />
     );
   } else {
     body = (
-      <div className="space-y-1">
-        {mine.length > 0 ? (
-          <SpaceGroup label={t('yourSpaces')} spaces={mine} projectId={projectId} onEdit={openSettings} />
-        ) : null}
-        {shared.length > 0 ? (
-          <SpaceGroup label={t('sharedWithYou')} spaces={shared} projectId={projectId} onEdit={openSettings} />
-        ) : null}
-      </div>
+      <ul className="-mx-2 flex flex-col">
+        {inScope.map((space) => (
+          <SpaceRow key={space.group_id} projectId={projectId} space={space} onEdit={() => openSettings(space)} />
+        ))}
+      </ul>
     );
   }
 
   return (
-    // Capped at the screen height so the header bar stays put and only the list scrolls.
-    <div className="bg-background flex h-svh max-h-svh min-h-0 flex-1 flex-col overflow-clip">
-      <ProjectPageHeader title={t('title')}>
-        {spaces.length > 0 ? (
-          <>
-            <ExpandableSearch
-              value={search}
-              onValueChange={setSearch}
-              label={t('searchPlaceholder')}
-              size="sm"
-              buttonVariant="outline"
-              className="w-40 sm:w-56"
-            />
-            <SortMenu
-              value={sort}
-              onValueChange={setSort}
-              options={SORTS.map((mode) => ({ value: mode, label: sortLabel[mode] }))}
-              label={t('sortBy', { mode: sortLabel[sort] })}
-            />
-          </>
-        ) : null}
-        <Button size="sm" className="gap-1.5" onClick={() => setCreating(true)}>
-          <PlusIcon className="size-3.5 shrink-0" />
-          <span className="hidden sm:inline">{t('newSpace')}</span>
-        </Button>
-      </ProjectPageHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 sm:px-3">{body}</div>
+    <div className="bg-background relative flex h-svh max-h-svh min-h-0 flex-1 flex-col overflow-hidden">
+      {/* No header bar: the page title is the heading, and the sidebar opener floats in the
+          page's top-left corner (shown only while the sidebar is hidden), as on Artifacts. */}
+      <div className="absolute start-3 top-2 z-20">
+        <SidebarToggle />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto" onScroll={(event) => setStuck(event.currentTarget.scrollTop > 64)}>
+        <div className={cn(PAGE, 'pt-14 pb-1')}>
+          <h1 className="text-foreground text-2xl font-medium tracking-tight">{t('title')}</h1>
+        </div>
+        <div
+          data-stuck={stuck || undefined}
+          className="group/bar bg-background data-[stuck]:border-border sticky top-0 z-10 border-b border-transparent transition-colors duration-(--duration-fast)"
+        >
+          <div className={cn(PAGE, 'flex min-h-12 items-center gap-x-3 gap-y-1.5 py-2 max-sm:flex-wrap max-md:group-data-[stuck]/bar:ps-12')}>
+            {spaces.length > 0 ? (
+              <Tabs value={scope} onValueChange={(next) => setScope(next as SpaceScope)} className="min-w-0 shrink-[4]">
+                <div className="[scrollbar-width:none] overflow-x-auto">
+                  <TabsList type="secondary" size="sm" aria-label={t('title')} className="w-max">
+                    {SCOPES.map((value) => (
+                      <TabsTrigger key={value} value={value}>
+                        {scopeLabel[value]}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </div>
+              </Tabs>
+            ) : null}
+            <div className="ms-auto flex min-w-0 items-center gap-1">
+              {spaces.length > 0 ? (
+                <>
+                  <ExpandableSearch
+                    value={search}
+                    onValueChange={setSearch}
+                    label={t('searchPlaceholder')}
+                    size="sm"
+                    className="w-40 sm:w-56"
+                  />
+                  <SortMenu
+                    value={sort}
+                    onValueChange={setSort}
+                    variant="ghost"
+                    options={SORTS.map((mode) => ({ value: mode, label: sortLabel[mode] }))}
+                    label={t('sortBy', { mode: sortLabel[sort] })}
+                  />
+                </>
+              ) : null}
+              <Button className="ms-1" onClick={() => setCreating(true)}>
+                <PlusIcon className="shrink-0" />
+                <span className="hidden sm:inline">{t('newSpace')}</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+        <div className={cn(PAGE, 'pt-4 pb-20')}>{body}</div>
+      </div>
       <SpaceFormModal projectId={projectId} space={null} open={creating} onOpenChange={setCreating} onSaved={open} />
     </div>
-  );
-}
-
-/** A filled header that folds its rows away, with how many it holds. */
-function SpaceGroup({
-  label,
-  spaces,
-  projectId,
-  onEdit,
-}: {
-  label: string;
-  spaces: ProjectSessionGroup[];
-  projectId: string;
-  onEdit: (space: ProjectSessionGroup) => void;
-}) {
-  return (
-    <Collapsible defaultOpen>
-      <CollapsibleTrigger className="group/trigger bg-muted/60 text-muted-foreground hover:text-foreground duration-fast flex h-9 w-full items-center gap-2 rounded-md px-3 text-sm transition-colors">
-        <span className="truncate">{label}</span>
-        <span className="text-muted-foreground tabular-nums">{spaces.length}</span>
-        <CaretDownIcon
-          aria-hidden
-          className="duration-fast ml-auto size-3.5 shrink-0 transition-transform ease-out group-data-[state=closed]/trigger:-rotate-90"
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <ul className="py-1">
-          {spaces.map((space) => (
-            <SpaceRow key={space.group_id} projectId={projectId} space={space} onEdit={() => onEdit(space)} />
-          ))}
-        </ul>
-      </CollapsibleContent>
-    </Collapsible>
   );
 }
 
@@ -210,11 +209,11 @@ function SpaceRow({ projectId, space, onEdit }: { projectId: string; space: Proj
   else if (audience.kind === 'private') access = { icon: <LockSimpleIcon className="size-3.5" />, label: t('private') };
   else access = { icon: <UsersIcon className="size-3.5" />, label: t('sharedShort') };
   return (
-    <li className="group/row hover:bg-hover focus-within:bg-hover duration-fast flex items-center rounded-md pr-2 transition-colors">
+    <li className="group/row hover:bg-hover focus-within:bg-hover duration-fast flex items-center rounded-lg pr-2 transition-colors">
       <Link
         href={href}
         prefetch
-        className="focus-visible:ring-ring flex h-11 min-w-0 flex-1 items-center gap-3 rounded-md px-3 outline-none focus-visible:ring-2"
+        className="focus-visible:ring-ring flex h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 outline-none focus-visible:ring-2"
       >
         <SpaceIconBare space={space} className="size-5 text-base" />
         <span className="text-foreground min-w-0 flex-1 truncate text-sm first-letter:uppercase">{space.name}</span>
@@ -229,7 +228,7 @@ function SpaceRow({ projectId, space, onEdit }: { projectId: string; space: Proj
         </span>
         <span className="text-muted-foreground w-28 shrink-0 text-right text-xs whitespace-nowrap tabular-nums">{when}</span>
       </Link>
-      <span className="ml-1 flex w-7 shrink-0 items-center justify-center">
+      <span className="ml-1 flex w-8 shrink-0 items-center justify-center">
         {space.can_manage === true ? (
           <SpaceSettingsMenu
             projectId={projectId}
@@ -238,7 +237,7 @@ function SpaceRow({ projectId, space, onEdit }: { projectId: string; space: Proj
             trigger={
               <Button
                 variant="ghost"
-                size="icon-xs"
+                size="icon"
                 aria-label={t('options')}
                 className="text-muted-foreground hover:text-foreground duration-fast opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100 data-[state=open]:opacity-100"
               >

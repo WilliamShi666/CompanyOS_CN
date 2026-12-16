@@ -14,6 +14,8 @@ import type { ChangeRequest, ChangeRequestStatus } from '../api/change-requests'
 import { useProjectContext } from '../context';
 import { useChangeRequestPages, usePrefetchChangeRequest } from '../hooks/use-change-requests';
 import { ChangeRequestDetailDialog } from './change-request-detail-dialog';
+import { RiskBadge } from './risk-badge';
+import { changeRequestRisk } from '../risk-copy';
 import { OpenChangeRequestDialog } from './open-change-request-dialog';
 import {
   groupByDate,
@@ -129,7 +131,7 @@ export function ChangeRequestsPanel({ open = false, onClose }: ChangeRequestsPan
           <Hint label={tI18nComplete.raw('texte16e6a752599')} side="bottom">
             <Button
               variant="ghost"
-              size="icon-sm"
+              size="icon"
               aria-label={tI18nComplete.raw('texte16e6a752599')}
               onClick={() => setOpenDialogShown(true)}
               className="text-muted-foreground hover:text-foreground active:scale-[0.96]"
@@ -181,7 +183,6 @@ export function ChangeRequestsPanel({ open = false, onClose }: ChangeRequestsPan
             action={
               status === 'open' ? (
                 <Button
-                  size="sm"
                   variant="outline"
                   className="gap-1.5"
                   onClick={() => setOpenDialogShown(true)}
@@ -227,6 +228,12 @@ export function ChangeRequestsPanel({ open = false, onClose }: ChangeRequestsPan
                         className="text-muted-foreground mt-0.5 flex items-center gap-1.5 text-xs"
                         title={fullTimestampFormat.format(tsFromCr(cr))}
                       >
+                        {cr.status === 'open' && changeRequestRisk(cr) ? (
+                          <>
+                            <RiskBadge risk={changeRequestRisk(cr)?.level} className="shrink-0" />
+                            <span aria-hidden>·</span>
+                          </>
+                        ) : null}
                         <span className="truncate">{crTimeLabel(cr)}</span>
                         <span className="text-muted-foreground" aria-hidden>
                           ·
@@ -244,7 +251,6 @@ export function ChangeRequestsPanel({ open = false, onClose }: ChangeRequestsPan
               <div className="flex justify-center pt-2">
                 <Button
                   variant="outline"
-                  size="sm"
                   disabled={isFetchingNextPage}
                   onClick={() => void fetchNextPage()}
                 >

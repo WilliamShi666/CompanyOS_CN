@@ -72,7 +72,7 @@ function ChatGptConnectionButton({
 
   return (
     <div className={cn(className)}>
-      <Button size="sm" className="active:scale-[0.96]" onClick={() => setOpen(true)}>
+      <Button className="active:scale-[0.96]" onClick={() => setOpen(true)}>
         {t(action === 'reconnect' ? 'reconnectChatGpt' : 'connectChatGpt')}
       </Button>
       <ProviderAccountsModal projectId={projectId} providerId="codex" open={open} onOpenChange={setOpen} />

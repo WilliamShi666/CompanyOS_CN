@@ -46,6 +46,7 @@ import { createAccountToken } from '../../repositories/account-tokens';
 import { config } from '../../config';
 import { emitIntegrationEvent, INTEGRATION_EVENTS_QUEUE } from '../../integrations/event-inbox';
 import { connectorConnectionIsConnected } from '../../projects/lib/session-connector-bindings';
+import * as connectorSync from '../../connectors/sync';
 import { db } from '../../shared/db';
 import { logger } from '../../lib/logger';
 import { config as appConfig } from '../../config';
@@ -1997,15 +1998,16 @@ describe('Telegram files — migrated PostgreSQL', () => {
     await bindChat(6004);
     const pdf = new TextEncoder().encode('%PDF-1.4 synthetic');
     stored.set('voice-1', { bytes: new Uint8Array([0x4f, 0x67, 0x67, 0x53]) });
-    const documents: Array<[string, string | undefined]> = [
-      ['$(id) rapport.pdf', 'application/pdf'],
-      ['отчёт.pdf', 'application/pdf'],
-      ['notes.TXT', 'text/plain'],
-      ['scan.backup-2026', 'application/pdf'],
-      ['README', undefined],
+    const note = new TextEncoder().encode('synthetic note');
+    const documents: Array<[string, string | undefined, Uint8Array<ArrayBuffer>]> = [
+      ['$(id) rapport.pdf', 'application/pdf', pdf],
+      ['отчёт.pdf', 'application/pdf', pdf],
+      ['notes.TXT', 'text/plain', note],
+      ['scan.backup-2026', 'application/pdf', pdf],
+      ['README', undefined, note],
     ];
-    for (const [i, [name, mime]] of documents.entries()) {
-      stored.set(`doc-${i}`, { bytes: pdf });
+    for (const [i, [name, mime, bytes]] of documents.entries()) {
+      stored.set(`doc-${i}`, { bytes });
       await handleTelegramEvent(mediaUpdate({ document: { file_id: `doc-${i}`, file_name: name, ...(mime ? { mime_type: mime } : {}) } }, { chat: 6004 }));
     }
     await handleTelegramEvent(mediaUpdate({ voice: { file_id: 'voice-1', mime_type: 'audio/ogg; codecs=opus', duration: 7 } }, { chat: 6004 }));
@@ -3277,7 +3279,19 @@ describe('Telegram allowed users and access requests — migrated PostgreSQL', (
   });
   // Earlier describes message the bot as strangers, which stores requests: start each test from a clean list.
   beforeEach(allowSender);
-  afterEach(allowSender);
+  let reconcile: ReturnType<typeof spyOn<typeof connectorSync, 'reconcileChannelConnectors'>>;
+  beforeEach(() => {
+    reconcile = spyOn(connectorSync, 'reconcileChannelConnectors');
+  });
+  afterEach(async () => {
+    try {
+      // Connect/disconnect return before reconciliation finishes. Drain the real writes before resetting or deleting the fixture.
+      await Promise.all(reconcile.mock.results.map((result) => result.type === 'return' ? result.value : undefined));
+      await allowSender();
+    } finally {
+      reconcile.mockRestore();
+    }
+  });
 
   test('a not-allowed sender in a private chat is recorded once, with the id and names only; a repeat within the hour writes nothing', async () => {
     const from = { id: 4001, is_bot: false, username: 'synthetic_requester', first_name: 'Synthetic', last_name: 'Requester', language_code: 'en' };

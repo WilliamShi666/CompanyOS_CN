@@ -158,7 +158,7 @@ function DocsLink({ href, children = 'Learn more' }: { href: string; children?: 
  * One copyable line — a command to paste into a terminal, or an address.
  *
  * **It has no border and no background of its own.** It used to be a
- * `rounded-md` bordered box, which put a rounded surface inside the rounded
+ * `rounded-lg` bordered box, which put a rounded surface inside the rounded
  * panel that held it — the nested rounding the design system bans, and the
  * reason the local-setup section read as cluttered: an outer panel inset,
  * plus a step inset, plus a box inset, for a single line of text. The line now
@@ -184,7 +184,7 @@ function CommandLine({
     // `-mx-3 px-3`: the fill bleeds out by its own padding, so the command's
     // first character sits on the step title's edge. The copy button is always
     // shown: a hover-only control does not exist on a touch screen.
-    <div aria-label={label} className="bg-muted -mx-3 flex min-w-0 items-center gap-2 rounded-md py-1 pr-1 pl-3">
+    <div aria-label={label} className="bg-muted -mx-3 flex min-w-0 items-center gap-2 rounded-lg py-1 pr-1 pl-3">
       <code className="text-foreground scrollbar-hide min-w-0 flex-1 overflow-x-auto font-mono text-xs whitespace-nowrap">
         {value}
       </code>
@@ -283,7 +283,7 @@ export function RepositoryValue({
 
   if (webUrl?.startsWith('http')) {
     return (
-      <Button variant="ghost" size="sm" className="-mr-2 max-w-[15rem] gap-1.5" asChild>
+      <Button variant="ghost" className="-mr-2.5 max-w-[15rem] gap-1.5" asChild>
         <a href={webUrl} target="_blank" rel="noopener noreferrer">
           <Glyph className="size-4 shrink-0" />
           <span className="truncate font-normal">{name}</span>
@@ -354,10 +354,10 @@ function BranchPicker({
         <button
           type="button"
           aria-label={label}
-          className={cn(triggerVariants(), 'h-8 w-44 font-mono text-xs')}
+          className={cn(triggerVariants(), 'w-44 font-mono text-xs')}
         >
           <span className="min-w-0 truncate">{value}</span>
-          <CaretDownIcon className={cn(TRIGGER_CARET_CLASS, TRIGGER_ICON_SIZE.sm)} />
+          <CaretDownIcon className={cn(TRIGGER_CARET_CLASS, TRIGGER_ICON_SIZE.md)} />
         </button>
       </CommandPopoverTrigger>
       <CommandPopoverContent side="bottom" align="end" className="w-72">
@@ -411,6 +411,26 @@ function BranchPicker({
  * is the exact duplication this rewrite removes. Same reasoning as
  * `general-tab.tsx`'s first group.
  */
+const disjunctionListFormatters = new Map<string, Intl.ListFormat>();
+function getDisjunctionListFormat(locale: string): Intl.ListFormat {
+  let formatter = disjunctionListFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.ListFormat(locale, { type: 'disjunction' });
+    disjunctionListFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+const exportTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+function getExportTimeFormat(locale: string): Intl.DateTimeFormat {
+  let formatter = exportTimeFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' });
+    exportTimeFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
 function RepositoryGroup({
   project,
   connection,
@@ -432,7 +452,7 @@ function RepositoryGroup({
   const locale = useLocale();
   const hostingProviders = useGitHostingProviders(managed ? project.project_id : null);
   const migrateHosts = hostingProviders.data
-    ? new Intl.ListFormat(locale, { type: 'disjunction' }).format(
+    ? getDisjunctionListFormat(locale).format(
         availableGitProviders(hostingProviders.data.providers).map((provider) => PROVIDER_LABEL[provider]),
       )
     : null;
@@ -609,7 +629,7 @@ function RepositoryGroup({
             value={manifestPath}
             onChange={(e) => setManifestPath(e.target.value)}
             disabled={!canManage || isPending}
-            className="h-8 w-44 font-mono text-xs"
+            className="w-44 font-mono text-xs"
           />
         </SettingsRow>
         {/* The manifest's open issues, under the row that names the file. */}
@@ -650,7 +670,7 @@ function RepositoryGroup({
         setChangeOpen(open);
         if (!open) setTarget(EMPTY_GITHUB_APP_REPOSITORY);
       }}>
-        <ModalContent className="flex flex-col overflow-hidden sm:max-w-md">
+        <ModalContent className="flex flex-col overflow-hidden lg:max-w-md">
           <ModalHeader className="shrink-0">
             <ModalTitle>{tRepo('title')}</ModalTitle>
             <ModalDescription>{tRepo('description')}</ModalDescription>
@@ -724,7 +744,7 @@ function ConfigExportSection({
   const reason = t(`reason.${configExportReason(state.code)}`);
   const code = (chunks: ReactNode) => <code className="font-mono">{chunks}</code>;
   const nextTry = state.next_attempt_at
-    ? new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(new Date(state.next_attempt_at))
+    ? getExportTimeFormat(locale).format(new Date(state.next_attempt_at))
     : null;
   const detail: ReactNode =
     key === 'upToDate' ? (
@@ -1066,7 +1086,6 @@ function RepoCollaboratorInvite({ projectId }: { projectId: string }) {
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             placeholder={tI18nComplete.raw('text64477e38cfb5')}
-            size="sm"
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
@@ -1151,8 +1170,8 @@ export function GitView({ projectId }: { projectId: string }) {
 
       {detail.isLoading ? (
         <div className="space-y-5">
-          <Skeleton className="h-44 rounded-md" />
-          <Skeleton className="h-56 rounded-md" />
+          <Skeleton className="h-44 rounded-lg" />
+          <Skeleton className="h-56 rounded-lg" />
         </div>
       ) : null}
 
@@ -1162,7 +1181,7 @@ export function GitView({ projectId }: { projectId: string }) {
           title={tI18nComplete.raw('text6c07047e9e83')}
           description={(detail.error as Error).message}
           action={
-            <Button variant="outline" size="sm" onClick={() => detail.refetch()}>
+            <Button variant="outline" onClick={() => detail.refetch()}>
               <RefreshCw className="size-3.5" />
               {tI18nComplete.raw('text942087cc2d41')}
             </Button>

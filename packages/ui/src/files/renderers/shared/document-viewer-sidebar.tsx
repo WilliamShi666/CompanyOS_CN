@@ -109,7 +109,7 @@ export function DocumentViewerSidebarSkeleton({
 
   return (
     <div className={cn('bg-sidebar w-40 shrink-0 border-r p-4', className)}>
-      <div className="bg-background mx-auto h-28 w-20 overflow-hidden rounded-md shadow-xs">
+      <div className="bg-background mx-auto h-28 w-20 overflow-hidden rounded-lg shadow-xs">
         <div className="bg-muted h-full animate-pulse" />
       </div>
       <div className="bg-muted mx-auto mt-3 h-3 w-10 rounded-full" />

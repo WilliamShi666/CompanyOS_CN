@@ -31,6 +31,13 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@kortix/ui/button';
+import {
+  InputOTP,
+  InputOTPGroup,
+  InputOTPSeparator,
+  InputOTPSlot,
+  REGEXP_ONLY_DIGITS,
+} from '@kortix/ui/input-otp';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@kortix/ui/dialog';
 import { SessionDotMatrix } from '@kortix/ui/dot-matrix/session-dot-matrix';
 import { KortixLogo } from '@kortix/ui/kortix-logo';
@@ -39,7 +46,6 @@ import { successToast } from '@kortix/ui/toast';
 import { performSignOut } from '@/lib/auth/perform-sign-out';
 import { invalidateTokenCache } from '@/lib/auth-token';
 import { type AALResponse, mfaChallengeRequired, supabaseMFAService } from '@/lib/supabase/mfa';
-import { cn } from '@kortix/ui';
 import { useAuth } from '@/features/providers/auth-provider';
 import { MFA_AAL_QUERY_KEY, MFA_FACTORS_QUERY_KEY } from '@/hooks/account/use-mfa';
 import { useTranslations } from '@/i18n/use-translations';
@@ -274,13 +280,7 @@ export function MfaChallengeDialog({
   );
 }
 
-const CELLS = [0, 1, 2, 3, 4, 5] as const;
-
-/**
- * Six digit cells in two groups of three. One real input sits on top of them,
- * transparent, so typing, paste, and the OS one-time-code autofill all behave
- * like a plain text field; the cells only draw its value.
- */
+/** The six-digit code: InputOTP, two groups of three. */
 function CodeCells({
   code,
   invalid,
@@ -290,49 +290,28 @@ function CodeCells({
   invalid: boolean;
   onChange: (code: string) => void;
 }) {
-  const [focused, setFocused] = useState(false);
-  const active = focused ? Math.min(code.length, 5) : -1;
-  const group = (cells: readonly number[]) => (
-    <div
-      className={cn(
-        'flex overflow-hidden rounded-lg border transition-colors',
-        invalid
-          ? 'border-destructive'
-          : cells.includes(active)
-            ? 'border-ring  ring-ring/15  ring-3'
-            : 'border-ring',
-      )}
-    >
-      {cells.map((i) => (
-        <span
-          key={i}
-          className="border-border flex h-15 w-13 items-center justify-center border-r font-mono text-2xl last:border-r-0"
-        >
-          {code[i] ?? (i === active ? <span className="bg-foreground h-6 w-px animate-pulse motion-reduce:animate-none" /> : null)}
-        </span>
-      ))}
-    </div>
-  );
-
   return (
-    <div className="relative mt-2 flex items-center gap-3 self-start">
-      {group(CELLS.slice(0, 3))}
-      <span aria-hidden className="bg-muted-foreground/60 h-px w-2.5" />
-      {group(CELLS.slice(3))}
-      <input
-        id="mfa-code"
-        value={code}
-        onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        inputMode="numeric"
-        autoComplete="one-time-code"
-        maxLength={6}
-        autoFocus
-        aria-invalid={invalid || undefined}
-        className="absolute inset-0 cursor-text opacity-0"
-      />
-    </div>
+    <InputOTP
+      id="mfa-code"
+      maxLength={6}
+      pattern={REGEXP_ONLY_DIGITS}
+      value={code}
+      onChange={onChange}
+      autoFocus
+      containerClassName="mt-2 gap-2 self-start"
+    >
+      <InputOTPGroup>
+        {[0, 1, 2].map((i) => (
+          <InputOTPSlot key={i} index={i} aria-invalid={invalid || undefined} />
+        ))}
+      </InputOTPGroup>
+      <InputOTPSeparator />
+      <InputOTPGroup>
+        {[3, 4, 5].map((i) => (
+          <InputOTPSlot key={i} index={i} aria-invalid={invalid || undefined} />
+        ))}
+      </InputOTPGroup>
+    </InputOTP>
   );
 }
 

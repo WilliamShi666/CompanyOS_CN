@@ -12,7 +12,9 @@ const providerCalls: string[] = [];
 let updates = 0;
 let failFirstUpdate = false;
 
+const actualProviders = await import('../../platform/providers');
 mock.module('../../platform/providers', () => ({
+  ...actualProviders,
   isProviderName: () => true,
   getProvider: () => ({
     remove: async (id: string) => {

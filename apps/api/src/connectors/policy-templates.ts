@@ -9,14 +9,20 @@
  * (`inferToolRisk`); an HTTP method, a GraphQL mutation or an annotation is
  * authoritative. `destructive` is a write.
  *
- * Rule-set templates: one rule per tool that is not likely a read. A tool
- * whose name says nothing gets the rule: a template never guesses a tool is
- * safe. Tools added later fall to the base rules; apply the template again.
+ * Rule-set templates:
+ * - `read_only`, `ask_before_writes`: one rule per tool that is not likely a
+ *   read. A tool whose name says nothing gets the rule: a template never
+ *   guesses a tool is safe. Tools added later fall to the base rules; apply
+ *   the template again.
+ * - `read_access`: an agent's "Read access". Every likely read runs; every
+ *   other tool, one added later included, asks first (`*` last).
+ * - `full_access`: an agent's "Full access". Every tool runs.
+ * A workspace rule still wins over all of them (`resolveEffectiveRule`).
  */
 import { inferToolRisk } from '@kortix/shared/tool-risk';
 import type { PolicyAction } from './policy';
 
-export const POLICY_SET_TEMPLATES = ['read_only', 'ask_before_writes'] as const;
+export const POLICY_SET_TEMPLATES = ['read_only', 'ask_before_writes', 'read_access', 'full_access'] as const;
 export type PolicySetTemplate = (typeof POLICY_SET_TEMPLATES)[number];
 
 export function isPolicySetTemplate(value: unknown): value is PolicySetTemplate {
@@ -37,6 +43,16 @@ export function templatePolicies(
   actions: ReadonlyArray<{ path: string; risk: string }>,
   provider = 'mcp',
 ): Array<{ match: string; action: PolicyAction }> {
+  if (template === 'full_access') return [{ match: '*', action: 'always_run' }];
+  if (template === 'read_access') {
+    // An allow is only as safe as the risk the gateway enforces: the stored
+    // risk, never a guess from the tool's name (`findAndReplaceText…` reads as
+    // a read). A tool not stored as a read asks.
+    return [
+      ...actions.filter((a) => a.risk === 'read').map((a) => ({ match: a.path, action: 'always_run' as const })),
+      { match: '*', action: 'require_approval' },
+    ];
+  }
   const action: PolicyAction = template === 'read_only' ? 'block' : 'require_approval';
   return actions
     .filter((a) => likelyToolRisk(provider, a.path, a.risk) !== 'read')

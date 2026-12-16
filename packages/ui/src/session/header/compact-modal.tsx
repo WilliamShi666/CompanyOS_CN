@@ -101,14 +101,13 @@ export function CompactModal({
         )}
         <ModalFooter>
           <Button
-            variant="outline-ghost"
-            size="sm"
+            variant="outline"
             className="w-full sm:w-auto"
             onClick={() => onOpenChange(false)}
           >
             {tHardcodedUi.raw('i18nComplete.text19766ed6ccb2')}
           </Button>
-          <Button size="sm" className="w-full sm:w-auto" onClick={handleCompact}>
+          <Button className="w-full sm:w-auto" onClick={handleCompact}>
             {record ? tReset('dialogAction') : tHardcodedUi.raw('i18nComplete.text99452646e34b')}
           </Button>
         </ModalFooter>

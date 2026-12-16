@@ -14,7 +14,7 @@
  * message a ragged right edge.
  *
  * Every value is a token (`kortix-brand`): `size-24` on the 0.23rem
- * scale (~88px), `rounded-md`, the one `border-border` hairline, `bg-popover`
+ * scale (~88px), `rounded-lg`, the one `border-border` hairline, `bg-popover`
  * as the lifted-surface fill, `text-xs` for the name. The badge is the design
  * system's `Badge` at `size="xs"`, uppercase — the note at the badge says why.
  */
@@ -34,7 +34,7 @@ import {
 /** The square every attachment is. `size-28` (~103px on the 0.23rem scale) —
  *  Jay's call, 2026-09-06: the 88px square read as cramped beside the name. */
 export const TILE_SURFACE =
-  'border-border bg-popover relative block size-28 shrink-0 overflow-hidden rounded-md border text-left';
+  'border-border bg-popover relative block size-28 shrink-0 overflow-hidden rounded-lg border text-left';
 
 /**
  * The press/hover feel a tile gets ONLY when pressing it does something (opens
@@ -60,7 +60,7 @@ export const PASTE_PREVIEW_CHARS = 400;
  * A paste is a page, not a file (Jay, 2026-10-08, Paper P4): the file tile's
  * size (`w-28`, Jay 2026-10-10), with a folded top-right corner.
  */
-const PASTE_SURFACE = `${TILE_SURFACE} rounded-tr-xl group/paste`;
+const PASTE_SURFACE = `${TILE_SURFACE} rounded-tr-2xl group/paste`;
 
 export interface AttachmentTileProps {
   filename: string;
@@ -160,7 +160,7 @@ export function AttachmentTile({
       <span
         aria-hidden
         className={cn(
-          'bg-muted border-border absolute -top-px -right-px size-5 rounded-bl-sm border-b border-l',
+          'bg-muted border-border absolute -top-px -right-px size-5 rounded-bl-md border-b border-l',
           onOpen && 'group-hover/paste:bg-popover duration-fast transition-colors',
         )}
       />

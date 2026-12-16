@@ -169,8 +169,8 @@ withDb('box disk billing on PostgreSQL', () => {
     };
     expect(await syncBoxDiskCharges(replayDeps)).toMatchObject({ failed: 1 });
     expect(await ledger(paying)).toHaveLength(1);
-    await syncBoxDiskCharges(replayDeps);
-    await syncBoxDiskCharges(replayDeps);
+    expect(await syncBoxDiskCharges(replayDeps)).toMatchObject({ charged: 1, chargedUsd: 0.007056, waived: 0, unattributed: 0 });
+    expect(await syncBoxDiskCharges(replayDeps)).toMatchObject({ charged: 0, chargedUsd: 0, waived: 0, unattributed: 0 });
     expect((await ledger(paying)).map((d) => [d.key, Number(d.amount), d.description])).toEqual([
       [`platinum-storage:home:box_disk:${ids.stopped}:2026-10-31:1`, -0.007056, 'Stopped computer disk · 2026-10-31 · 98.00 GB-hours'],
     ]);

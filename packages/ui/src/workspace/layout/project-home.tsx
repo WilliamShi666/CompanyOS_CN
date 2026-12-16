@@ -5,7 +5,7 @@ import { hubTarget } from '../../internal/stores/account-panel-store';
 import { SplitNoticeBanner } from '../settings/split-notice-banner';
 import { SetupBanner } from '../setup/setup-banner';
 import { useTranslations } from '../../i18n';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   ComposerChatInput,
@@ -41,14 +41,24 @@ import { MY_KORTIX_SANDBOX_SLUG, isMyKortixAgentName } from '@kortix/shared';
 import { AccessRequestsBell } from '../home/access-requests-bell';
 import { NoAgentHome, type NoAgentReason } from '../home/no-agent-home';
 import { composerSelectableAgents } from '../../session/composer/composer-agent-access';
-import { FirstChat } from '../home/first-chat';
-import { WorkspaceOnboardingWizard } from '../home/workspace-onboarding-wizard';
 import { readOnboardingProfile } from '../home/workspace-onboarding-steps';
 import { SandboxPicker } from '../home/sandbox-picker';
+
+const FirstChat = lazy(() => import('../home/first-chat').then((m) => ({ default: m.FirstChat })));
+import type { OnboardingCheckout } from '../home/workspace-onboarding-wizard';
+
+const WorkspaceOnboardingWizard = lazy(() =>
+  import('../home/workspace-onboarding-wizard').then((m) => ({
+    default: m.WorkspaceOnboardingWizard,
+  })),
+);
 import { ProjectHomeWallpaper, ProjectHomeWelcomeBody } from '../home/welcome-body';
 import { useProjectHomeCall } from './use-project-home-call';
 import { useProjectHomeSend } from './use-project-home-send';
 import { SpacePicker } from '../session-spaces/space-picker';
+import { YourFilesChip } from '../home/your-files-chip';
+import type { FileScope } from '../../files/drives/own-file-scope';
+import { useFileScopeAvailable } from '../../files/drives/file-scope-menu';
 
 // This path is this view's public surface — the instant session shell and the
 // IAM tests already import from here, so the moved pieces keep their address.
@@ -62,9 +72,12 @@ const ONBOARDING_ACTIONS = [
 
 /** How often a home with no runnable agent re-reads the project, waiting for one. */
 const NO_AGENT_POLL_MS = 15_000;
+const EMPTY_SANDBOX_ITEMS: SandboxTemplate[] = [];
 
 export interface ProjectHomeSendOptions extends ComposerOptions {
   sandbox_slug?: string;
+  /** The Your files choice (flag `path_access`); absent: the person's saved default applies. */
+  file_scope?: FileScope;
 }
 
 /**
@@ -79,9 +92,10 @@ export interface ProjectHomeSendOptions extends ComposerOptions {
  * With `onboarding`, a project that is not onboarded yet shows the setup
  * wizard instead (`home/workspace-onboarding-wizard.tsx`): profile, model,
  * apps. Nothing starts a session while it is open. Finishing stamps the
- * project onboarded and opens the first chat with "Onboard me" in the
- * composer, for the person to send (the `kortix-onboarding` skill runs from
- * there).
+ * project onboarded and opens the first chat, which sends "Onboard me" by
+ * itself once a model can run it (the `kortix-onboarding` skill runs from
+ * there). With no model yet, the kickoff waits in the composer under the
+ * Connect rows.
  *
  * This component owns the composer's WIRING — which sandbox, which agent, what
  * a send carries, what a prefill does. Everything it renders is a component of
@@ -111,6 +125,11 @@ export type ProjectHomeProps = {
    * first run. Kortix web turns it on.
    */
   onboarding?: boolean;
+  /**
+   * With `onboarding`: the setup ends on the host's checkout instead of opening
+   * the workspace (Kortix web's signup trial).
+   */
+  onboardingCheckout?: OnboardingCheckout;
 };
 
 /**
@@ -131,6 +150,7 @@ function ProjectHomeView({
   busy,
   beforeSend,
   onboarding: onboardingEnabled = false,
+  onboardingCheckout,
 }: ProjectHomeProps) {
   const searchParams = useUiSearchParams();
   // The space a new session is filed in (flag `session_groups`). A space's
@@ -154,6 +174,12 @@ function ProjectHomeView({
 
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
+  // Your files (flag `path_access`): undefined until the person chooses, so the
+  // create sends no `file_scope` and the API applies their saved default.
+  const [fileScope, setFileScope] = useState<FileScope | undefined>(undefined);
+  // A choice is sent only while the chip shows: with the flag off the create is today's.
+  const fileScopeOn = useFileScopeAvailable(projectId);
+  const chosenScope = fileScopeOn ? fileScope : undefined;
   const [prefill, setPrefill] = useState<{
     text: string;
     id: number;
@@ -174,7 +200,7 @@ function ProjectHomeView({
     ...contract('config'),
     refetchOnWindowFocus: false,
   });
-  const sandboxItems: SandboxTemplate[] = sandboxesQuery.data?.items ?? [];
+  const sandboxItems: SandboxTemplate[] = sandboxesQuery.data?.items ?? EMPTY_SANDBOX_ITEMS;
   const defaultSlug = sandboxesQuery.data?.default_slug ?? 'default';
   const activeSlug = selectedSlug ?? defaultSlug;
   const metaSelected = isMyKortixAgentName(selectedAgent);
@@ -276,15 +302,24 @@ function ProjectHomeView({
     !onboarded &&
     ONBOARDING_ACTIONS.some((action) => onboardingCans[action]?.isLoading);
   // The wizard's exit: the project is stamped (the wizard waited for it), so
-  // open the first chat, the sidebar row and the address, with the kickoff
-  // (or a prompt that arrived meanwhile) in the composer for the person to send. Drawn as the first chat from
-  // this render on, before the address catches up.
+  // open the first chat, the sidebar row and the address. The kickoff sends
+  // itself once a model can run it (`'when-ready'`); a prompt that arrived
+  // meanwhile stays in the composer for the person to send. Drawn as the first
+  // chat from this render on, before the address catches up. Not `started`:
+  // another tab or member finished first and the onboarding runs there, so
+  // this one stays on the plain home (the stamp ends the wizard). `skipped`:
+  // the person left through "Skip setup" to chat, so the kickoff waits in the
+  // composer as a suggestion and nothing sends until they press Send.
   const [wizardFinished, setWizardFinished] = useState(false);
-  const finishOnboarding = useCallback(() => {
+  const finishOnboarding = useCallback((started: boolean, skipped: boolean) => {
+    if (!started) return;
     useFirstChatStore.getState().start(projectId);
     setWizardFinished(true);
     // A prompt that arrived while the wizard was open (`?q=`) wins over the kickoff.
-    setPrefill((pending) => pending ?? { text: tFirstChat('kickoff'), id: Date.now() });
+    setPrefill(
+      (pending) =>
+        pending ?? { text: tFirstChat('kickoff'), id: Date.now(), submit: skipped ? undefined : 'when-ready' },
+    );
     router.replace(firstChatHref(projectId));
   }, [projectId, router, tFirstChat]);
   // Bridge only the router transition. Once the URL catches up, later
@@ -318,13 +353,14 @@ function ProjectHomeView({
               : selectedSlug
                 ? { sandbox_slug: selectedSlug }
                 : {}),
+            ...(chosenScope !== undefined ? { file_scope: chosenScope } : {}),
           },
           attachments,
         ),
       );
       return sent;
     },
-    [metaSelected, selectedSlug, send],
+    [chosenScope, metaSelected, selectedSlug, send],
   );
 
   // Nothing typed: the Send button calls a new session instead (flag
@@ -345,9 +381,10 @@ function ProjectHomeView({
             : selectedSlug
               ? { sandbox_slug: selectedSlug }
               : {}),
+          ...(chosenScope !== undefined ? { file_scope: chosenScope } : {}),
         }),
     };
-  }, [homeCall, onSend, firstChat, metaSelected, selectedSlug]);
+  }, [homeCall, onSend, firstChat, metaSelected, selectedSlug, chosenScope]);
 
   const pendingPrefill = useComposerPrefillStore((s) => s.prefillByProject[projectId]);
   const consumePrefill = useComposerPrefillStore((s) => s.consume);
@@ -396,25 +433,29 @@ function ProjectHomeView({
   // The template chooser lives inside the overrides panel, not on the bar —
   // the bar keeps only agent + model. Meta takes a fixed sandbox, so it gets
   // the indicator instead of a picker whose choice would be ignored.
-  const sandboxSlot =
-    !metaSelected && showSandboxPicker
-      ? {
-          summary: selectedSlug
-            ? (sandboxItems.find((t) => t.slug === selectedSlug)?.name ?? selectedSlug)
-            : 'Agent default',
-          overridden: selectedSlug !== null,
-          control: (
-            <SandboxPicker
-              items={sandboxItems}
-              activeSlug={activeSlug}
-              selectedSlug={selectedSlug}
-              onSelect={setSelectedSlug}
-            />
-          ),
-          onReset: () => setSelectedSlug(null),
-          resetLabel: 'Reset to agent default',
-        }
-      : undefined;
+  const resetSandbox = useCallback(() => setSelectedSlug(null), []);
+  const sandboxSlot = useMemo(
+    () =>
+      !metaSelected && showSandboxPicker
+        ? {
+            summary: selectedSlug
+              ? (sandboxItems.find((t) => t.slug === selectedSlug)?.name ?? selectedSlug)
+              : 'Agent default',
+            overridden: selectedSlug !== null,
+            control: (
+              <SandboxPicker
+                items={sandboxItems}
+                activeSlug={activeSlug}
+                selectedSlug={selectedSlug}
+                onSelect={setSelectedSlug}
+              />
+            ),
+            onReset: resetSandbox,
+            resetLabel: 'Reset to agent default',
+          }
+        : undefined,
+    [metaSelected, showSandboxPicker, selectedSlug, sandboxItems, activeSlug, resetSandbox],
+  );
 
   const composer = (
     <ComposerChatInput
@@ -447,7 +488,10 @@ function ProjectHomeView({
       // A host's own `onSend` decides where a session goes; the first chat is the onboarding.
       toolbarSlot={
         onSend || firstChat ? undefined : (
-          <SpacePicker projectId={projectId} value={selectedSpace} onChange={setSelectedSpace} />
+          <>
+            <SpacePicker projectId={projectId} value={selectedSpace} onChange={setSelectedSpace} />
+            <YourFilesChip projectId={projectId} agentName={selectedAgent} value={fileScope} onChange={setFileScope} />
+          </>
         )
       }
     />
@@ -503,19 +547,24 @@ function ProjectHomeView({
           dashboardUrl={projectRowQuery.data?.dashboard_url}
         />
       ) : onboardingResolving && !wizardFinished ? null : onboarding && !wizardFinished && projectRowQuery.data ? (
-        <WorkspaceOnboardingWizard
-          projectId={projectId}
-          project={projectRowQuery.data}
-          onFinished={finishOnboarding}
-        />
+        <Suspense fallback={null}>
+          <WorkspaceOnboardingWizard
+            projectId={projectId}
+            project={projectRowQuery.data}
+            onFinished={finishOnboarding}
+            checkout={onboardingCheckout}
+          />
+        </Suspense>
       ) : firstChat ? (
-        <FirstChat
-          projectId={projectId}
-          composer={composer}
-          useCase={readOnboardingProfile(projectRowQuery.data).use_case}
-          profileLoading={projectRowQuery.isPending}
-          onPickStarter={applySuggestion}
-        />
+        <Suspense fallback={null}>
+          <FirstChat
+            projectId={projectId}
+            composer={composer}
+            useCase={readOnboardingProfile(projectRowQuery.data).use_case}
+            profileLoading={projectRowQuery.isPending}
+            onPickStarter={applySuggestion}
+          />
+        </Suspense>
       ) : (
         <ProjectHomeWelcomeBody
           projectId={projectId}

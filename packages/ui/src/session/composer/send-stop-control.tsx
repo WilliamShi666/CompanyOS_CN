@@ -205,11 +205,10 @@ export function SendStopControl({
       <Hint side="top" label={refusal ?? submitLabel}>
         <span className="inline-flex">
           <Button
-            size="sm"
             disabled={!canSubmit || submitDisabled}
             onClick={onSubmit}
             title={refusal ?? undefined}
-            className="hit-area-1 shrink-0 rounded-lg transition-[color,background-color,opacity,scale] duration-(--duration-slow) ease-out active:scale-[0.96] active:duration-(--duration-normal)"
+            className="hit-area-1 shrink-0 rounded-xl transition-[color,background-color,opacity,scale] duration-(--duration-slow) ease-out active:scale-[0.96] active:duration-(--duration-normal)"
           >
             {submitLabel}
           </Button>
@@ -238,7 +237,7 @@ export function SendStopControl({
             role="status"
             className="animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-2 pointer-events-none absolute right-1/2 bottom-full mb-2 translate-x-1/2 duration-(--duration-normal)"
           >
-            <div className="bg-background text-foreground inline-flex w-fit items-center gap-2 rounded-md border px-2 py-1 text-xs whitespace-nowrap">
+            <div className="bg-background text-foreground inline-flex w-fit items-center gap-2 rounded-lg border px-2 py-1 text-xs whitespace-nowrap">
               <span className="flex items-center gap-1" aria-hidden>
                 {[0, 1, 2].map((pip) => (
                   <span
@@ -251,7 +250,7 @@ export function SendStopControl({
                 ))}
               </span>
               <span className="flex items-center gap-1">
-                <Kbd className="h-4 w-auto">{tDesktop('escape')}</Kbd>
+                <Kbd>{tDesktop('escape')}</Kbd>
                 <span className="tabular-nums">
                   {escCount === 1
                     ? tI18nComplete.raw('textb9ef397631ca')
@@ -267,7 +266,7 @@ export function SendStopControl({
             <span className="flex items-center gap-2">
               {tI18nComplete.raw('textcae7d57bc067')}
               <span className="flex items-center gap-1 opacity-60">
-                <Kbd className="h-4 w-auto">{tDesktop('escape')}</Kbd>
+                <Kbd>{tDesktop('escape')}</Kbd>
                 <span className="tabular-nums">×3</span>
               </span>
             </span>
@@ -301,10 +300,9 @@ export function SendStopControl({
   if (lockForQuestion && questionButtonLabel && !hasText) {
     return (
       <Button
-        size="sm"
         disabled={!questionCanAct || disabled}
         onClick={onSubmit}
-        className="hit-area-1 shrink-0 rounded-lg transition-[color,background-color,opacity,scale] duration-(--duration-slow) ease-out active:scale-[0.96] active:duration-(--duration-normal)"
+        className="hit-area-1 shrink-0 rounded-xl transition-[color,background-color,opacity,scale] duration-(--duration-slow) ease-out active:scale-[0.96] active:duration-(--duration-normal)"
       >
         {questionButtonLabel}
       </Button>

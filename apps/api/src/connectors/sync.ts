@@ -5,6 +5,7 @@ import { hasPhoneNumbers } from '../channels/phone/numbers';
 import { createHash } from 'node:crypto';
 import { kortixAgentTools, toolListing } from './kortix-agent/catalog';
 import { kortixAgentMcpUrl, kortixAgentServiceForUrl, TOOLBOX_CONNECTOR_SLUG } from './kortix-agent/host';
+import { TOOLBOX_RENAMED_TOOLS } from './kortix-agent/toolbox';
 import { kortixToolsReady } from './kortix-agent/kortix';
 import { invalidateRequestMemo } from '../lib/request-context';
 import { projectPoliciesMemoKey } from './project-policies';
@@ -21,7 +22,7 @@ import { connectorConnections, connectorActions, connectorPolicies, connectorPol
  */
 import { and, eq, inArray, isNotNull, notExists, or, sql } from 'drizzle-orm';
 import { getImpersonationContext } from '../shared/impersonation';
-import { parseYamlText } from '@kortix/manifest-schema';
+import { POLICY_SETS_UNSUPPORTED_PROVIDERS, parseYamlText } from '@kortix/manifest-schema';
 import { hasEmailInboxes, loadSlackInstall, purgeLegacyEmailState } from '../channels/install-store';
 import { assertAllowedEndpointUrl, assertAllowedSourceAddress } from '../shared/source-address-guard';
 import { cnServiceForUrl } from './cn/host';
@@ -29,7 +30,9 @@ import { safeEgressFetch, UnsafeEgressError } from '../shared/ssrf-guard';
 import { configuredTimeoutMs, withTimeout } from '../shared/with-timeout';
 import { config } from '../config';
 import {
+  type ConnectorPolicySetSpec,
   type ConnectorSpec,
+  extractAgentOwnPolicySets,
   extractConnectors,
   manifestHashForConnector,
 } from '../projects/connectors';
@@ -51,6 +54,9 @@ import { captureAccountProductEvent } from '../iam/account-analytics';
 import { gateTriggerSetup, reconcileEventSubscriptions } from '../projects/surface';
 import { recordAuditEvent } from '../shared/audit';
 import { db } from '../shared/db';
+import { resolveFeatureFlag } from '../feature-flags/registry';
+import { logger } from '../lib/logger';
+import { AGENT_ACCESS_SCOPE, auditAgentAccessSync, reconcileAgentConnectorAccess } from './agent-access';
 import { isUniqueViolation } from '../shared/postgres-errors';
 import { ensureChannelConnectorDeclared, removeChannelConnectorDeclared } from './channel-manifest';
 import { synthesizeChannelConnectors } from './channel-materialize';
@@ -95,8 +101,18 @@ import { projectsView, updateProjectRows, updateProjectRowsReturning } from '../
 
 export interface SyncResult {
   synced: number;
-  errors: Array<{ slug: string; error: string }>;
+  /**
+   * `file`: the config file the error quotes a line of, for the answer to a
+   * person (`readableSync`, which leaves it out). Absent on an error of a
+   * connector itself, which the connector list shows too.
+   */
+  errors: Array<{ slug: string; error: string; file?: string }>;
 }
+
+/** The file of an entry's `path` (`<file>#<entry>`). */
+const declaringFile = (path: string): string => path.replace(/#.*$/s, '');
+/** A parse error of an entry, with its file. */
+const entryError = (e: { slug: string; path: string; error: string }): SyncResult['errors'][number] => ({ slug: e.slug, error: e.error, file: declaringFile(e.path) });
 
 export function shouldReuseConnectorCatalog(input: {
   force: boolean;
@@ -545,9 +561,16 @@ export interface SyncOptions {
    *  syncs that one. The rest of the reconcile (removals, triggers, Apps)
    *  still runs: it reads the database, not the network. */
   onlySlugs?: ReadonlySet<string>;
+  /** Create or refresh the `onlySlugs` connectors and change nothing else: no
+   *  triggers, project policies, removals, subscriptions, project fields or
+   *  Apps. A read that makes a missing platform connector uses it
+   *  (`ensurePlatformConnectors`): a read never deletes a connector. */
+  materializeOnly?: boolean;
   /** The periodic sweep: reuse the last manifest read while the default
    *  branch has not moved (see `readManifest`). */
   reuseManifestAtTip?: boolean;
+  /** Called by the periodic sweep: an access reconcile that changes rows logs `[agent-access-sync] drift repaired`. */
+  sweep?: boolean;
 }
 
 /** Connectors whose catalogs load at once: a project with many MCP servers
@@ -647,7 +670,7 @@ async function syncProjectConnectorsFenced(
   // "zero declared connectors" and delete the project's real ones below.
   let declaredSpecs: ConnectorSpec[] = [];
   let triggerSpecs: GitTriggerSpec[] | null = null;
-  if (manifest) {
+  if (manifest && !opts.materializeOnly) {
     // The triggers a running project applies: one with a validation error is
     // kept, off (`runtimeManifest`), so its runtime row and grants survive.
     const triggers = extractTriggers(runtimeManifest(manifest));
@@ -667,16 +690,18 @@ async function syncProjectConnectorsFenced(
     // A kortix.yaml edit that turns on a trigger the account has no model for
     // pauses it with the reason; one that brings a model resumes it.
     await gateTriggerSetup({ projectId, accountId, specs: triggers.specs });
-    errors.push(...triggers.errors.map((e) => ({ slug: e.slug, error: e.error })));
-
+    errors.push(...triggers.errors.map(entryError));
+  }
+  if (manifest) {
     const parsed = extractConnectors(manifest);
     declaredSpecs = parsed.specs;
-    errors.push(...parsed.errors.map((e) => ({ slug: e.slug, error: e.error })));
-
+    errors.push(...parsed.errors.map(entryError));
+  }
+  if (manifest && !opts.materializeOnly) {
     // Project-level policies + settings — separate scope, reconciled (cheap).
     const projectPoliciesParsed = extractProjectPolicies(manifest);
     for (const e of projectPoliciesParsed.errors) {
-      errors.push({ slug: '(policies)', error: e.error });
+      errors.push({ slug: '(policies)', error: e.error, file: manifest.path });
     }
     await reconcileProjectPolicies(projectId, projectPoliciesParsed, fence);
   }
@@ -693,6 +718,12 @@ async function syncProjectConnectorsFenced(
   const computerSpecs = await existingComputerConnectorSpecs(projectId, declaredSpecs);
   // The Kortix API is a connector in every project (`kortix`), declared or not.
   declaredSpecs = withPlatformConnectors(declaredSpecs);
+  // Each agent's own set, inline in its block (AD41), is stored beside the connector's sets as `@<agent>`.
+  if (manifest) {
+    const own = extractAgentOwnPolicySets(manifest);
+    errors.push(...own.errors.map(entryError));
+    declaredSpecs = withAgentOwnPolicySets(declaredSpecs, own.sets);
+  }
   const specs = [...declaredSpecs, ...channelSpecs, ...computerSpecs];
   // The summary must agree with `connectors ls` (KRTX-2669): the list applies
   // two hiding predicates (`hideMachinelessComputers` and `hideSupersededSlack`,
@@ -717,12 +748,15 @@ async function syncProjectConnectorsFenced(
   // agent can edit) naming one must not move a person's password to the
   // connector's host. The connector reader refuses a `browser` row anyway;
   // this refuses the binding out loud and leaves the login untouched.
-  const bindings = specs.flatMap((spec) => (spec.auth.secret ? [{ slug: spec.slug, identifier: spec.auth.secret }] : []));
+  const bindings = specs
+    .filter((spec) => !opts.materializeOnly || !opts.onlySlugs || opts.onlySlugs.has(spec.slug))
+    .flatMap((spec) => (spec.auth.secret ? [{ slug: spec.slug, identifier: spec.auth.secret, file: declaringFile(spec.path) }] : []));
   const loginNames = await websiteLoginIdentifiers(projectId, [...new Set(bindings.map((b) => b.identifier))]);
   for (const binding of bindings.filter((b) => loginNames.has(b.identifier))) {
     errors.push({
       slug: binding.slug,
       error: `auth.secret ${binding.identifier} is a website login, which only the sandbox browser may use. Store this connector's credential under another name.`,
+      file: binding.file,
     });
     await recordAuditEvent({
       accountId,
@@ -873,6 +907,8 @@ async function syncProjectConnectorsFenced(
     }
   });
 
+  if (opts.materializeOnly) return { synced, errors };
+
   await reconcileEmailConnections(projectId).catch(() => {});
 
   // Reconcile deletions. When the manifest is readable it's the source of truth
@@ -907,6 +943,9 @@ async function syncProjectConnectorsFenced(
     });
   }
 
+  // With path_access on, the agents' YAML is the access rows (A1.5): after the connector rows above exist.
+  if (manifest && resolveFeatureFlag(row.metadata, 'path_access')) await reconcileAccessFromManifest(projectId, accountId, manifest, fence, opts);
+
   // After the connector rows above exist: an event trigger resolves its connector row.
   // The periodic sweep also retries `error` / `needs_connection` subscriptions here.
   if (triggerSpecs) await reconcileEventSubscriptions(projectId, accountId, triggerSpecs);
@@ -940,10 +979,32 @@ async function syncProjectConnectorsFenced(
   // kortix.yaml owns the App fields it declares: a push applies them without a deploy.
   if (manifest) {
     const appSync = await syncDeclaredApps(projectId, manifest.raw.apps);
-    for (const failure of appSync.errors) errors.push({ slug: failure.slug, error: failure.error });
+    for (const failure of appSync.errors) {
+      errors.push({ slug: failure.slug, error: failure.error, file: manifest.imports?.origins.apps[failure.slug] ?? manifest.path });
+    }
   }
 
   return { synced, errors };
+}
+
+/**
+ * `reconcileAgentConnectorAccess` under the sync's fence (scope
+ * `agent-access`): only with a readable manifest, never on a read that only
+ * materializes. A change records one audit event; on the periodic sweep it
+ * also logs `[agent-access-sync] drift repaired` (a row changed outside YAML).
+ */
+async function reconcileAccessFromManifest(projectId: string, accountId: string, manifest: ParsedManifest, fence: ConnectorSyncFence, opts: SyncOptions): Promise<void> {
+  const agents = manifest.raw.agents;
+  const result = await withConnectorSyncWrite(fence, AGENT_ACCESS_SCOPE, (tx) =>
+    reconcileAgentConnectorAccess(tx, {
+      projectId,
+      agents: agents && typeof agents === 'object' && !Array.isArray(agents) ? (agents as Record<string, unknown>) : {},
+      connectors: manifest.raw.connectors,
+    }),
+  );
+  if (!result || result.changed.length === 0) return;
+  await auditAgentAccessSync(projectId, accountId, result);
+  if (opts.sweep) logger.warn('[agent-access-sync] drift repaired', { projectId, inserted: result.inserted, deleted: result.deleted, pairs: result.changed.length });
 }
 
 /**
@@ -1310,6 +1371,19 @@ export const PLATFORM_CONNECTORS = [
   },
 ] as const;
 
+/**
+ * A platform tool renamed: a rule that names the old name applies to the new
+ * one, so a person's Block or Ask on it survives the rename.
+ */
+const PLATFORM_TOOL_RENAMES: Record<string, Readonly<Record<string, string>>> = {
+  [TOOLBOX_CONNECTOR_SLUG]: TOOLBOX_RENAMED_TOOLS,
+};
+
+function renamedRules<T extends { match: string }>(slug: string, rules: readonly T[]): T[] {
+  const renames = PLATFORM_TOOL_RENAMES[slug];
+  return renames ? rules.map((rule) => (renames[rule.match] ? { ...rule, match: renames[rule.match]! } : rule)) : [...rules];
+}
+
 export function withPlatformConnectors(declared: ConnectorSpec[]): ConnectorSpec[] {
   const platform = PLATFORM_CONNECTORS.map(({ slug, service, name, defaultPolicies }): ConnectorSpec => {
     const own = declared.find((spec) => spec.slug === slug);
@@ -1333,12 +1407,31 @@ export function withPlatformConnectors(declared: ConnectorSpec[]): ConnectorSpec
       // The account's minted credential (kortix-agent/state.ts), as every Kortix-built server takes it.
       auth: { type: 'bearer', in: 'header', name: 'Authorization', prefix: 'Bearer', secret: null },
       headers: {},
-      policies: own ? own.policies : [...defaultPolicies],
-      ...(own?.policySets ? { policySets: own.policySets } : {}),
+      policies: renamedRules(slug, own ? own.policies : [...defaultPolicies]),
+      ...(own?.policySets ? { policySets: own.policySets.map((set) => ({ ...set, policies: renamedRules(slug, set.policies) })) } : {}),
     };
   });
   const slugs = new Set<string>(PLATFORM_CONNECTORS.map((c) => c.slug));
   return [...declared.filter((spec) => !slugs.has(spec.slug)), ...platform];
+}
+
+/**
+ * Add the agents' own sets (`extractAgentOwnPolicySets`, AD41) to the
+ * connectors they name, after the connector's declared sets: the sync writes
+ * each as one `connector_policy_sets` row named `@<agent>`, in the same
+ * transaction as the declared sets, and deletes it when the inline set or
+ * its agent goes. A platform connector's renamed tools apply to their rules
+ * too. A `channel` or `computer` connector carries no set (the validator
+ * refuses one there): the agent's grant names a set it does not find, and
+ * the gateway blocks the agent on it. With no own set, `declared` itself.
+ */
+export function withAgentOwnPolicySets(declared: ConnectorSpec[], own: ReadonlyMap<string, ConnectorPolicySetSpec[]>): ConnectorSpec[] {
+  if (own.size === 0) return declared;
+  return declared.map((spec) => {
+    const sets = own.get(spec.slug);
+    if (!sets?.length || (POLICY_SETS_UNSUPPORTED_PROVIDERS as readonly string[]).includes(spec.provider)) return spec;
+    return { ...spec, policySets: [...(spec.policySets ?? []), ...sets.map((set) => ({ ...set, policies: renamedRules(spec.slug, set.policies) }))] };
+  });
 }
 
 function computerConnectorSpec(input: {

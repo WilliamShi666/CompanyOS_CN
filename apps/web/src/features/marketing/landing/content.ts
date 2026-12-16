@@ -49,7 +49,7 @@ export const heroEyebrow = {
 export const cta = {
   title: 'Own your company’s AI.',
   subtitle: 'Start today, in our cloud or yours.',
-  ctaPrimary: 'Start for free',
+  ctaPrimary: 'Sign up',
   ctaSecondary: 'Talk to sales',
   trust: 'Open source · SOC 2 Type I · SAML SSO and SCIM · Any model, your keys',
 } as const;

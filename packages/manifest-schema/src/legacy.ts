@@ -74,7 +74,7 @@ const KEEP_KEYS = ['enabled', 'connectors', 'connectors_required', 'secrets', 'a
 /** The agent block keys the conversion reads; every other key is kept as written. */
 const CONVERTED_BLOCK_KEYS = new Set([...KEEP_KEYS, 'file', 'harnesses', 'repository_access', 'workspace', 'disable', 'kortix_cli', 'connectors_personal', 'skills', 'tools']);
 const TOP_LEVEL_ORDER = ['project', 'default_agent', 'runtime', 'imports', 'env', 'sandbox', 'skills', 'tools', 'commands', 'extensions', 'connectors', 'apps', 'policy', 'policies', 'approvals', 'agents', 'triggers'];
-const AGENT_ORDER = [...BEHAVIOR_KEYS, 'prompt_file', 'permission', 'enabled', 'tools', 'skills', 'subagents', 'commands', 'extensions', 'codemode', 'connectors', 'connectors_required', 'secrets', 'apps', 'kortix_permissions', 'sandbox', 'network_egress'];
+const AGENT_ORDER = [...BEHAVIOR_KEYS, 'prompt_file', 'permission', 'enabled', 'tools', 'skills', 'commands', 'extensions', 'codemode', 'connectors', 'connectors_required', 'secrets', 'apps', 'kortix_permissions', 'sandbox', 'network_egress'];
 const SCHEMA_LINE = '# yaml-language-server: $schema=https://kortix.com/schema/kortix.schema.json';
 
 const table = (value: unknown): Table | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Table) : null);
@@ -209,17 +209,6 @@ function toolsGrant(value: unknown, removed: string[]): unknown {
   if (Array.isArray(grant)) return grant.filter((name) => !removed.includes(String(name)));
   const exclude = list(table(grant)?.exclude).map(String);
   return { exclude: [...exclude, ...removed.filter((name) => !exclude.includes(name))] };
-}
-
-/** `permission.task` as a `subagents` grant: undefined (none) when it denies every agent. */
-function subagentsGrant(task: unknown): unknown {
-  if (task === undefined || task === 'allow' || task === 'ask') return EVERY_GRANT;
-  if (task === 'deny') return undefined;
-  const rules = table(task);
-  if (!rules) return EVERY_GRANT;
-  const named = Object.entries(rules).filter(([name, action]) => name !== '*' && action !== 'deny').map(([name]) => name);
-  if (rules['*'] !== undefined && rules['*'] !== 'deny') return EVERY_GRANT;
-  return named.length > 0 ? named : undefined;
 }
 
 /**
@@ -485,7 +474,6 @@ function convertAgentBlock(name: string, block: Table, parts: AgentParts, ctx: C
   next.permission = permissionTable ? Object.fromEntries(Object.entries(permissionTable).filter(([key]) => key !== 'skill' && key !== 'task')) : permission;
   if (permissionTable && Object.keys(next.permission as Table).length === 0) next.permission = undefined;
   if (next.permission === 'allow') next.permission = undefined;
-  next.subagents = subagentsGrant(permissionTable?.task);
   for (const key of KEEP_KEYS) if (block[key] !== undefined) next[key] = block[key];
   if (frontmatter.disable === true || block.disable === true) next.enabled = false;
   if (block.kortix_cli !== undefined && next.kortix_permissions === undefined) next.kortix_permissions = block.kortix_cli;

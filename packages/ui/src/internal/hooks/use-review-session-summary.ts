@@ -1,7 +1,7 @@
 'use client';
 
 import type { SessionsNeedingInputResponse } from '@kortix/sdk';
-import { useReviewSummary, useSessionAsks, useSessionsNeedingInput } from '@kortix/sdk/react';
+import { useBotTaskCounts, useFeatureFlag, useReviewSummary, useSessionAsks, useSessionsNeedingInput } from '@kortix/sdk/react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 /**
@@ -19,6 +19,8 @@ export interface ReviewSessionSummary {
    * are absent (0), so a row lights up iff its id is present with a positive count.
    */
   needsYouBySession: Record<string, number>;
+  /** How many items Waiting and Done hold. Absent until read, or from an older server. */
+  segmentTotals?: { waiting: number; done: number };
 }
 
 const EMPTY_SUMMARY: ReviewSessionSummary = { totalNeedsYou: 0, needsYouBySession: {} };
@@ -41,7 +43,11 @@ export function useReviewSessionSummary(
   return useMemo(
     () =>
       data
-        ? { totalNeedsYou: data.needs_you_total, needsYouBySession: data.needs_you_by_session }
+        ? {
+            totalNeedsYou: data.needs_you_total,
+            needsYouBySession: data.needs_you_by_session,
+            segmentTotals: data.segment_totals,
+          }
         : EMPTY_SUMMARY,
     [data],
   );
@@ -137,13 +143,30 @@ export function useSessionsAwaitingAnswer(projectId: string): ReadonlySet<string
 }
 
 /**
+ * The Review count: the review summary's "needs you", plus the open asks that
+ * are not connector approvals (those are already in the summary), plus the
+ * caller's Bot tasks ready for review. A task that needs the person is counted
+ * through its session ask, so it is not added again. Pure.
+ */
+export function reviewNeedsYouTotal(
+  reviewNeedsYou: number,
+  asks: readonly { kind: string }[] | undefined,
+  readyTasks: number | undefined,
+): number {
+  return reviewNeedsYou + (asks?.filter((ask) => ask.kind !== 'approval').length ?? 0) + (readyTasks ?? 0);
+}
+
+/**
  * What waits on the person in this workspace's Review: the review summary's
  * "needs you", plus the agents' questions and permission asks
- * (`useSessionAsks`). Connector approvals are already in the summary. The
+ * (`useSessionAsks`), plus, with `kortix_v2_ux` on, the caller's Bot tasks
+ * ready for review (`useBotTaskCounts`, the cache the Tasks page reads). The
  * sidebar's Review row (`project-review-nav`) shows this number.
  */
 export function useReviewNeedsYouCount(projectId: string): number {
   const reviewNeedsYou = useReviewSessionSummary(projectId, { enabled: !!projectId }).totalNeedsYou;
   const asks = useSessionAsks(projectId, { enabled: !!projectId }).data?.asks;
-  return reviewNeedsYou + (asks?.filter((ask) => ask.kind !== 'approval').length ?? 0);
+  const botOn = useFeatureFlag(projectId, 'kortix_v2_ux').enabled;
+  const readyTasks = useBotTaskCounts(projectId, { enabled: !!projectId && botOn }).data?.ready;
+  return reviewNeedsYouTotal(reviewNeedsYou, asks, botOn ? readyTasks : undefined);
 }

@@ -56,10 +56,10 @@ export async function readFile(filePath: string, baseUrl?: string): Promise<File
   return drive ? readSessionDriveContent(drive) : readSandboxFile(filePath, baseUrl);
 }
 
-/** Read a file as a Blob. */
-export async function readFileAsBlob(filePath: string, baseUrl?: string): Promise<Blob> {
+/** Read a file as a Blob. `signal` aborts the download. */
+export async function readFileAsBlob(filePath: string, baseUrl?: string, signal?: AbortSignal): Promise<Blob> {
   const drive = baseUrl ? null : await sessionDriveFileFor(filePath);
-  return drive ? readSessionDriveBlob(drive) : readSandboxBlob(filePath, baseUrl);
+  return drive ? readSessionDriveBlob(drive, signal) : readSandboxBlob(filePath, baseUrl, signal);
 }
 
 // ── browser-only helpers (DOM/JSZip) — not data-layer, stay in the host UI ──

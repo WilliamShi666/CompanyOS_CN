@@ -47,6 +47,8 @@ mock.module('@/lib/utils/theme', () => ({ THEME: { light: { mutedForeground: '#0
 mock.module('@/components/kortix/toast-provider', () => ({
   useToast: () => ({ success: (text: string) => toasts.push(text), error: (text: string) => toasts.push(text) }),
 }));
+// The Android dialog: iOS shows the native alert (pending-confirm-dialog.tsx).
+mock.module('@/components/kortix/confirm-dialog', () => ({ usesNativeConfirm: () => false, showNativeConfirm() {} }));
 mock.module('@/components/ui/alert-dialog', () => ({
   AlertDialog: ({ open, children }: any) => (open ? React.createElement('alert-dialog', null, children) : null),
   AlertDialogContent: host('alert-content'),
@@ -56,7 +58,14 @@ mock.module('@/components/ui/alert-dialog', () => ({
   AlertDialogFooter: host('alert-footer'),
   AlertDialogCancel: ({ children }: any) => React.createElement('alert-cancel', null, children),
 }));
+const sdkReact = await import('@kortix/sdk/react');
+mock.module('@kortix/sdk/react', () => ({
+  ...sdkReact,
+  useCans: (_scope: unknown, actions: readonly string[]) =>
+    Object.fromEntries(actions.map((action) => [action, { allowed: true }])),
+}));
 mock.module('@/lib/projects/hooks', () => ({
+  useSessionChangeRequestRecords: () => ({ data: [], refetch() {} }),
   useRevertChangeRequest: () => ({
     isPending: false,
     mutate(crId: string, options: Options) {
@@ -69,7 +78,9 @@ mock.module('@/lib/projects/hooks', () => ({
 let SessionChangeRequests: typeof import('./SessionChangeRequests').SessionChangeRequests;
 let SessionChangeRequestsContext: typeof import('./session-change-requests-context').SessionChangeRequestsContext;
 let RevertChangeRequestDialog: typeof import('./RevertChangeRequestDialog').RevertChangeRequestDialog;
+let SessionChangeRequestsProvider: typeof import('./SessionChangeRequestsProvider').SessionChangeRequestsProvider;
 beforeAll(async () => {
+  ({ SessionChangeRequestsProvider } = await import('./SessionChangeRequestsProvider'));
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   ({ SessionChangeRequests } = await import('./SessionChangeRequests'));
   ({ SessionChangeRequestsContext } = await import('./session-change-requests-context'));
@@ -191,5 +202,36 @@ describe('the revert dialog', () => {
     renderDialog();
     press('Revert');
     expect(dialogText()).toContain('You need project.gitops.merge to do this.');
+  });
+});
+
+describe('the provider', () => {
+  test('a second Revert while the first runs is ignored: the dialog keeps the first request', () => {
+    let ctx: React.ContextType<typeof SessionChangeRequestsContext> = null as any;
+    const Capture = () => {
+      ctx = React.useContext(SessionChangeRequestsContext);
+      return null;
+    };
+    // The first revert is still running: no outcome yet.
+    act(() => {
+      tree = create(
+        <SessionChangeRequestsProvider projectId="proj-1" sessionId="ps-1" busy={false}>
+          <Capture />
+        </SessionChangeRequestsProvider>,
+      );
+    });
+    const title = () =>
+      tree.root.findAll((node: any) => node.type === 'alert-title').map((node: any) => node.props.children).join('');
+    act(() => ctx!.requestRevert(merged));
+    expect(title()).toBe('Revert change request #7?');
+
+    const other = { ...merged, cr_id: 'cr-2', number: 8 } as ChangeRequest;
+    act(() => ctx!.requestRevert(other));
+    expect(title()).toBe('Revert change request #7?');
+
+    // Cancel clears the target; the next request opens.
+    act(() => tree.root.findByType(RevertChangeRequestDialog).props.onClose());
+    act(() => ctx!.requestRevert(other));
+    expect(title()).toBe('Revert change request #8?');
   });
 });

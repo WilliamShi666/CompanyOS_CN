@@ -56,7 +56,7 @@ import {
   StopCircleIcon,
 } from '@phosphor-icons/react';
 import { AnimatePresence, m } from 'motion/react';
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AfterFirstPromptContext } from './after-first-prompt';
 import { type TranscriptAuthor, TranscriptRowsContext } from './transcript-rows';
 import { messageWorkerIds, WorkerStatusRows } from './show-work';
@@ -73,7 +73,7 @@ import {
   stripSystemPtyText,
 } from './message-parsing';
 import { ActivityBurst, LiveStepsContext, burstDrawsRow } from '../turn/activity-burst';
-import { TurnWorkFold, WorkFoldContext } from '../turn/turn-work-accordion';
+import { TurnWorkFold, WORK_FOLD_REVEAL, WorkFoldContext } from '../turn/turn-work-accordion';
 import { CompactionFailedRow, CompactionMarker, compactionReset } from '../turn/compaction-card';
 import { ExpandableOutput } from '../turn/expandable-output';
 import { isPlanWriteTool } from '../turn/plan-anchor';
@@ -618,11 +618,11 @@ export function SessionReportCard({
     <button
       type="button"
       onClick={onOpen}
-      className="group/report bg-popover hover:bg-accent/40 flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left transition-colors active:scale-[0.99]"
+      className="group/report bg-popover hover:bg-accent/40 flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors active:scale-[0.99]"
     >
       <span
         className={cn(
-          'flex size-8 shrink-0 items-center justify-center rounded-sm',
+          'flex size-8 shrink-0 items-center justify-center rounded-md',
           complete ? 'bg-kortix-green/15' : 'bg-kortix-red/15',
         )}
       >
@@ -1848,6 +1848,11 @@ function TurnToolBlocks(
     [foldFinishedWork, segments, working],
   );
   const folded = useMemo(() => new Set(workSplit?.work ?? []), [workSplit]);
+  const foldId = useId();
+  const workIds = useMemo(
+    () => segments.flatMap((segment, index) => (folded.has(segment) && segmentRendersSomething(segment) ? [`${foldId}-${index}`] : [])).join(' '),
+    [segments, folded, foldId],
+  );
   const [ownOpen, setOwnOpen] = useState(false);
   // A turn of an agent run folds under the run's one line (KRTX-4975).
   const runOpen = useContext(RunWorkFoldContext);
@@ -1947,10 +1952,11 @@ function TurnToolBlocks(
                     durationMs={sessionTurnDurationMs(turn)}
                     open={workOpen}
                     onToggle={() => setOwnOpen((open) => !open)}
+                    controls={workIds}
                   />
                 )}
                 {/* Folded work stays mounted, hidden: a toggle remounts nothing. */}
-                <div className={cn('min-w-0', isWork && !workOpen && 'hidden')}>
+                <div id={isWork ? `${foldId}-${index}` : undefined} className={cn('min-w-0', isWork && (workOpen ? WORK_FOLD_REVEAL : 'hidden'))}>
                   {/* A run of steps names what it did ("Ran 9 commands, read 2 files"). */}
                   <WorkFoldContext.Provider value={segment.kind !== 'text'}>{node}</WorkFoldContext.Provider>
                 </div>
@@ -2242,10 +2248,10 @@ function TurnSettledResponse({
           response &&
           (commandForTurn ? (
             <div className="space-y-2">
-              <div className="bg-secondary flex w-full flex-col overflow-hidden rounded-lg">
+              <div className="bg-secondary flex w-full flex-col overflow-hidden rounded-xl">
                 <div className="text-foreground flex min-w-0 items-center justify-between gap-2 p-3 pb-0 text-xs [&>svg]:size-4">
                   <span
-                    className="bg-popover text-foreground min-w-0 truncate rounded-sm border px-1.5 py-0.5 align-baseline font-mono text-xs font-medium wrap-anywhere whitespace-nowrap"
+                    className="bg-popover text-foreground min-w-0 truncate rounded-md border px-1.5 py-0.5 align-baseline font-mono text-xs font-medium wrap-anywhere whitespace-nowrap"
                     title={`/${commandForTurn.name}`}
                   >
                     {commandForTurn.name}
@@ -2504,7 +2510,7 @@ function TurnFailedLine({
               setPending(true);
               void inbox.retry(prompt.prompt_id).finally(() => setPending(false));
             }}
-            className="text-foreground focus-visible:ring-ring rounded-sm font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 disabled:opacity-50"
+            className="text-foreground focus-visible:ring-ring rounded-md font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 disabled:opacity-50"
           >
             {t('retry')}
           </button>
@@ -2667,7 +2673,7 @@ const handleCopy = async () => {
         // Under the answer, the first glyph sits on the text's left edge: each
         // icon is centred in a `size-7` button, so pull the row left by the
         // glyph's inset, (button − 1.05rem icon) / 2 ≈ 4.5px.
-        !inToolbar && '-ml-[calc((var(--spacing)*7-1.05rem)/2)]', // audit:allow optical alignment: icon inset inside its hit area
+        !inToolbar && '-ml-[calc((var(--spacing)*8-1.05rem)/2)]', // audit:allow optical alignment: icon inset inside its hit area
         !inToolbar &&
           'duration-normal opacity-0 transition-opacity group-hover/turn:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 max-md:opacity-100',
       )}
@@ -2676,7 +2682,7 @@ const handleCopy = async () => {
       {response ? (
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             onClick={handleCopy}
             aria-label={copied ? 'Copied' : tHardcodedUi.raw('i18nComplete.textf0f755afea88')}
             className="hit-area-3"
@@ -2710,7 +2716,7 @@ const handleCopy = async () => {
           durationMs={turnDurationMs}
           cost={costInfo}
           served={servedModel}
-          // `icon-sm`, the same as the copy button beside it; in a row's
+          // `icon`, the same as the copy button beside it; in a row's
           // toolbar its dots match the 14px icons of the toolbar.
           className={cn('flex items-center justify-center', inToolbar && '[&_svg]:size-4!')}
         />

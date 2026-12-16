@@ -84,7 +84,9 @@ const authorizeCalls: {
 // id no longer travels as a trailing positional argument to `authorize`, it is
 // `actor.credential.tokenId`. `actorForToken` normally reads the token binding
 // from the DB; this suite has none, so it is stubbed from the same TOKENS table.
+const realActor: typeof import('../iam/actor') = require('../iam/actor');
 mock.module('../iam/actor', () => ({
+  ...realActor,
   actorForUser: (userId: string, accountId: string) => ({
     userId,
     accountId,

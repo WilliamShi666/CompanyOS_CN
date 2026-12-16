@@ -16,7 +16,7 @@ function Table({
     <div
       data-slot="table-container"
       className={cn(
-        'border-border bg-popover relative w-full overflow-hidden rounded-md border',
+        'border-border bg-popover relative w-full overflow-hidden rounded-lg border',
         containerClassName,
       )}
     >

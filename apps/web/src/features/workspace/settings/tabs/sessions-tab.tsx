@@ -8,7 +8,7 @@ import {
   SpeakerHighIcon as Volume2,
   type Icon as PhosphorIcon,
 } from '@phosphor-icons/react';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { Button } from '@kortix/ui/button';
 import { Field, FieldContent, FieldDescription, FieldTitle } from '@kortix/ui/field';
@@ -160,6 +160,7 @@ export function SessionsTabView({
   const tRecovery = useTranslations('settings.sessions.recovery');
   const translatedCopy = useSessionCopy();
   const copy = copyOverride ?? translatedCopy;
+  const hiddenKindSet = new Set(hiddenKinds);
   return (
     <div className="mx-auto w-full max-w-2xl space-y-8">
       <SettingsTabHeader tab="sessions" />
@@ -205,7 +206,7 @@ export function SessionsTabView({
                   <p className="mt-2">{tRecovery('afterChange')}</p>
                 </details>
                 <p className="text-muted-foreground text-xs">{tRecovery('fallback')}</p>
-                <Button variant="outline" size="sm" onClick={onEnableCompletionSound}>
+                <Button variant="outline" onClick={onEnableCompletionSound}>
                   {tRecovery('enableSound')}
                 </Button>
               </div>
@@ -232,7 +233,7 @@ export function SessionsTabView({
                   </SettingsRowGroup>
                 </div>
 
-                <Button onClick={onSendTestNotification} variant="outline" size="sm">
+                <Button onClick={onSendTestNotification} variant="outline">
                   {copy.sendTestNotification}
                 </Button>
               </>
@@ -256,7 +257,7 @@ export function SessionsTabView({
             size="sm"
             title={copy.preferencesLoadError}
             action={
-              <Button variant="outline" size="sm" onClick={onRetryNotificationKinds}>
+              <Button variant="outline" onClick={onRetryNotificationKinds}>
                 {copy.retry}
               </Button>
             }
@@ -274,7 +275,7 @@ export function SessionsTabView({
               <span className={CHANNEL_COLUMN}>{copy.push}</span>
               {emailAvailable && <span className={CHANNEL_COLUMN}>{copy.email}</span>}
             </div>
-            {INBOX_NOTIFICATION_KINDS.filter((kind) => !hiddenKinds.includes(kind)).map((kind) => {
+            {INBOX_NOTIFICATION_KINDS.filter((kind) => !hiddenKindSet.has(kind)).map((kind) => {
               const label = copy.kinds[kind].label;
               const channelCell = (channel: NotificationChannel) => (
                 <span className={CHANNEL_COLUMN}>
@@ -429,6 +430,10 @@ export function SessionsTab() {
   // A kind behind a feature flag hides while the flag is off in every workspace, read from the
   // workspace list the settings rail already loads: no request of its own.
   const workspaces = useCachedWorkspaceSummaries();
+  const hiddenKinds = useMemo(
+    () => hiddenNotificationKinds(kindPreferences.data, workspaces),
+    [kindPreferences.data, workspaces],
+  );
 
   const handleSendTestNotification = () => {
     sendWebNotification(
@@ -467,7 +472,7 @@ export function SessionsTab() {
       onSendTestNotification={handleSendTestNotification}
       notificationKinds={kindPreferences.data?.kinds}
       emailAvailable={kindPreferences.data?.email_available ?? true}
-      hiddenKinds={hiddenNotificationKinds(kindPreferences.data, workspaces)}
+      hiddenKinds={hiddenKinds}
       notificationKindsState={
         kindPreferences.data ? 'ready' : kindPreferences.isError ? 'error' : 'loading'
       }
@@ -484,83 +489,84 @@ function useSessionCopy() {
   const t = useTranslations('settings.sessions');
   const browserCopy = useTranslations('hardcodedUi.i18nComplete');
   const tNotifications = useTranslations('notifications');
-  const kindCopy = (kind: InboxNotificationKind): LabelDescription => ({
-    label: tNotifications(`kind.${kind}`),
-    description: tNotifications(`kindDescription.${kind}`),
-  });
-  const copy = {
-    notifications: browserCopy('text7761b572aba8'),
-    notificationsDescription: t('notificationsDescription'),
-    unsupported: t('unsupported'),
-    enableNotifications: t('enableNotifications'),
-    enableDescription: {
-      push: t('enableDescriptionPush'),
-      desktop: t('enableDescriptionDesktop'),
-      browser: t('enableDescriptionBrowser'),
-    },
-    permissionDenied: t('permissionDenied'),
-    notificationTypes: t('notificationTypes'),
-    notificationTypesDescription: t('notificationTypesDescription'),
-    kinds: Object.fromEntries(
-      INBOX_NOTIFICATION_KINDS.map((kind: InboxNotificationKind) => [kind, kindCopy(kind)]),
-    ) as Record<InboxNotificationKind, LabelDescription>,
-    push: t('push'),
-    email: t('email'),
-    // `kind` and `channel` arrive as the already-localized labels the switch
-    // row renders next to, not the raw enum values.
-    channelSwitch: (kind: string, channel: string) => t('channelSwitch', { kind, channel }),
-    preferencesLoadError: t('preferencesLoadError'),
-    retry: t('retry'),
-    behavior: t('behavior'),
-    sendTestNotification: t('sendTestNotification'),
-    notificationBehaviorCopy: {
-      onlyWhenHidden: {
-        label: t('notificationBehavior.onlyWhenHidden.label'),
-        description: t('notificationBehavior.onlyWhenHidden.description'),
+  return useMemo(() => {
+    const kindCopy = (kind: InboxNotificationKind): LabelDescription => ({
+      label: tNotifications(`kind.${kind}`),
+      description: tNotifications(`kindDescription.${kind}`),
+    });
+    return {
+      notifications: browserCopy('text7761b572aba8'),
+      notificationsDescription: t('notificationsDescription'),
+      unsupported: t('unsupported'),
+      enableNotifications: t('enableNotifications'),
+      enableDescription: {
+        push: t('enableDescriptionPush'),
+        desktop: t('enableDescriptionDesktop'),
+        browser: t('enableDescriptionBrowser'),
       },
-      playSound: {
-        label: t('notificationBehavior.playSound.label'),
-        description: t('notificationBehavior.playSound.description'),
+      permissionDenied: t('permissionDenied'),
+      notificationTypes: t('notificationTypes'),
+      notificationTypesDescription: t('notificationTypesDescription'),
+      kinds: Object.fromEntries(
+        INBOX_NOTIFICATION_KINDS.map((kind: InboxNotificationKind) => [kind, kindCopy(kind)]),
+      ) as Record<InboxNotificationKind, LabelDescription>,
+      push: t('push'),
+      email: t('email'),
+      // `kind` and `channel` arrive as the already-localized labels the switch
+      // row renders next to, not the raw enum values.
+      channelSwitch: (kind: string, channel: string) => t('channelSwitch', { kind, channel }),
+      preferencesLoadError: t('preferencesLoadError'),
+      retry: t('retry'),
+      behavior: t('behavior'),
+      sendTestNotification: t('sendTestNotification'),
+      notificationBehaviorCopy: {
+        onlyWhenHidden: {
+          label: t('notificationBehavior.onlyWhenHidden.label'),
+          description: t('notificationBehavior.onlyWhenHidden.description'),
+        },
+        playSound: {
+          label: t('notificationBehavior.playSound.label'),
+          description: t('notificationBehavior.playSound.description'),
+        },
       },
-    },
-    sounds: t('sounds'),
-    soundsDescription: t('soundsDescription'),
-    soundPacks: {
-      off: {
-        label: t('soundPacks.off.label'),
-        description: t('soundPacks.off.description'),
+      sounds: t('sounds'),
+      soundsDescription: t('soundsDescription'),
+      soundPacks: {
+        off: {
+          label: t('soundPacks.off.label'),
+          description: t('soundPacks.off.description'),
+        },
+        classic: {
+          label: t('soundPacks.classic.label'),
+          description: t('soundPacks.classic.description'),
+        },
+        kortix: {
+          label: t('soundPacks.kortix.label'),
+          description: t('soundPacks.kortix.description'),
+        },
       },
-      classic: {
-        label: t('soundPacks.classic.label'),
-        description: t('soundPacks.classic.description'),
+      volume: t('volume'),
+      preview: t('preview'),
+      soundEvents: {
+        completion: {
+          label: t('soundEvents.completion.label'),
+          description: t('soundEvents.completion.description'),
+        },
+        error: {
+          label: t('soundEvents.error.label'),
+          description: t('soundEvents.error.description'),
+        },
+        notification: {
+          label: t('soundEvents.notification.label'),
+          description: t('soundEvents.notification.description'),
+        },
+        send: {
+          label: t('soundEvents.send.label'),
+          description: t('soundEvents.send.description'),
+        },
       },
-      kortix: {
-        label: t('soundPacks.kortix.label'),
-        description: t('soundPacks.kortix.description'),
-      },
-    },
-    volume: t('volume'),
-    preview: t('preview'),
-    soundEvents: {
-      completion: {
-        label: t('soundEvents.completion.label'),
-        description: t('soundEvents.completion.description'),
-      },
-      error: {
-        label: t('soundEvents.error.label'),
-        description: t('soundEvents.error.description'),
-      },
-      notification: {
-        label: t('soundEvents.notification.label'),
-        description: t('soundEvents.notification.description'),
-      },
-      send: {
-        label: t('soundEvents.send.label'),
-        description: t('soundEvents.send.description'),
-      },
-    },
-    testNotificationTitle: t('testNotificationTitle'),
-    testNotificationBody: t('testNotificationBody'),
-  };
-  return copy;
+      testNotificationTitle: t('testNotificationTitle'),
+      testNotificationBody: t('testNotificationBody'),
+    };
+  }, [t, browserCopy, tNotifications]);
 }

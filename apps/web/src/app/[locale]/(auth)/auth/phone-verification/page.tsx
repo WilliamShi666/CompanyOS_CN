@@ -209,7 +209,6 @@ export default function PhoneVerificationPage() {
         <div className="kx-below-titlebar absolute top-6 right-6 z-10">
           <Button
             variant="ghost"
-            size="sm"
             onClick={handleSignOut}
             disabled={signOutMutation.isPending}
             className="text-muted-foreground hover:text-foreground gap-2"

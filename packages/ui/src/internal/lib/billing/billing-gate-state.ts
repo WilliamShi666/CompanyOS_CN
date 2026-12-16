@@ -159,8 +159,7 @@ export function freeGrantUnspentElsewhere(
 export const LOW_BALANCE_USD = 5;
 const LOW_BALANCE_SHARE = 0.2;
 
-function lowBalanceLine(credits: NonNullable<AccountStateLike['credits']>): number {
-  const funded = (credits.lifetime_granted ?? 0) + (credits.lifetime_purchased ?? 0);
+function lowBalanceLine(funded: number): number {
   return funded > 0 ? Math.min(LOW_BALANCE_USD, funded * LOW_BALANCE_SHARE) : LOW_BALANCE_USD;
 }
 
@@ -195,10 +194,13 @@ export function walletSeverity(state: AccountStateLike | null | undefined): Wall
   if (typeof balance !== 'number' || !state.credits) return null;
   // Prefer the recurring USD grant; lifetime funding grows across renewals.
   // Retain the lifetime-based line for older responses without a recurring grant.
+  // Cap the grant at what the account was ever funded (KRTX-5733): a signup
+  // trial grants $5 while `monthly_credits` reports the $50 plan it renews into.
   const grant = state.tier?.monthly_credits;
+  const funded = (state.credits.lifetime_granted ?? 0) + (state.credits.lifetime_purchased ?? 0);
   const threshold = typeof grant === 'number' && grant > 0
-    ? Math.min(LOW_BALANCE_USD, grant * 0.1)
-    : lowBalanceLine(state.credits);
+    ? Math.min(LOW_BALANCE_USD, Math.min(grant, funded || grant) * 0.1)
+    : lowBalanceLine(funded);
   return balance < threshold ? 'low' : null;
 }
 

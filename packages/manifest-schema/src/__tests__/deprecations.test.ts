@@ -56,6 +56,7 @@ const CASES: Record<string, [string, string, Record<string, unknown>]> = {
   'agent-mode-primary': ['agents:\n  a:\n    prompt: x\n    tools: all\n    # keep me\n    mode: primary\n', 'agents.a.mode', { agents: { a: { prompt: 'x', tools: 'all', primary: true } } }],
   'agent-mode': ['agents:\n  a:\n    prompt: x\n    tools: all\n    # keep me\n    mode: subagent\n  b:\n    prompt: y\n    tools: all\n    mode: all\n', 'agents.a.mode', { agents: { a: { prompt: 'x', tools: 'all' }, b: { prompt: 'y', tools: 'all' } } }],
   'agent-hidden': ['agents:\n  a:\n    prompt: x\n    tools: all\n    hidden: true\n', 'agents.a.hidden', { agents: { a: { prompt: 'x', tools: 'all' } } }],
+  'agent-subagents': ['agents:\n  a:\n    prompt: x\n    tools: all\n    subagents: [b]\n  b:\n    prompt: y\n    tools: all\n', 'agents.a.subagents', { agents: { a: { prompt: 'x', tools: 'all' }, b: { prompt: 'y', tools: 'all' } } }],
   'connector-pipedream': [
     'connectors:\n  - slug: gh\n    provider: mcp\n    url: https://mcp.example.test\n  # keep me\n  - slug: gmail\n    provider: pipedream\n    app: gmail\n',
     'connectors[1]',

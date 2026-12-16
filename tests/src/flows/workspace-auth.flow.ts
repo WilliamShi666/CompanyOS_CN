@@ -1473,3 +1473,75 @@ flow(
     }
   },
 );
+
+flow(
+  'WS-AUTH-22',
+  {
+    domain: 'workspaces',
+    requires: ['database'],
+    timeoutMs: 240_000,
+    routes: [
+      'PUT /v1/workspaces/:workspaceId/agents/:agentName/config',
+      'GET /v1/workspaces/:workspaceId/agents/:agentName/config',
+      'PUT /v1/connectors/projects/:projectId/policies',
+      'PUT /v1/connectors/projects/:projectId/connectors/:slug/policies',
+    ],
+  },
+  async (ctx) => {
+    const team = await ctx.fixtures.team();
+    const project = await team.project({ managedGit: true });
+    const world = await AgentPrincipalsWorld.open(ctx, { accountId: team.id, projectId: project.id });
+    const w = project.id;
+    const owner = ctx.client.as(ctx.P.OWNER);
+    const kortixRules = async (policies: { match: string; action: string }[]) =>
+      (await owner.put('/v1/connectors/projects/:projectId/connectors/:slug/policies', { policies }, { params: { projectId: w, slug: 'kortix' }, timeoutMs: 60_000 })).status(200);
+    const title = async (agent: string) =>
+      (await owner.get(`/v1/workspaces/${w}/agents/${agent}/config`)).status(200).json<any>().block?.title as string | undefined;
+    const rules = async (policies: { match: string; action: string }[]) =>
+      (await owner.put('/v1/connectors/projects/:projectId/policies', { policies, defaultMode: 'allow_all' }, { params: { projectId: w }, timeoutMs: 60_000 })).status(200);
+    try {
+      await ctx.step('the manifest declares `steward` ("*") and `sales`', async () => {
+        await world.writeManifest('project:\n  name: example-org-wsa22\ndefault_agent: steward\nagents:\n  steward:\n    title: steward v1\n    kortix_permissions: "*"\n    connectors: []\n  sales:\n    title: sales v1\n');
+      });
+      const steward = await world.mintAgentSession({ agent: 'steward', launcher: ctx.P.OWNER });
+
+      await ctx.step('steward configures itself → 200; its config carries the change', async () => {
+        (await steward.client.put(`/v1/workspaces/${w}/agents/steward/config`, { title: 'steward v2' })).status(200);
+        if ((await title('steward')) !== 'steward v2') throw new Error('steward did not change its own config');
+      });
+
+      await ctx.step('steward configures `sales` → 403 agent_boundary (agents.config.set); sales is unchanged', async () => {
+        (await steward.client.put(`/v1/workspaces/${w}/agents/sales/config`, { title: 'sales v2' }))
+          .status(403).body().has('$.code', 'agent_boundary').has('$.source', 'boundary').has('$.operation', 'agents.config.set');
+        if ((await title('sales')) !== 'sales v1') throw new Error('steward changed sales');
+      });
+
+      await ctx.step('a workspace rule only tightens: `kortix.@agents.sales: always_run` in kortix.yaml → still 403, sales is unchanged', async () => {
+        await rules([{ match: 'kortix.@agents.sales', action: 'always_run' }]);
+        (await steward.client.put(`/v1/workspaces/${w}/agents/sales/config`, { title: 'sales v3' })).status(403).body().has('$.code', 'agent_boundary');
+        if ((await title('sales')) !== 'sales v1') throw new Error('a workspace Allow let steward configure sales');
+        await rules([]);
+      });
+
+      await ctx.step('the Kortix connector\'s rule `@agents.sales: always_run` (set by a person) → steward configures sales → 200', async () => {
+        await kortixRules([{ match: '@agents.sales', action: 'always_run' }]);
+        (await steward.client.put(`/v1/workspaces/${w}/agents/sales/config`, { title: 'sales v3' })).status(200);
+        if ((await title('sales')) !== 'sales v3') throw new Error('the allowed edit did not land');
+      });
+
+      await ctx.step('workspace rule `kortix.@agents: block` → 403 agent_boundary for sales; its own config still → 200', async () => {
+        await rules([{ match: 'kortix.@agents', action: 'block' }]);
+        (await steward.client.put(`/v1/workspaces/${w}/agents/sales/config`, { title: 'sales v4' }))
+          .status(403).body().has('$.code', 'agent_boundary').has('$.source', 'boundary').has('$.operation', 'agents.config.set');
+        (await steward.client.put(`/v1/workspaces/${w}/agents/steward/config`, { title: 'steward v3' })).status(200);
+        if ((await title('sales')) !== 'sales v3') throw new Error('a blocked edit changed sales');
+      });
+
+      await ctx.step('the boundary is for agents: the owner configures sales → 200', async () => {
+        (await owner.put(`/v1/workspaces/${w}/agents/sales/config`, { title: 'sales v5' })).status(200);
+      });
+    } finally {
+      await world.close();
+    }
+  },
+);

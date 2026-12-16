@@ -8,7 +8,7 @@
  * detail / shared & personal value forms, design-system typography + colors.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   View,
@@ -506,10 +506,9 @@ function SecretDetailSheet({
 
   const confirmRemovePersonal = () => {
     confirm({
-      title: t('secrets.detail.removePersonalTitle', 'Remove your value'),
-      description: t('secrets.detail.removePersonalMessage', {
+      title: t('secrets.detail.removePersonalConfirmTitle', {
         name: row.name,
-        defaultValue: 'Remove your personal value for {{name}}?',
+        defaultValue: 'Remove your value for “{{name}}”?',
       }),
       confirmLabel: t('secrets.detail.removeConfirm', 'Remove'),
       destructive: true,
@@ -526,11 +525,11 @@ function SecretDetailSheet({
   };
   const confirmDeleteShared = () => {
     confirm({
-      title: t('secrets.detail.deleteSharedButton', 'Delete shared value'),
-      description: t('secrets.detail.deleteSharedDescKeepOwn', {
+      title: t('secrets.detail.deleteSharedConfirmTitle', {
         name: row.name,
-        defaultValue: "Delete the shared value for {{name}}? Members' own values stay.",
+        defaultValue: 'Delete the shared value for “{{name}}”?',
       }),
+      description: t('secrets.detail.deleteSharedConfirmDescription', "Members' own values stay."),
       confirmLabel: t('common.delete', 'Delete'),
       destructive: true,
       onConfirm: () => {
@@ -706,11 +705,11 @@ export function SecretsNavPage({
   const bottomSearch = usesBottomSearch();
   const bottomInset = useBottomSearchInset();
 
-  const openRow = (name: string) => {
+  const openRow = useCallback((name: string) => {
     haptics.tap();
     setSelectedName(name);
     detailSheetRef.current?.present();
-  };
+  }, []);
 
   return (
     <View style={{ flex: 1, backgroundColor: bgColor }}>
@@ -766,38 +765,13 @@ export function SecretsNavPage({
           bottomInset={bottomSearch ? bottomInset : undefined}
           data={filtered}
           keyExtractor={(row) => row.name}
-          renderItem={(row, index) => {
-            const s = row.secret;
-            const scope = sharingScopeLabel(s?.sharing, t);
-            const need = row.required
-              ? t('secrets.page.requiredBadge', 'Required')
-              : row.optional
-                ? t('secrets.page.optionalBadge', 'Optional')
-                : null;
-            return (
-              <View className="px-4">
-                <SettingsGroupItem index={index} count={filtered.length}>
-                  <SettingsRow
-                    label={row.name}
-                    description={[need, secretStatusText(s, t), scope].filter(Boolean).join(' · ')}
-                    onPress={() => openRow(row.name)}
-                    right={
-                      <View className="flex-row items-center gap-3">
-                        {/* A required secret with no value: the one state that blocks a run. */}
-                        {row.required && (s?.effective_source ?? 'none') === 'none' ? (
-                          <View accessibilityLabel={t('secrets.status.notSet', 'Not set')} className="size-1.5 rounded-full bg-kortix-orange" />
-                        ) : secretUndecryptable(s) ? (
-                          // A value the server cannot decrypt blocks a run the same way (KRTX-1719).
-                          <View accessibilityLabel={t('secrets.detail.cannotBeDecrypted', 'Cannot be decrypted')} className="size-1.5 rounded-full bg-kortix-orange" />
-                        ) : null}
-                        <Icon as={ChevronRight} size={16} className="text-muted-foreground/70" />
-                      </View>
-                    }
-                  />
-                </SettingsGroupItem>
-              </View>
-            );
-          }}
+          renderItem={(row, index) => (
+            <View className="px-4">
+              <SettingsGroupItem index={index} count={filtered.length}>
+                <SecretRow row={row} onOpen={openRow} />
+              </SettingsGroupItem>
+            </View>
+          )}
         />
       </PageContent>
 
@@ -809,10 +783,12 @@ export function SecretsNavPage({
         background={bgColor}
       />
 
-      {/* Add */}
+      {/* Add. Full height, as the schedule sheets: below the full detent
+          iOS 26 draws a see-through glass sheet, and the page behind showed
+          blurred under the form's empty lower half. */}
       <KortixBottomSheetModal
         ref={addSheetRef}
-        snapPoints={['92%']}
+        snapPoints={['100%']}
         enableDynamicSizing={false}
         keyboardBehavior="interactive"
         keyboardBlurBehavior="restore"
@@ -838,10 +814,10 @@ export function SecretsNavPage({
         )}
       </KortixBottomSheetModal>
 
-      {/* Detail */}
+      {/* Detail. Full height for the same reason as Add. */}
       <KortixBottomSheetModal
         ref={detailSheetRef}
-        snapPoints={['92%']}
+        snapPoints={['100%']}
         enableDynamicSizing={false}
         onDismiss={() => setSelectedName(null)}
         keyboardBehavior="interactive"
@@ -862,3 +838,40 @@ export function SecretsNavPage({
     </View>
   );
 }
+
+const SecretRow = memo(function SecretRow({
+  row,
+  onOpen,
+}: {
+  row: Row;
+  onOpen: (name: string) => void;
+}) {
+  const { t } = useTranslation();
+  const s = row.secret;
+  const scope = sharingScopeLabel(s?.sharing, t);
+  const need = row.required
+    ? t('secrets.page.requiredBadge', 'Required')
+    : row.optional
+      ? t('secrets.page.optionalBadge', 'Optional')
+      : null;
+  const handlePress = useCallback(() => onOpen(row.name), [onOpen, row.name]);
+  return (
+    <SettingsRow
+      label={row.name}
+      description={[need, secretStatusText(s, t), scope].filter(Boolean).join(' · ')}
+      onPress={handlePress}
+      right={
+        <View className="flex-row items-center gap-3">
+          {/* A required secret with no value: the one state that blocks a run. */}
+          {row.required && (s?.effective_source ?? 'none') === 'none' ? (
+            <View accessibilityLabel={t('secrets.status.notSet', 'Not set')} className="size-1.5 rounded-full bg-kortix-orange" />
+          ) : secretUndecryptable(s) ? (
+            // A value the server cannot decrypt blocks a run the same way (KRTX-1719).
+            <View accessibilityLabel={t('secrets.detail.cannotBeDecrypted', 'Cannot be decrypted')} className="size-1.5 rounded-full bg-kortix-orange" />
+          ) : null}
+          <Icon as={ChevronRight} size={16} className="text-muted-foreground/70" />
+        </View>
+      }
+    />
+  );
+});

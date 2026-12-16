@@ -27,6 +27,7 @@ mock.module('@/contexts', () => ({
   useAuthContext: () => ({ user: { id: 'synthetic-user' } }),
   useLanguage: () => ({ t: (_key: string, fallback: string) => fallback }),
 }));
+mock.module('@/components/settings/settings-sheet-context', () => ({ useSettingsSheetPush: () => null }));
 mock.module('@/lib/kortix-web', () => ({ KORTIX_WEB_URL: 'https://kortix.com' }));
 mock.module('@/lib/utils/open-link', () => ({
   openLink: async (url: string) => {

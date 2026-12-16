@@ -1,6 +1,6 @@
 /**
  * The hosted iMessage provider behind the Kortix line (Bots over iMessage,
- * flag `kortix_bot`). One interface, two adapters:
+ * flag `kortix_v2_ux`). One interface, two adapters:
  *
  *   linq   provider-linq.ts   a hosted iMessage provider (UNVERIFIED shapes)
  *   local  provider-local.ts  a dev-only fake: signed webhooks, recorded sends

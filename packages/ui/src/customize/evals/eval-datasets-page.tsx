@@ -136,7 +136,6 @@ export function EvalDatasetsPage({ projectId }: { projectId: string }) {
           title={t('loadError')}
           action={
             <Button
-              size="sm"
               variant="outline"
               onClick={() => void Promise.all([suites.refetch(), datasets.refetch()])}
             >
@@ -147,7 +146,7 @@ export function EvalDatasetsPage({ projectId }: { projectId: string }) {
       ) : loading ? (
         <div className="flex flex-col gap-2" aria-busy>
           {[0, 1, 2, 3, 4].map((i) => (
-            <Skeleton key={i} className="h-12 w-full rounded-md" />
+            <Skeleton key={i} className="h-12 w-full rounded-lg" />
           ))}
         </div>
       ) : (
@@ -176,7 +175,7 @@ export function EvalDatasetsPage({ projectId }: { projectId: string }) {
               title={needle ? t('noDatasetMatch') : t('noDatasets')}
               action={
                 needle ? (
-                  <Button size="sm" variant="outline" onClick={() => setSearch('')}>
+                  <Button variant="outline" onClick={() => setSearch('')}>
                     {t('clearSearch')}
                   </Button>
                 ) : undefined

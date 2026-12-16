@@ -49,7 +49,7 @@ const PAGE = {
 export function DriveFolderThumbnail({ path, className }: { path: string; className?: string }) {
   const [nearRef, near] = useNearViewport<HTMLDivElement>();
   return (
-    <div ref={nearRef} className={cn('bg-card relative overflow-hidden rounded-lg', className)}>
+    <div ref={nearRef} className={cn('bg-card relative overflow-hidden rounded-xl', className)}>
       {/* The listing waits until the tile is near the viewport; until then the
           pages show no lines rather than a guess. */}
       {near ? <FolderContents path={path} /> : <FolderPages name={path} count={null} />}
@@ -89,7 +89,7 @@ function ItemCount({ count, more }: { count: number | null; more?: boolean }) {
 export function DriveThumbnail({ path, className }: { path: string; className?: string }) {
   const [nearRef, near] = useNearViewport<HTMLDivElement>();
   return (
-    <div ref={nearRef} className={cn('bg-card relative overflow-hidden rounded-lg', className)}>
+    <div ref={nearRef} className={cn('bg-card relative overflow-hidden rounded-xl', className)}>
       <DriveUnit name={path} />
       {near ? <DriveCount path={path} /> : null}
     </div>
@@ -107,7 +107,7 @@ function DriveUnit({ name }: { name: string }) {
   return (
     <div
       aria-hidden
-      className="absolute top-[14%] left-1/2 flex h-[50%] w-[62%] -translate-x-1/2 flex-col overflow-hidden rounded-lg border"
+      className="absolute top-[14%] left-1/2 flex h-[50%] w-[62%] -translate-x-1/2 flex-col overflow-hidden rounded-xl border"
       style={{ background: chalk.background, borderColor: deeper(25) }}
     >
       <div className="flex flex-1 flex-col justify-center gap-1.5 px-2.5">
@@ -151,7 +151,7 @@ export function FolderPages({
           key={page.key}
           aria-hidden
           className={cn(
-            'absolute flex h-[76%] w-[44%] flex-col gap-1.5 rounded-md border p-2.5',
+            'absolute flex h-[76%] w-[44%] flex-col gap-1.5 rounded-lg border p-2.5',
             PAGE[page.key],
           )}
           style={{ background: page.fill, borderColor: page.edge }}
@@ -162,7 +162,7 @@ export function FolderPages({
         </div>
       ))}
       {/* Solid, so the pages stop at its edge instead of showing through. */}
-      {pocket ? <div className="bg-muted absolute inset-x-0 bottom-0 h-[47%] rounded-t-md" /> : null}
+      {pocket ? <div className="bg-muted absolute inset-x-0 bottom-0 h-[47%] rounded-t-lg" /> : null}
     </>
   );
 }

@@ -6,8 +6,9 @@ import { decodeSpaceSegment } from '@kortix/ui';
 import { BotsPage } from '@kortix/ui/workspace/bots/bots-page';
 
 /**
- * /workspaces/[id]/bot/[botId] — one Bot (flag `kortix_bot`): the viewer's
- * private chat with it, beside the Bots column and its details panel.
+ * /workspaces/[id]/bot/[botId] — one Bot (flag `kortix_v2_ux`). `botId` is the
+ * agent's slug: a Bot is a primary agent. The page is the viewer's own
+ * one-to-one chat with it, beside the Bots column and its details panel.
  */
 export default function BotDetailPage() {
   const { id, botId } = useParams<{ id: string; botId: string }>();

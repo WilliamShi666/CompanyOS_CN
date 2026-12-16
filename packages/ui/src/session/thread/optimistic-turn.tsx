@@ -38,7 +38,7 @@ import { viewerAuthor } from '../turn/message-author';
 // `BUBBLE_SURFACE` / `BUBBLE_TEXT` are imported from `turn/user-message.tsx`,
 // not redeclared here. A local copy drifted twice already — first the dark
 // fill (`dark:bg-sidebar-accent-foreground/9` vs `dark:bg-muted`, fixed), then
-// the padding/radius (`px-3 py-2.5 rounded-lg` vs `px-4.5 py-3.5 rounded-xl`)
+// the padding/radius (`px-3 py-2.5 rounded-xl` vs `px-4.5 py-3.5 rounded-2xl`)
 // — each drift a visible bubble jump the instant the optimistic turn handed
 // over to the real server turn. One constant, imported, cannot drift.
 
@@ -221,7 +221,7 @@ function OptimisticUserBubble({
       )}
       {(cleanText || quotedPieces) && (
         <MessageSenderAbove sender={sender} reserve>
-          <div className={cn(BUBBLE_SURFACE, 'w-fit overflow-hidden rounded-tr-[calc(var(--radius)-6px)]')}>
+          <div className={cn(BUBBLE_SURFACE, 'w-fit overflow-hidden rounded-tr-sm')}>
             {quotedPieces ? (
               <QuotedMessageBody
                 pieces={quotedPieces}

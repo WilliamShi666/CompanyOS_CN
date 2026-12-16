@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { PROJECT_FOLDER_APPS_DIR, PROJECT_FOLDER_DIR } from '@kortix/shared';
@@ -133,16 +133,38 @@ function trackedWorkTree(path: string): string | null {
 }
 
 /**
+ * `kortix-build-<uid>` in the temp directory, made 0700 on first use. Null
+ * when that name is a link, not a folder, another user's, or open to others:
+ * on a shared /tmp anyone can create the name first.
+ */
+function privateTempRoot(): string | null {
+  const uid = process.getuid?.();
+  const root = join(tmpdir(), uid === undefined ? 'kortix-build' : `kortix-build-${uid}`);
+  try {
+    mkdirSync(root, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return null;
+  }
+  const found = lstatSync(root);
+  if (!found.isDirectory()) return null;
+  if (uid !== undefined && (found.uid !== uid || (found.mode & 0o077) !== 0)) return null;
+  return root;
+}
+
+/**
  * Where `stage` copies by default: a folder outside every git work tree, so
  * no `git add -A` (kortixd's commit, `kortix ship`) takes the copy into a
  * commit. In a box that is `~/.cache/kortix/build`: HOME is /home/kortix, and
  * the checkout is /workspace. Else, or when HOME is in a work tree that does
- * not ignore it, the temp directory. Null when both are in such a work tree.
+ * not ignore it, this user's private folder in the temp directory. Null when
+ * neither can be used.
  */
 function stageRoot(): string | null {
   const home = homedir();
-  const roots = [...(home && home !== sep ? [join(home, '.cache', 'kortix', 'build')] : []), join(tmpdir(), 'kortix-build')];
-  return roots.find((root) => !trackedWorkTree(realTarget(root))) ?? null;
+  const cache = home && home !== sep ? join(home, '.cache', 'kortix', 'build') : null;
+  if (cache && !trackedWorkTree(realTarget(cache))) return cache;
+  const temp = privateTempRoot();
+  return temp && !trackedWorkTree(realTarget(temp)) ? temp : null;
 }
 
 /**
@@ -167,7 +189,7 @@ function claimStageFolder(path: string, marker: StageMarker): string | null {
     mkdirSync(path, { recursive: true });
   }
   // The marker comes first: a copy that fails half way leaves a folder the next stage may replace.
-  writeFileSync(join(path, STAGE_MARKER), `${JSON.stringify(marker)}\n`);
+  writeFileSync(join(path, STAGE_MARKER), `${JSON.stringify(marker)}\n`, { mode: 0o600 });
   return null;
 }
 
@@ -196,7 +218,7 @@ export async function stageCommand(rest: string[], options: ContextOptions, json
   if (source.location === 'drive') {
     if (!existsSync(source.path) || !statSync(source.path).isDirectory()) return refuse(`The source folder ${source.path} does not exist.`);
     const root = to === undefined ? stageRoot() : null;
-    if (to === undefined && !root) return fail('The default stage folders (~/.cache/kortix/build, the temp directory) are inside a git work tree that does not ignore them. Pass --to a folder outside every git work tree.');
+    if (to === undefined && !root) return fail('No default stage folder can be used: ~/.cache/kortix/build is inside a git work tree that does not ignore it, and the temp directory folder is inside one too or is not private to you. Pass --to a folder outside every git work tree.');
     path = realTarget(to ?? join(root!, slug));
     const from = realpathSync(source.path);
     if (inside(from, path) || inside(path, from)) return refuse(`The stage folder ${path} and the source folder ${from} overlap. Pass another --to.`);

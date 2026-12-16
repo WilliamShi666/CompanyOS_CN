@@ -132,7 +132,7 @@ function noPlatformOnServer(): null {
 function ChromeExtensionBlock() {
   const t = useTranslations('chrome');
   return (
-    <section className="bg-popover flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-5 py-4">
+    <section className="bg-popover flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border px-5 py-4">
       <ChromeMark className="text-foreground size-5 shrink-0" />
       <h2 className="text-foreground text-base font-medium">{t('pill')}</h2>
       <p className="text-muted-foreground w-full text-sm sm:w-auto sm:flex-1">{t('connectDescription')}</p>

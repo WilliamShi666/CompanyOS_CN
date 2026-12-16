@@ -26,13 +26,17 @@ import {
   DropdownMenuTrigger,
 } from '@kortix/ui/dropdown-menu';
 import Hint from '@kortix/ui/hint';
+import { Input } from '@kortix/ui/input';
+import { Label } from '@kortix/ui/label';
 import Loading from '@kortix/ui/loading';
+import { Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, ModalTitle } from '@kortix/ui/modal';
 import { errorToast, successToast } from '@kortix/ui/toast';
 import {
   ArrowSquareOutIcon,
   DotsThreeIcon,
   DownloadSimpleIcon,
   FolderIcon,
+  PencilSimpleIcon,
   PushPinIcon,
   PushPinSlashIcon,
   ShareNetworkIcon,
@@ -52,6 +56,7 @@ import {
 } from '@kortix/ui/artifacts';
 
 import { KIND_ICON, type LibraryKind } from '@/features/apps/apps-library';
+import { KIND_GLYPH } from '@kortix/ui/kind-glyphs';
 import { useLocale, useTranslations } from '@/i18n/use-translations';
 
 import { VISIBILITY_ICON, artifactHref, relativeTime } from './artifact-meta';
@@ -106,10 +111,18 @@ function useDragSource(drag: LibraryDrag | null) {
 }
 
 /** A card is the rounded preview, then a plain line under it: the name, "Kind · Updated …", the actions. */
-const CARD = 'group relative flex flex-col gap-2.5';
-const CARD_PREVIEW =
-  'bg-background group-hover:border-foreground/20 group-focus-within:border-foreground/20 relative aspect-[16/10] overflow-hidden rounded-lg border transition-colors';
-const CARD_FOOTER = 'flex items-start gap-2 px-0.5';
+export const CARD = 'group relative flex flex-col gap-3';
+/** The card's well: a soft fill that the item's page sits in, top-aligned and cut off at the bottom. */
+export const CARD_PREVIEW =
+  'bg-secondary group-hover:bg-hover group-focus-within:bg-hover relative aspect-[16/9] overflow-hidden rounded-2xl transition-colors';
+/** The page inside the well. */
+const CARD_SHEET = 'bg-background absolute inset-x-[11%] top-[9%] bottom-0 overflow-hidden rounded-t-lg border border-b-0';
+export const CARD_FOOTER = 'flex items-start gap-2 px-1';
+/** A card's ⋯: on the well's top corner, revealed by hover or focus where there is a pointer. */
+export const CARD_ACTIONS =
+  'absolute end-2 top-2 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:group-focus-within:opacity-100 data-[state=open]:opacity-100';
+/** A card's ⋯ sits on its preview: a secondary button with an outline, so it reads on any preview. */
+export const CARD_ACTIONS_VARIANT = 'outline';
 /** The name: a link or button whose ::after covers the whole card or row; the actions sit above it. */
 const COVER =
   'truncate text-start outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring';
@@ -120,21 +133,20 @@ const COVER =
  * column widths are fixed, so the columns line up down the list.
  */
 export const LIBRARY_ROW =
-  'group/row hover:bg-hover focus-within:bg-hover relative flex h-11 items-center gap-3 px-3 transition-colors duration-(--duration-fast)';
-/** A row's ⋯: always there on touch, revealed by hover or focus where there is a pointer. */
-export const ROW_ACTIONS =
-  'pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 pointer-fine:group-focus-within/row:opacity-100 data-[state=open]:opacity-100';
-
-export function CreatingCard() {
+  'group/row hover:bg-hover focus-within:bg-hover relative flex h-14 items-center gap-3 rounded-lg px-2 transition-colors duration-(--duration-fast)';
+/** The new artifact while the server writes it, under the title it will have. */
+export function CreatingCard({ title }: { title?: string }) {
   const t = useTranslations('artifacts');
   return (
     <div className={CARD} aria-busy>
-      <div className={`${CARD_PREVIEW} grid place-items-center`}>
-        <Loading />
+      <div className={CARD_PREVIEW}>
+        <div className={`${CARD_SHEET} grid place-items-center`}>
+          <Loading />
+        </div>
       </div>
       <div className={CARD_FOOTER}>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm font-medium">{t('untitledDoc')}</span>
+          <span className="truncate text-sm font-medium">{title || t('untitledDoc')}</span>
           <span className="text-muted-foreground truncate text-xs">{t('creating')}</span>
         </span>
       </div>
@@ -159,17 +171,16 @@ function ItemMeta({
   space?: string;
   children?: ReactNode;
 }) {
-  const t = useTranslations('artifacts');
   const tApps = useTranslations('appsList');
   const locale = useLocale();
-  const Glyph = KIND_ICON[kind];
+  const KindGlyph = KIND_GLYPH[kind];
   return (
     <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
-      {app ? <AppIcon app={app} glyph={Glyph} className="size-3.5 shrink-0" /> : <Glyph className="size-3.5 shrink-0" aria-hidden />}
-      <span className="shrink-0">{tApps(`kind.${kind}`)}</span>
+      {app ? <AppIcon app={app} glyph={KIND_ICON[kind]} className="size-3.5 shrink-0" /> : <KindGlyph className="size-3.5" />}
+      <span className="shrink-0">{tApps(`tabs.${kind}`)}</span>
       <span aria-hidden>·</span>
       <span className="truncate">
-        {t('updated', { time: relativeTime(updatedAt, locale) })}
+        {relativeTime(updatedAt, locale)}
         {space ? ` · ${space}` : null}
       </span>
       {children}
@@ -205,8 +216,8 @@ function StatusMark({ app }: { app: App }) {
 }
 
 /**
- * An artifact's ⋯: open it in a new tab, pin it, and for its manager share it, file it in a folder,
- * bind it to a space, or remove it. The same menu on its card and on its row.
+ * An artifact's ⋯: open it in a new tab, pin it, and for its manager rename it, share it, file it in
+ * a folder, bind it to a space, or delete it. The same menu on its card and on its row.
  */
 export function ArtifactMenu({
   projectId,
@@ -215,6 +226,7 @@ export function ArtifactMenu({
   current,
   spaces,
   className,
+  variant = 'ghost',
 }: {
   projectId: string;
   artifact: Artifact;
@@ -224,11 +236,15 @@ export function ArtifactMenu({
   /** Where "Move to space" can bind it. Empty (spaces off, or none): no submenu. */
   spaces: ManifestSpace[];
   className?: string;
+  /** `secondary-outline` on a card's preview; `ghost` in a row. */
+  variant?: 'ghost' | typeof CARD_ACTIONS_VARIANT;
 }) {
   const t = useTranslations('artifacts');
   const mutations = useArtifactMutations(projectId);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const moveToFolder = (next: string | null) => {
     if (next === (artifact.folder_id ?? null)) return;
     const name = next ? folders.find((f) => f.folder_id === next)?.name : t('title');
@@ -248,89 +264,155 @@ export function ArtifactMenu({
     );
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
-          <Button size="icon-sm" variant="ghost" aria-label={t('actionsFor', { name: artifact.title })} className={cn('text-muted-foreground relative z-10 shrink-0', className)}>
+          <Button size="icon" variant={variant} aria-label={t('actionsFor', { name: artifact.title })} className={cn(variant === 'ghost' && 'text-muted-foreground', 'relative z-10 shrink-0', className)}>
             <DotsThreeIcon className="size-4" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {/* A file opens in Kortix's viewer, not a browser tab: its row saves the file instead. */}
-          {artifact.type === 'file' ? (
-            <DropdownMenuItem onSelect={() => downloadArtifactFile(artifact.view_url, artifact.entry)}>
-              <DownloadSimpleIcon /> {t('download')}
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem onSelect={() => window.open(artifact.view_url, '_blank', 'noopener')}>
-              <ArrowSquareOutIcon /> {t('openNewTab')}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem onSelect={() => mutations.pin.mutate({ artifactId: artifact.artifact_id, pinned: !artifact.pinned })}>
-            {artifact.pinned ? <PushPinSlashIcon /> : <PushPinIcon />} {artifact.pinned ? t('unpin') : t('pin')}
-          </DropdownMenuItem>
-          {artifact.can_manage ? (
-            <>
-              <DropdownMenuItem onSelect={() => setSharing(true)}>
-                <ShareNetworkIcon /> {t('share')}
+        {menuOpen ? (
+          <DropdownMenuContent align="end">
+            {/* A file opens in Kortix's viewer, not a browser tab: its row saves the file instead. */}
+            {artifact.type === 'file' ? (
+              <DropdownMenuItem onSelect={() => downloadArtifactFile(artifact.view_url, artifact.entry)}>
+                <DownloadSimpleIcon /> {t('download')}
               </DropdownMenuItem>
-              {folders.length ? (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    <FolderIcon /> {t('moveToFolder')}
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-64 overflow-y-auto">
-                    <FolderTreeRadioItems folders={folders} value={artifact.folder_id ?? ROOT_FOLDER} onValueChange={moveToFolder} />
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              ) : null}
-              {spaces.length ? (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    <StackSimpleIcon /> {t('moveTo')}
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    <DropdownMenuRadioGroup
-                      value={current}
-                      onValueChange={(next) => {
-                        if (next !== current) moveTo(next === PROJECT_WIDE_SPACE ? null : next);
-                      }}
-                    >
-                      {spaces.map((target) => (
-                        <DropdownMenuRadioItem key={target.name} value={target.name}>
-                          {target.label || target.name}
-                        </DropdownMenuRadioItem>
-                      ))}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuRadioItem value={PROJECT_WIDE_SPACE}>{t('projectWide')}</DropdownMenuRadioItem>
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              ) : null}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
-                <XCircleIcon /> {t('remove')}
+            ) : (
+              <DropdownMenuItem onSelect={() => window.open(artifact.view_url, '_blank', 'noopener')}>
+                <ArrowSquareOutIcon /> {t('openNewTab')}
               </DropdownMenuItem>
-            </>
-          ) : null}
-        </DropdownMenuContent>
+            )}
+            <DropdownMenuItem onSelect={() => mutations.pin.mutate({ artifactId: artifact.artifact_id, pinned: !artifact.pinned })}>
+              {artifact.pinned ? <PushPinSlashIcon /> : <PushPinIcon />} {artifact.pinned ? t('unpin') : t('pin')}
+            </DropdownMenuItem>
+            {artifact.can_manage ? (
+              <>
+                {/* A doc's name is its title line: it is renamed there, or its next save undoes it. */}
+                {artifact.type !== 'doc' ? (
+                  <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                    <PencilSimpleIcon /> {t('rename')}
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem onSelect={() => setSharing(true)}>
+                  <ShareNetworkIcon /> {t('share')}
+                </DropdownMenuItem>
+                {folders.length ? (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <FolderIcon /> {t('moveToFolder')}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent className="max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-64 overflow-y-auto">
+                      <FolderTreeRadioItems folders={folders} value={artifact.folder_id ?? ROOT_FOLDER} onValueChange={moveToFolder} />
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                ) : null}
+                {spaces.length ? (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <StackSimpleIcon /> {t('moveTo')}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <DropdownMenuRadioGroup
+                        value={current}
+                        onValueChange={(next) => {
+                          if (next !== current) moveTo(next === PROJECT_WIDE_SPACE ? null : next);
+                        }}
+                      >
+                        {spaces.map((target) => (
+                          <DropdownMenuRadioItem key={target.name} value={target.name}>
+                            {target.label || target.name}
+                          </DropdownMenuRadioItem>
+                        ))}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuRadioItem value={PROJECT_WIDE_SPACE}>{t('projectWide')}</DropdownMenuRadioItem>
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                ) : null}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(true)}>
+                  <XCircleIcon /> {t('delete')}
+                </DropdownMenuItem>
+              </>
+            ) : null}
+          </DropdownMenuContent>
+        ) : null}
       </DropdownMenu>
       {sharing ? <ShareArtifactDialog projectId={projectId} artifact={artifact} open onOpenChange={setSharing} /> : null}
-      <ConfirmDialog
-        open={removing}
-        onOpenChange={setRemoving}
-        title={t('removeTitle')}
-        description={t('removeHint')}
-        confirmLabel={t('remove')}
-        confirmVariant="destructive"
-        isPending={mutations.remove.isPending}
-        onConfirm={async () => {
-          await mutations.remove.mutateAsync(artifact.artifact_id);
-          pruneFrames(new Set(), (key) => key.startsWith(`artifact:${artifact.artifact_id}:`), true);
-          setRemoving(false);
-          successToast(t('removed'));
-        }}
-      />
+      {renaming ? <RenameArtifactDialog projectId={projectId} artifact={artifact} onClose={() => setRenaming(false)} /> : null}
+      {removing ? (
+        <ConfirmDialog
+          open
+          onOpenChange={setRemoving}
+          title={t('deleteTitle', { name: artifact.title })}
+          description={t('deleteHint')}
+          confirmLabel={t('delete')}
+          confirmVariant="destructive"
+          isPending={mutations.remove.isPending}
+          onConfirm={async () => {
+            await mutations.remove.mutateAsync(artifact.artifact_id);
+            pruneFrames(new Set(), (key) => key.startsWith(`artifact:${artifact.artifact_id}:`), true);
+            setRemoving(false);
+            successToast(t('deleted'));
+          }}
+        />
+      ) : null}
     </>
+  );
+}
+
+/** Rename an artifact from its ⋯ (card or row): one field, Enter saves. */
+function RenameArtifactDialog({ projectId, artifact, onClose }: { projectId: string; artifact: Artifact; onClose: () => void }) {
+  const t = useTranslations('artifacts');
+  const mutations = useArtifactMutations(projectId);
+  const [name, setName] = useState(artifact.title);
+  const pending = mutations.update.isPending;
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const next = name.trim();
+    if (!next || next === artifact.title) return onClose();
+    try {
+      await mutations.update.mutateAsync({ artifactId: artifact.artifact_id, title: next });
+      onClose();
+    } catch {
+      errorToast(t('renameFailed'));
+    }
+  };
+  return (
+    <Modal
+      open
+      onOpenChange={(open) => {
+        if (!open && !pending) onClose();
+      }}
+    >
+      <ModalContent className="lg:max-w-sm">
+        <ModalHeader>
+          <ModalTitle>{t('rename')}</ModalTitle>
+        </ModalHeader>
+        <form onSubmit={submit}>
+          <ModalBody>
+            <Label htmlFor="artifact-rename" className="sr-only">{t('artifactName')}</Label>
+            <Input
+              id="artifact-rename"
+              autoFocus
+              required
+              maxLength={200}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onFocus={(e) => e.currentTarget.select()}
+              disabled={pending}
+            />
+          </ModalBody>
+          {/* No Cancel: the × closes, as in the folder dialog beside it. */}
+          <ModalFooter>
+            <Button type="submit" disabled={pending || !name.trim()} aria-busy={pending}>
+              {pending ? <Loading className="size-4" /> : null}
+              {t('save')}
+            </Button>
+          </ModalFooter>
+        </form>
+      </ModalContent>
+    </Modal>
   );
 }
 
@@ -345,6 +427,7 @@ export function AppMenu({
   folders,
   onMoveToFolder,
   className,
+  variant = 'ghost',
 }: {
   projectId: string;
   app: App;
@@ -352,38 +435,43 @@ export function AppMenu({
   /** Files the App (null: the root). Absent: the viewer may not edit Apps. */
   onMoveToFolder?: (folderId: string | null) => void;
   className?: string;
+  /** `secondary-outline` on a card's preview; `ghost` in a row. */
+  variant?: 'ghost' | typeof CARD_ACTIONS_VARIANT;
 }) {
   const t = useTranslations('artifacts');
+  const [menuOpen, setMenuOpen] = useState(false);
   const openable = app.viewer_can_access !== false && appCan(app, 'preview');
   const movable = !!onMoveToFolder && folders.length > 0;
   if (!openable && !movable) return <span aria-hidden className="size-7 shrink-0" />;
   return (
-    <DropdownMenu>
+    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
       <DropdownMenuTrigger asChild>
-        <Button size="icon-sm" variant="ghost" aria-label={t('actionsFor', { name: app.name })} className={cn('text-muted-foreground relative z-10 shrink-0', className)}>
+        <Button size="icon" variant={variant} aria-label={t('actionsFor', { name: app.name })} className={cn(variant === 'ghost' && 'text-muted-foreground', 'relative z-10 shrink-0', className)}>
           <DotsThreeIcon className="size-4" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {openable ? (
-          // `?open_app=` mints the App's access session and replaces the new tab with the App.
-          <DropdownMenuItem
-            onSelect={() => window.open(`${uiRoutes().project(projectId)}/apps?open_app=${encodeURIComponent(app.app_id)}`, '_blank', 'noopener')}
-          >
-            <ArrowSquareOutIcon /> {t('openNewTab')}
-          </DropdownMenuItem>
-        ) : null}
-        {movable ? (
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <FolderIcon /> {t('moveToFolder')}
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-64 overflow-y-auto">
-              <FolderTreeRadioItems folders={folders} value={app.folder_id ?? ROOT_FOLDER} onValueChange={onMoveToFolder!} />
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        ) : null}
-      </DropdownMenuContent>
+      {menuOpen ? (
+        <DropdownMenuContent align="end">
+          {openable ? (
+            // `?open_app=` mints the App's access session and replaces the new tab with the App.
+            <DropdownMenuItem
+              onSelect={() => window.open(`${uiRoutes().project(projectId)}/apps?open_app=${encodeURIComponent(app.app_id)}`, '_blank', 'noopener')}
+            >
+              <ArrowSquareOutIcon /> {t('openNewTab')}
+            </DropdownMenuItem>
+          ) : null}
+          {movable ? (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <FolderIcon /> {t('moveToFolder')}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-[var(--radix-dropdown-menu-content-available-height)] max-w-64 overflow-y-auto">
+                <FolderTreeRadioItems folders={folders} value={app.folder_id ?? ROOT_FOLDER} onValueChange={onMoveToFolder!} />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ) : null}
+        </DropdownMenuContent>
+      ) : null}
     </DropdownMenu>
   );
 }
@@ -417,6 +505,7 @@ export const ArtifactCard = memo(function ArtifactCard({
   return (
     <div className={cn(CARD, 'transition-opacity', drag.dragging && 'opacity-40')} data-kind={kind} {...drag.props}>
       <div className={CARD_PREVIEW}>
+        <div className={CARD_SHEET}>
         {!artifact.view_url ? null : artifact.type === 'file' ? (
           // A deck, a sheet, a PDF: the Files viewer's own picture of it, read once the card is near.
           <ArtifactFileThumbnail
@@ -437,14 +526,16 @@ export const ArtifactCard = memo(function ArtifactCard({
             className="pointer-events-none absolute top-0 left-0 h-[400%] w-[400%] origin-top-left scale-25 border-0"
           />
         )}
+        </div>
+        <ArtifactMenu projectId={projectId} artifact={artifact} folders={folders} current={current} spaces={spaces} className={CARD_ACTIONS} variant={CARD_ACTIONS_VARIANT} />
       </div>
       <div className={CARD_FOOTER}>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
           <Link
             href={artifactHref(projectId, artifact.artifact_id)}
             // The card drags, not the link's URL.
             draggable={false}
-            className={cn(COVER, 'text-sm font-medium after:rounded-lg')}
+            className={cn(COVER, 'text-sm after:rounded-2xl')}
             // Warm the viewer's reads before the click lands.
             onPointerEnter={warm}
             onFocus={warm}
@@ -452,12 +543,14 @@ export const ArtifactCard = memo(function ArtifactCard({
             {artifact.title}
           </Link>
           <ItemMeta kind={kind} updatedAt={artifact.updated_at} space={space}>
-            <span aria-hidden>·</span>
-            <VisibilityMark artifact={artifact} />
             {artifact.pinned ? <PushPinIcon weight="fill" className="size-3.5 shrink-0" aria-label={t('pinned')} /> : null}
           </ItemMeta>
         </span>
-        <ArtifactMenu projectId={projectId} artifact={artifact} folders={folders} current={current} spaces={spaces} className="-mt-0.5 -me-1.5" />
+        {artifact.visibility === 'public' ? (
+          <span className="text-muted-foreground mt-0.5 flex">
+            <VisibilityMark artifact={artifact} />
+          </span>
+        ) : null}
       </div>
     </div>
   );
@@ -499,6 +592,7 @@ export const AppArtifactCard = memo(function AppArtifactCard({
   return (
     <div className={cn(CARD, 'transition-opacity', drag.dragging && 'opacity-40')} data-kind="app" {...drag.props}>
       <div className={CARD_PREVIEW}>
+        <div className={CARD_SHEET}>
         {shown ? (
           <AppPreview
             key={shown.active_deployment_id ?? shown.app_id}
@@ -513,13 +607,22 @@ export const AppArtifactCard = memo(function AppArtifactCard({
             <AppIcon app={app} glyph={AppGlyph} className="size-8" />
           </div>
         )}
+        </div>
+        <AppMenu
+          projectId={projectId}
+          app={app}
+          folders={folders}
+          onMoveToFolder={onMoveToFolder ? (folderId) => onMoveToFolder(app, folderId) : undefined}
+          className={CARD_ACTIONS}
+          variant={CARD_ACTIONS_VARIANT}
+        />
       </div>
       <div className={CARD_FOOTER}>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
           <button
             type="button"
             onClick={() => onOpen(app.app_id)}
-            className={cn(COVER, 'text-sm font-medium after:rounded-lg')}
+            className={cn(COVER, 'text-sm after:rounded-2xl')}
           >
             {app.name}
           </button>
@@ -528,39 +631,29 @@ export const AppArtifactCard = memo(function AppArtifactCard({
             <StatusMark app={app} />
           </ItemMeta>
         </span>
-        <AppMenu
-          projectId={projectId}
-          app={app}
-          folders={folders}
-          onMoveToFolder={onMoveToFolder ? (folderId) => onMoveToFolder(app, folderId) : undefined}
-          className="-mt-0.5 -me-1.5"
-        />
       </div>
     </div>
   );
 });
 
-/** The list view's row cells after the name: the kind, the state, the last change. */
-function RowCells({ kind, state, updatedAt }: { kind: LibraryKind; state: ReactNode; updatedAt: string }) {
-  const tApps = useTranslations('appsList');
+/** The list row's trailing facts: the last change, then the item's state mark. */
+function RowCells({ state, updatedAt }: { state?: ReactNode; updatedAt: string }) {
+  const t = useTranslations('artifacts');
   const locale = useLocale();
   return (
-    <>
-      <span className="text-muted-foreground w-20 shrink-0 truncate text-xs">{tApps(`kind.${kind}`)}</span>
-      <span className="text-muted-foreground hidden w-28 shrink-0 items-center gap-1.5 text-xs sm:flex">{state}</span>
-      <span className="text-muted-foreground hidden w-32 shrink-0 truncate text-end text-xs whitespace-nowrap tabular-nums md:block">
-        {relativeTime(updatedAt, locale)}
-      </span>
-    </>
+    <span className="text-muted-foreground flex shrink-0 items-center gap-1.5 text-xs whitespace-nowrap tabular-nums">
+      <span className="hidden sm:inline">{t('updated', { time: relativeTime(updatedAt, locale) })}</span>
+      {state}
+    </span>
   );
 }
 
-/** The leading slot: the item's kind glyph, or an App's own icon (its kind glyph when it has none). */
+/** The leading slot: the item's full-colour kind glyph, or an App's own icon. */
 function KindSlot({ kind, app }: { kind: LibraryKind; app?: App }) {
-  const Glyph = KIND_ICON[kind];
+  const Glyph = KIND_GLYPH[kind];
   return (
-    <span className="text-muted-foreground flex w-5 shrink-0 justify-center">
-      {app ? <AppIcon app={app} glyph={Glyph} /> : <Glyph className="size-4" aria-hidden />}
+    <span className="flex size-8 shrink-0 items-center justify-center">
+      {app ? <AppIcon app={app} glyph={KIND_ICON[kind]} /> : <Glyph className="size-6" />}
     </span>
   );
 }
@@ -588,20 +681,14 @@ export const ArtifactRow = memo(function ArtifactRow({
   return (
     <li className={cn(LIBRARY_ROW, drag.dragging && 'opacity-40')} data-kind={kind} {...drag.props}>
       <KindSlot kind={kind} />
-      <Link href={artifactHref(projectId, artifact.artifact_id)} draggable={false} className={cn(COVER, 'min-w-0 flex-1 text-sm font-medium')}>
+      <Link href={artifactHref(projectId, artifact.artifact_id)} draggable={false} className={cn(COVER, 'min-w-0 flex-1 text-sm after:rounded-lg')}>
         {artifact.title}
       </Link>
       <RowCells
-        kind={kind}
         updatedAt={artifact.updated_at}
-        state={
-          <>
-            <VisIcon weight="fill" className="size-3.5 shrink-0" aria-hidden />
-            <span className="truncate">{t(`visibility.${artifact.visibility}`)}</span>
-          </>
-        }
+        state={artifact.visibility === 'public' ? <VisIcon className="size-4 shrink-0" aria-label={t('visibility.public')} /> : null}
       />
-      <ArtifactMenu projectId={projectId} artifact={artifact} folders={folders} current={current} spaces={spaces} className={ROW_ACTIONS} />
+      <ArtifactMenu projectId={projectId} artifact={artifact} folders={folders} current={current} spaces={spaces} />
     </li>
   );
 });
@@ -628,26 +715,19 @@ export const AppRow = memo(function AppRow({
       <button
         type="button"
         onClick={() => onOpen(app.app_id)}
-        className={cn(COVER, 'min-w-0 flex-1 text-sm font-medium')}
+        className={cn(COVER, 'min-w-0 flex-1 text-sm after:rounded-lg')}
       >
         {app.name}
       </button>
       <RowCells
-        kind="app"
         updatedAt={app.updated_at}
-        state={
-          <>
-            {app.external_url ? null : <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', status.dot)} />}
-            <span className="truncate">{status.label}</span>
-          </>
-        }
+        state={app.external_url ? null : <span role="img" aria-label={status.label} className={cn('size-1.5 shrink-0 rounded-full', status.dot)} />}
       />
       <AppMenu
         projectId={projectId}
         app={app}
         folders={folders}
         onMoveToFolder={onMoveToFolder ? (folderId) => onMoveToFolder(app, folderId) : undefined}
-        className={ROW_ACTIONS}
       />
     </li>
   );

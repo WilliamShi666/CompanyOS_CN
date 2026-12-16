@@ -9,12 +9,9 @@ import {
   CopyIcon as Copy,
   DotsThreeIcon,
   ArrowSquareOutIcon as ExternalLink,
-  LockIcon as Lock,
   PlugIcon as Plug,
   PlusIcon as Plus,
   ShareNetworkIcon,
-  UsersIcon as Users,
-  UsersThreeIcon as UsersThree,
   XIcon as X,
 } from '@phosphor-icons/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -81,7 +78,7 @@ import {
   useSlackManifest,
   useSlackMode,
 } from '../../internal/hooks/channels/use-channels-installations';
-import { emptyProjectSlot, useAddAccount } from '../../internal/hooks/connectors/use-add-account';
+import { emptyProjectSlot } from '../../internal/hooks/connectors/use-add-account';
 import { useDeleteTunnelConnection } from '@kortix/sdk/react';
 import { useCopy } from '../../internal/hooks/use-copy';
 import { cn } from '../../internal/lib/utils';
@@ -134,7 +131,6 @@ import {
   PlazaKeyModeSelector,
   type PlazaKeyMode,
 } from '../connectors/cn/plaza-key-mode-selector';
-import { AddAccountFields } from './add-account-fields';
 import {
   type EmailInbox,
   useEmailInboxes,
@@ -174,6 +170,7 @@ import { OAuth2ApplicationFields } from './connector-oauth2-application-fields';
 import { autoConnectPlan, mergeResourceDiscoveryIntoForm } from './connector-oauth2-auto';
 import { OAuth2CredentialFields } from './connector-oauth2-fields';
 import { startOAuth2SignIn } from './connector-oauth2-start';
+import { AddAccountDialog } from './add-account-dialog';
 import { useAddRequest } from './use-add-request';
 import { isKortixPayments, PaymentCardsSection } from './payment-cards';
 import { isKortixVault, VaultItemsSection } from './vault-items';
@@ -189,14 +186,13 @@ import {
 import { useRemoveBrowserAccount } from '@kortix/sdk/react';
 import { WorkspaceBrowserDefaults } from './browser-defaults';
 import { useCreateCustomConnector } from './use-create-custom-connector';
-import { AudienceText } from './view/audience-badge';
+import { AccountAudience, withAgentDisplayNames } from './view/audience-badge';
+import { ConnectorLogo } from '../../internal/connector-logo/connector-logo';
+import { installedConnectorLogoSource } from '../../internal/connector-logo/connector-logo-source';
 import {
   accountNeedsSignIn,
   accountVisibility,
   connectorConnectionRows,
-  type NewAccountDraft,
-  newAccountLabelTaken,
-  newAccountReady,
 } from './view/connector-connections';
 
 function SaveBar({
@@ -225,11 +221,11 @@ function SaveBar({
         )}
       </span>
       {onReset && (
-        <Button size="sm" variant="ghost" onClick={onReset} disabled={saving}>
+        <Button variant="ghost" onClick={onReset} disabled={saving}>
           {tI18nHardcoded.raw('i18nComplete.textdaee7606b339')}
         </Button>
       )}
-      <Button size="sm" onClick={onSave} disabled={saving || disabled} className="gap-1.5">
+      <Button onClick={onSave} disabled={saving || disabled} className="gap-1.5">
         {saving && <Loading className="size-4 shrink-0" />}
         {label}
       </Button>
@@ -249,7 +245,7 @@ function CodeSnippet({
   return (
     <div
       className={cn(
-        'border-border bg-card flex w-full overflow-x-auto rounded-md border',
+        'border-border bg-card flex w-full overflow-x-auto rounded-lg border',
         className,
       )}
     >
@@ -283,8 +279,14 @@ function ConnectionRow({
   disabled = false,
   meta,
   menuItems,
+  logo,
+  showAudience = true,
 }: {
   connection: Connection;
+  /** Who may use it, and its Share. Off where a connector's Access tab holds them. */
+  showAudience?: boolean;
+  /** The connector's logo, leading the row. */
+  logo?: ReactNode;
   /** A provider's own facts about the account, on its meta line (an inbox's address and home). */
   meta?: ReactNode;
   /** A provider's own row actions, above Disconnect (an inbox's "Who can email"). */
@@ -327,26 +329,16 @@ function ConnectionRow({
   // Only the owner of a connection may change it: your own personal connection,
   // or, for a project authorization, a project manager.
   const mayMutate = isProjectAuthorization ? canManage : isMine;
-  const visibility = accountVisibility(connection, viewerId);
-  const everyoneWithAccess = (connection.shared_with ?? []).map((share) => share.label);
+  const named = withAgentDisplayNames(connection);
+  const visibility = accountVisibility(named, viewerId);
+  const everyoneWithAccess = (named.shared_with ?? []).map((share) => share.label);
 
   const { copy } = useCopy({ successMessage: tI18nComplete.raw('text56ee71f3ece0') });
 
   return (
     <li className="flex items-center gap-3 px-4 py-3">
-      {/* Who may use it, as a glyph: neutral, so the row reads by its label. */}
-      <span
-        aria-hidden
-        className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md"
-      >
-        {visibility.kind === 'you' ? (
-          <Lock className="size-4" />
-        ) : visibility.kind === 'everyone' ? (
-          <UsersThree className="size-4" />
-        ) : (
-          <Users className="size-4" />
-        )}
-      </span>
+      {/* The connector's logo, as on every account row (an agent's Connectors). */}
+      {logo ? <span className="shrink-0">{logo}</span> : null}
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-sm font-medium">{connection.label}</span>
@@ -357,9 +349,6 @@ function ConnectionRow({
           )}
         </div>
         <InlineMeta>
-          {/* Who may use this account. Plain text: the row's one meta line,
-              not a chip beside the name. The hint lists every name. */}
-          <AudienceText visibility={visibility} labels={everyoneWithAccess} />
           {meta}
           {/* Listed only because the caller manages the project's connections. */}
           {connection.usable === false ? tSharing('notSharedWithYou') : null}
@@ -394,12 +383,18 @@ function ConnectionRow({
               row menu copies it. */}
         </InlineMeta>
       </div>
+      {/* Who may use it: its own column, as on every account row. The hint lists every name. */}
+      {showAudience ? (
+        <span className="hidden w-48 shrink-0 sm:block">
+          <AccountAudience visibility={visibility} labels={everyoneWithAccess} />
+        </span>
+      ) : null}
       {/* Share and the row menu: one control group, so the pair reads as one
           set of actions for this account. */}
       {/* An account that never finished signing in (an abandoned OAuth flow)
           gets its next step on the row, not behind the menu. */}
       {onConnect && mayMutate && needsSignIn ? (
-        <Button size="sm" className="shrink-0" onClick={onConnect} disabled={pending || disabled}>
+        <Button className="shrink-0" onClick={onConnect} disabled={pending || disabled}>
           {signInStarted
             ? tSignIn('finishSignIn')
             : signsIn
@@ -408,13 +403,12 @@ function ConnectionRow({
         </Button>
       ) : null}
       <ButtonGroup className="shrink-0">
-        {onShare && mayMutate ? (
+        {showAudience && onShare && mayMutate ? (
           // Your own private account is shared by turning it into a shared one,
           // which needs the same right as creating a shared account.
           isProjectAuthorization || canManage ? (
             <Button
               variant="secondary"
-              size="sm"
               className="shrink-0 gap-1.5"
               onClick={onShare}
               disabled={pending || disabled}
@@ -429,7 +423,6 @@ function ConnectionRow({
               <span className="inline-flex shrink-0">
                 <Button
                   variant="secondary"
-                  size="sm"
                   className="gap-1.5"
                   disabled
                   aria-label={tSharing('shareTitle', { label: connection.label })}
@@ -441,13 +434,13 @@ function ConnectionRow({
             </Hint>
           )
         ) : null}
-        <ButtonGroupSeparator className="bg-border" />
+        {showAudience && onShare && mayMutate ? <ButtonGroupSeparator className="bg-border" /> : null}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="secondary"
               size="icon"
-              className="size-8 shrink-0"
+              className="shrink-0"
               aria-label={tI18nComplete('text33da220b1a34', { value0: connection.label })}
               disabled={pending || disabled}
             >
@@ -511,12 +504,6 @@ function ConnectionRow({
  * always the caller's own. Another member's private account is not visible
  * here and is not meant to be.
  */
-const EMPTY_NEW_ACCOUNT: NewAccountDraft = {
-  label: '',
-  audience: 'private',
-  picked: { memberIds: [], groupIds: [] },
-};
-
 export function ConnectionsList({
   projectId,
   connector,
@@ -532,11 +519,15 @@ export function ConnectionsList({
   addRequest = 0,
   onAddRequestHandled,
   disabled = false,
+  showAudience = true,
 }: {
   projectId: string;
   connector: AdminConnector;
   displayName: string;
   canManageConnections: boolean;
+  /** Each row says who may use it and offers Share. Off where the connector's
+   *  Access tab holds who may use each account; the list is then credentials only. */
+  showAudience?: boolean;
   /** Sits beside the "Accounts" title (the page's ⓘ). Omitted in the modal. */
   titleAddon?: ReactNode;
   /** Add account's button style. The connector page makes it its primary action. */
@@ -687,23 +678,6 @@ export function ConnectionsList({
   // everyone in the project, or picked people and groups. The connector
   // profile itself is always the project's.
   const [addOpen, setAddOpen] = useState(false);
-  const [draft, setDraft] = useState<NewAccountDraft>(EMPTY_NEW_ACCOUNT);
-  // The proposed name is the next free one. Right after Install the dialog
-  // opens before this account list has loaded, so the proposal follows the
-  // list until the user types a name of their own.
-  const [labelEdited, setLabelEdited] = useState(false);
-  const closeAdd = () => setAddOpen(false);
-  const addAccount = useAddAccount({
-    projectId,
-    connector,
-    displayName,
-    onAdded: () => {
-      closeAdd();
-      refresh();
-    },
-    onCredential: openCredential,
-  });
-  const adding = addAccount.pending;
   const openAdd = () => {
     if (isComputer) {
       setComputerOpen(true);
@@ -721,28 +695,9 @@ export function ConnectionsList({
       setBrowserTarget({ kind: 'add' });
       return;
     }
-    // "Everyone in this workspace" for a person who may share, as model keys
-    // default: a trigger runs only on a shared account. "Only you" otherwise.
-    // A payment wallet starts on "Specific people, groups, or agents": the
-    // person picks the agents that may pay with its card (Continue waits for a
-    // pick), so a card never reaches everyone by default.
-    const audience = !canManageConnections ? 'private' : isKortixPayments(connector.slug) ? 'members' : 'project';
-    setDraft({ ...EMPTY_NEW_ACCOUNT, audience, label: addAccount.proposedLabel() });
-    setLabelEdited(false);
     setAddOpen(true);
   };
-  const proposedLabel = addAccount.proposedLabel();
-  if (addOpen && !labelEdited && draft.label !== proposedLabel) setDraft({ ...draft, label: proposedLabel });
   useAddRequest(addRequest, openAdd, onAddRequestHandled);
-  const labelTaken = newAccountLabelTaken(draft, rows);
-  const canSubmitAdd =
-    !disabled && !adding && newAccountReady(draft, rows, { canManageConnections, accountId });
-  const submitAdd = () => {
-    if (!canSubmitAdd) return;
-    // The person who makes a wallet for some agents keeps it too: they add and change its card.
-    const keepCreator = isKortixPayments(connector.slug) && draft.audience === 'members' && viewerId && !draft.picked.memberIds.includes(viewerId);
-    addAccount.submit(keepCreator ? { ...draft, picked: { ...draft.picked, memberIds: [...draft.picked.memberIds, viewerId] } } : draft);
-  };
   const setDefault = useMutation({
     mutationFn: (connectionId: string) => setDefaultConnection(projectId, connectionId),
     onSuccess: () => {
@@ -824,6 +779,7 @@ export function ConnectionsList({
     <ConnectionRow
       key={connection.connection_id}
       connection={connection}
+      logo={<ConnectorLogo source={installedConnectorLogoSource(connector)} size="md" />}
       // An array, not a fragment: InlineMeta separates its children, and a
       // fragment is one child (address and home ran together).
       meta={
@@ -891,6 +847,7 @@ export function ConnectionsList({
           ? browserAccountNeedsSignIn(browserAccount)
           : !isEmail && !isPhone && accountNeedsSignIn(connection, connector)
       }
+      showAudience={showAudience}
       signsIn={signsIn || isManagedConnectorProvider(connector.provider)}
       onShare={
         accountId
@@ -920,7 +877,6 @@ export function ConnectionsList({
           )}
           {isComputer ? (
             <Button
-              size="sm"
               variant={addVariant}
               onClick={() => setComputerOpen(true)}
               disabled={disabled}
@@ -929,7 +885,7 @@ export function ConnectionsList({
               {tSharing('addAccount')}
             </Button>
           ) : (
-            <Button size="sm" variant={addVariant} onClick={openAdd} disabled={disabled}>
+            <Button variant={addVariant} onClick={openAdd} disabled={disabled}>
               <Plus className="size-4" />
               {tSharing('addAccount')}
             </Button>
@@ -937,8 +893,8 @@ export function ConnectionsList({
         </div>
         {connectionsQuery.isLoading ? (
           <div className="space-y-2">
-            <Skeleton className="h-14 rounded-md" />
-            <Skeleton className="h-14 rounded-md" />
+            <Skeleton className="h-14 rounded-lg" />
+            <Skeleton className="h-14 rounded-lg" />
           </div>
         ) : rows.length === 0 ? (
           <EmptyState
@@ -948,7 +904,7 @@ export function ConnectionsList({
             description={tSharing('noAccountsDescription', { connector: displayName })}
           />
         ) : (
-          <ul className="bg-popover divide-border divide-y rounded-md border">
+          <ul className="bg-popover divide-border divide-y rounded-lg border">
             {rows.map(renderRow)}
           </ul>
         )}
@@ -1034,53 +990,19 @@ export function ConnectionsList({
         />
       ) : null}
 
-      <Modal
-        open={addOpen}
-        onOpenChange={(open) => {
-          if (!open && !adding) closeAdd();
-        }}
-      >
-        <ModalContent className="lg:max-w-md">
-          <ModalHeader>
-            <ModalTitle>{tSharing('addAccountTitle', { connector: displayName })}</ModalTitle>
-            <ModalDescription>{tSharing('addAccountDescription')}</ModalDescription>
-          </ModalHeader>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              submitAdd();
-            }}
-          >
-            <ModalBody className="max-h-[60vh] space-y-4 overflow-y-auto">
-              <AddAccountFields
-                projectId={projectId}
-                value={draft}
-                onChange={(next) => {
-                  if (next.label !== draft.label) setLabelEdited(true);
-                  setDraft(next);
-                }}
-                labelTaken={labelTaken}
-                canManageConnections={canManageConnections}
-                accountId={accountId}
-                everyoneLabel={everyoneLabel}
-                // Kortix mints a platform account's credential: there is no next step.
-                hint={connector.credentialSource === 'platform' ? undefined : tI18nComplete.raw('text99953938d987')}
-                disabled={adding || disabled}
-                autoFocus
-              />
-            </ModalBody>
-            <ModalFooter className="sm:justify-between">
-              <Button type="button" variant="outline-ghost" onClick={closeAdd} disabled={adding}>
-                {tI18nComplete.raw('text19766ed6ccb2')}
-              </Button>
-              <Button type="submit" disabled={!canSubmitAdd}>
-                {adding ? <Loading className="size-4 shrink-0" /> : null}
-                {tI18nComplete.raw('text31fbef162594')}
-              </Button>
-            </ModalFooter>
-          </form>
-        </ModalContent>
-      </Modal>
+      {/* Add account: the same dialog an agent's Connectors table opens. */}
+      {!isComputer && !isEmail ? (
+        <AddAccountDialog
+          projectId={projectId}
+          connector={connector}
+          displayName={displayName}
+          open={addOpen}
+          onOpenChange={setAddOpen}
+          canManageConnections={canManageConnections}
+          onAdded={refresh}
+          onCredential={openCredential}
+        />
+      ) : null}
 
       <Modal
         open={renameTarget !== null}
@@ -1124,7 +1046,7 @@ export function ConnectionsList({
             <ModalFooter className="sm:justify-between">
               <Button
                 type="button"
-                variant="outline-ghost"
+                variant="outline"
                 onClick={() => setRenameTarget(null)}
                 disabled={rename.isPending}
               >
@@ -1338,7 +1260,7 @@ export function ConnectionRoster({
       connection.connector_alias === connectorSlug && connection.owner_type === 'member',
   );
   return (
-    <div className="overflow-hidden rounded-md border">
+    <div className="overflow-hidden rounded-lg border">
       <div className="text-muted-foreground border-b px-4 py-2.5 text-xs font-medium">
         {tI18nComplete.raw('texta2d64eeafcb9')} {displayName}{' '}
         {tI18nComplete.raw('text1e5fac867454')}
@@ -1417,7 +1339,7 @@ export function ChannelConnectionSection({
   return (
     <section className="space-y-4">
       <Label>{tI18nComplete.raw('text639a40e82b9a')}</Label>
-      <div className="bg-popover rounded-md border px-4 py-3">
+      <div className="bg-popover rounded-lg border px-4 py-3">
         <BannerAlert variant="warning" ><BannerAlertDescription>{tI18nComplete.raw('text53f76274b923')}</BannerAlertDescription></BannerAlert>
       </div>
     </section>
@@ -1441,9 +1363,9 @@ function SlackChannelConnection({
     <section className="space-y-4">
       <Label>{tI18nComplete.raw('text51b3bfca2e8c')}</Label>
       <p className="text-muted-foreground -mt-2 text-xs">{tI18nComplete.raw('textff5091ba4fe1')}</p>
-      <div className="bg-popover rounded-md border px-4 py-3">
+      <div className="bg-popover rounded-lg border px-4 py-3">
         {install.isLoading ? (
-          <Skeleton className="h-24 w-full rounded-md" />
+          <Skeleton className="h-24 w-full rounded-lg" />
         ) : install.data ? (
           <ConnectedSlackConnection
             projectId={projectId}
@@ -1490,12 +1412,11 @@ function ConnectedSlackConnection({
               <span className="text-muted-foreground mr-auto text-xs">
                 {tI18nComplete.raw('text73b407259d54')}
               </span>
-              <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
+              <Button variant="ghost" onClick={() => setConfirming(false)}>
                 {tI18nComplete.raw('text19766ed6ccb2')}
               </Button>
               <Button
                 variant="destructive"
-                size="sm"
                 disabled={disconnect.isPending}
                 onClick={() =>
                   disconnect.mutate(projectId, {
@@ -1511,7 +1432,7 @@ function ConnectedSlackConnection({
               </Button>
             </>
           ) : (
-            <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
+            <Button variant="outline" onClick={() => setConfirming(true)}>
               {tI18nComplete.raw('textacfc5be785a9')}
             </Button>
           )}
@@ -1569,11 +1490,11 @@ export function SlackConnectForm({
     <div className="space-y-4">
       {!customOnly &&
         (mode.isLoading ? (
-          <Skeleton className="h-24 w-full rounded-md" />
+          <Skeleton className="h-24 w-full rounded-lg" />
         ) : installUrl ? (
           <BannerAlert variant="default" ><BannerAlertMedia>{<SlackLogo />}</BannerAlertMedia><BannerAlertTitle>{tI18nComplete.raw('text0e671041e03f')}</BannerAlertTitle><BannerAlertDescription>
             {tI18nComplete.raw('text8b3305c40176')}
-          </BannerAlertDescription><BannerAlertActions>{<Button size="sm" className="shrink-0 gap-1.5" asChild>
+          </BannerAlertDescription><BannerAlertActions>{<Button className="shrink-0 gap-1.5" asChild>
                 <a href={installUrl}>
                   {tI18nComplete.raw('text3357cd3d0cee')}
                   <ChevronRight className="h-4 w-4" />
@@ -1589,8 +1510,7 @@ export function SlackConnectForm({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
-            className="h-8 gap-1.5 px-0"
+            className="gap-1.5 px-0"
             onClick={() => setCustomOpen((open) => !open)}
           >
             <ChevronDown
@@ -1603,7 +1523,7 @@ export function SlackConnectForm({
           <div
             className={cn(
               'space-y-5',
-              !customOnly && 'border-border bg-card rounded-md border p-4',
+              !customOnly && 'border-border bg-card rounded-lg border p-4',
             )}
           >
             {!customOnly && (
@@ -1636,7 +1556,6 @@ export function SlackConnectForm({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
                     className="gap-1.5"
                     onClick={copyManifest}
                     disabled={!manifest.data}
@@ -1648,7 +1567,7 @@ export function SlackConnectForm({
                     )}
                     {copiedManifest ? 'Copied' : 'Copy'}
                   </Button>
-                  <Button type="button" variant="outline" size="sm" className="gap-1.5" asChild>
+                  <Button type="button" variant="outline" className="gap-1.5" asChild>
                     <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noreferrer">
                       {tI18nComplete.raw('text4ddf02a36df5')}
                       <ExternalLink className="h-3.5 w-3.5" />
@@ -1658,13 +1577,13 @@ export function SlackConnectForm({
               </div>
 
               {manifest.isLoading ? (
-                <Skeleton className={cn('h-52 w-full', !customOnly && 'rounded-md')} />
+                <Skeleton className={cn('h-52 w-full', !customOnly && 'rounded-lg')} />
               ) : manifest.isError ? (
                 <BannerAlert variant="destructive" ><BannerAlertDescription>
                   {(manifest.error as Error)?.message || tI18nComplete.raw('text65a8ec4a4a48')}
                 </BannerAlertDescription></BannerAlert>
               ) : manifest.data ? (
-                <div className={cn('max-h-[26rem] overflow-auto', !customOnly && 'rounded-md')}>
+                <div className={cn('max-h-[26rem] overflow-auto', !customOnly && 'rounded-lg')}>
                   <CodeSnippet code={manifest.data} language="json" />
                 </div>
               ) : null}
@@ -1725,7 +1644,6 @@ export function SlackConnectForm({
               {error ? <BannerAlert variant="destructive" ><BannerAlertDescription>{error}</BannerAlertDescription></BannerAlert> : null}
               <div className="flex justify-end">
                 <Button
-                  size="sm"
                   onClick={submit}
                   disabled={connect.isPending || !botToken.trim() || !signingSecret.trim()}
                 >
@@ -1845,21 +1763,21 @@ export function ConnectionSection({
           'autoComponentsProjectsCustomizeSectionsConnectorsViewJsxAttrDescriptionHowa31daf50',
         )}
       </p>
-      <div className="bg-popover rounded-md border px-4 py-3">
+      <div className="bg-popover rounded-lg border px-4 py-3">
         {configQuery.isError ? (
           <BannerAlert variant="destructive" ><BannerAlertTitle>{tI18nHardcoded.raw(
               'autoComponentsProjectsCustomizeSectionsConnectorsViewJsxAttrTitleCouldn277b73a0',
             )}</BannerAlertTitle><BannerAlertDescription>
             {(configQuery.error as Error)?.message ??
               tI18nHardcoded.raw('i18nComplete.text27c2ccd962c2')}
-          </BannerAlertDescription><BannerAlertActions>{<Button size="sm" variant="outline" onClick={() => configQuery.refetch()}>
+          </BannerAlertDescription><BannerAlertActions>{<Button variant="outline" onClick={() => configQuery.refetch()}>
                 {tI18nHardcoded.raw('i18nComplete.text942087cc2d41')}
               </Button>}</BannerAlertActions></BannerAlert>
         ) : configQuery.isLoading || !draft ? (
           <div className="space-y-3">
-            <Skeleton className="h-9 w-full rounded-md" />
-            <Skeleton className="h-9 w-2/3 rounded-md" />
-            <Skeleton className="h-9 w-full rounded-md" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-2/3 rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
           </div>
         ) : (
           <div className="space-y-4">
@@ -2045,7 +1963,6 @@ function HeadersEditor({
         {!readOnly && rows.length < 32 && (
           <Button
             type="button"
-            size="sm"
             variant="outline"
             className="gap-1.5"
             onClick={() => setRows([...rows, ['', '']])}
@@ -2403,7 +2320,7 @@ function ConnectorConfigFields({
                     <>
                       {' '}
                       {tI18nHardcoded.raw('i18nComplete.text4d327af41f96')}{' '}
-                      <code className="bg-muted rounded-sm px-1 py-0.5 font-mono text-xs">
+                      <code className="bg-muted rounded-md px-1 py-0.5 font-mono text-xs">
                         {detectedAuth.parameterName}
                       </code>
                     </>
@@ -2620,7 +2537,6 @@ export function CustomConnectorForm({
           <div className="border-border flex justify-end border-t pt-5">
             <Button
               type="submit"
-              size="sm"
               disabled={
                 !draft.slug ||
                 save.isPending ||
@@ -3176,7 +3092,6 @@ export function SetCredentialModal({
             <div className="flex items-center gap-2">
               <Button
                 type="button"
-                size="sm"
                 className="gap-1.5"
                 disabled={autoConnect.isPending}
                 onClick={() => autoConnect.mutate()}
@@ -3186,8 +3101,7 @@ export function SetCredentialModal({
               </Button>
               <Button
                 type="button"
-                size="sm"
-                variant="outline-ghost"
+                variant="outline"
                 onClick={() => setManualSetup(true)}
               >
                 {tI18nHardcoded.raw('i18nComplete.texte67a6ef2363e')}
@@ -3203,7 +3117,6 @@ export function SetCredentialModal({
             {plan.reason}
           </BannerAlertDescription><BannerAlertActions>{<Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onClick={() => setManualSetup(true)}
               >
@@ -3273,7 +3186,6 @@ export function SetCredentialModal({
             {new Date(device.expires_at).toLocaleTimeString()}.
           </BannerAlertDescription><BannerAlertActions>{<Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onClick={() =>
                   window.open(
@@ -3294,8 +3206,7 @@ export function SetCredentialModal({
     <>
       <Button
         type="button"
-        variant="outline-ghost"
-        size="sm"
+        variant="outline"
         onClick={() => handleOpenChange(false)}
         disabled={save.isPending}
       >
@@ -3303,7 +3214,6 @@ export function SetCredentialModal({
       </Button>
       <Button
         type="submit"
-        size="sm"
         disabled={
           save.isPending ||
           (credentialType === 'static'

@@ -319,7 +319,7 @@ export function EmailSenderPolicyDialog({
           </div>
         </ModalBody>
         <ModalFooter className="sm:justify-between">
-          <Button variant="outline-ghost" onClick={() => onOpenChange(false)} disabled={update.isPending}>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={update.isPending}>
             {tI18nComplete.raw('text19766ed6ccb2')}
           </Button>
           <Button onClick={save} disabled={update.isPending}>
@@ -376,14 +376,14 @@ export function EmailHero({ projectId, canWrite }: { projectId: string; canWrite
         actions={
           connected ? (
             <>
-              <Button size="sm" asChild>
+              <Button asChild>
                 <Link href={connectorHref(projectId, EMAIL_CONNECTOR_SLUG)}>
                   {t('heroManage')}
                   <CaretRightIcon className="size-3.5 shrink-0" />
                 </Link>
               </Button>
               {canWrite ? (
-                <Button size="sm" variant="secondary" onClick={() => setAddOpen(true)}>
+                <Button variant="secondary" onClick={() => setAddOpen(true)}>
                   {t('heroAddAnother')}
                 </Button>
               ) : null}

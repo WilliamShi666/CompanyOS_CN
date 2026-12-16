@@ -134,7 +134,7 @@ const STATUS_BADGE: Record<ApiKeyStatus, { variant: 'success' | 'update' | 'mute
 /** The account can demand a second factor before any key is readable. */
 /** The settings card (fill, edge, radius, keyline hang) without the row
  *  hairlines: the header row and the list draw their own. */
-const KEY_CARD_CLASS = 'bg-popover border-border/60 overflow-hidden rounded-lg border sm:-mx-4';
+const KEY_CARD_CLASS = 'bg-popover border-border/60 overflow-hidden rounded-xl border sm:-mx-4';
 
 function isMfaRequired(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'account_mfa_required';
@@ -369,7 +369,6 @@ export function TokensTab({
             {t('mfaDescription')}
           </BannerAlertDescription><BannerAlertActions>{<Button
                 variant="outline"
-                size="sm"
                 onClick={() => window.dispatchEvent(new CustomEvent(MFA_REQUIRED_EVENT))}
               >
                 {t('verify')}
@@ -380,7 +379,7 @@ export function TokensTab({
             title={t('loadFailed')}
             description={tokensQuery.error instanceof Error ? tokensQuery.error.message : undefined}
             action={
-              <Button variant="outline" size="sm" onClick={() => tokensQuery.refetch()}>
+              <Button variant="outline" onClick={() => tokensQuery.refetch()}>
                 {t('retry')}
               </Button>
             }
@@ -398,7 +397,6 @@ export function TokensTab({
             </span>
             {canCreate ? (
               <Button
-                size="sm"
                 variant="ghost"
                 className="gap-1.5"
                 onClick={() => setCreateOpen(true)}
@@ -462,7 +460,7 @@ export function TokensTab({
                     className="focus-visible:ring-ring absolute inset-0 outline-none focus-visible:ring-1 focus-visible:ring-inset"
                     onClick={() => setDetailRow(row)}
                   />
-                  <span className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
+                  <span className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-lg">
                     <KeyIcon className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -688,7 +686,7 @@ function ApiKeyDetailModal({
               </div>
             </ModalHeader>
             <ModalBody>
-              <dl className="divide-y rounded-lg border">
+              <dl className="divide-y rounded-xl border">
                 {fields.map((field) => (
                   <div key={field.label} className="space-y-1 px-4 py-3">
                     <dt className="text-foreground text-sm font-medium">{field.label}</dt>
@@ -859,7 +857,7 @@ export function CreateApiKeyDialog({
               <CopyRow value={created.secret} successMessage={t('keyCopied')} />
             </ModalBody>
             <ModalFooter>
-              <Button type="button" size="sm" onClick={close}>
+              <Button type="button" onClick={close}>
                 {t('done')}
               </Button>
             </ModalFooter>
@@ -902,7 +900,7 @@ export function CreateApiKeyDialog({
                       onValueChange={(value) => setAccess(value as KeyAccess)}
                       disabled={mutation.isPending}
                     >
-                      <SelectTrigger id="workspace-api-key-access" size="md" className="w-full">
+                      <SelectTrigger id="workspace-api-key-access" size="lg" className="w-full">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -941,7 +939,7 @@ export function CreateApiKeyDialog({
                 <div className="space-y-1.5">
                   <Label htmlFor="personal-api-key-scope">{t('scope')}</Label>
                   <Select value={scope} onValueChange={setScope} disabled={mutation.isPending}>
-                    <SelectTrigger id="personal-api-key-scope" size="md" className="w-full">
+                    <SelectTrigger id="personal-api-key-scope" size="lg" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -969,7 +967,7 @@ export function CreateApiKeyDialog({
                     onValueChange={setExpiry}
                     disabled={mutation.isPending}
                   >
-                    <SelectTrigger id="personal-api-key-expiry" size="md" className="w-full">
+                    <SelectTrigger id="personal-api-key-expiry" size="lg" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -988,8 +986,7 @@ export function CreateApiKeyDialog({
               <ModalFooter className="sm:justify-between">
                 <Button
                   type="button"
-                  variant="outline-ghost"
-                  size="sm"
+                  variant="outline"
                   onClick={close}
                   disabled={mutation.isPending}
                 >
@@ -997,7 +994,6 @@ export function CreateApiKeyDialog({
                 </Button>
                 <Button
                   type="submit"
-                  size="sm"
                   disabled={!name.trim() || customEmpty || mutation.isPending}
                   className="gap-1.5"
                 >
@@ -1044,9 +1040,9 @@ export function PermissionPicker({
   if (query.isLoading) {
     return (
       <div className="space-y-1">
-        <Skeleton className="h-7 rounded-md" />
-        <Skeleton className="h-7 rounded-md" />
-        <Skeleton className="h-7 rounded-md" />
+        <Skeleton className="h-7 rounded-lg" />
+        <Skeleton className="h-7 rounded-lg" />
+        <Skeleton className="h-7 rounded-lg" />
       </div>
     );
   }
@@ -1056,7 +1052,7 @@ export function PermissionPicker({
         size="sm"
         title={tWorkspaces('keyPermissionsLoadFailed')}
         action={
-          <Button variant="outline" size="sm" onClick={() => query.refetch()}>
+          <Button variant="outline" onClick={() => query.refetch()}>
             {tWorkspaces('keyPermissionsRetry')}
           </Button>
         }
@@ -1070,7 +1066,7 @@ export function PermissionPicker({
     byArea.set(permission.area, list);
   }
   return (
-    <div className="bg-popover max-h-64 space-y-4 overflow-y-auto rounded-md border px-4 py-3">
+    <div className="bg-popover max-h-64 space-y-4 overflow-y-auto rounded-lg border px-4 py-3">
       {[...byArea.entries()].map(([area, permissions]) => (
         <div key={area} className="space-y-2">
           <p className="text-muted-foreground text-xs font-medium">{area}</p>

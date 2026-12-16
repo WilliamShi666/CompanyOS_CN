@@ -69,7 +69,7 @@ export function ListingSkeleton({ viewMode }: { viewMode: ViewMode }) {
               }}
             >
               {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={`f${i}`} className="h-10 rounded-lg" />
+                <Skeleton key={`f${i}`} className="h-10 rounded-xl" />
               ))}
             </div>
           </div>
@@ -82,7 +82,7 @@ export function ListingSkeleton({ viewMode }: { viewMode: ViewMode }) {
               }}
             >
               {Array.from({ length: 8 }).map((_, i) => (
-                <Skeleton key={`fi${i}`} className="h-[138px] rounded-lg" />
+                <Skeleton key={`fi${i}`} className="h-[138px] rounded-xl" />
               ))}
             </div>
           </div>
@@ -90,7 +90,7 @@ export function ListingSkeleton({ viewMode }: { viewMode: ViewMode }) {
       ) : (
         <div className="space-y-1">
           {Array.from({ length: 10 }).map((_, i) => (
-            <Skeleton key={i} className="h-10 w-full rounded-sm" />
+            <Skeleton key={i} className="h-10 w-full rounded-md" />
           ))}
         </div>
       )}
@@ -127,6 +127,10 @@ export interface DriveListingProps {
   isDrive?: (path: string) => boolean;
   /** Paths still uploading. */
   uploadingPaths?: ReadonlySet<string>;
+  /** Share one item from its menu. Absent, or `canShare` false for the item: no Share. */
+  onShare?: (node: FileNode) => void;
+  /** The items `onShare` serves. */
+  canShare?: (path: string) => boolean;
 }
 
 /** The write handlers a listing passes to its rows: none when it is `readOnly`. */

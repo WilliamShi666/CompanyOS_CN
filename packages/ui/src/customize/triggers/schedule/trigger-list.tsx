@@ -87,12 +87,12 @@ export function TriggerList({
     />
   );
   return (
-    // A resting panel (`bg-card`, border, `rounded-lg`), so the rows sit on a
+    // A resting panel (`bg-card`, border, `rounded-xl`), so the rows sit on a
     // surface in both themes; hover is one step up, the open row one more.
     <ul
       role={selection ? 'listbox' : undefined}
       aria-multiselectable={selection ? true : undefined}
-      className="bg-card border-border flex flex-col rounded-lg border p-1"
+      className="bg-card border-border flex flex-col rounded-xl border p-1"
     >
       {groups
         ? groups.map((group) => (
@@ -115,7 +115,7 @@ export function TriggerList({
  */
 export function triggerRowClass(selected: boolean, interactive: boolean): string {
   return cn(
-    'flex h-14 w-full items-center gap-3 rounded-md px-3 outline-none',
+    'flex h-14 w-full items-center gap-3 rounded-lg px-3 outline-none',
     'transition-[background-color] duration-(--duration-fast)',
     'bg-(--row-surface) [--row-surface:var(--card)]',
     selected

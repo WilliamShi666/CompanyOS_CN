@@ -102,7 +102,7 @@ export function CopyBlock({
   return (
     <div
       className={cn(
-        'bg-secondary flex items-start gap-2 rounded-md border p-2 transition-colors',
+        'bg-secondary flex items-start gap-2 rounded-lg border p-2 transition-colors',
         copied ? 'border-kortix-green/15' : 'border-transparent',
         className,
       )}
@@ -130,7 +130,7 @@ export function CopyBlock({
         onClick={copy}
         aria-label={copied ? copiedLabel : label}
         className={cn(
-          'inline-flex size-7 shrink-0 items-center justify-center rounded-md',
+          'inline-flex size-7 shrink-0 items-center justify-center rounded-lg',
           'text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06]',
           'hit-area-2 cursor-pointer transition-colors active:scale-[0.96]',
           // Keyboard focus reads like hover: the copy button never goes invisible to the keyboard.
@@ -428,7 +428,6 @@ export function ConditionsEditor({
       <Button
         type="button"
         variant="outline"
-        size="sm"
         className="gap-1.5"
         disabled={disabled}
         onClick={() => onChange([...rows, { path: '', operator: 'equals', value: '' }])}
@@ -487,7 +486,7 @@ export function TimezoneField({
       <Label className="text-xs">{tI18nComplete.raw('text4ceca1d52ced')}</Label>
       <Select value={value} onValueChange={onChange} disabled={disabled}>
         <SelectTrigger
-          className={cn('w-full cursor-pointer text-sm', inline && 'h-9')}
+          className="w-full cursor-pointer text-sm"
           title={inline ? hint : undefined}
         >
           <SelectValue />

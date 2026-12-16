@@ -44,7 +44,7 @@ export function MobileStoreQr({ className }: { className?: string }) {
   const qr = useMemo(() => (url ? qrPath(url) : null), [url]);
 
   return (
-    <div className={cn('size-24 shrink-0 rounded-md border bg-white p-2', className)}>
+    <div className={cn('size-24 shrink-0 rounded-lg border bg-white p-2', className)}>
       {qr ? (
         <svg
           viewBox={`0 0 ${qr.size} ${qr.size}`}

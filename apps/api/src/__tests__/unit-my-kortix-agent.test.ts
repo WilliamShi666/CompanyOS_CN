@@ -72,8 +72,8 @@ describe('My Kortix agent', () => {
       mykortix: { description: MY_KORTIX_DESCRIPTION, mode: 'primary', prompt: MY_KORTIX_PROMPT },
     });
     // The platform is the `kortix` CLI through bash, as for every agent; memory has no CLI command.
-    expect(config.kortix_tools).toEqual([...KORTIX_TOOL_NAMES, 'kortix_memory']);
-    for (const name of KORTIX_PLATFORM_TOOL_NAMES.filter((tool) => tool !== 'kortix_memory')) expect(config.kortix_tools).not.toContain(name);
+    expect(config.kortix_tools).toEqual([...KORTIX_TOOL_NAMES]);
+    for (const name of KORTIX_PLATFORM_TOOL_NAMES) expect(config.kortix_tools).not.toContain(name);
     expect(config.kortix_tools).not.toContain('memory');
     // The guide ships as a managed skill the short prompt names.
     expect(MY_KORTIX_PROMPT).toContain('`kortix-my-kortix` skill');
@@ -282,7 +282,7 @@ describe('My Kortix memory in the prompt', () => {
     const section = MY_KORTIX_GUIDE.slice(MY_KORTIX_GUIDE.indexOf('## What you remember about this person'));
     expect(section.startsWith('## What you remember about this person')).toBe(true);
     for (const rule of [
-      '`kortix_memory`',
+      'kortix memory.me.agent.pages.set --agent mykortix --name <name> --body -',
       'states a preference, corrects how you work',
       'says "remember …"',
       'save with that page\'s name to update it, never a second page',

@@ -386,6 +386,10 @@ export function registerChannelSlackRoutes(): void {
       const result = await downloadSlackFile(projectId, c.req.query('url') ?? '', loaded.userId);
       if (!result.ok) return c.json({ error: result.error }, result.status);
       c.header('Content-Type', result.contentType);
+      // A downloaded channel file is data, never a page on the API origin.
+      c.header('Content-Disposition', 'attachment');
+      c.header('X-Content-Type-Options', 'nosniff');
+      c.header('Content-Security-Policy', "default-src 'none'; sandbox");
       return c.body(new Uint8Array(result.body));
     },
   );
@@ -412,7 +416,7 @@ export function registerChannelSlackRoutes(): void {
       },
       responses: {
         200: json(z.object({ ok: z.boolean(), files: z.any() }).passthrough(), 'Uploaded'),
-        ...errors(400, 403, 404, 413, 502),
+        ...errors(400, 403, 404, 413, 415, 502),
       },
     }),
     async (c) => {
@@ -436,7 +440,7 @@ export function registerChannelSlackRoutes(): void {
       );
       const body = await readJsonObject(c);
       const read = readUploadFiles(body);
-      if (!read.ok) return c.json({ error: read.error }, read.status);
+      if (!read.ok) return c.json({ error: read.error, ...(read.code ? { code: read.code } : {}) }, read.status);
       const threadTs =
         typeof body.thread_ts === 'string'
           ? body.thread_ts

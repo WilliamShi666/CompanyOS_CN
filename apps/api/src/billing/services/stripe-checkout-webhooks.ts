@@ -4,7 +4,7 @@ import { wallet } from '../wallet';
 import { applyStripeSync, isClosedBillingAccount } from './account-write-owner';
 import { getCreditAccount } from '../repositories/credit-accounts';
 import { upsertCustomer } from '../repositories/customers';
-import { getTier, paidMonthlyUsd, planCreditsUsd, SIGNUP_TRIAL } from './tiers';
+import { allowanceForSubscription, getTier, paidMonthlyUsd, SIGNUP_TRIAL } from './tiers';
 import { cancelFreeSubscriptionForUpgrade } from './subscriptions';
 import { calculateNextCreditGrant } from './credit-grant-schedule';
 import { AUTO_TOPUP_DEFAULT_AMOUNT, AUTO_TOPUP_DEFAULT_THRESHOLD } from '@kortix/shared';
@@ -23,20 +23,6 @@ export function planKeyFromMetadata(
  */
 export function isSignupTrial(subscription: Stripe.Subscription): boolean {
   return subscription.status === 'trialing' && subscription.metadata?.signup_trial === 'true';
-}
-
-/**
- * The monthly credits (USD) a plan grants from this subscription: on a paid
- * plan, the subscription's own amount plus its volume bonus (`planCreditsUsd`;
- * a comped $0 subscription keeps the row's amount); the plan's fixed grant
- * otherwise (free = $5). A signup trial grants its own (`grantSignupTrial`).
- */
-export function allowanceForSubscription(
-  tierKey: string,
-  subscription: Stripe.Subscription,
-  row?: Parameters<typeof paidMonthlyUsd>[1],
-): number {
-  return tierKey === 'free' ? getTier('free').monthlyCredits : planCreditsUsd(paidMonthlyUsd(subscription, row));
 }
 
 /** The model a signup trial starts on. Explicit-only, so the platform never picks it by itself. */

@@ -16,8 +16,9 @@
  *   their service directly still work.
  * - Tavily, Serper and Firecrawl (decision 2026-12-06). Web search runs on
  *   Staan in the EU from its subprocessor effective date and is refused until
- *   then; the Kortix API reads web pages itself; image search, crawl and map
- *   are refused (router/routes/proxy/eu-boundary.ts).
+ *   then; on prod it is refused while Staan has no row (held out 2026-12-09);
+ *   the Kortix API reads web pages itself; image search, crawl and map are
+ *   refused (router/routes/proxy/eu-boundary.ts).
  *
  * Still works while on, through services in the United States (decisions
  * 2026-12-03 for models, 2026-12-04 for the rest): the customer chooses to
@@ -369,7 +370,7 @@ export async function dataBoundaryStatus(accountId: string): Promise<DataBoundar
       detail:
         (off ? '' : 'Still work. ') +
         'Messages pass through the service you connect: where it keeps them depends on that service and your plan with it. ' +
-        'Kortix email inboxes (Resend), phone numbers (Telnyx) and Kortix Bot over iMessage (Linq) run in the United States.',
+        'Kortix email inboxes (Resend), phone numbers (Telnyx) and iMessage with Kortix agents (Linq) run in the United States.',
     },
     {
       id: 'web_search',

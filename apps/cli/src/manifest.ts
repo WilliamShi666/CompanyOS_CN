@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import {
   ENV_NAME_RE,
+  agentFileIssues,
   deprecationIssues,
   type ManifestIssue,
   ManifestImportError,
@@ -143,6 +144,8 @@ export function validateManifestFile(
       const filePath = resolve(dirname(path), file.path);
       located.unshift(...deprecationIssues(filePath === path ? text : readFileSync(filePath, 'utf8')).map((issue) => ({ ...issue, file: filePath })));
     }
+    // One file per agent: `agents/<name>.yaml` holds agent `<name>` only (a warning).
+    located.push(...agentFileIssues(resolved.files).map((issue) => ({ ...issue, file: resolve(dirname(path), issue.file) })));
   }
   // One parse per file: `locateIssues` fills `line`/`column` on every issue that has none.
   // A Dockerfile issue always has its line, so its file is never read here.

@@ -94,7 +94,7 @@ export async function withMemoryCaller<R>(
     if (!options.myKortixSession) {
       return c.json({ error: 'Agents read and write memory as files in their /drives mounts.', code: 'use_files' }, 403);
     }
-    // `kortix_memory`: a My Kortix session, for the person it acts for (`on_behalf_of`), in that person's own folder.
+    // `kortix memory.me.agent.*` from a My Kortix box, for the person it acts for (`on_behalf_of`), in that person's own folder.
     const person = getRequestOnBehalfOf(c);
     if (!person || !(await isMyKortixSession(row.projectId, sessionId))) {
       return c.json({ error: 'Only My Kortix keeps memory here, and only for the person it acts for.', code: 'my_kortix_only' }, 403);

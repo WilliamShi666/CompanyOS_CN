@@ -201,7 +201,7 @@ export function ConnectorRow({
         <Button
           variant="ghost"
           size="icon"
-          className="size-8 text-muted-foreground hover:text-destructive"
+          className="text-muted-foreground hover:text-destructive"
           disabled={removing}
           onClick={onRemove}
           aria-label={`Remove ${cSlug}`}
@@ -238,7 +238,7 @@ function ConnectorConfigDialog({
         <Button
           variant="ghost"
           size="icon"
-          className="size-8 text-muted-foreground"
+          className="text-muted-foreground"
           aria-label={`Configure ${slug}`}
         >
           <SlidersHorizontalIcon className="size-4" />
@@ -320,7 +320,6 @@ export function ConnectorsTab({ projectId }: { projectId: string }) {
           </div>
           <Button
             variant="outline"
-            size="sm"
             disabled={sync.isPending}
             onClick={() => sync.mutate()}
           >

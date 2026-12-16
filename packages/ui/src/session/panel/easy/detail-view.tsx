@@ -159,7 +159,7 @@ function DetailNav({ nav }: { nav: NonNullable<Detail['nav']> }) {
         aria-label={tI18nComplete.raw('texta57b08a480b8')}
         disabled={!nav.prev}
         onClick={() => nav.prev?.()}
-        className="size-7 active:scale-[0.96]"
+        className="active:scale-[0.96]"
       >
         <ChevronLeft className="size-4" />
       </Button>
@@ -169,7 +169,7 @@ function DetailNav({ nav }: { nav: NonNullable<Detail['nav']> }) {
         aria-label={tI18nComplete.raw('text1ff57a29d7c9')}
         disabled={!nav.next}
         onClick={() => nav.next?.()}
-        className="size-7 active:scale-[0.96]"
+        className="active:scale-[0.96]"
       >
         <ChevronRight className="size-4" />
       </Button>
@@ -602,7 +602,7 @@ export function DetailLayer({
                   // isn't in.
                   <div className={LAYER_BAR_CLASS}>
                     <span className="flex min-w-0 items-center gap-2">
-                      <DetailSidebarToggle className="size-7" />
+                      <DetailSidebarToggle />
                       {detail.icon}
                       <span className="text-foreground truncate text-sm font-semibold">
                         {detail.title}
@@ -659,7 +659,7 @@ export function DetailLayer({
         >
           <div className={LAYER_BAR_CLASS}>
             <span className="flex min-w-0 items-center gap-2">
-              <DetailSidebarToggle className="size-7" />
+              <DetailSidebarToggle />
               {persistentLayer.icon}
               <span className="text-foreground truncate text-sm font-semibold">
                 {persistentLayer.title}
@@ -754,7 +754,7 @@ export function ToolParts({
       >
         {summary && <p className="text-muted-foreground px-2 pb-2 text-sm text-pretty">{summary}</p>}
         {failed && (
-          <div className="bg-kortix-red/15 text-foreground mb-2 rounded-md px-3 py-2 text-sm">
+          <div className="bg-kortix-red/15 text-foreground mb-2 rounded-lg px-3 py-2 text-sm">
             {tI18nComplete.raw('text4e1c9bd64a7d')}
           </div>
         )}

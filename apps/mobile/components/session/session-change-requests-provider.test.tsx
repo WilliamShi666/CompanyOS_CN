@@ -69,6 +69,8 @@ mock.module('@/lib/haptics', () => ({ haptics: { tap() {}, success() {}, warning
 mock.module('@/lib/review/review-meta', () => ({ reviewItemTone: () => 'muted' }));
 mock.module('@/lib/utils/theme', () => ({ THEME: { light: { mutedForeground: '#000' }, dark: { mutedForeground: '#fff' }, accent: { light: {}, dark: {} } } }));
 mock.module('@/components/kortix/toast-provider', () => ({ useToast: () => ({ success() {}, error() {} }) }));
+// The Android dialog: iOS shows the native alert (pending-confirm-dialog.tsx).
+mock.module('@/components/kortix/confirm-dialog', () => ({ usesNativeConfirm: () => false, showNativeConfirm() {} }));
 mock.module('@/components/ui/alert-dialog', () => ({
   AlertDialog: ({ open, children }: any) => (open ? React.createElement('alert-dialog', null, children) : null),
   AlertDialogContent: host('alert-content'),

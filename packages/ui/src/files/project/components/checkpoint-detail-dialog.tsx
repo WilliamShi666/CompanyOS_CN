@@ -395,7 +395,7 @@ export function CheckpointDetailDialog({
           <Button
             variant="ghost"
             size="icon"
-            className="-ml-2 h-8 w-8"
+            className="-ml-2"
             onClick={onClose}
             title={tHardcodedUi.raw('i18nComplete.text7d9eb7acb13e')}
           >
@@ -408,7 +408,7 @@ export function CheckpointDetailDialog({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8"
+               
                 disabled={!hasPrevSha}
                 onClick={gotoPrevSha}
                 title={tHardcodedUi.raw(
@@ -420,7 +420,7 @@ export function CheckpointDetailDialog({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8"
+               
                 disabled={!hasNextSha}
                 onClick={gotoNextSha}
                 title={tHardcodedUi.raw(

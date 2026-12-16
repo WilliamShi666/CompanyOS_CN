@@ -7,9 +7,10 @@ import type { Capabilities, Env } from './env';
 
 export type Capability = keyof Capabilities;
 
-// Two assignable project roles. `user` is the legacy spelling of `member`
-// (still folded server-side); `editor` was removed on 2026-08-18 and now 400s.
-export type ProjectRole = 'user' | 'member' | 'manager';
+// Two assignable project roles. `user` and `viewer` are legacy spellings of
+// `member` (still folded server-side by `parseAssignableProjectRole`); `editor`
+// was removed on 2026-08-18 and now 400s.
+export type ProjectRole = 'user' | 'viewer' | 'member' | 'manager';
 
 /** A provisioned identity with the data flows assert against. */
 export interface Principal extends Identity {

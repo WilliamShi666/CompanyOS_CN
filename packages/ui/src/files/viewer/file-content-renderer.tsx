@@ -14,6 +14,7 @@ import { ImageUnavailable } from '../renderers/image-frame';
 import { StatusDot } from '../../primitives/status';
 import { MermaidDiagram } from '../renderers/mermaid/mermaid-diagram';
 import { cn } from '../../lib/utils';
+import { errorToast, successToast } from '../../primitives/toast';
 import { toSandboxAbsolutePath } from '@kortix/sdk';
 import { sessionDriveMountPath } from '../../internal/files/session-drive-files';
 import {
@@ -30,7 +31,7 @@ import {
   ArrowCounterClockwiseIcon as RotateCcw,
   FloppyDiskIcon as Save,
 } from '@phosphor-icons/react';
-import React, { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { type Variant } from 'motion/react';
 import { useReducedMotion } from '../../internal/hooks/use-reduced-motion';
 import { Disclosure, DisclosureContent } from '../../primitives/disclosure';
@@ -146,7 +147,7 @@ function FileNotFoundState({ filePath }: { filePath: string }) {
   const tHardcodedUi = useTranslations('hardcodedUi');
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-      <div className="bg-muted/50 flex h-12 w-12 items-center justify-center rounded-sm">
+      <div className="bg-muted/50 flex h-12 w-12 items-center justify-center rounded-md">
         <FileX className="text-muted-foreground h-6 w-6" />
       </div>
       <p className="text-muted-foreground text-sm font-medium">
@@ -204,7 +205,7 @@ export interface FileContentRendererProps {
   imageControls?: 'hover' | 'always' | 'none';
   /** PDF only: start the zoom plugin at fit-to-page instead of the numeric
    *  default. No effect on any other file category. */
-  fitOnOpen?: boolean;
+  fitOnOpen?: boolean | 'width';
   /** PDF only: search for this text once the file opens. Hits are highlighted and
    *  the first one is scrolled into view (a citation's quote, for example). */
   findText?: string;
@@ -221,7 +222,23 @@ export interface FileContentRendererProps {
    * tile, a `show` card.
    */
   showCaption?: boolean;
+  /**
+   * Draw the file alone, with no viewer toolbar (PDF, DOCX, XLSX, CSV): a
+   * thumbnail of the file, such as a Review output tile.
+   */
+  compact?: boolean;
+  /**
+   * An `.xlsx` opens editable in the workbook grid, and Save writes its bytes
+   * through the source. Only for a host whose source keeps written bytes
+   * intact (a sandbox upload, not a text commit) and only while the artifact
+   * editors (`artifact_feature_flag`) are on. Never with `readOnly`; an `.xls`
+   * stays read-only (Save writes `.xlsx` bytes only).
+   */
+  editWorkbook?: boolean;
 }
+
+/** What a saved workbook is, for the source that stores it. */
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 export function FileContentRenderer({
   filePath,
@@ -243,9 +260,11 @@ export function FileContentRenderer({
   codeEditorEditorClassName,
   reloadKey = 0,
   showCaption = false,
+  compact = false,
+  editWorkbook = false,
 }: FileContentRendererProps) {
   const {
-    source, Breadcrumbs, fileContent, isLoading, error,
+    source, Breadcrumbs, fileContent, isLoading, error, suggests,
     contentRevision, fetchRevision, hasUnsavedChanges, setHasUnsavedChanges, isSaving,
     saveFlash, latestContentRef, discardKey, fileName, isHeicImage,
     language, fileCategory, isMarkdownFile, isMermaidFile, hasPreviewToggle,
@@ -255,7 +274,7 @@ export function FileContentRenderer({
     blobLoading, blobError, sharedImagePath, retrySharedImage, heicImageUrl, heicConverting, displayContent,
     handleDownload, handleSave, handleDiscard, handleEditorChange, imageDataUrl,
     needsBlob, isContentReady, contentError, showLoadingState, isSandboxWaking,
-    isNotFound,
+    isNotFound, onMediaError,
   } = useFileContentState({
     filePath,
     onUnsavedChange,
@@ -284,6 +303,42 @@ export function FileContentRenderer({
         ? source.save(filePath, file)
         : source.upload(file, filePath.substring(0, filePath.lastIndexOf('/')) || undefined),
     [source, filePath],
+  );
+  // A drive mount's file (`/drives/…`) is the drive's, not the box's: an upload to the box never reaches it.
+  const workbookEditable =
+    editWorkbook && !readOnly && /\.xlsx$/i.test(filePath) && !sessionDriveMountPath(filePath);
+  // While the grid holds unsaved edits, a newer file (an agent's write) or a Refresh does not replace it: the grid
+  // keeps the bytes it opened, and Save writes the edits over the file. Once saved, the newest bytes show again.
+  const live = { blob: rawBlob, revision: contentRevision, reload: reloadKey };
+  const [workbook, setWorkbook] = useState(live);
+  const holdWorkbook = workbookEditable && hasUnsavedChanges;
+  if (!holdWorkbook && (workbook.blob !== live.blob || workbook.revision !== live.revision || workbook.reload !== live.reload))
+    setWorkbook(live);
+  const shownWorkbook = holdWorkbook ? workbook : live;
+  // A read that fails while the grid holds unsaved edits (a background refetch) keeps the grid mounted with its
+  // edits; the failure is reported here instead of replacing it.
+  const workbookReadError = holdWorkbook ? contentError : null;
+  useEffect(() => {
+    if (!workbookReadError) return;
+    errorToast(
+      `${tHardcodedUi.raw('featuresFilesComponentsFileContentRenderer.line692JsxTextFailedToLoadFile')}: ${workbookReadError}`,
+    );
+  }, [workbookReadError, tHardcodedUi]);
+  const saveWorkbook = useCallback(
+    async (bytes: Uint8Array<ArrayBuffer>) => {
+      try {
+        await saveThroughSource(new File([bytes], fileName, { type: XLSX_TYPE }));
+        successToast(tI18nHardcoded.raw('i18nComplete.text8d63209935bf'));
+      } catch (err) {
+        errorToast(
+          tHardcodedUi('i18nComplete.texta35cc9aee543', {
+            value0: err instanceof Error ? err.message : tI18nHardcoded.raw('i18nComplete.text27c2ccd962c2'),
+          }),
+        );
+        throw err;
+      }
+    },
+    [saveThroughSource, fileName, tHardcodedUi, tI18nHardcoded],
   );
 
   // ---------------------------------------------------------------------------
@@ -316,7 +371,7 @@ export function FileContentRenderer({
 
   return (
     <div className={cn('flex h-full flex-col', className)}>
-      <FileHeader {...{ showHeader, headerSlot, Breadcrumbs, filePath, readOnly, hasUnsavedChanges, saveFlash, fileDiagErrorCount, fileDiagWarningCount, fileContent, isSaving, handleSave, latestContentRef, discardLabel, handleDiscard, isHtmlFile, isHtmlPreview, setIsHtmlPreview, isJsonFile, isJsonTreeView, setIsJsonTreeView, hasPreviewToggle, isMarkdownPreview, setIsMarkdownPreview, headerActions, handleDownload, blobUrl, rawBlob, tI18nHardcoded, tHardcodedUi }} />
+      <FileHeader {...{ showHeader, headerSlot, Breadcrumbs, filePath, readOnly, hasUnsavedChanges, saveFlash, fileDiagErrorCount, fileDiagWarningCount, fileContent, isSaving, suggests, handleSave, latestContentRef, discardLabel, handleDiscard, isHtmlFile, isHtmlPreview, setIsHtmlPreview, isJsonFile, isJsonTreeView, setIsJsonTreeView, hasPreviewToggle, isMarkdownPreview, setIsMarkdownPreview, headerActions, handleDownload, blobUrl, rawBlob, tI18nHardcoded, tHardcodedUi }} />
 
       {/* Content area — readOnly uses overflow-auto so the read-only editor
           (which renders at auto height) can scroll within the fixed-size parent. */}
@@ -324,7 +379,7 @@ export function FileContentRenderer({
         <ErrorBoundary
           fallback={() => (
             <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-              <div className="bg-destructive/10 flex h-12 w-12 items-center justify-center rounded-sm">
+              <div className="bg-destructive/10 flex h-12 w-12 items-center justify-center rounded-md">
                 <FileWarning className="text-destructive/50 h-6 w-6" />
               </div>
               <p className="text-muted-foreground text-sm font-medium">
@@ -335,7 +390,7 @@ export function FileContentRenderer({
               <p className="text-muted-foreground max-w-sm font-mono text-xs break-all">
                 {filePath}
               </p>
-              <Button variant="outline" size="sm" onClick={handleDownload}>
+              <Button variant="outline" onClick={handleDownload}>
                 <Download className="mr-1.5 h-3.5 w-3.5" />
                 {tI18nHardcoded.raw('i18nComplete.textd6eafe823591')}
               </Button>
@@ -353,7 +408,7 @@ export function FileContentRenderer({
               hooks keep polling and the content replaces this on its own.
               Takes precedence over errorFallback: a waking box is not an
               error, so no surface gets to render it as one. */}
-          {contentError && !showLoadingState && isSandboxWaking && (
+          {contentError && !showLoadingState && isSandboxWaking && !holdWorkbook && (
             <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
               <Loading className="text-muted-foreground h-4 w-4" />
               <p className="text-muted-foreground text-sm font-medium">
@@ -368,10 +423,11 @@ export function FileContentRenderer({
             </div>
           )}
 
-          {/* Error */}
+          {/* Error — never over a workbook holding unsaved edits: the grid stays, and the failure is a toast. */}
           {contentError &&
             !showLoadingState &&
             !isSandboxWaking &&
+            !holdWorkbook &&
             (sharedImagePath && !isNotFound ? (
               // An image never shows the read's raw error text (R38).
               <div className="flex h-full items-center justify-center p-8">
@@ -383,7 +439,7 @@ export function FileContentRenderer({
               <FileNotFoundState filePath={filePath} />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-                <div className="bg-destructive/10 flex h-12 w-12 items-center justify-center rounded-sm">
+                <div className="bg-destructive/10 flex h-12 w-12 items-center justify-center rounded-md">
                   <FileWarning className="text-destructive/50 h-6 w-6" />
                 </div>
                 <p className="text-muted-foreground text-sm font-medium">
@@ -444,6 +500,7 @@ export function FileContentRenderer({
                 fitOnOpen={fitOnOpen}
                 findText={findText}
                 showDownload={false}
+                compact={compact}
               />
             </Suspense>
           )}
@@ -456,6 +513,7 @@ export function FileContentRenderer({
                 fileName={fileName}
                 className="h-full"
                 showDownload={false}
+                compact={compact}
               />
             </Suspense>
           )}
@@ -473,14 +531,16 @@ export function FileContentRenderer({
           )}
 
           {/* XLSX / XLS preview */}
-          {isContentReady && fileCategory === 'xlsx' && rawBlob && (
+          {(isContentReady || holdWorkbook) && fileCategory === 'xlsx' && shownWorkbook.blob && (
             <Suspense fallback={<RendererFallback />}>
               <XlsxRenderer
-                key={`xlsx-${filePath}-${contentRevision}-${reloadKey}`}
-                blob={rawBlob}
+                key={`xlsx-${filePath}-${shownWorkbook.revision}-${shownWorkbook.reload}`}
+                blob={shownWorkbook.blob}
                 fileName={fileName}
                 className="h-full"
                 showDownload={false}
+                compact={compact}
+                {...(workbookEditable ? { onSave: saveWorkbook, onUnsavedChange: setHasUnsavedChanges } : {})}
               />
             </Suspense>
           )}
@@ -507,6 +567,7 @@ export function FileContentRenderer({
                 fileName={fileName}
                 className="h-full"
                 showDownload={false}
+                compact={compact}
               />
             </Suspense>
           )}
@@ -514,14 +575,14 @@ export function FileContentRenderer({
           {/* Video preview */}
           {isContentReady && fileCategory === 'video' && blobUrl && (
             <Suspense fallback={<RendererFallback />}>
-              <VideoRenderer url={blobUrl} className="h-full" />
+              <VideoRenderer url={blobUrl} className="h-full" onError={onMediaError} />
             </Suspense>
           )}
 
           {/* Audio preview */}
           {isContentReady && fileCategory === 'audio' && blobUrl && (
             <div className="flex h-full flex-col items-center justify-center gap-5 p-8">
-              <div className="bg-muted/50 flex h-14 w-14 items-center justify-center rounded-sm">
+              <div className="bg-muted/50 flex h-14 w-14 items-center justify-center rounded-md">
                 <svg
                   className="text-muted-foreground h-6 w-6"
                   viewBox="0 0 24 24"
@@ -535,7 +596,7 @@ export function FileContentRenderer({
                 </svg>
               </div>
               <p className="text-muted-foreground text-sm">{fileName}</p>
-              <audio controls src={blobUrl} className="w-full max-w-sm" />
+              <audio controls src={blobUrl} className="w-full max-w-sm" onError={onMediaError} />
             </div>
           )}
 
@@ -596,7 +657,7 @@ export function FileContentRenderer({
             !isHeicImage &&
             !['pdf', 'docx', 'pptx', 'xlsx', 'sqlite', 'video', 'audio'].includes(fileCategory) && (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-                <div className="bg-muted/50 flex h-12 w-12 items-center justify-center rounded-sm">
+                <div className="bg-muted/50 flex h-12 w-12 items-center justify-center rounded-md">
                   <FileWarning className="text-muted-foreground h-6 w-6" />
                 </div>
                 <p className="text-muted-foreground text-sm">
@@ -604,7 +665,7 @@ export function FileContentRenderer({
                     'featuresFilesComponentsFileContentRenderer.line844JsxTextBinaryFile',
                   )}
                 </p>
-                <Button variant="outline" size="sm" className="" onClick={handleDownload}>
+                <Button variant="outline" onClick={handleDownload}>
                   <Download className="mr-1.5 h-3.5 w-3.5" />
                   {tI18nHardcoded.raw('i18nComplete.textd6eafe823591')}
                 </Button>

@@ -49,10 +49,13 @@ export function useAddAccount({
   displayName,
   onAdded,
   onCredential,
+  returnUrl,
 }: {
   projectId: string;
   connector: AdminConnector;
   displayName: string;
+  /** Where an MCP sign-in returns. Default: this page. */
+  returnUrl?: string;
   onAdded: () => void;
   onCredential: (target: { connectionId: string; owner: 'project' | 'me' }) => void;
 }) {
@@ -124,7 +127,7 @@ export function useAddAccount({
       // Without one-click OAuth, credential entry; a start that failed says why.
       if (connector.provider === 'mcp') {
         const { url, error } = await signInOrReason(() =>
-          startDiscoveredSignIn(projectId, connection.connection_id, window.location.href),
+          startDiscoveredSignIn(projectId, connection.connection_id, returnUrl ?? window.location.href),
         );
         if (url) {
           window.location.assign(url);

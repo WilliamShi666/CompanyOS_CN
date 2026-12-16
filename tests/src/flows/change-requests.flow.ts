@@ -500,7 +500,11 @@ flow(
 const fakeGithubToken = (): string =>
   ["ghp", Array.from({ length: 36 }, (_, i) => "aB3dE5gH7jK9mN2pQ4sT6vW8yZ"[(i * 7) % 26]).join("")].join("_");
 
-const crManifest = (connectors: string[], builderExtra: string[] = []) =>
+/**
+ * `allowConfigureOthers`: the Kortix connector's rule `@agents: always_run`. A connector change in
+ * kortix.yaml is config every agent shares, and an agent merges one only where a person allowed it.
+ */
+const crManifest = (connectors: string[], builderExtra: string[] = [], allowConfigureOthers = false) =>
   [
     "project:",
     "  name: example-org-cr-guard",
@@ -511,8 +515,9 @@ const crManifest = (connectors: string[], builderExtra: string[] = []) =>
     `    kortix_permissions: ["project.read", "project.write", "project.gitops.read", "project.gitops.push", "project.gitops.merge", "project.agent.write"${builderExtra.map((p) => `, "${p}"`).join("")}]`,
     "  curator:",
     '    kortix_permissions: ["project.read", "project.write", "project.gitops.read", "project.gitops.push", "project.gitops.merge", "project.connector.write"]',
-    ...(connectors.length ? ["connectors:"] : []),
+    ...(connectors.length || allowConfigureOthers ? ["connectors:"] : []),
     ...connectors.flatMap((slug) => [`  - slug: ${slug}`, "    provider: mcp", `    url: https://${slug}.example.test/mcp`]),
+    ...(allowConfigureOthers ? ["  - slug: kortix", "    provider: mcp", "    url: https://agent.mcp.kortix.com/kortix", "    policies:", '      - match: "@agents"', "        action: always_run"] : []),
     "",
   ].join("\n");
 
@@ -532,7 +537,7 @@ const CR_GUARD_ROUTES = [
 async function crGuardWorld(
   ctx: FlowContext,
   label: string,
-  opts: { enterprise?: boolean; connectors: string[]; builderExtra?: string[]; builderVisibility?: "private" | "project" },
+  opts: { enterprise?: boolean; connectors: string[]; builderExtra?: string[]; builderVisibility?: "private" | "project"; allowConfigureOthers?: boolean },
 ) {
   const { mkdtemp } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
@@ -541,7 +546,7 @@ async function crGuardWorld(
   const project = await team.project({ managedGit: true });
   const world = await AgentPrincipalsWorld.open(ctx, { accountId: team.id, projectId: project.id });
   await world.localRepoPath();
-  await world.writeManifest(crManifest(opts.connectors, opts.builderExtra));
+  await world.writeManifest(crManifest(opts.connectors, opts.builderExtra, opts.allowConfigureOthers));
   const builder = await world.mintAgentSession({ agent: "builder", launcher: ctx.P.OWNER, visibility: opts.builderVisibility });
   const curator = await world.mintAgentSession({ agent: "curator", launcher: ctx.P.OWNER });
   const server = await serveFixtureRepoLocally(ctx, world.db, project.id, label);
@@ -620,7 +625,8 @@ flow(
     const { readFile, writeFile } = await import("node:fs/promises");
     // A member reads, and so acts on, only the requests of sessions it may
     // open: `builder`'s session is visible to the workspace.
-    const w = await crGuardWorld(ctx, "CR-15", { enterprise: true, connectors: ["desk", "crm", "ops"], builderVisibility: "project" });
+    // `allowConfigureOthers`: this flow is about the connector-write scope, not the agent boundary.
+    const w = await crGuardWorld(ctx, "CR-15", { enterprise: true, connectors: ["desk", "crm", "ops"], builderVisibility: "project", allowConfigureOthers: true });
     const owner = ctx.client.as(ctx.P.OWNER);
     const dropConnector = async (slug: string) => {
       const current = await readFile(w.path("kortix.yaml"), "utf8");

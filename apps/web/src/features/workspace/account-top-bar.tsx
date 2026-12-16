@@ -81,7 +81,6 @@ export function AccountTopBar({
         <Button
           asChild
           variant="ghost"
-          size="xs"
           className={backPillClass('kx-web-only-back')}
         >
           <Link href={back.href}>
@@ -100,7 +99,7 @@ export function AccountTopBar({
               type="button"
               disabled={signingOut}
               aria-label={identity ? `${t('account.loggedInAs')} ${identity}` : t('account.label')}
-              className="hover:bg-hover data-[state=open]:bg-hover focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left transition-colors duration-(--duration-normal) ease-out focus-visible:ring-2 focus-visible:outline-none"
+              className="hover:bg-hover data-[state=open]:bg-hover focus-visible:ring-ring flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors duration-(--duration-normal) ease-out focus-visible:ring-2 focus-visible:outline-none"
             >
               {/* The picture Settings → Profile stored, initials while it is
                   empty — the same `UserAvatar` the session members and menus

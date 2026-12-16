@@ -237,9 +237,11 @@ export interface AccountStateResponse {
      * workspace: Free with 0 credits, `tier.monthly_credits` 0 and no reset.
      * `claimed_workspace_id` is the workspace that holds the caller's free
      * credits. It is set only on a workspace that is not eligible, and only
-     * when the caller is a member of the workspace that holds them.
+     * when the caller is a member of the workspace that holds them. `here`:
+     * the caller's first workspace, created while the card-backed signup trial
+     * was on, so its credits come from the trial (`signup_trial`).
      */
-    free_grant?: { eligible: boolean; claimed_workspace_id: string | null };
+    free_grant?: { eligible: boolean; claimed_workspace_id: string | null; here?: boolean };
     /** Lifetime rollups derived from credit_ledger (see the
      *  apply_credit_ledger_lifetime_rollup trigger). Reporting figures only —
      *  no gate reads them. */

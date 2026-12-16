@@ -16,7 +16,7 @@ import { sessionDisplayStatus, sessionSource, type SessionDisplayStatus } from '
 import { SessionStatusMark } from '@kortix/ui/session/list/session-status-mark';
 import { SpaceIconBare } from '@kortix/ui/workspace/session-spaces/space-icon';
 import { SessionBriefContent } from '@kortix/ui/workspace/sidebar/session-brief-hover-card';
-import { AppWindowIcon, BooksIcon, BrainIcon, BrowserIcon, CardsThreeIcon, ChartBarIcon, ChatsCircleIcon, CheckCircleIcon, ClockCounterClockwiseIcon, CpuIcon, CreditCardIcon, CubeIcon, FileTextIcon, FoldersIcon, GearSixIcon, GitBranchIcon, GitDiffIcon, HardDrivesIcon, LightningIcon, HashIcon, IdentificationBadgeIcon, KeyIcon, ListBulletsIcon, NavigationArrowIcon, PaletteIcon, PlugsConnectedIcon, QuestionIcon, RepeatIcon, RobotIcon, ShieldCheckIcon, SquaresFourIcon, StackIcon, TargetIcon, TimerIcon, TrayIcon, UsersIcon, UsersThreeIcon, type Icon } from '@phosphor-icons/react';
+import { AppWindowIcon, BrainIcon, BrowserIcon, CardsThreeIcon, ChartBarIcon, ChatsCircleIcon, CheckCircleIcon, ClockCounterClockwiseIcon, CpuIcon, CreditCardIcon, CubeIcon, FileTextIcon, FoldersIcon, GearSixIcon, GitBranchIcon, GitDiffIcon, HardDrivesIcon, LightningIcon, HashIcon, IdentificationBadgeIcon, KeyIcon, ListBulletsIcon, ListChecksIcon, NavigationArrowIcon, PaletteIcon, PlugsConnectedIcon, QuestionIcon, RepeatIcon, RobotIcon, ShieldCheckIcon, SquaresFourIcon, StackIcon, TargetIcon, TimerIcon, TrayIcon, UsersIcon, UsersThreeIcon, type Icon } from '@phosphor-icons/react';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { createContext, useContext, type ReactNode } from 'react';
 import { useTranslations } from '@/i18n/use-translations';
@@ -72,8 +72,7 @@ function TabLabelBody({
 }) {
   // The Project admin rail's own names, so a tab reads exactly like its row.
   const tSections = useTranslations('workspaces.settings.sections');
-  const tApps = useTranslations('appsList');
-  const library = useFeatureFlag(projectId, 'library').enabled === true;
+  const tSidebar = useTranslations('sidebar');
   if (route?.kind === 'session') {
     return <SessionLabel projectId={projectId} sessionId={route.sessionId} pinned={pinned} t={t} />;
   }
@@ -106,7 +105,7 @@ function TabLabelBody({
       />
     );
   }
-  const { icon: IconComponent, title } = staticLabel(route, t, tSections, library ? tApps('library') : null);
+  const { icon: IconComponent, title } = staticLabel(route, t, tSections, tSidebar);
   return (
     <Label
       pinned={pinned}
@@ -515,8 +514,7 @@ function staticLabel(
   route: TabRoute | null,
   t: Translate,
   tSections: Translate,
-  /** The `library` flag's page name, or null with the flag off (Apps and Artifacts apart). */
-  library: string | null,
+  tSidebar: Translate,
 ): { icon: Icon | typeof NewSessionIcon | 'customize'; title: string } {
   if (!route) return { icon: BrowserIcon, title: t('page') };
   switch (route.kind) {
@@ -526,7 +524,7 @@ function staticLabel(
     case 'sessions':
       return { icon: ListBulletsIcon, title: t('sessions') };
     case 'artifacts':
-      return { icon: library ? BooksIcon : CardsThreeIcon, title: t('artifacts') };
+      return { icon: CardsThreeIcon, title: t('artifacts') };
     case 'admin':
     case 'customize': {
       const section = route.section;
@@ -552,7 +550,7 @@ function staticLabel(
       return { icon: GearSixIcon, title: t('settings') };
     case 'page': {
       const icons: Record<typeof route.page, Icon> = {
-        apps: library ? BooksIcon : AppWindowIcon,
+        apps: AppWindowIcon,
         bots: RobotIcon,
         chat: ChatsCircleIcon,
         drive: HardDrivesIcon,
@@ -563,9 +561,10 @@ function staticLabel(
         members: UsersIcon,
         review: GitDiffIcon,
         setup: CheckCircleIcon,
+        tasks: ListChecksIcon,
       };
-      // `/apps` is the Library with the `library` flag on, named like the sidebar row.
-      return { icon: icons[route.page], title: route.page === 'apps' && library ? library : t(`pages.${route.page}`) };
+      if (route.page === 'tasks') return { icon: icons.tasks, title: tSidebar('tasks') };
+      return { icon: icons[route.page], title: t(`pages.${route.page}`) };
     }
     case 'section':
       return { icon: BrowserIcon, title: t('page') };

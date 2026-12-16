@@ -115,7 +115,6 @@ describe('a kortix_version 2 project', () => {
       permission: { bash: 'ask' },
       tools: { exclude: OFF },
       skills: '*',
-      subagents: '*',
       commands: ['standup'],
       extensions: ['pi-web-access'],
       codemode: 'only',

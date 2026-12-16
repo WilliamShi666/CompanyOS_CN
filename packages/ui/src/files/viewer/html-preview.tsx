@@ -135,7 +135,7 @@ function HtmlPreviewFrame({
       >
         <FileWarning className="h-5 w-5 opacity-40" />
         <p className="max-w-xs text-xs opacity-60">{tI18nComplete.raw('texte65afdeb4024')}</p>
-        <Button variant="outline" size="sm" onClick={retry}>
+        <Button variant="outline" onClick={retry}>
           <RotateCcw className="h-3.5 w-3.5" />
           {tI18nComplete.raw('text942087cc2d41')}
         </Button>
@@ -201,7 +201,7 @@ function DriveHtmlPreview({
       <div className={cn('text-muted-foreground flex h-full flex-col items-center justify-center gap-3 px-6 text-center', className)}>
         <FileWarning className="h-5 w-5 opacity-40" />
         <p className="max-w-xs text-xs opacity-60">{tI18nComplete.raw('texte65afdeb4024')}</p>
-        <Button variant="outline" size="sm" onClick={onRetry}>
+        <Button variant="outline" onClick={onRetry}>
           <RotateCcw className="h-3.5 w-3.5" />
           {tI18nComplete.raw('text942087cc2d41')}
         </Button>

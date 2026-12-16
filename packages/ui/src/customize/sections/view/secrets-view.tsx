@@ -185,47 +185,16 @@ import {
 } from './secret-audience';
 import { useSlashFocus } from '../../../internal/hooks';
 
+import {
+  buildRows,
+  normalizeSecretsResponse as normalizeResponse,
+  type Requirement,
+  type SecretRow,
+} from './secret-rows';
+export { buildRows, type SecretRow } from './secret-rows';
+
 const SECRET_NAME_REGEX = /^[A-Z_][A-Z0-9_]{0,63}$/;
 const IDENTIFIER_REGEX = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
-
-type Requirement = 'required' | 'optional' | null;
-
-/**
- * A project secret is `{ identifier, key, value }`. Which AGENT receives it is
- * the agent grant (by identifier, in kortix.yaml); which PEOPLE may use the
- * value is its audience (`sharedWith`, the same "Who can use it" as a connector
- * account). `identifier` is the unique handle; `key` (the env var name) is NOT
- * unique — two identifiers may share one.
- */
-export interface SecretRow {
-  identifier: string;
-  key: string;
-  requirement: Requirement;
-  configured: boolean;
-  system: boolean;
-  readonly: boolean;
-  purpose: string | null;
-  canRotate: boolean;
-  updatedAt: string | null;
-  strategy: SecretDeliveryStrategy;
-  consumer: SecretConsumer | null;
-  deliveryStatus: SecretDeliveryStatus;
-  egressPolicy: SecretEgressPolicy | null;
-  requiresRotation: boolean;
-  /** 'no_agent_grant' only when the API is certain. Null covers "unknown" too. */
-  deliveryBlockedReason: SecretDeliveryBlockedReason | null;
-  /** Who can use the shared value. Empty = everyone in the project. */
-  sharedWith: ConnectionShare[];
-  /** Enabled manifest agents admitted by identifier; unknown on older servers. */
-  agents?: string[] | 'all' | null;
-  /** False when it is shared with specific people and the viewer is not one of them. */
-  usable: boolean;
-  /** Kortix can no longer decrypt the shared value (`status: 'undecryptable'`). */
-  undecryptable: boolean;
-  /** The viewer's own active override, which their sessions read, cannot be
-   *  decrypted (`mine.status: 'undecryptable'`). */
-  mineUndecryptable: boolean;
-}
 
 type SecretSavePlan = {
   finalKey: string;
@@ -401,7 +370,6 @@ export function SecretsView({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               variant="popover"
-              size="sm"
             />
             {query ? <InputGroupSearchClear onClick={() => setQuery('')} /> : null}
           </InputGroupSearch>
@@ -430,7 +398,7 @@ export function SecretsView({
         {secretsQuery.isLoading ? (
           <div className="space-y-1">
             {Array.from({ length: 5 }).map((_, i) => (
-              <Skeleton key={i} className="h-10 rounded-md" />
+              <Skeleton key={i} className="h-10 rounded-lg" />
             ))}
           </div>
         ) : secretsQuery.isError ? (
@@ -443,7 +411,7 @@ export function SecretsView({
               (secretsQuery.error as Error)?.message ?? tI18nComplete.raw('text398e53499fed')
             }
             action={
-              <Button variant="outline" size="sm" onClick={() => secretsQuery.refetch()}>
+              <Button variant="outline" onClick={() => secretsQuery.refetch()}>
                 {tI18nComplete.raw('text942087cc2d41')}
               </Button>
             }
@@ -477,7 +445,7 @@ export function SecretsView({
                   }
                   action={
                     canManage ? (
-                      <Button variant="outline" size="sm" className="gap-1.5" onClick={openCreate}>
+                      <Button variant="outline" className="gap-1.5" onClick={openCreate}>
                         <Plus className="size-3.5 shrink-0" />
                         {tI18nComplete.raw('textf57a23c69b34')}
                       </Button>
@@ -486,7 +454,7 @@ export function SecretsView({
                 />
               )
             ) : (
-              <Table className="overflow-hidden rounded-md">
+              <Table className="overflow-hidden rounded-lg">
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead>{tI18nComplete.raw('text9b10587f84a2')}</TableHead>
@@ -588,12 +556,12 @@ function SecretsAccessInfo() {
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
   const heading = tI18nComplete.raw('text0d8c9f89b826');
   return (
-    <HoverCard openDelay={150}>
+    <HoverCard>
       <HoverCardTrigger asChild>
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size="icon"
           className="text-muted-foreground"
           aria-label={heading}
         >
@@ -665,103 +633,6 @@ function SecretsAccessInfo() {
       </HoverCardContent>
     </HoverCard>
   );
-}
-
-/**
- * Normalize whatever the API gave us into the shape we expect. We're defensive
- * about: (a) older API builds that returned a bare array, (b) malformed
- * manifests that left required/optional missing.
- */
-function normalizeResponse(
-  data: ProjectSecretsResponse | ProjectSecret[] | null | undefined,
-): ProjectSecretsResponse {
-  if (Array.isArray(data)) {
-    return { items: data, required: [], optional: [] };
-  }
-  return {
-    items: Array.isArray(data?.items) ? data!.items : [],
-    required: Array.isArray(data?.required) ? data!.required : [],
-    optional: Array.isArray(data?.optional) ? data!.optional : [],
-    manifest_status: data?.manifest_status,
-    manifest_path: data?.manifest_path,
-    manifest_error: data?.manifest_error,
-  };
-}
-
-export function buildRows(
-  raw: ProjectSecretsResponse | ProjectSecret[] | null | undefined,
-): SecretRow[] {
-  const data = normalizeResponse(raw);
-  const requirementByKey = new Map<string, Requirement>();
-  for (const key of data.required) requirementByKey.set(key, 'required');
-  for (const key of data.optional) {
-    if (!requirementByKey.has(key)) requirementByKey.set(key, 'optional');
-  }
-
-  const toRow = (item: ProjectSecret, requirement: Requirement): SecretRow => ({
-    identifier: item.identifier,
-    key: item.name,
-    requirement,
-    configured: Boolean(item.configured),
-    system: Boolean(item.system),
-    readonly: Boolean(item.readonly),
-    purpose: item.purpose ?? null,
-    canRotate: Boolean(item.can_rotate),
-    updatedAt: item.updated_at ?? null,
-    strategy: item.strategy ?? 'runtime',
-    consumer: item.consumer ?? (item.strategy === 'denied' ? null : 'sandbox'),
-    deliveryStatus: item.delivery_status ?? (item.strategy === 'denied' ? 'disabled' : 'available'),
-    egressPolicy: item.egress_policy ?? null,
-    requiresRotation: Boolean(item.requires_rotation),
-    deliveryBlockedReason: secretDeliveryBlockedReason(item),
-    sharedWith: item.shared_with ?? [],
-    agents: item.agents,
-    usable: item.usable ?? true,
-    undecryptable: item.status === 'undecryptable',
-    mineUndecryptable: Boolean(item.mine?.active && item.mine.status === 'undecryptable'),
-  });
-
-  const rows: SecretRow[] = [];
-  const keysWithRows = new Set<string>();
-  for (const item of data.items) {
-    rows.push(toRow(item, requirementByKey.get(item.name) ?? null));
-    keysWithRows.add(item.name);
-  }
-  // Manifest-declared keys with NO stored secret under them yet → one
-  // "not set" placeholder row, keyed by the key itself (identifier === key,
-  // matching what creating it would default to).
-  for (const [key, requirement] of requirementByKey) {
-    if (keysWithRows.has(key)) continue;
-    rows.push({
-      identifier: key,
-      key,
-      requirement,
-      configured: false,
-      system: false,
-      readonly: false,
-      purpose: null,
-      canRotate: false,
-      updatedAt: null,
-      strategy: 'runtime',
-      consumer: 'sandbox',
-      deliveryStatus: 'available',
-      egressPolicy: null,
-      requiresRotation: false,
-      deliveryBlockedReason: null,
-      sharedWith: [],
-      usable: true,
-      undecryptable: false,
-      mineUndecryptable: false,
-    });
-  }
-
-  const rank = (r: SecretRow) =>
-    r.requirement === 'required' ? 0 : r.requirement === 'optional' ? 1 : 2;
-  rows.sort(
-    (a, b) =>
-      rank(a) - rank(b) || a.key.localeCompare(b.key) || a.identifier.localeCompare(b.identifier),
-  );
-  return rows;
 }
 
 function statusLabel(row: SecretRow): string {
@@ -928,7 +799,7 @@ export function SecretTableRow({
           // An unset secret's one next step, on the row rather than only in the menu.
           <span className="flex items-center gap-2">
             {statusLabel(row)}
-            <Button variant="ghost" size="xs" onClick={onEdit}>
+            <Button variant="ghost" onClick={onEdit}>
               {tI18nComplete.raw('text58bf3410b028')}
             </Button>
           </span>
@@ -1493,7 +1364,7 @@ function SecretDialog({
               {isEdit && row ? (
                 <Field>
                   <FieldLabel>{tI18nComplete.raw('text9b10587f84a2')}</FieldLabel>
-                  <div className="bg-muted flex min-h-9 min-w-0 flex-col justify-center gap-0.5 rounded-md px-3 py-2">
+                  <div className="bg-muted flex min-h-9 min-w-0 flex-col justify-center gap-0.5 rounded-lg px-3 py-2">
                     <code className="text-foreground truncate font-mono text-sm">{row.identifier}</code>
                     {row.key !== row.identifier ? (
                       <code className="text-muted-foreground truncate font-mono text-xs">
@@ -1642,7 +1513,7 @@ function SecretDialog({
                      gateway and connector rows it was always true of. */
                   <div
                     id="secret-dialog-delivery"
-                    className="border-border bg-sidebar rounded-md border p-3"
+                    className="border-border bg-sidebar rounded-lg border p-3"
                   >
                     <Badge variant={selectedDelivery.tone} size="sm" className="normal-case">
                       {selectedDelivery.label}
@@ -1659,7 +1530,7 @@ function SecretDialog({
                     }
                     disabled={save.isPending}
                   >
-                    <SelectTrigger id="secret-dialog-delivery" className="min-h-10 w-full">
+                    <SelectTrigger id="secret-dialog-delivery" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
                     {/* One list, three values, no second screen and no
@@ -1707,7 +1578,7 @@ function SecretDialog({
                         >
                           <SelectTrigger
                             aria-label={tI18nComplete.raw('text33e745179bcb')}
-                            className="h-8 w-48"
+                            className="w-48"
                           >
                             <SelectValue placeholder={tI18nComplete.raw('textb6890bc23a9c')} />
                           </SelectTrigger>
@@ -1726,7 +1597,6 @@ function SecretDialog({
                       )}
                       <Button
                         type="button"
-                        size="sm"
                         onClick={startGrant}
                         disabled={!selectedGrantAgent || grant.isPending}
                       >
@@ -1750,14 +1620,14 @@ function SecretDialog({
                       {agentGrantErrorMessage(grant.error)}
                     </span>
                   )}
-                  <pre className="border-border bg-muted mt-2 overflow-x-auto rounded-sm border p-2 font-mono text-xs leading-relaxed">
+                  <pre className="border-border bg-muted mt-2 overflow-x-auto rounded-md border p-2 font-mono text-xs leading-relaxed">
                     {grantManifest}
                   </pre>
                 </BannerAlertDescription></BannerAlert>
               )}
 
               {needsHosts && (
-                <div className="border-border bg-sidebar space-y-4 rounded-md border p-3">
+                <div className="border-border bg-sidebar space-y-4 rounded-lg border p-3">
                   <div className="space-y-1">
                     <p className="text-sm font-medium">{tI18nComplete.raw('textd3297c00f7a2')}</p>
                     <p className="text-muted-foreground text-xs text-pretty">
@@ -1771,7 +1641,7 @@ function SecretDialog({
                       box instead of forcing the whole dialog to scroll. */}
                   <BannerAlert variant="default" className="[&_[data-slot=alert-content]]:min-w-0"><BannerAlertTitle>{echoNotice.title}</BannerAlertTitle><BannerAlertDescription>
                     <span className="block text-pretty">{echoNotice.body}</span>
-                    <pre className="border-border bg-muted mt-2 overflow-x-auto rounded-sm border p-2 font-mono text-xs leading-relaxed">
+                    <pre className="border-border bg-muted mt-2 overflow-x-auto rounded-md border p-2 font-mono text-xs leading-relaxed">
                       {echoNotice.probe}
                     </pre>
                     <Link
@@ -1807,7 +1677,7 @@ function SecretDialog({
                       it would leave an author unable to see why their request
                       carries a header they never configured here. */}
                   {legacyDetail && (
-                    <div className="border-border bg-popover space-y-2 rounded-md border p-3">
+                    <div className="border-border bg-popover space-y-2 rounded-lg border p-3">
                       <p className="text-sm font-medium">{legacyDetail.title}</p>
                       <p className="text-muted-foreground text-xs text-pretty">
                         {legacyDetail.body}
@@ -1820,7 +1690,6 @@ function SecretDialog({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
                         onClick={() => setLegacyInject(null)}
                         disabled={save.isPending}
                       >
@@ -1835,20 +1704,20 @@ function SecretDialog({
                   is read-only, but WHICH connectors resolve this secret is a
                   real choice and this is where it is made. */}
               {row?.consumer === 'connector' && nextConsumer === 'connector' && (
-                <div className="border-border bg-sidebar space-y-4 rounded-md border p-3">
+                <div className="border-border bg-sidebar space-y-4 rounded-lg border p-3">
                   <Field>
                     <FieldLabel>{tI18nComplete.raw('textc3d2e79ebdd0')}</FieldLabel>
                     {connectorsLoading ? (
                       <div className="space-y-2">
-                        <Skeleton className="h-12 rounded-md" />
-                        <Skeleton className="h-12 rounded-md" />
+                        <Skeleton className="h-12 rounded-lg" />
+                        <Skeleton className="h-12 rounded-lg" />
                       </div>
                     ) : connectorOptions.length === 0 ? (
                       <BannerAlert variant="default" ><BannerAlertTitle>{tI18nComplete.raw('text10798ef769fd')}</BannerAlertTitle><BannerAlertDescription>
                         {tI18nComplete.raw('text0b834e60371f')}
                       </BannerAlertDescription></BannerAlert>
                     ) : (
-                      <div className="bg-popover overflow-hidden rounded-md border">
+                      <div className="bg-popover overflow-hidden rounded-lg border">
                         {connectorOptions.map((option, index) => (
                           <label
                             key={option.slug}
@@ -1903,8 +1772,7 @@ function SecretDialog({
   const cancelButton = (
     <Button
       type="button"
-      variant="outline-ghost"
-      size="sm"
+      variant="outline"
       className="w-full sm:w-auto"
       onClick={() => onOpenChange(false)}
       disabled={save.isPending}
@@ -1915,7 +1783,6 @@ function SecretDialog({
   const saveButton = (
     <Button
       type="submit"
-      size="sm"
       className="w-full sm:w-auto"
       disabled={save.isPending || !canSave}
     >

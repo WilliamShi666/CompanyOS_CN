@@ -17,7 +17,8 @@
     "./server": "./src/server/index.ts",
     "./client": "./src/client/index.ts",
     "./client/cli": "./src/client/cli.ts",
-    "./agent": "./src/agent/index.ts"
+    "./agent": "./src/agent/index.ts",
+    "./embed": "./src/agent/embed.ts"
   },
   "bin": {
     "agent-tunnel": "dist/agent-cli.js",

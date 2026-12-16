@@ -10,6 +10,7 @@ import { KORTIX_WEB_URL } from '@/lib/kortix-web';
 import { openLink } from '@/lib/utils/open-link';
 import { haptics } from '@/lib/haptics';
 import { log } from '@/lib/logger';
+import { useSettingsSheetPush } from '@/components/settings/settings-sheet-context';
 
 export function AccountManagement({
   accountId,
@@ -23,6 +24,8 @@ export function AccountManagement({
   children?: React.ReactNode;
 }) {
   const router = useRouter();
+  // Inside the Settings sheet, Billing pushes in the sheet: a root push would land behind it on iOS.
+  const sheetPush = useSettingsSheetPush();
   const { user } = useAuthContext();
   const { t } = useLanguage();
   const { account, can } = useEffectiveAccountCaps(accountId, user?.id ?? null);
@@ -41,7 +44,8 @@ export function AccountManagement({
         value={billingSummary}
         onPress={() => {
           haptics.tap();
-          router.push({ pathname: '/billing', params: { accountId } });
+          if (sheetPush) sheetPush('billing', { accountId });
+          else router.push({ pathname: '/billing', params: { accountId } });
         }}
       />
       <SettingsRow

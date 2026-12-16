@@ -583,7 +583,7 @@ export function CodeEditor({
     switch (saveState) {
       case 'saving':
         return (
-          <Button variant="ghost" size="sm" disabled className="h-7 gap-1.5 px-2 text-xs">
+          <Button variant="ghost" disabled className="h-7 gap-1.5 px-2 text-xs">
             <KortixLoader size="small" />
             <span className="hidden sm:inline">
               {tHardcodedUi.raw('i18nComplete.text096b73624b09')}
@@ -594,7 +594,6 @@ export function CodeEditor({
         return (
           <Button
             variant="ghost"
-            size="sm"
             disabled
             className="h-7 gap-1.5 px-2 text-xs text-emerald-600"
           >
@@ -608,7 +607,6 @@ export function CodeEditor({
         return (
           <Button
             variant="ghost"
-            size="sm"
             onClick={handleSave}
             className="h-7 gap-1.5 px-2 text-xs text-red-500 hover:bg-red-50 hover:text-red-600"
           >
@@ -625,7 +623,6 @@ export function CodeEditor({
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="sm"
                   onClick={handleSave}
                   disabled={!hasChanges}
                   className="h-7 gap-1.5 px-2 text-xs"
@@ -677,7 +674,6 @@ export function CodeEditor({
                   <TooltipTrigger asChild>
                     <Button
                       variant="ghost"
-                      size="sm"
                       onClick={handleDiscard}
                       className="text-muted-foreground hover:text-destructive h-7 w-7 p-0"
                     >
@@ -693,7 +689,7 @@ export function CodeEditor({
               </TooltipProvider>
             )}
             {hasChanges && (
-              <div className="flex items-center gap-1.5 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-600 dark:bg-amber-900/20 dark:text-amber-500">
+              <div className="flex items-center gap-1.5 rounded-lg bg-amber-50 px-2 py-1 text-xs text-amber-600 dark:bg-amber-900/20 dark:text-amber-500">
                 <span className="relative flex h-2 w-2">
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75"></span>
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-500"></span>

@@ -169,7 +169,7 @@ export function ApplyPatchTool({ call, defaultOpen, forceOpen, locked }: ToolPro
 								    nobody asked for; hover does the separating. */}
                 <button
                   type="button"
-                  className="hover:bg-muted flex w-full min-w-0 items-center gap-2.5 rounded-sm px-2 py-2 text-left transition-colors duration-150"
+                  className="hover:bg-muted flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-2 text-left transition-colors duration-150"
                   onClick={() => (hasDiff ? setExpanded(isOpen ? null : i) : undefined)}
                 >
                   {hasDiff ? (
@@ -214,7 +214,7 @@ export function ApplyPatchTool({ call, defaultOpen, forceOpen, locked }: ToolPro
                 </button>
 
                 {isOpen && hasDiff && (
-                  <div className="border-border bg-muted/20 mt-1 mb-1 overflow-hidden rounded-sm border">
+                  <div className="border-border bg-muted/20 mt-1 mb-1 overflow-hidden rounded-md border">
                     {file.before != null && file.after != null ? (
                       <InlineDiffView
                         oldValue={file.before}

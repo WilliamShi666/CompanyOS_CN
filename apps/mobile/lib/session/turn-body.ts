@@ -349,7 +349,8 @@ function segmentRendersSomething(segment: TurnSegment): boolean {
  * so the "Worked for" row never opens onto nothing and an invisible segment
  * never stands between the final text and the end of the turn. `null` =
  * render as today (working, or no work to fold). Interim text is work: the
- * opened row shows it inline, between the bursts it narrates.
+ * row's activity sheet lists it between the steps it narrates
+ * (`workSheetSteps`); the transcript never opens the work inline.
  */
 export function turnWorkSplit(
   segments: ReadonlyArray<TurnSegment>,
@@ -367,7 +368,8 @@ export function turnWorkSplit(
   // it is standalone only while the notice can show (`standaloneCallIdsFor`).
   const open = split.work.filter((segment) => segment.kind === 'standalone' && pausedTriggersOfCall(segment.block).length > 0);
   if (open.length === 0) return split;
-  const work = split.work.filter((segment) => !open.includes(segment));
+  const openSet = new Set(open);
+  const work = split.work.filter((segment) => !openSet.has(segment));
   return work.length > 0 ? { work, hoisted: [...split.hoisted, ...open], final: split.final } : null;
 }
 

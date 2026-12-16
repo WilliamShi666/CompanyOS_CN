@@ -196,7 +196,13 @@ const COMMAND_HANDLERS: Record<string, RootCommandHandler> = {
   project: (rest) => import('./commands/projects.ts').then((m) => m.runProjects(rest, { olderName: true })),
   sessions: (rest) => import('./commands/sessions.ts').then((m) => m.runSessions(rest)),
   session: (rest) => import('./commands/sessions.ts').then((m) => m.runSessions(rest)),
-  chat: (rest) => import('./commands/sessions-chat.ts').then((m) => m.runSessionsChat(rest)),
+  // `kortix board post|history` is an agent's chat with a person (chat.ts). `kortix chat post|send|history` is the same command;
+  // any other first argument to `chat` is the session REPL.
+  board: (rest) => import('./commands/chat.ts').then((m) => m.runChat(rest)),
+  chat: (rest) =>
+    rest[0] === 'post' || rest[0] === 'send' || rest[0] === 'history'
+      ? import('./commands/chat.ts').then((m) => m.runChat(rest))
+      : import('./commands/sessions-chat.ts').then((m) => m.runSessionsChat(rest)),
   tui: (rest) => import('./commands/tui.ts').then((m) => m.runTui(rest)),
   t: (rest) => import('./commands/tui.ts').then((m) => m.runTui(rest)),
   files: (rest) => import('./commands/files.ts').then((m) => m.runFiles(rest)),
@@ -215,8 +221,10 @@ const COMMAND_HANDLERS: Record<string, RootCommandHandler> = {
   computer: (rest) => import('./commands/computer.ts').then((m) => m.runComputer(rest)),
   browser: (rest) => import('./commands/browser-provider.ts').then((m) => m.runBrowser(rest)),
   goals: (rest) => import('./commands/goals.ts').then((m) => m.runGoals(rest)),
+  bots: (rest) => import('./commands/bots.ts').then((m) => m.runBots(rest)),
   evals: (rest) => import('./commands/evals.ts').then((m) => m.runEvals(rest)),
   artifacts: (rest) => import('./commands/artifacts.ts').then((m) => m.runArtifacts(rest)),
+  canvas: (rest) => import('./commands/canvas.ts').then((m) => m.runCanvas(rest)),
   capture: (rest) => import('./commands/capture.ts').then((m) => m.runCapture(rest)),
   spaces: (rest) => import('./commands/spaces.ts').then((m) => m.runSpaces(rest)),
   loop: (rest) => import('./commands/reminders.ts').then((m) => m.runReminders(rest, true)),
@@ -251,6 +259,9 @@ const COMMAND_HANDLERS: Record<string, RootCommandHandler> = {
 };
 
 async function main(rawArgv: string[]): Promise<number> {
+  // A compiled binary names itself for the processes it starts: the TUI runs
+  // the computer agent through it (`kortix __computer-agent`).
+  if (/^(\/\$bunfs\/|B:[\\/]~BUN)/.test(process.argv[1] ?? '')) process.env.KORTIX_BIN = process.execPath;
   let argv = rawArgv;
   const separator = argv.indexOf('--');
   const options = separator < 0 ? argv : argv.slice(0, separator);
@@ -280,6 +291,21 @@ async function main(rawArgv: string[]): Promise<number> {
   // before it ever reached the subcommand parser.
   if (argv[0] === '--version' || argv[0] === '-v') {
     printVersion();
+    return 0;
+  }
+  // The computer agent (`@kortix/agent-tunnel`) runs inside this binary, so a
+  // computer connects with no desktop app and no Node: `kortix computer`, the
+  // TUI's /computer and the background service all run it this way.
+  if (argv[0] === '__computer-agent') {
+    const { runEmbeddedAgent } = await import('@kortix/agent-tunnel/embed');
+    await runEmbeddedAgent(argv.slice(1), {
+      command: process.execPath,
+      args: ['__computer-agent'],
+      version: VERSION,
+      name: 'kortix computer',
+    });
+    // The agent owns the process from here: a command exits when it is done,
+    // and the service keeps running.
     return 0;
   }
   // The dev channel updates itself (dev-update.ts): the hidden worker command,

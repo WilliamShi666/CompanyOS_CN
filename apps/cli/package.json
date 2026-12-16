@@ -22,6 +22,7 @@
     "lint:sdk-boundary": "node scripts/sdk-boundary.mjs"
   },
   "dependencies": {
+    "@kortix/agent-tunnel": "workspace:*",
     "@kortix/llm-catalog": "workspace:*",
     "@kortix/manifest-schema": "workspace:*",
     "@kortix/sdk": "workspace:*",

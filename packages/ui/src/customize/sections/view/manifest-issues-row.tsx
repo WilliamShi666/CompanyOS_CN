@@ -56,7 +56,7 @@ export function ManifestIssuesRowView({
           />
           {t(warnings === 0 ? 'countErrors' : errors === 0 ? 'countWarnings' : 'count', { errors, warnings })}
         </p>
-        <Button size="sm" variant="outline" disabled={pending} onClick={onFix}>
+        <Button variant="outline" disabled={pending} onClick={onFix}>
           {pending ? <Loading className="size-3.5 shrink-0" /> : null}
           {myKortix ? t('fix') : t('fixInSession')}
         </Button>

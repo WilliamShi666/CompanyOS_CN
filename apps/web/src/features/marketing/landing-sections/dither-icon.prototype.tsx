@@ -292,7 +292,7 @@ export function DitherIcon({
     <span
       ref={wrap}
       data-lit="false"
-      className={'group/dither relative inline-flex shrink-0 items-center justify-center' + (tile ? ' overflow-hidden rounded-md' : '')}
+      className={'group/dither relative inline-flex shrink-0 items-center justify-center' + (tile ? ' overflow-hidden rounded-lg' : '')}
       style={{ width: size, height: size }}
     >
       <canvas

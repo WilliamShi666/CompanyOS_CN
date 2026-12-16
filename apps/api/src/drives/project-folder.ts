@@ -52,6 +52,7 @@ import { type Actor, actorForToken } from '../iam/actor';
 import { agentListAllows } from '../iam/agent-scope';
 import { authorize } from '../iam/authorize';
 import { accountMemberRow } from '../iam/membership-read';
+import { projectFolderLevelOf } from '../iam/path-access';
 import { db } from '../shared/db';
 import { metadataMerge, projectsView, updateProjectRows } from '../workspaces/rows';
 import { type FolderGrant, type FolderLevel, pathWithinFolder } from './folders';
@@ -101,6 +102,15 @@ export interface ProjectDriveState {
   configVolume: boolean;
   /** The import made `/Project` (it may be empty). */
   projectFolderMade: boolean;
+  /** `kortix_v2_ux` resolves on: primary agents have their own folder (`/Agents/<agent>`, drives/agent-folder.ts). */
+  kortixBot: boolean;
+  /**
+   * `path_access` resolves on (it needs `config_volume`): a share with a
+   * person or a team made on or after 2026-11-03 counts for them, never for
+   * their sessions (drives/service.ts `listFolderGrants`, Drive-style Access
+   * Plan A2.6), and a grant made in `/Project` counts (A2.7).
+   */
+  pathAccess: boolean;
 }
 
 /** The project folder is live: the flag resolves on and the import made it. */
@@ -117,7 +127,7 @@ export const projectFolderOwned = (state: ProjectDriveState): boolean => state.p
  */
 export async function projectDriveState(projectId: string): Promise<ProjectDriveState> {
   const [row] = await db.select({ metadata: projectsView.metadata }).from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
-  if (!row) return { sharedDrives: false, configVolume: false, projectFolderMade: false };
+  if (!row) return { sharedDrives: false, configVolume: false, projectFolderMade: false, kortixBot: false, pathAccess: false };
   return driveStateOf(row.metadata);
 }
 
@@ -127,6 +137,8 @@ export function driveStateOf(metadata: unknown): ProjectDriveState {
     sharedDrives: resolveFeatureFlag(metadata, 'shared_drives'),
     configVolume: resolveFeatureFlag(metadata, 'config_volume'),
     projectFolderMade: projectFolderMade(metadata),
+    kortixBot: resolveFeatureFlag(metadata, 'kortix_v2_ux'),
+    pathAccess: resolveFeatureFlag(metadata, 'path_access'),
   };
 }
 
@@ -338,15 +350,14 @@ export async function sessionProjectFolderLevel(input: {
 /** The project actions a person's project folder grant follows (`PUT files/content` asks the last two). */
 export type ProjectFolderRight = typeof PROJECT_ACTIONS.PROJECT_FILE_READ | typeof PROJECT_ACTIONS.PROJECT_FILE_WRITE | typeof PROJECT_ACTIONS.PROJECT_GITOPS_PUSH;
 
-/** A person's level on the project folder: `write` with file write and git push, `read` with file read, else none. */
+/** A person's level on the project folder: the three rights it follows, asked at once, decided by `projectFolderLevelOf` (iam/path-access.ts). */
 export async function personProjectFolderLevel(may: (action: ProjectFolderRight) => Promise<boolean>): Promise<FolderLevel | null> {
   const [read, write, push] = await Promise.all([
     may(PROJECT_ACTIONS.PROJECT_FILE_READ),
     may(PROJECT_ACTIONS.PROJECT_FILE_WRITE),
     may(PROJECT_ACTIONS.PROJECT_GITOPS_PUSH),
   ]);
-  if (write && push) return 'write';
-  return read ? 'read' : null;
+  return projectFolderLevelOf({ read, write, push });
 }
 
 /** The grant Kortix computes for one request and never stores (the Spaces pattern of `driveSubjectFor`). */

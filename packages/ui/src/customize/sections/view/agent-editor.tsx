@@ -88,7 +88,6 @@ import { ToolsSection } from './permission-editor';
 export {
   KORTIX_PERMISSIONS_CATALOG,
   PERMISSION_ACTION_LABEL,
-  PERMISSION_ACTION_ONLY_GROUP_LABEL,
   PERMISSION_ACTION_ONLY_KEYS,
   PERMISSION_ACTIONS,
   PERMISSION_KEY_HELP,
@@ -141,6 +140,33 @@ export interface AgentDraft {
   discard: () => void;
   /** A save landed: the server's block is the new baseline AND the new draft. */
   commit: (saved: AgentConfigBlock) => void;
+  /**
+   * Another writer saved the block (a change that saves at once, such as
+   * removing a connector): it becomes the baseline, and the draft keeps only
+   * the keys the user changed and has not saved.
+   */
+  rebase: (saved: AgentConfigBlock) => void;
+}
+
+/**
+ * The draft with one behavior key set or cleared (`undefined` or `''`). A
+ * block whose saved baseline had behavior keeps an empty one: an absent `behavior` tells the
+ * API to keep the saved keys, so clearing the last one (a Reset of
+ * Temperature, say) would not save. Pure.
+ */
+export function withBehaviorKey<K extends keyof RuntimeAgentConfig>(
+  d: AgentConfigBlock,
+  key: K,
+  value: RuntimeAgentConfig[K] | undefined,
+  savedHadBehavior: boolean,
+): AgentConfigBlock {
+  const oc: RuntimeAgentConfig = { ...(d.behavior ?? {}) };
+  if (value === undefined || (value as unknown) === '') delete oc[key];
+  else oc[key] = value;
+  const next = { ...d };
+  if (Object.keys(oc).length > 0 || savedHadBehavior) next.behavior = oc;
+  else delete next.behavior;
+  return next;
 }
 
 /**
@@ -158,7 +184,15 @@ export function behaviorBlock(block: AgentConfigBlock): AgentConfigBlock {
  * The draft of one agent block. `initial` is read once — the caller keys the
  * component on the agent name so switching agents remounts rather than leaks.
  */
-export function useAgentDraft(initial: AgentConfigBlock): AgentDraft {
+export function useAgentDraft(
+  initial: AgentConfigBlock,
+  /**
+   * Clearing the last saved behavior key saves as an empty `behavior`, so a
+   * Reset clears it (the simpler settings, flag `kortix_v2_ux`). Off: the
+   * earlier behavior, where the block omits `behavior` and the API keeps it.
+   */
+  { clearsLastBehaviorKey = false }: { clearsLastBehaviorKey?: boolean } = {},
+): AgentDraft {
   const [draft, setDraft] = useState<AgentConfigBlock>(() => behaviorBlock(initial));
   const [baseline, setBaseline] = useState<AgentConfigBlock>(() => behaviorBlock(initial));
   const isDirty = useMemo(
@@ -179,17 +213,10 @@ export function useAgentDraft(initial: AgentConfigBlock): AgentDraft {
 
   // Behavior fields live nested under `draft.behavior` — same clear-on-empty
   // semantics as `set`, folded into the sub-object.
+  const keepEmptyBehavior = clearsLastBehaviorKey && baseline.behavior !== undefined;
   const setOc = useCallback<SetRuntime>((key, value) => {
-    setDraft((d) => {
-      const oc: RuntimeAgentConfig = { ...(d.behavior ?? {}) };
-      if (value === undefined || value === '') delete oc[key];
-      else oc[key] = value;
-      const next = { ...d };
-      if (Object.keys(oc).length > 0) next.behavior = oc;
-      else delete next.behavior;
-      return next;
-    });
-  }, []);
+    setDraft((d) => withBehaviorKey(d, key, value, keepEmptyBehavior));
+  }, [keepEmptyBehavior]);
 
   const discard = useCallback(() => setDraft(baseline), [baseline]);
   const commit = useCallback((saved: AgentConfigBlock) => {
@@ -198,7 +225,25 @@ export function useAgentDraft(initial: AgentConfigBlock): AgentDraft {
     setDraft(block);
   }, []);
 
-  return { draft, oc: draft.behavior ?? {}, set, setOc, isDirty, baseline, discard, commit };
+  const rebase = useCallback(
+    (saved: AgentConfigBlock) => {
+      const block = behaviorBlock(saved);
+      setDraft((d) => {
+        const next: AgentConfigBlock = { ...block };
+        const keys = new Set([...Object.keys(d), ...Object.keys(baseline)] as Array<keyof AgentConfigBlock>);
+        for (const key of keys) {
+          if (stableStringify(d[key]) === stableStringify(baseline[key])) continue;
+          if (d[key] === undefined) delete next[key];
+          else (next as Record<string, unknown>)[key] = d[key];
+        }
+        return next;
+      });
+      setBaseline(block);
+    },
+    [baseline],
+  );
+
+  return { draft, oc: draft.behavior ?? {}, set, setOc, isDirty, baseline, discard, commit, rebase };
 }
 
 export interface AgentEditorOptions {
@@ -317,7 +362,7 @@ export function useAgentEditorOptions(projectId: string): AgentEditorOptions {
 
 
 /** The grants that name registered entries of the manifest. */
-export const REGISTRY_GRANT_SECTIONS = ['subagents', 'commands', 'extensions'] as const;
+export const REGISTRY_GRANT_SECTIONS = ['commands', 'extensions'] as const;
 export type RegistryGrant = (typeof REGISTRY_GRANT_SECTIONS)[number];
 
 /** The names of one manifest registry (`commands:` or `extensions:`), with descriptions. */
@@ -333,9 +378,8 @@ function registryEntries(manifest: Record<string, unknown>, key: 'commands' | 'e
 }
 
 /**
- * The pick lists behind the registry grant pages. Subagents are the declared,
- * enabled agents, never the agent itself.
- * Commands and extensions are the root manifest's registries.
+ * The pick lists behind the registry grant pages: the root manifest's
+ * `commands:` and `extensions:` registries.
  * ponytail: names registered in an `imports:` file are not listed; a picked
  * one still shows as its own row. Read the merged registries from the API when
  * project detail serves them.
@@ -352,22 +396,10 @@ export function registryGrantOptions(
   } catch {
     // A manifest that does not parse lists nothing; the save path reports the error.
   }
-  const subagents = config.agents
-    .filter((a) => a.name !== agentName && a.enabled !== false)
-    .map((a) => ({ id: a.name, label: a.name, description: a.description ?? undefined }))
-    .sort((a, b) => a.id.localeCompare(b.id));
   return {
-    subagents,
     commands: registryEntries(manifest, 'commands'),
     extensions: registryEntries(manifest, 'extensions'),
   };
-}
-
-/** The tab the pane opens on, and the one an unknown `?section=` falls back to. */
-export const DEFAULT_AGENT_CONFIG_SECTION: AgentConfigSectionKey = 'overview';
-
-export function isAgentConfigSectionKey(value: string | null): value is AgentConfigSectionKey {
-  return AGENT_CONFIG_SECTIONS.some((s) => s.key === value);
 }
 
 /**
@@ -438,7 +470,6 @@ export function AgentConfigSections({
         return <>{people}</>;
       case 'skills':
         return skills ?? <SkillsSection draft={draft} set={set} options={skillsOptions} />;
-      case 'subagents':
       case 'commands':
       case 'extensions':
         return (

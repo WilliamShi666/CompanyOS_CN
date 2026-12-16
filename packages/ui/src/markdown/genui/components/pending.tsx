@@ -14,7 +14,7 @@ import { mapStyles } from './map-geo';
 export const CHART_FIGURE_HEIGHT = 'min-h-[275px]';
 
 /** The map's bordered canvas box in `map.tsx`. The border sits on this box, not on the figure. */
-export const MAP_BOX = 'border-border h-[380px] w-full overflow-hidden rounded-md border';
+export const MAP_BOX = 'border-border h-[380px] w-full overflow-hidden rounded-lg border';
 
 /**
  * The map figure in `map.tsx` when a tile style is configured: the card's 1px top and bottom border around the
@@ -25,7 +25,7 @@ export const MAP_FIGURE_HEIGHT = 'min-h-[382px]';
 
 /** Final boxes of the components that would otherwise jump when they finish streaming. A border only where the settled component has one. */
 const RESERVED: Record<string, string> = {
-  Table: 'min-h-[160px] border-border rounded-md border',
+  Table: 'min-h-[160px] border-border rounded-lg border',
   BarChart: CHART_FIGURE_HEIGHT,
   LineChart: CHART_FIGURE_HEIGHT,
   PieChart: CHART_FIGURE_HEIGHT,

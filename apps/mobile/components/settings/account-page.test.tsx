@@ -49,7 +49,7 @@ afterEach(() => {
   tree = undefined;
   opened = 0;
 });
-test('Settings has one workspace settings entry, no competing billing/member row, and separate personal preferences', () => {
+test('Settings has one workspace settings entry with the workspace name as its value, no billing/member row, and no group titles', () => {
   act(() => {
     tree = create(
       <AccountPage
@@ -65,8 +65,11 @@ test('Settings has one workspace settings entry, no competing billing/member row
   const workspace = nodes.filter((node) => node.props.label === 'Workspace settings');
   expect(workspace).toHaveLength(1);
   expect(nodes.some((node) => node.props.label === 'Billing and members')).toBe(false);
-  expect(nodes.some((node) => node.props.title === 'Personal preferences')).toBe(true);
-  expect(nodes.some((node) => node.props.title === 'Synthetic workspace')).toBe(true);
+  expect(workspace[0].props.value).toBe('Synthetic workspace');
+  expect(workspace[0].props.icon).toBeDefined();
+  expect(workspace[0].props.leading).toBeUndefined();
+  // The header's title is the only title: no group carries one.
+  expect(nodes.filter((node) => node.props.title !== undefined).map((node) => node.props.title)).toEqual(['Settings']);
   workspace[0].props.onPress();
   expect(opened).toBe(1);
 });

@@ -19,6 +19,8 @@
  *   person sees the root manifest alone.
  * - The request's record (`metadata.held_change`), which every reader of
  *   the request reads, names no file of a secret finding.
+ * - With `path_access` on, a read config grant on a hidden path opens the
+ *   diff, never the merge: only a grant at write or above opens the merge.
  *
  * When the configs cannot decide the scope, it fails closed:
  * integration-config-held-scope-fail-closed.test.ts.
@@ -32,7 +34,9 @@ const { heldChangeFixtures, ROSTER, FAKE_TOKEN } = await import('./helpers/held-
 const { heldScopeFixtures, SCOPED, configPath, filePath, pathsOf, statusOf } = await import('./helpers/held-scope-fixtures');
 const { upsertResourceGrant } = await import('../iam');
 const { eq } = await import('drizzle-orm');
-const { configVolumes } = await import('@kortix/db');
+const { configVolumes, projects } = await import('@kortix/db');
+const { sql } = await import('drizzle-orm');
+const { clearAuthorizeCaches } = await import('../iam/authorize');
 const { db } = await import('../shared/db');
 const { saveConfigChange } = await import('../projects/lib/config-save');
 const { loadProjectRow } = await import('../projects/lib/project-access');
@@ -342,5 +346,48 @@ describe("the request's record names no file of a secret finding", () => {
     const merge = await call(w, 'POST', fx.changeRequestsPath(w, `/${crId}/merge`), {});
     expect(merge).toMatchObject({ status: 409, body: { code: 'CR_SECRET_DETECTED', findings: [{ file: 'agents/secretive.md', line: 1 }] } });
     expect(await statusOf(crId)).toBe('open');
+  });
+});
+
+describe('path_access on: a read config grant opens the diff of a hidden path, never its merge; a write grant opens the merge', () => {
+  test("a manager scoped out of `secretive` with a read grant on its agent file sees its prompt in the diff and gets the scope's 404 on the merge; with a write grant the merge saves it; a /Config grant on the prompt opens nothing", async () => {
+    const { w, writers, manager } = await scopedWorkspace({ 'docs/open.md': 'open v1\n' });
+    // The `config` object type, as the migration that lets a share write config grants will add it. This suite's database is its own.
+    await db.execute(sql`
+      insert into kortix.object_policies (object_type, unscoped_default_for_member, description)
+      values ('config', 'closed', 'Synthetic: a path of the config tree.') on conflict (object_type) do nothing`);
+    const [row] = await db.select({ metadata: projects.metadata }).from(projects).where(eq(projects.projectId, w.projectId));
+    const metadata = row!.metadata as { experimental?: Record<string, unknown> };
+    await db.update(projects).set({ metadata: { ...metadata, experimental: { ...metadata.experimental, path_access: true } } }).where(eq(projects.projectId, w.projectId));
+    // A prompt in the agents folder takes the access of its agent's file (`/Config/agents/secretive.yaml`), never a /Config path's.
+    const grant = (level: 'reader' | 'writer', path = '/Config/agents/secretive.yaml') =>
+      db.execute(sql`
+        insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id, object_type, object_id, source)
+        select ${w.accountId}, 'user', ${manager.userId}, r.role_id, 'project', ${w.projectId}, 'config', ${path}, 'manual'
+          from kortix.roles r where r.account_id is null and r.key = ${`folder-${level}`}`);
+    await grant('writer', '/Config/agents/secretive.md');
+    clearAuthorizeCaches();
+    const crId = await hold(w, writers.ownerId, { 'agents/secretive.md': 'Synthetic hidden prompt v2.\n', 'docs/open.md': 'open v2\n' });
+    const hidden = await call(manager.bearer, 'GET', fx.changeRequestsPath(w, `/${crId}/diff`));
+    expect([hidden.status, (hidden.body.files as Array<{ path: string }>).map((f) => f.path)]).toEqual([200, ['docs/open.md']]);
+    await db.execute(sql`delete from kortix.role_assignments where account_id = ${w.accountId} and object_type = 'config' and principal_id = ${manager.userId}`);
+    await grant('reader');
+    clearAuthorizeCaches();
+
+    const diff = await call(manager.bearer, 'GET', fx.changeRequestsPath(w, `/${crId}/diff`));
+    expect([diff.status, (diff.body.files as Array<{ path: string }>).map((f) => f.path)]).toEqual([200, ['agents/secretive.md', 'docs/open.md']]);
+    const base = fx.headOf(w);
+    const mark = fake.writes.length;
+    const refused = await call(manager.bearer, 'POST', fx.changeRequestsPath(w, `/${crId}/merge`), {});
+    expect(refused).toMatchObject({ status: 404, body: { code: 'config_file_not_found', error: 'File not found. Nothing was merged.' } });
+    expect([fx.headOf(w), fx.commitsSince(mark), await statusOf(crId)]).toEqual([base, [], 'open']);
+
+    await db.execute(sql`delete from kortix.role_assignments where account_id = ${w.accountId} and object_type = 'config' and principal_id = ${manager.userId}`);
+    await grant('writer');
+    clearAuthorizeCaches();
+    // Held with path_access on: revision 1, which the merge names (the scope's 404 above came before that check).
+    expect((await call(manager.bearer, 'POST', fx.changeRequestsPath(w, `/${crId}/merge`), { expected_revision: 1 })).status).toBe(200);
+    expect(fx.fileAtHead(w, 'agents/secretive.md')).toBe('Synthetic hidden prompt v2.\n');
+    expect(await statusOf(crId)).toBe('merged');
   });
 });

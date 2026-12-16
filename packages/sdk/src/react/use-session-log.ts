@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { startSessionLogSync } from '../core/session-log/sync-controller';
+import { getSessionCacheOwnership, resolveSessionCacheOwnerScope, sessionCacheOwnerScopesConflict } from '../browser/session-sync/session-cache-ownership';
 import { onTabVisible } from '../browser/session-sync/visibility';
 import { useSyncStore } from '../browser/stores/sync-store';
 import { openSessionStream, type SessionControlStreamOptions } from '../core/session/control-stream';
@@ -22,7 +23,6 @@ import {
 import { currentSavedCopyStore } from '../core/session-sync/saved-copy-store';
 import { isStaleSessionLogPage, selectSessionLog, selectSessionLogThread } from '../core/session-log/store';
 import type { SessionLog, SessionLogThread } from '../core/session-log/types';
-import { selectSessionRows } from './session-transcript-subscription';
 import { usePacedStoreValue, useSessionMessages, type SessionMessagesOptions, type SessionMessagesSource } from './use-session-messages';
 
 /** The unpaced selector's answer while `throttleMs` paces the thread. */
@@ -43,7 +43,10 @@ const withSource = (log: SessionLog, source: 'v1' | 'v2') => {
  */
 function useV1SessionLog(session: SessionMessagesSource, threadId: string | null | undefined, enabled: boolean, options?: SessionMessagesOptions): SessionLog | null {
   const native = enabled ? threadId || session.runtimeSessionId || session.opencodeSessionId || null : null;
-  const rows = useSessionMessages({ ...session, runtimeSessionId: native, opencodeSessionId: null }, options);
+  const rows = useSessionMessages(
+    enabled ? { ...session, runtimeSessionId: native, opencodeSessionId: null } : { projectId: '', sessionId: '', runtimeSessionId: null, opencodeSessionId: null },
+    { throttleMs: enabled ? options?.throttleMs : 0 },
+  );
   return useMemo(() => (native && rows.length ? sessionLogOfV1Rows(session.sessionId, native, rows) : null), [session.sessionId, native, rows]);
 }
 
@@ -143,8 +146,20 @@ export function useSessionLogThread(
     const log = state.sessionLogs[session.sessionId];
     if (!log) return undefined;
     const thread = selectSessionLogThread(log, threadId);
+    // Without local rows, selectSessionRows would convert the entire log to v1
+    // just for the merge to discard every converted row as already held.
+    if (!thread || !state.messages[thread.thread_id]?.length) return thread;
+    const id = thread.thread_id;
+    const owner = resolveSessionCacheOwnerScope('none', `${session.projectId}/${session.sessionId}`);
+    if (sessionCacheOwnerScopesConflict(getSessionCacheOwnership(id), owner)) return thread;
     // The v1 rows the log lacks (an optimistic send) show until the log's put replaces them.
-    return thread && sessionLogThreadWithV1Rows(log, thread, selectSessionRows(state, thread.thread_id), (id) => state.optimisticEchoOf(thread.thread_id, id));
+    return sessionLogThreadWithV1Rows(
+      log,
+      thread,
+      state.buildSessionMessages(id, state.messages[id], state.parts),
+      (messageId) => state.optimisticEchoOf(id, messageId),
+      (fragmentId) => state.isFragment(id, fragmentId),
+    );
   };
   // Unpaced: a plain store subscription. Paced: the selector is constant, and the paced
   // value delivers the thread on its own schedule, as `useSessionMessages` paces the v1 rows.

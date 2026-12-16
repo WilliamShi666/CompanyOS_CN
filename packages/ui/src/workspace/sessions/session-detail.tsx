@@ -76,7 +76,7 @@ export function SessionDetail({
 
       {access.canOpen ? (
         <div className="flex justify-end border-t pt-4">
-          <Button variant="outline" size="sm" asChild>
+          <Button variant="outline" asChild>
             <Link href={href}>
               {tI18nComplete.raw('textb205bb47f81a')}
               <ArrowSquareOutIcon className="size-3.5 shrink-0" />

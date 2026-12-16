@@ -41,7 +41,7 @@ const WELL = 'bg-muted';
 
 /** A line of placeholder text. */
 function Bar({ className }: { className?: string }) {
-  return <span className={cn('bg-muted block h-2 rounded-sm', className)} />;
+  return <span className={cn('bg-muted block h-2 rounded-md', className)} />;
 }
 
 export function ChromeMock({ className }: { className?: string }) {
@@ -50,17 +50,17 @@ export function ChromeMock({ className }: { className?: string }) {
   const [name, task] = t('group').split(' · ');
 
   return (
-    <div aria-hidden="true" className={cn('@container overflow-hidden rounded-lg border', className)}>
+    <div aria-hidden="true" className={cn('@container overflow-hidden rounded-xl border', className)}>
       <div className={cn('flex items-end gap-2 px-3 pt-2', STRIP)}>
         <span className="flex shrink-0 items-center gap-1.5 self-center pb-2">
           <span className="bg-border size-2.5 rounded-full" />
           <span className="bg-border size-2.5 rounded-full" />
           <span className="bg-border size-2.5 rounded-full" />
         </span>
-        <span className="bg-kortix-base/15 mb-2 shrink-0 rounded-sm px-2 py-0.5 text-xs font-medium">{name}</span>
-        <span className={cn('flex w-40 min-w-0 items-center gap-2 rounded-t-lg px-3 py-2', TOOLBAR)}>
+        <span className="bg-kortix-base/15 mb-2 shrink-0 rounded-md px-2 py-0.5 text-xs font-medium">{name}</span>
+        <span className={cn('flex w-40 min-w-0 items-center gap-2 rounded-t-xl px-3 py-2', TOOLBAR)}>
           <GlobeSimpleIcon className="text-muted-foreground size-3.5 shrink-0" />
-          <span className="bg-border block h-2 min-w-0 flex-1 rounded-sm" />
+          <span className="bg-border block h-2 min-w-0 flex-1 rounded-md" />
           <XIcon className="text-muted-foreground size-3 shrink-0" />
         </span>
         <PlusIcon className="text-muted-foreground mb-2.5 size-3.5 shrink-0" />
@@ -90,13 +90,13 @@ export function ChromeMock({ className }: { className?: string }) {
       <div className="bg-background flex min-h-72">
         <div className="relative min-w-0 flex-1 space-y-4 p-5 pb-16">
           <Bar className="h-3 w-28" />
-          <div className="flex items-center gap-3 rounded-md border p-3">
-            <span className="bg-muted size-10 shrink-0 rounded-sm" />
+          <div className="flex items-center gap-3 rounded-lg border p-3">
+            <span className="bg-muted size-10 shrink-0 rounded-md" />
             <span className="min-w-0 flex-1 space-y-2">
               <Bar className="w-24" />
               <Bar className="w-14" />
             </span>
-            <span className="border-ring ring-ring/15 relative shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium ring-3">
+            <span className="border-ring ring-ring/15 relative shrink-0 rounded-lg border px-2.5 py-1 text-xs font-medium ring-3">
               {t('button')}
               {/* Under the button's right corner: the cursor never covers the label. */}
               <span className="absolute top-full right-1 -mt-0.5 flex flex-col items-end">
@@ -107,19 +107,19 @@ export function ChromeMock({ className }: { className?: string }) {
               </span>
             </span>
           </div>
-          <div className="flex items-center gap-3 rounded-md border p-3">
-            <span className="bg-muted size-10 shrink-0 rounded-sm" />
+          <div className="flex items-center gap-3 rounded-lg border p-3">
+            <span className="bg-muted size-10 shrink-0 rounded-md" />
             <span className="min-w-0 flex-1 space-y-2">
               <Bar className="w-32" />
               <Bar className="w-16" />
             </span>
           </div>
           <span className="absolute inset-x-4 bottom-4 flex justify-end">
-            <span className="bg-popover flex max-w-full min-w-0 items-center gap-2 rounded-lg border py-1 pr-1 pl-3 text-xs">
+            <span className="bg-popover flex max-w-full min-w-0 items-center gap-2 rounded-xl border py-1 pr-1 pl-3 text-xs">
               <span className="bg-kortix-base size-1.5 shrink-0 rounded-full" />
               <span className="truncate">{t('working')}</span>
-              <span className="bg-muted shrink-0 rounded-sm px-2 py-1">{t('takeOver')}</span>
-              <span className="bg-muted shrink-0 rounded-sm px-2 py-1">{t('stop')}</span>
+              <span className="bg-muted shrink-0 rounded-md px-2 py-1">{t('takeOver')}</span>
+              <span className="bg-muted shrink-0 rounded-md px-2 py-1">{t('stop')}</span>
             </span>
           </span>
         </div>
@@ -131,14 +131,14 @@ export function ChromeMock({ className }: { className?: string }) {
             <XIcon className="text-muted-foreground size-3.5 shrink-0" />
           </div>
           <div className="flex flex-1 flex-col gap-4 p-3">
-            <span className={cn('max-w-full self-end truncate rounded-lg px-2.5 py-1.5 text-xs', WELL)}>{task}</span>
+            <span className={cn('max-w-full self-end truncate rounded-xl px-2.5 py-1.5 text-xs', WELL)}>{task}</span>
             <span className="space-y-2">
-              <span className="bg-border block h-2 w-32 rounded-sm" />
-              <span className="bg-border block h-2 w-24 rounded-sm" />
+              <span className="bg-border block h-2 w-32 rounded-md" />
+              <span className="bg-border block h-2 w-24 rounded-md" />
             </span>
           </div>
           <div className="p-3 pt-0">
-            <span className={cn('block h-8 rounded-lg', WELL)} />
+            <span className={cn('block h-8 rounded-xl', WELL)} />
           </div>
         </div>
       </div>

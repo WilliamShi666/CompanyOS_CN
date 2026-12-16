@@ -61,10 +61,6 @@ export function RichRowBody({
  */
 export function NewEntityMenu({
   label = 'New',
-  // `default` is `h-9`, the height of the `size="sm"` search input every
-  // Customize header puts beside it. `sm` (`h-8`) left the pair 4px apart.
-  size = 'default',
-  variant = 'secondary',
   caret = true,
   pending = false,
   onChat,
@@ -72,9 +68,6 @@ export function NewEntityMenu({
   quick,
 }: {
   label?: string;
-  size?: 'sm' | 'default';
-  /** `default` is the filled primary, for a page whose create action is its one primary (Triggers). */
-  variant?: 'secondary' | 'default';
   /** The ⌄ after the label. Off inside a toolbar group (Triggers), where the menu still opens. */
   caret?: boolean;
   /** A configure session is being created — the trigger shows a spinner. */
@@ -103,9 +96,11 @@ export function NewEntityMenu({
     },
     [],
   );
+  // The page header's create action: `secondary`, no size (33px), the height of
+  // the `size="sm"` search and the select every admin header puts beside it.
   if (!manual) {
     return (
-      <Button variant={variant} size={size} className="gap-1.5" disabled={pending} onClick={onChat}>
+      <Button variant="secondary" className="gap-1.5" disabled={pending} onClick={onChat}>
         {pending ? <Loading className="size-4 shrink-0" /> : <PlusIcon className="size-4" />}
         {label}
       </Button>
@@ -144,7 +139,7 @@ export function NewEntityMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger ref={triggerRef} asChild>
-        <Button variant={variant} size={size} className="gap-1.5" disabled={pending}>
+        <Button variant="secondary" className="gap-1.5" disabled={pending}>
           {pending ? <Loading className="size-4 shrink-0" /> : <PlusIcon className="size-4" />}
           {label}
           {caret ? <CaretDownIcon className="text-muted-foreground size-3.5 shrink-0" /> : null}

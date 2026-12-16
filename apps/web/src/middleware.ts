@@ -206,6 +206,7 @@ const PUBLIC_ROUTES = [
   '/design-system', // Living design system / brand guidelines should be public
   '/presentation', // Legacy deck paths, now 307'd to /presentations (next.config.ts)
   '/presentations', // Deck index + every registered deck. Link-shared, noindex, no login
+  '/talk', // The AI-native company talk deck. Link-shared, noindex, no login
   '/launch', // Launch page + marketing design reference. Link-shared, noindex until announced
   '/stories', // Scroll stories, one campaign page each (/stories/<slug>), public, unauthenticated
 

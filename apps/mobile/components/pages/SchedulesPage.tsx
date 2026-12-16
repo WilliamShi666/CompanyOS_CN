@@ -15,7 +15,7 @@
  * none of them.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 import { useColorScheme } from 'nativewind';
@@ -108,11 +108,11 @@ export function SchedulesPage({
       }
     : undefined;
 
-  const openRow = (slug: string) => {
+  const openRow = useCallback((slug: string) => {
     haptics.tap();
     setSelectedSlug(slug);
     detailSheetRef.current?.present();
-  };
+  }, []);
 
   return (
     <View style={{ flex: 1, backgroundColor: bgColor }}>
@@ -160,17 +160,7 @@ export function SchedulesPage({
           renderItem={(item, index) => (
             <View className="px-4">
               <SettingsGroupItem index={index} count={filtered.length}>
-                <SettingsRow
-                  label={item.name || describeCron(item.cron, t)}
-                  description={`${item.run_at ? t('schedules.oneOff', 'One-off') : describeCron(item.cron, t)} · ${relativeTime(item.last_fired_at, t)} · ${item.agent || t('schedules.defaultAgentShort', 'default')}`}
-                  onPress={() => openRow(item.slug)}
-                  right={
-                    <View className="flex-row items-center gap-3">
-                      <StatusDot on={!!item.enabled} label={item.enabled ? t('schedules.active', 'Active') : t('schedules.paused', 'Paused')} />
-                      <Icon as={ChevronRight} size={16} className="text-muted-foreground/70" />
-                    </View>
-                  }
-                />
+                <ScheduleRow trigger={item} onOpen={openRow} />
               </SettingsGroupItem>
             </View>
           )}
@@ -219,3 +209,27 @@ export function SchedulesPage({
     </View>
   );
 }
+
+const ScheduleRow = memo(function ScheduleRow({
+  trigger,
+  onOpen,
+}: {
+  trigger: ProjectTrigger;
+  onOpen: (slug: string) => void;
+}) {
+  const { t } = useTranslation();
+  const handlePress = useCallback(() => onOpen(trigger.slug), [onOpen, trigger.slug]);
+  return (
+    <SettingsRow
+      label={trigger.name || describeCron(trigger.cron, t)}
+      description={`${trigger.run_at ? t('schedules.oneOff', 'One-off') : describeCron(trigger.cron, t)} · ${relativeTime(trigger.last_fired_at, t)} · ${trigger.agent || t('schedules.defaultAgentShort', 'default')}`}
+      onPress={handlePress}
+      right={
+        <View className="flex-row items-center gap-3">
+          <StatusDot on={!!trigger.enabled} label={trigger.enabled ? t('schedules.active', 'Active') : t('schedules.paused', 'Paused')} />
+          <Icon as={ChevronRight} size={16} className="text-muted-foreground/70" />
+        </View>
+      }
+    />
+  );
+});

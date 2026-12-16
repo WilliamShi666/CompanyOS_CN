@@ -279,7 +279,7 @@ export function AccountDeletionSectionView({
         <SettingsRowGroup>
           <SettingsRow label={copy.deleteAccount} description={deleteAccountDescription}>
             {isDeletionStatusError ? (
-              <Button variant="outline" size="sm" onClick={onRetryDeletionStatus}>
+              <Button variant="outline" onClick={onRetryDeletionStatus}>
                 {copy.retry}
               </Button>
             ) : !accountDeletionSupported ? (
@@ -287,7 +287,6 @@ export function AccountDeletionSectionView({
             ) : hasPendingDeletion ? (
               <Button
                 variant="secondary"
-                size="sm"
                 onClick={onOpenCancelDeletionDialog}
                 disabled={isCancelingDeletion}
               >
@@ -300,7 +299,6 @@ export function AccountDeletionSectionView({
                  workspace. */
               <Button
                 variant="ghost"
-                size="sm"
                 className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                 onClick={onOpenDeleteDialog}
               >
@@ -390,7 +388,7 @@ export function AccountDeletionSectionView({
                 </ModalBody>
                 <ModalFooter className="w-full sm:justify-between">
                   <Button
-                    variant="outline-ghost"
+                    variant="outline"
                     onClick={onCloseDeleteDialog}
                     className="w-full sm:w-auto"
                   >

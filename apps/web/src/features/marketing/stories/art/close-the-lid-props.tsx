@@ -34,7 +34,7 @@ export function LaptopScreen({ copy }: { copy: LaptopRunCopy }) {
       aria-hidden
       className="group absolute top-[42%] left-1/2 w-[min(80vw,680px)] opacity-0 md:w-[min(88vw,680px)]"
     >
-      <div className="relative overflow-hidden rounded-[20px] border-[9px] border-[#15181d] bg-[#0b0e14] shadow-[0_34px_90px_rgba(0,0,0,.65)]">
+      <div className="relative overflow-hidden rounded-4xl border-[9px] border-[#15181d] bg-[#0b0e14] shadow-[0_34px_90px_rgba(0,0,0,.65)]">
         <div className="flex items-center justify-between border-b border-[#1b2029] px-4 py-2.5 font-mono text-xs text-[#7d8796] md:px-5 md:text-sm">
           <span data-part="screen-quiet">{copy.repo}</span>
           <span className="flex items-center gap-3 tabular-nums">
@@ -45,7 +45,7 @@ export function LaptopScreen({ copy }: { copy: LaptopRunCopy }) {
                   data-part="battery-fill"
                   className="block h-full w-[12%] rounded-[1px] bg-[#d6dbe3] group-data-[low=true]:bg-[#ff8a6b]"
                 />
-                <span className="absolute top-[3px] -right-[4px] h-[4px] w-[2px] rounded-r-sm bg-[#7d8796] group-data-[low=true]:bg-[#ff8a6b] md:h-[5px]" />
+                <span className="absolute top-[3px] -right-[4px] h-[4px] w-[2px] rounded-r-md bg-[#7d8796] group-data-[low=true]:bg-[#ff8a6b] md:h-[5px]" />
               </span>
               <span data-part="battery-text" className="group-data-[low=true]:text-[#ff9f86]">
                 12%
@@ -81,7 +81,7 @@ export function LaptopScreen({ copy }: { copy: LaptopRunCopy }) {
         </div>
       </div>
       <div className="relative -mx-[5%] h-3.5 rounded-t-[3px] rounded-b-[14px] bg-[linear-gradient(#2a2f38,#15181d)] md:h-4">
-        <span className="absolute top-0 left-1/2 h-1.5 w-[14%] -translate-x-1/2 rounded-b-md bg-[#0d0f13]" />
+        <span className="absolute top-0 left-1/2 h-1.5 w-[14%] -translate-x-1/2 rounded-b-lg bg-[#0d0f13]" />
       </div>
     </div>
   );
@@ -153,7 +153,7 @@ export function ArrivalPhone({ copy }: { copy: ArrivalPhoneCopy }) {
         <span className="w-10" />
       </div>
       <p className="m-0 mt-4 px-1.5 font-mono text-xs text-[#6b6b6b]">{copy.repo}</p>
-      <div className="mt-2 rounded-[20px] border border-[#e3e3e0] bg-white p-3.5">
+      <div className="mt-2 rounded-4xl border border-[#e3e3e0] bg-white p-3.5">
         <div className="flex items-center justify-between text-xs text-[#6b6b6b]">
           <span className="flex items-center gap-1.5">
             <i className="block size-1.5 rounded-full bg-[#0099ff] shadow-[0_0_6px_1px_rgba(0,153,255,.5)]" />
@@ -166,7 +166,7 @@ export function ArrivalPhone({ copy }: { copy: ArrivalPhoneCopy }) {
           {copy.kind} · {copy.files} · <span className="text-[#1d7a3a]">{copy.added}</span>{' '}
           <span className="text-[#b9382e]">{copy.removed}</span>
         </p>
-        <div className="mt-3 overflow-hidden rounded-lg border border-[#ececea] font-mono text-[11px] leading-[1.75]">
+        <div className="mt-3 overflow-hidden rounded-xl border border-[#ececea] font-mono text-[11px] leading-[1.75]">
           {copy.diff.map((line) => (
             <p
               key={line.code}
@@ -180,10 +180,10 @@ export function ArrivalPhone({ copy }: { copy: ArrivalPhoneCopy }) {
           ))}
         </div>
         <div className="mt-3 flex gap-2">
-          <span className="grid min-h-9 flex-1 place-items-center rounded-md border border-[#dcdcdc] text-sm font-medium">
+          <span className="grid min-h-9 flex-1 place-items-center rounded-lg border border-[#dcdcdc] text-sm font-medium">
             {copy.view}
           </span>
-          <span className="grid min-h-9 flex-1 place-items-center rounded-md border border-[#1f1f1f] bg-[#1f1f1f] text-sm font-medium text-white transition-colors duration-300 ease-out group-data-[merged=true]:border-[#dcdcdc] group-data-[merged=true]:bg-white group-data-[merged=true]:text-[#1f1f1f]">
+          <span className="grid min-h-9 flex-1 place-items-center rounded-lg border border-[#1f1f1f] bg-[#1f1f1f] text-sm font-medium text-white transition-colors duration-300 ease-out group-data-[merged=true]:border-[#dcdcdc] group-data-[merged=true]:bg-white group-data-[merged=true]:text-[#1f1f1f]">
             <span className="group-data-[merged=true]:hidden">{copy.merge}</span>
             <span className="hidden items-center gap-1 group-data-[merged=true]:inline-flex">
               {copy.merged}

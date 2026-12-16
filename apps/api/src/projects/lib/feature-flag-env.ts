@@ -1,7 +1,9 @@
 import { eq } from 'drizzle-orm';
 
 import { config } from '../../config';
-import { resolveFeatureFlag, resolveFeatureFlags } from '../../feature-flags/registry';
+import { agentCapabilityLimit } from '../../connectors/kortix-agent/agent-capabilities-db';
+import { withheldCapabilityFlags } from '../../connectors/kortix-agent/agent-capabilities';
+import { type FeatureFlagKey, resolveFeatureFlag, resolveFeatureFlags } from '../../feature-flags/registry';
 import { db } from '../../shared/db';
 import { driveStorageAvailable } from '../../drives/storage-backend';
 import { AGENT_BROWSER_SESSION_BROWSER_PLUGINS } from '../../snapshots/dockerfile-layer';
@@ -58,10 +60,17 @@ export const GOAL_MODE_BOX_FLAG = 'goal_mode';
  */
 const PLATINUM_BROWSER_LEGACY_BOX_FLAGS = ['browser_accounts', 'session_browser'];
 
-/** The enabled flags, sorted. */
-export function featureFlagsEnvValue(metadata: unknown): string {
+// replica-local: an empty set that is never written; every replica holds the same one.
+const NOTHING_WITHHELD: ReadonlySet<FeatureFlagKey> = new Set();
+
+/**
+ * The enabled flags, sorted. `withheld`: capability flags the session's agent
+ * may not use (Bots, `kortix_v2_ux`: connectors/kortix-agent/agent-capabilities.ts
+ * `withheldCapabilityFlags`); they are left out with everything they add.
+ */
+export function featureFlagsEnvValue(metadata: unknown, withheld: ReadonlySet<FeatureFlagKey> = NOTHING_WITHHELD): string {
   const flags = Object.entries(resolveFeatureFlags(metadata))
-    .filter(([, on]) => on)
+    .filter(([key, on]) => on && !withheld.has(key as FeatureFlagKey))
     .map(([key]) => key);
   return [
     ...flags,
@@ -70,7 +79,7 @@ export function featureFlagsEnvValue(metadata: unknown): string {
     ...(config.KORTIX_CHROME_ENABLED ? [CHROME_BOX_FLAG] : []),
     // A phone number's calls talk through the box's voice relay (`@kortix/voice`), which
     // kortixd starts only while `voice_call` is listed.
-    ...(resolveFeatureFlag(metadata, 'phone_channel') && !flags.includes('voice_call') ? ['voice_call'] : []),
+    ...(flags.includes('phone_channel') && !flags.includes('voice_call') ? ['voice_call'] : []),
     ...(flags.includes('platinum_browser') ? PLATINUM_BROWSER_LEGACY_BOX_FLAGS : []),
   ]
     .sort()
@@ -96,8 +105,8 @@ export const AGENT_BROWSER_MAX_OUTPUT_CHARS = 12_000;
  * the flag. Its page output is capped at {@link AGENT_BROWSER_MAX_OUTPUT_CHARS}.
  * Boot-only, like every flag here.
  */
-export function sessionBrowserSandboxEnv(metadata: unknown): Record<string, string> {
-  if (!resolveFeatureFlag(metadata, 'platinum_browser')) return {};
+export function sessionBrowserSandboxEnv(metadata: unknown, withheld: ReadonlySet<FeatureFlagKey> = NOTHING_WITHHELD): Record<string, string> {
+  if (!resolveFeatureFlag(metadata, 'platinum_browser') || withheld.has('platinum_browser')) return {};
   return {
     AGENT_BROWSER_PROVIDER: 'kortix',
     AGENT_BROWSER_PLUGINS: AGENT_BROWSER_SESSION_BROWSER_PLUGINS,
@@ -105,15 +114,23 @@ export function sessionBrowserSandboxEnv(metadata: unknown): Record<string, stri
   };
 }
 
-export async function buildFeatureFlagSandboxEnv(projectId: string): Promise<Record<string, string>> {
+/**
+ * The box's flag env. `agentName`: the session's agent. With `kortix_v2_ux` on
+ * and a capability list on that agent (`agent_profiles.capabilities`), the
+ * capability flags it does not hold are withheld; with the flag off no
+ * profile is read and the env is the project's alone.
+ */
+export async function buildFeatureFlagSandboxEnv(projectId: string, agentName?: string | null): Promise<Record<string, string>> {
   const [row] = await db
     .select({ metadata: projectsView.metadata })
     .from(projectsView)
     .where(eq(projectsView.projectId, projectId))
     .limit(1);
+  const limit = row ? await agentCapabilityLimit(projectId, row.metadata, agentName) : null;
+  const withheld = withheldCapabilityFlags(row?.metadata, limit);
   return {
-    [FEATURE_FLAGS_ENV_NAME]: featureFlagsEnvValue(row?.metadata),
+    [FEATURE_FLAGS_ENV_NAME]: featureFlagsEnvValue(row?.metadata, withheld),
     ...(resolveFeatureFlag(row?.metadata, 'chat_front') ? { [SUBAGENT_MAX_DEPTH_ENV_NAME]: String(FRONT_THREAD_MAX_DEPTH) } : {}),
-    ...sessionBrowserSandboxEnv(row?.metadata),
+    ...sessionBrowserSandboxEnv(row?.metadata, withheld),
   };
 }

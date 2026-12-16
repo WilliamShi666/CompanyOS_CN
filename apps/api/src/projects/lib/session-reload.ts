@@ -44,12 +44,9 @@ import { resolveCommitSha } from '../git/commits';
 import { refreshMirror } from '../git/mirror';
 import { loadedFilesChangedBetween } from '../git/loaded-files';
 import { servedConfigVolumeHead } from './config-volume-head';
-import {
-  agentConfigEtag,
-  resolveCompiledAgentConfigForSession,
-  resolveSelectedAgentConfigForSession,
-} from './compile-agent-config';
+import { agentConfigEtag } from './compile-agent-config';
 import { buildMyKortixConfig } from './my-kortix-agent';
+import { sessionGovernance } from './session-governance';
 import { recordDaemonConfigReport } from '../../config-releases/quarantine';
 import { pushSessionAgentConfigToSandbox } from './sandbox-env-sync';
 import {
@@ -662,12 +659,16 @@ export async function latestAgentConfigEtag(
         // The config store decides the `config_volume` flag from it with no query.
         metadata: project.metadata,
       };
-      return (
-        !repositoryAccessFromSessionMetadata(session?.metadata) && session?.agentName
-          ? resolveSelectedAgentConfigForSession(gitProject, session.agentName, input.baseRef, {
-              forceRefresh: true,
-            })
-          : resolveCompiledAgentConfigForSession(gitProject, input.baseRef, { forceRefresh: true })
+      // One helper with the env build and the push (gap G1): with `path_access` on, the session's view.
+      return sessionGovernance(
+        gitProject,
+        {
+          sessionId: input.sessionId ?? null,
+          agentName: session?.agentName || null,
+          repositoryAccess: repositoryAccessFromSessionMetadata(session?.metadata),
+        },
+        input.baseRef,
+        { forceRefresh: true },
       ).catch(() => null);
     })(),
     opts?.budgetMs ?? LATEST_ETAG_BUDGET_MS,

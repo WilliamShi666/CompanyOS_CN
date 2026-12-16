@@ -8,6 +8,7 @@ import { isSandboxAuthored } from '../../projects/sandbox-deadline';
 import { takePrefetchedSandbox } from '../http-prefetch';
 import { jsonProxyError } from '../pre-prompt-env-sync';
 import { forwardToSandbox } from '../forward';
+import { hardenDaemonFileRead, refuseDaemonUpload } from '../upload-type-gate';
 
 // `userId` is set by combinedAuth (mounted in ../index.ts) before this route.
 // `apiKeyType` is read to decide whether a request may extend the sandbox's
@@ -108,6 +109,10 @@ preview.all('/:sandboxId/:port/*', async (c) => {
 
   const origin = c.req.header('Origin') || '';
 
+  // The upload type policy on files written into the workspace (415).
+  const refusedUpload = await refuseDaemonUpload({ port, method, path: remainingPath, headers: c.req.raw.headers, body, origin });
+  if (refusedUpload) return refusedUpload;
+
   // Public origin the client used. Prefer X-Forwarded-Proto (TLS-terminating LB
   // in prod), else the scheme the request actually arrived on — never assume
   // https, which breaks the static-web <base> tag over http in local dev.
@@ -115,7 +120,7 @@ preview.all('/:sandboxId/:port/*', async (c) => {
   const host = c.req.header('host') || upstreamUrl.host;
   const publicOrigin = `${proto}://${host}`;
 
-  return forwardToSandbox(
+  const response = await forwardToSandbox(
     sandboxId,
     port,
     {
@@ -152,6 +157,7 @@ preview.all('/:sandboxId/:port/*', async (c) => {
     // The row the proxy app started reading while auth ran (index.ts).
     { record: await takePrefetchedSandbox(c, sandboxId) },
   );
+  return hardenDaemonFileRead({ port, method, path: remainingPath, response });
 });
 
 export { preview };

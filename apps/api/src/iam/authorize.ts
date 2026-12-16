@@ -32,7 +32,7 @@
  */
 import { timeStage } from '../lib/server-timing';
 import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { accountGroupMembers, accountMembers, iamRoleActions, iamRoles, roleAssignments, serviceAccounts } from '@kortix/db';
+import { accountGroupMembers, accountMembers, iamRoleActions, iamRoles, roleAssignments, serviceAccounts, type AgentGrant } from '@kortix/db';
 import { ssoProviderIdOf } from '../shared/auth-identity';
 import { db } from '../shared/db';
 import { qualifiedColumn } from '../shared/sql-qualified-column';
@@ -61,6 +61,7 @@ import type { WorkspaceRole } from './roles';
 import {
   actingPrincipal,
   actingTokenBinding,
+  actorForUser,
   isAgentSessionToken,
   type Actor,
   type PrincipalRef,
@@ -316,11 +317,13 @@ async function authorizeDecision(actor: Actor, action: string, obj: EvalObj): Pr
   // never be able to lock an account out permanently.
   if (rec.isSuperAdmin) return allow('super_admin');
 
-  // 5a. AGENT PRINCIPAL (every governed grant). The
+  // 5a. AGENT PRINCIPAL (every governed grant, and every token that names its
+  // own agent: a run nobody drives). The
   // session IS the agent: grant ∩ ceiling − HUMAN_ONLY. The launcher's role and
   // super-admin bit never reach this point — the principal is the agent's
   // service account (actingPrincipal), so step 5 above cannot fire for it.
-  if (actor.credential.kind === 'agent_session' && actor.credential.agentPrincipal && binding?.agentGrant) {
+  if (actor.credential.kind === 'agent_session' && actor.credential.agentPrincipal && binding) {
+    // Null: an ungoverned agent no person drives. Its list allows all; its ceiling decides.
     const grant = binding.agentGrant;
     const target = obj.type === 'project' ? obj.id : null;
     // Bound roles are the ceiling as soon as ANY live role is bound (activated),
@@ -329,6 +332,12 @@ async function authorizeDecision(actor: Actor, action: string, obj: EvalObj): Pr
     const bound = actor.credential.activated;
     const roles = bound && (target || scope === 'account') ? await loadSystemRoles() : null;
     const systemRole = roles && target ? effectiveProjectRole(roles, rec, target, facts.soleProjectId) : null;
+    // An ungoverned agent (no grant) and My Kortix, a person's own assistant,
+    // never exceed the person who launched the session: the default ceiling
+    // holds every grantable action, a member's role does not. A run Kortix
+    // launched (a trigger, a channel) names no person.
+    const launcher = !grant || isMyKortixAgentName(grant.agent) ? await sessionLauncherOf(binding.sessionId) : null;
+    const launcherAllows = launcher ? (await authorize(actorForUser(launcher, actor.accountId), action, obj)).allowed : true;
     const verdict = agentPrincipalDecision({
       action,
       scope,
@@ -342,7 +351,7 @@ async function authorizeDecision(actor: Actor, action: string, obj: EvalObj): Pr
           ? scope === 'account'
             ? rec.accountRoleActions.has(a) || customRoleAllows(rec, scope, a, obj)
             : (systemRole !== null && systemRole.actions.has(a)) || customRoleAllows(rec, scope, a, obj)
-          : AGENT_DEFAULT_CEILING.has(a),
+          : AGENT_DEFAULT_CEILING.has(a) && launcherAllows,
     });
     return verdict.allowed ? allow('role') : deny(verdict.reason);
   }
@@ -436,10 +445,45 @@ export async function agentEffectiveVerdict(actor: Actor, action: string, projec
   return authorize(actor, action, { type: 'project', id: target });
 }
 
+/**
+ * Step 5a of `authorize` for an agent with no token: what agent `grant` may
+ * do on project `projectId` as its service account `serviceAccountId`, its
+ * `kortix_permissions` ∩ its ceiling (the roles bound to the service account,
+ * else the default ceiling) − HUMAN_ONLY. The steps before 5a that read the
+ * token (act-as, key scope, token scope) do not apply; a service account
+ * that does not resolve (missing, disabled) may nothing, as step 3 asks.
+ * `null`: the agent has no service account yet, so no role is bound to it
+ * and the default ceiling applies. The Drive-style seed (A2.3) freezes an
+ * agent's live config rule with it.
+ */
+export async function agentPrincipalMay(input: {
+  accountId: string;
+  projectId: string;
+  serviceAccountId: string | null;
+  grant: AgentGrant;
+}): Promise<(action: string) => boolean> {
+  const { accountId, projectId, serviceAccountId, grant } = input;
+  const decide = (raw: string, ceilingAllows: (action: string) => boolean) =>
+    agentPrincipalDecision({ action: toLegacyAction(raw), scope: 'project', targetProjectId: projectId, tokenProjectId: projectId, grant, ceilingAllows }).allowed;
+  if (serviceAccountId === null) return (raw) => decide(raw, (a) => AGENT_DEFAULT_CEILING.has(a));
+  // Loaded here: suites that stub ./actor name only the exports they use.
+  const { loadServiceAccountActivation } = await import('./actor');
+  const [rec, facts, activated] = await Promise.all([
+    resolvePrincipal({ type: 'service_account', id: serviceAccountId }, accountId),
+    workspaceFactsOf(accountId),
+    loadServiceAccountActivation(serviceAccountId, accountId),
+  ]);
+  if (!rec) return () => false;
+  const systemRole = activated ? effectiveProjectRole(await loadSystemRoles(), rec, projectId, facts.soleProjectId) : null;
+  const obj: Obj = { type: 'project', id: projectId };
+  return (raw) =>
+    decide(raw, (a) => (activated ? (systemRole !== null && systemRole.actions.has(a)) || customRoleAllows(rec, 'project', a, obj) : AGENT_DEFAULT_CEILING.has(a)));
+}
+
 /** `authorize`, but a denial throws the 403 the route layer surfaces. */
 export async function assertAuthorized(actor: Actor, action: string, obj: Obj = { type: 'account' }): Promise<void> {
   const verdict = await authorize(actor, action, obj);
-  if (!verdict.allowed) throw buildDenialError(action, verdict.reason);
+  if (!verdict.allowed) throw buildDenialError(action, verdict.reason, undefined, { resource: 'resource' in obj ? obj.resource : undefined });
 }
 
 /**
@@ -817,6 +861,20 @@ interface PrincipalRecord {
   projectSystemRoleIds: ReadonlyMap<string, string[]>;
   /** Actions from NON-system (account-authored) roles. */
   customActions: CustomAction[];
+  /**
+   * The NON-system roles held, once each per (role, scope): what a config
+   * general access row (`principal_type = 'role'`, Drive-style Access Plan
+   * AD40) is matched against ({@link configAudienceOf}). Read by the
+   * custom-actions query: a custom role with no action is not held here.
+   */
+  customRoles: CustomRoleHeld[];
+}
+
+/** A custom role the principal holds, and where its assignment applies. */
+export interface CustomRoleHeld {
+  roleId: string;
+  scopeType: string;
+  scopeId: string | null;
 }
 
 /**
@@ -914,6 +972,7 @@ async function resolvePrincipalUncached(
     retryTransientDatabaseRead(async () =>
       db
         .select({
+          roleId: roleAssignments.roleId,
           scopeType: roleAssignments.scopeType,
           scopeId: roleAssignments.scopeId,
           roleScopeType: iamRoles.scopeType,
@@ -973,6 +1032,11 @@ async function resolvePrincipalUncached(
       action: storedAction(r.action),
     };
   });
+  const customRoles = new Map<string, CustomRoleHeld>();
+  for (const [i, r] of customRows.entries()) {
+    const { scopeType, scopeId } = customActions[i]!;
+    customRoles.set(`${r.roleId}|${scopeType}|${scopeId ?? ''}`, { roleId: r.roleId, scopeType, scopeId });
+  }
 
   if (accountRoleKey !== null) {
     return {
@@ -985,6 +1049,7 @@ async function resolvePrincipalUncached(
       groupIds: groupRows.map((g) => g.groupId),
       projectSystemRoleIds,
       customActions,
+      customRoles: [...customRoles.values()],
     };
   }
 
@@ -1014,6 +1079,7 @@ async function resolvePrincipalUncached(
     groupIds: [],
     projectSystemRoleIds,
     customActions,
+    customRoles: [...customRoles.values()],
   };
 }
 
@@ -1166,6 +1232,24 @@ function projectAccountMatches(projectId: string) {
   return sql`${qualifiedColumn(roleAssignments.accountId)} = (select p.account_id from kortix.projects p where p.project_id = ${projectId}::uuid)`;
 }
 
+/**
+ * The person who launched a session, or null: a session Kortix launched
+ * (a trigger or a channel run, recorded as its agent's service account) or
+ * no session. Raw SQL: suites stub `@kortix/db` with explicit export lists.
+ */
+async function sessionLauncherOf(sessionId: string | null | undefined): Promise<string | null> {
+  if (!sessionId) return null;
+  const result = await db.execute<{ created_by: string | null }>(sql`
+    select s.created_by from kortix.project_sessions s
+     where s.session_id = ${sessionId}
+       and s.created_by is not null
+       and not exists (select 1 from kortix.service_accounts sa where sa.service_account_id = s.created_by)
+     limit 1
+  `);
+  const rows = (result as unknown as { rows?: Array<{ created_by: string | null }> }).rows ?? (result as unknown as Array<{ created_by: string | null }>);
+  return rows[0]?.created_by ?? null;
+}
+
 const loadObjectGrants = ttlMemo({
   ttlMs: TTL_MS,
   keyFn: (projectId: string, objectType: string) => `${projectId}|${objectType}`,
@@ -1269,6 +1353,46 @@ export async function workspaceRoleFor(actor: Actor, workspaceId: string): Promi
   if (customRoleAllows(rec, 'project', 'project.read', { type: 'project', id })) return 'member';
   return null;
 }
+
+/**
+ * Who the acting principal of `actor` is for a config general access row
+ * (Drive-style Access Plan AD40, AD43), in project `projectId`:
+ * - `reaches`: it reaches the project (`authorize` allows `project.read`, so
+ *   every gate of the engine holds: the key scope, the token's workspace,
+ *   SSO, account MFA, a closing workspace). A `project` row reaches it. False:
+ *   no general row reaches it, and it manages nothing.
+ * - `ownerOrAdmin`: a workspace owner or admin, a super-admin, or an operator
+ *   acting as the account: it manages every config path (AD43).
+ * - `roleIds`: the roles it holds there, a `role` row's audience: its
+ *   project system roles (direct or through a team), the project `manager`
+ *   role an owner or admin holds implicitly, and its custom roles of account
+ *   scope or of this project.
+ * Reads the memos IAM already holds for the request (`resolvePrincipal`, the
+ * system roles); no new query.
+ */
+export async function configAudienceOf(actor: Actor, projectId: string): Promise<ConfigAudience> {
+  const reach = await authorize(actor, 'project.read', { type: 'project', id: projectId });
+  if (!reach.allowed) return NO_CONFIG_AUDIENCE;
+  if (reach.reason === 'super_admin' || reach.reason === 'impersonation') return { reaches: true, ownerOrAdmin: true, roleIds: new Set() };
+  const rec = await resolvePrincipal(actingPrincipal(actor), actor.accountId);
+  if (!rec) return NO_CONFIG_AUDIENCE;
+  const roleIds = new Set(rec.projectSystemRoleIds.get(projectId) ?? []);
+  if (isImplicitManager(rec.accountRoleKey)) {
+    const manager = (await loadSystemRoles()).byKey.get('project:manager');
+    if (manager) roleIds.add(manager.roleId);
+  }
+  for (const held of rec.customRoles) if (held.scopeType === 'account' || held.scopeId === projectId) roleIds.add(held.roleId);
+  return { reaches: true, ownerOrAdmin: isImplicitManager(rec.accountRoleKey), roleIds };
+}
+
+/** {@link configAudienceOf}'s answer. */
+export interface ConfigAudience {
+  reaches: boolean;
+  ownerOrAdmin: boolean;
+  roleIds: ReadonlySet<string>;
+}
+
+const NO_CONFIG_AUDIENCE: ConfigAudience = { reaches: false, ownerOrAdmin: false, roleIds: new Set() };
 
 /** Test hook: drop the principal + object-grant memos. */
 export function clearAuthorizeCaches(): void {

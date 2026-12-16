@@ -81,7 +81,7 @@ export function ConfirmDialog({
               onConfirm();
             }}
             disabled={isPending || confirmDisabled}
-            className={cn(buttonVariants({ variant: confirmVariant, size: 'sm' }), 'gap-1.5')}
+            className={cn(buttonVariants({ variant: confirmVariant }), 'gap-1.5')}
           >
             {confirmIcon}
             {isPending ? `${confirmText}…` : confirmText}

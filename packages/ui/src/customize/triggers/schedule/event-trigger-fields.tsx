@@ -80,7 +80,7 @@ export function EventConfigForm({
         return (
           <div key={field.key} className="space-y-1.5">
             {field.kind === 'boolean' ? (
-              <div className="bg-card flex items-center justify-between gap-3 rounded-md border px-3 py-2.5">
+              <div className="bg-card flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
                 <Label htmlFor={id} className="text-sm font-normal">
                   {field.label}
                 </Label>
@@ -195,7 +195,7 @@ export function PromptVariableHints({
                 type="button"
                 aria-label={variable.token}
                 onClick={() => onInsert(variable.token)}
-                className="bg-muted text-muted-foreground hover:text-foreground hover:bg-accent duration-fast cursor-pointer rounded-sm px-1.5 py-0.5 text-xs transition-colors"
+                className="bg-muted text-muted-foreground hover:text-foreground hover:bg-accent duration-fast cursor-pointer rounded-md px-1.5 py-0.5 text-xs transition-colors"
               >
                 {variable.field}
               </button>
@@ -246,7 +246,7 @@ export function LogVariableHints({
               type="button"
               aria-label={variable.token}
               onClick={() => onInsert(variable.token)}
-              className="bg-muted text-muted-foreground hover:text-foreground hover:bg-accent duration-fast cursor-pointer rounded-sm px-1.5 py-0.5 font-mono text-xs transition-colors"
+              className="bg-muted text-muted-foreground hover:text-foreground hover:bg-accent duration-fast cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-xs transition-colors"
             >
               {variable.field}
             </button>

@@ -18,7 +18,8 @@ import type { Message, Part } from '../runtime/runtime-types';
 import type { SessionLogState, SessionLogThreadHead } from './store';
 import { SESSION_LOG_MINOR, SESSION_LOG_SCHEMA, type GradeCounts, type SessionLog, type SessionLogBlock, type SessionLogMessage, type SessionLogThread } from './types';
 import { KORTIX_TRANSCRIPT_SCHEMA } from '../runtime/transcript-types';
-import { fromV1, toV1 } from './v1';
+import { fromV1 } from './v1';
+import { rowsOfFast } from './v1-fast';
 
 export interface V1MessageRow {
   info: Message;
@@ -63,17 +64,31 @@ export function sessionLogRoot(state: SessionLogState | undefined): { runtimeSes
   return { runtimeSessionId: nativeOf(head), hasMessages, empty: !hasMessages && state.older[head.thread_id] === false };
 }
 
-/** Rows per message, valid for one runtime session id: a `log.thread` upsert keeps them. */
-const messageRows = new WeakMap<SessionLogMessage, { native: string | null; rows: V1MessageRow[] }>();
+/**
+ * Rows per message, 2-slot keyed by `(v1Thread, native)` so `v1-view.ts` (real head) and
+ * `v1-parts.ts` (synthetic head, which can differ in `native` or `v1Thread`) never evict each other.
+ */
+type CachedRows = { k1: string; r1: V1MessageRow[]; k2?: string; r2?: V1MessageRow[] };
+const messageRows = new WeakMap<SessionLogMessage, CachedRows>();
 
 /** The v1 rows `toV1` gives `message` in the thread `head` (a compaction gives two: the marker, then its summary). Internal. */
 export function rowsOf(head: SessionLogThreadHead, message: SessionLogMessage): V1MessageRow[] {
+  const v1Thread = v1Ext(head) !== undefined;
   const native = nativeOf(head);
+  const key = `${v1Thread ? 1 : 0}:${native ?? '\0'}`;
   const cached = messageRows.get(message);
-  if (cached && cached.native === native) return cached.rows;
-  const { rows } = toV1({ ...SHELL, threads: [{ ...head, messages: [message] }] });
+  if (cached) {
+    if (cached.k1 === key) return cached.r1;
+    if (cached.k2 === key) return cached.r2!;
+  }
+  const rows = rowsOfFast(message, native, v1Thread);
   const out = rows.map((r) => ({ info: r.info as unknown as Message, parts: r.parts as unknown as Part[] }));
-  messageRows.set(message, { native, rows: out });
+  if (cached) {
+    cached.k2 = key;
+    cached.r2 = out;
+  } else {
+    messageRows.set(message, { k1: key, r1: out });
+  }
   return out;
 }
 
@@ -245,12 +260,16 @@ export function sessionLogRowsFor<R extends V1MessageRow>(
   const cached = merged.get(list);
   const native = nativeOf(head);
   const own = cached && cached.v1Rows === v1Rows && cached.native === native && cached.revs === state.revs ? cached.own : ownRowsOf(head, list, native);
-  const shown = new Set(own.map((r) => r.info.id));
   const extra: R[] = [];
-  for (const row of v1Rows) {
-    if (heldByLog(row, shown, state.revs, echoOf)) continue;
-    const kept = isFragment ? withoutFragments(row, isFragment) : row;
-    if (kept) extra.push(kept);
+  // A native session usually has no local rows. Even a cache hit used to
+  // index the full transcript on every unrelated store notification.
+  if (v1Rows.length) {
+    const shown = new Set(own.map((r) => r.info.id));
+    for (const row of v1Rows) {
+      if (heldByLog(row, shown, state.revs, echoOf)) continue;
+      const kept = isFragment ? withoutFragments(row, isFragment) : row;
+      if (kept) extra.push(kept);
+    }
   }
   if (cached && cached.own === own && cached.extra.length === extra.length && cached.extra.every((r, i) => r === extra[i])) return cached.result as R[];
   const result = [...own];
@@ -273,11 +292,17 @@ const extended = new WeakMap<SessionLogThread, { held: Set<string>; extra: V1Mes
  * same thread while the same rows are added; a message keeps its identity while its row is
  * unchanged.
  */
-export function sessionLogThreadWithV1Rows(state: SessionLogState, thread: SessionLogThread, v1Rows: readonly V1MessageRow[], echoOf?: OptimisticEchoOf): SessionLogThread {
+export function sessionLogThreadWithV1Rows(state: SessionLogState, thread: SessionLogThread, v1Rows: readonly V1MessageRow[], echoOf?: OptimisticEchoOf, isFragment?: V1Fragment): SessionLogThread {
+  if (v1Rows.length === 0) return thread;
   const cached = extended.get(thread);
   // The ids the log's rows carry: a compaction message also gives its summary row.
   const held = cached?.held ?? new Set(thread.messages.flatMap((m) => rowsOf(thread, m).map((r) => r.info.id)));
-  const extra = v1Rows.filter((r) => !heldByLog(r, held, state.revs, echoOf));
+  const extra: V1MessageRow[] = [];
+  for (const row of v1Rows) {
+    if (heldByLog(row, held, state.revs, echoOf)) continue;
+    const kept = isFragment ? withoutFragments(row, isFragment) : row;
+    if (kept) extra.push(kept);
+  }
   if (cached && cached.extra.length === extra.length && cached.extra.every((r, i) => r === extra[i])) return cached.result;
   let result = thread;
   if (extra.length) {

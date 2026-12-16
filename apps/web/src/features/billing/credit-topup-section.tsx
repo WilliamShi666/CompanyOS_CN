@@ -306,7 +306,7 @@ function RowTopup({ successUrl, cancelUrl, className }: Omit<CreditTopupSectionP
         <div
           role="radiogroup"
           aria-label={t('amountGroup')}
-          className="bg-muted/60 flex items-center gap-0.5 rounded-md border p-0.5"
+          className="bg-muted/60 flex items-center gap-0.5 rounded-lg border p-0.5"
         >
           {CREDIT_PRESETS.map((price) => {
             const isSelected = !isCustom && selectedPrice === price;
@@ -330,7 +330,7 @@ function RowTopup({ successUrl, cancelUrl, className }: Omit<CreditTopupSectionP
               <m.span
                 layoutId={indicatorId}
                 transition={spring.moderate}
-                className="bg-background absolute inset-0 rounded-sm shadow-2xs"
+                className="bg-background absolute inset-0 rounded-md shadow-2xs"
               />
               <span className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 z-10 -translate-y-1/2 text-xs">
                 $
@@ -371,7 +371,6 @@ function RowTopup({ successUrl, cancelUrl, className }: Omit<CreditTopupSectionP
         <Button
           onClick={handlePurchase}
           disabled={!canBuy}
-          size="sm"
           className="min-w-[7rem] gap-1.5 transition-transform active:scale-[0.96]"
         >
           {isPurchasing ? <Loading className="size-3.5 shrink-0" /> : null}
@@ -410,7 +409,7 @@ function AmountCell({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        'relative h-7 cursor-pointer rounded-sm px-2.5 text-xs font-medium tabular-nums',
+        'relative h-7 cursor-pointer rounded-md px-2.5 text-xs font-medium tabular-nums',
         'duration-normal transition-[color,transform] active:scale-[0.96] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transform-none',
         'focus-visible:ring-kortix-base focus-visible:ring-[0.6px] focus-visible:outline-none',
         selected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
@@ -420,7 +419,7 @@ function AmountCell({
         <m.span
           layoutId={indicatorId}
           transition={spring.moderate}
-          className="bg-background absolute inset-0 rounded-sm shadow-2xs"
+          className="bg-background absolute inset-0 rounded-md shadow-2xs"
         />
       ) : null}
       <span className="relative z-10">{children}</span>

@@ -1,6 +1,6 @@
 /**
  * The Bot facts a Bot chat session carries in its `runtime_context`
- * (flag `kortix_bot`). Session create calls `botSessionRuntimeContext` for a
+ * (flag `kortix_v2_ux`). Session create calls `botSessionRuntimeContext` for a
  * session whose source is `BOT_SESSION_SOURCE`. The Bot's system prompt
  * (prompt.ts) rides in `kortix.agent.instructions`, the key every running
  * kortixd already runs on in place of its agent's prompt. Reads only the
@@ -8,7 +8,7 @@
  */
 import { bots } from '@kortix/db';
 import { eq } from 'drizzle-orm';
-import { findProjectDrive, listFolderGrants, personalFolderFor } from '../../../drives/service';
+import { findProjectDrive, listFolderGrants, memberPersonalFolder } from '../../../drives/service';
 import { db } from '../../../shared/db';
 import { logger } from '../../../lib/logger';
 import { AGENT_INSTRUCTIONS_CONTEXT_KEY } from '../inline-colleague';
@@ -26,7 +26,7 @@ export async function personalFolderOf(projectId: string, userId: string): Promi
   try {
     const drive = await findProjectDrive(projectId);
     if (!drive) return fallback;
-    return personalFolderFor(await listFolderGrants(drive), userId) ?? fallback;
+    return (await memberPersonalFolder(drive, await listFolderGrants(drive), userId)) ?? fallback;
   } catch (error) {
     logger.warn('[bots] personal folder read failed', { project_id: projectId, error: error instanceof Error ? error.message : String(error) });
     return fallback;

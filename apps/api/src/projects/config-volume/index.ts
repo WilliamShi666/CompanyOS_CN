@@ -76,6 +76,7 @@ import { logger } from '../../lib/logger';
 import { resolveProjectSandboxRegion } from '../../platform/services/sandbox-region';
 import { db } from '../../shared/db';
 import { errorSqlstate } from '../../shared/error-cause';
+import { canonicalTreePath } from '../../shared/config-folders';
 import { sortUtf8By } from '../../shared/utf8-order';
 import { projectsView } from '../../workspaces/rows';
 import { ConfigPathInvalidError, ConfigVersionInvalidError, type ConfigTreeEntry, type ConfigWrite, type ConfigWriteResult } from '../config-source/types';
@@ -83,7 +84,7 @@ import { RepoFileNotFoundError } from '../git/files';
 import { normalizeTreePath } from '../git/mirror';
 import { authorKindOf, configAttribution, plainAttribution } from './attribution';
 import { hasVersionPaths, recordVersionPaths, versionRecords } from './paths';
-import { CONFIG_LISTING_TOO_LARGE_CODE } from './record';
+import { CONFIG_COMPILE_MAX_READ_BYTES, CONFIG_LISTING_TOO_LARGE_CODE } from './record';
 import { dropQueuedVolumeDeletion, findConfigVolumeRow, insertConfigVolumeRow, moveConfigVolumeHead, queuedVolumeDeletion, type ConfigVolumeRow } from './rows';
 
 export { authorKindOf, configAttribution } from './attribution';
@@ -311,7 +312,7 @@ export async function findConfigVolume(projectId: string): Promise<ConfigVolume 
 }
 
 /** True when the volume holds no version beyond its creation. False when that cannot be read: keep the volume. */
-async function holdsNoVersion(volume: DriveVolume): Promise<boolean> {
+export async function holdsNoVersion(volume: DriveVolume): Promise<boolean> {
   return listVolumeCommits(volume, 2).then(
     (commits) => commits.length <= 1,
     () => false,
@@ -504,13 +505,14 @@ function volumePath(path: string): string {
  * The volume path of a config path a READ names. It refuses only what can
  * leave the config root: a leading `/` and a `..` segment. A `..` inside a
  * name (`team/v1..2.yaml`) is a name like any other, as git reads it, so a
- * version that holds such a file compiles as it does on git. Throws
- * {@link ConfigPathInvalidError}.
+ * version that holds such a file compiles as it does on git. Empty and `.`
+ * segments are dropped as the git store drops them ({@link canonicalTreePath}).
+ * Throws {@link ConfigPathInvalidError}.
  */
 function volumeReadPath(path: string): string {
-  const segments = path.split('/').filter((segment) => segment !== '' && segment !== '.');
-  if (path.startsWith('/') || segments.length === 0 || segments.includes('..')) throw new ConfigPathInvalidError(path);
-  return `/${segments.join('/')}`;
+  const canonical = canonicalTreePath(path);
+  if (path.startsWith('/') || !canonical || canonical.split('/').includes('..')) throw new ConfigPathInvalidError(path);
+  return `/${canonical}`;
 }
 
 /** Run a read, again while Platinum answers `409 index_pending` (right after a commit). An aborted `signal` sends no read again. */
@@ -645,6 +647,34 @@ const treeEntry = (e: ListedEntry): ConfigTreeEntry => ({
   ...(Number.isInteger(e.mode) ? { mode: (e.mode as number) & 0o777 } : {}),
 });
 
+/**
+ * The names of the entries at the top of the config at version `at`: its
+ * files and its folders, one level, no symlink (decision AD81: the seed
+ * gives the rest of the config its level entry by entry). Pages until the
+ * listing ends; each page stops with its own 60 s timeout. Throws
+ * `ConfigVersionInvalidError` for an unknown version.
+ */
+export async function listConfigTopEntries(cv: ConfigVolume, at: string): Promise<string[]> {
+  const names = new Set<string>();
+  let cursor: string | undefined;
+  try {
+    do {
+      const signal = AbortSignal.timeout(60_000);
+      const page = await whileIndexPending(() => listVolumeFilesPage(cv.volume, '/', { recursive: false, cursor, at, signal, limit: CONFIG_LIST_PAGE_ENTRIES }));
+      for (const e of page.entries as ListedEntry[]) {
+        const name = e.path.replace(/^\/+/, '').split('/')[0];
+        if (name && (e.type === 'file' || e.type === 'dir')) names.add(name);
+      }
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor);
+  } catch (err) {
+    if (isUnknownVersion(err)) throw unknownVersionError(at, err);
+    if (isMissingPath(err)) return [];
+    throw err;
+  }
+  return sortUtf8By([...names], (name) => name);
+}
+
 /** Sorts `files` in byte order of the UTF-8 paths, as git lists a tree (`localeCompare` would put `B.md` after `a.md`), with no allocation per comparison. */
 const sortedByPath = (files: ConfigTreeEntry[]) => sortUtf8By(files, (file) => file.path);
 
@@ -659,9 +689,7 @@ export const CONFIG_LIST_MAX_PAGES = 10;
  * folder and the legacy conversion's root. 2,100,000 entries.
  */
 export const CONFIG_COMPILE_MAX_LIST_PAGES = 2 * MAX_IMPORT_FILES + 2 * CONFIG_LIST_MAX_PAGES;
-/** The most bytes of files one compile on a request path reads: the manifest, its imports, and a legacy conversion's prompt files. More than one change may write (`CONFIG_CHANGE_MAX_BYTES`). */
-export const CONFIG_COMPILE_MAX_READ_BYTES = 32 * 1024 * 1024;
-export { CONFIG_LISTING_TOO_LARGE_CODE };
+export { CONFIG_COMPILE_MAX_READ_BYTES, CONFIG_LISTING_TOO_LARGE_CODE };
 
 /** The most listing pages {@link firstConfigFiles} reads. */
 export const FIRST_FILES_MAX_PAGES = 10;

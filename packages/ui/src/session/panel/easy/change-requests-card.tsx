@@ -31,7 +31,7 @@ export function ChangeRequestsCard({ requests, onOpen, onJump, jumping = false }
     <PanelCard title={t('title')} isEmpty={false} fill contentClassName="min-h-0 overflow-y-auto pb-3">
       <ul>
         {[...requests].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).map((cr) => (
-          <li key={cr.cr_id} className="hover:bg-hover mx-1 flex items-center gap-1 rounded-md pr-1 transition-colors">
+          <li key={cr.cr_id} className="hover:bg-hover mx-1 flex items-center gap-1 rounded-lg pr-1 transition-colors">
             <button type="button" data-cr-id={cr.cr_id} onClick={() => onOpen(cr.cr_id)}
               className="flex min-w-0 flex-1 flex-col gap-1 py-2 pl-2 text-left">
               <span className="flex w-full min-w-0 items-baseline gap-2">
@@ -44,7 +44,7 @@ export function ChangeRequestsCard({ requests, onOpen, onJump, jumping = false }
               </span>
             </button>
             <Hint label={t('jump', { number: cr.number })}>
-              <Button variant="ghost" size="icon-sm" disabled={jumping} aria-label={t('jump', { number: cr.number })}
+              <Button variant="ghost" size="icon" disabled={jumping} aria-label={t('jump', { number: cr.number })}
                 onClick={() => onJump(cr.cr_id)}>
                 <ArrowBendUpLeftIcon className="size-3.5 shrink-0" />
               </Button>

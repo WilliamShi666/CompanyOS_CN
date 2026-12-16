@@ -3,7 +3,12 @@
  * but a project whose connectors never synced (no kortix.yaml, or no sync
  * since it was created) has no row for them yet. The first call that finds
  * one missing syncs it once and calls again; the rules read (the connector's
- * Rules tab) syncs a missing one before it reads.
+ * Rules tab), the connector list and the agent access view sync a missing one
+ * before they read. Only a process that serves the API can make the `kortix`
+ * row: its tool list is the route registry, which the worker never installs,
+ * so the connector sweep skips it (`sync.ts`). Prod 2026-12-10: 4 of 6
+ * workspaces had no `kortix` row, and an agent's Agents and Kortix API views
+ * showed a loading skeleton forever.
  *
  * Kortix's own agent connectors (Browser, Vault, Payments) take their actions
  * from this release's code, and a project's stored list is refreshed by the
@@ -18,6 +23,7 @@
  */
 import { connectors } from '@kortix/db';
 import { and, eq, inArray } from 'drizzle-orm';
+import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import type { CallResult } from '../gateway';
 import { KORTIX_CONNECTOR_SLUG } from '../../iam/kortix-rules';
@@ -35,9 +41,42 @@ export function isPlatformConnectorSlug(slug: string): boolean {
   return PLATFORM_SLUGS.has(slug);
 }
 
-/** Syncs the platform connectors the project has no row for. A sync that leaves one missing waits 5 minutes. */
+/** True when `rows`, one project's connector rows, have no `kortix` row. */
+export function lacksKortixConnector(rows: ReadonlyArray<{ slug: string }>): boolean {
+  return !rows.some((row) => row.slug === KORTIX_CONNECTOR_SLUG);
+}
+
+// replica-local: the platform sync running per `<project>:<slugs>`; a concurrent read of the same project waits for it.
+const inFlight = new Map<string, Promise<void>>();
+
+/**
+ * Syncs the platform connectors the project has no row for. A sync that
+ * leaves one missing, or throws, waits 5 minutes. Never throws: a read that
+ * calls it answers with the rows there are.
+ */
 export async function ensurePlatformConnectors(projectId: string, slugs: readonly string[] = [...PLATFORM_SLUGS]): Promise<void> {
   if ((failedUntil.get(projectId) ?? 0) > Date.now()) return;
+  // The `kortix` tool list is the route registry: a process without it (the
+  // worker) cannot make that row, so it does not try.
+  const { kortixToolsReady } = await import('./kortix');
+  const wanted = [...new Set(slugs)]
+    .filter((slug) => PLATFORM_SLUGS.has(slug) && (slug !== KORTIX_CONNECTOR_SLUG || kortixToolsReady()))
+    .sort();
+  if (wanted.length === 0) return;
+  const key = `${projectId}:${wanted.join(',')}`;
+  const running = inFlight.get(key);
+  if (running) return running;
+  const run = syncMissingPlatformConnectors(projectId, wanted)
+    .catch((error) => {
+      failedUntil.set(projectId, Date.now() + RETRY_AFTER_MS);
+      logger.warn('[connectors] platform connector sync failed', { projectId, error: error instanceof Error ? error.message : String(error) });
+    })
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, run);
+  return run;
+}
+
+async function syncMissingPlatformConnectors(projectId: string, slugs: readonly string[]): Promise<void> {
   const present = async () =>
     new Set(
       (
@@ -48,10 +87,11 @@ export async function ensurePlatformConnectors(projectId: string, slugs: readonl
       ).map((row) => row.slug),
     );
   const have = await present();
-  const wanted = slugs.filter((slug) => PLATFORM_SLUGS.has(slug) && !have.has(slug));
+  const wanted = slugs.filter((slug) => !have.has(slug));
   if (wanted.length === 0) return;
   const { syncProjectConnectors } = await import('../sync');
-  await syncProjectConnectors(projectId, '', { onlySlugs: new Set(wanted) });
+  // A read makes the row: create it and change nothing else (no removals).
+  await syncProjectConnectors(projectId, '', { onlySlugs: new Set(wanted), materializeOnly: true });
   const after = await present();
   if (wanted.some((slug) => !after.has(slug))) failedUntil.set(projectId, Date.now() + RETRY_AFTER_MS);
   else failedUntil.delete(projectId);

@@ -9,6 +9,8 @@ import { releaseProjectEventSubscriptions } from '../trigger-events/subscription
 import { releaseProjectChannels } from '../../channels/install-store';
 import { ACCOUNT_ACTIONS, PROJECT_ACTIONS, assertAuthorized, authorize } from '../../iam';
 import { actorFor, actorOf } from '../../iam/actor';
+import { approvedOperationPerson } from '../../iam/approved-operation-person';
+import { PERSON_APPROVED_OPERATION } from '../../iam/kortix-rules';
 import { isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { isUuid } from '../../shared/validate';
 import { auth, errors, json, lenientBody } from '../../openapi';
@@ -39,13 +41,16 @@ import {
 } from '../lib/effort-default';
 import {
   featureFlagDef,
+  featureFlagWriteKey,
   isFeatureFlagKey,
   isOperatorOnlyFeatureFlag,
   resolveFeatureFlag,
 } from '../../feature-flags/registry';
 import { FEATURE_OPERATOR_ONLY_CODE } from '../../feature-flags/gate';
 import type { AppEnv } from '../../types';
-import { writeProjectFeatureFlag } from '../../feature-flags/write';
+import { FeatureFlagRequiresError, writeProjectFeatureFlag } from '../../feature-flags/write';
+import { agentSplitHttpAnswer } from '../agent-split';
+import { filesReservedNameHttpAnswer } from '../../drives/reserved-names';
 import { adminMfaRequiredError, platformAdminStanding } from '../../middleware/require-admin';
 import { deleteManagedProjectRepo, purgeProjectConnectors } from '../lib/project-deletion';
 import { assertGitHostingSourceDeletable } from '../../shared/git-hosting-dependency';
@@ -69,7 +74,14 @@ import {
 } from '../provider-transition/provider-transition-service';
 import { capturePersonEvent } from './product-events';
 import { workspaceIdParam } from '../../shared/route-params';
-import { accountsView, metadataMerge, metadataMergeSubtree, projectsView, updateProjectRowsReturning } from '../../workspaces/rows';
+import {
+  accountsView,
+  metadataMerge,
+  metadataMergeSubtree,
+  projectsView,
+  stampProjectOnboardingOnce,
+  updateProjectRowsReturning,
+} from '../../workspaces/rows';
 import { analyticsSource } from '../../middleware/analytics-source';
 import { installKortixPayments, installKortixVault } from '../../connectors/kortix-agent/provision';
 import { installKortixBrowser } from '../../connectors/kortix-agent/browser/accounts';
@@ -160,8 +172,11 @@ const patchFeatureFlagHandler = async (c: Context<AppEnv>) => {
   }
   // `project_channels` merged into `chat`, and `chat` is withdrawn into `channels`
   // (2026-11): released TUI, mobile and CLI builds still toggle Channels by the
-  // old keys, so both write `channels`.
-  const feature = body.feature === 'project_channels' || body.feature === 'chat' ? 'channels' : body.feature;
+  // old keys, so both write `channels`. `kortix_bot` is withdrawn into
+  // `kortix_v2_ux` (2026-12-15): released mobile builds toggle Agents by it, so it
+  // writes `kortix_v2_ux` (registry.ts featureFlagWriteKey).
+  const feature =
+    body.feature === 'project_channels' ? 'channels' : isFeatureFlagKey(body.feature) ? featureFlagWriteKey(body.feature) : body.feature;
   const enabled = body.enabled;
   // Floor 'read' (membership); project.settings.write is the gate below.
   const loaded = await loadProjectForUser(c, projectId, 'read');
@@ -198,7 +213,7 @@ const patchFeatureFlagHandler = async (c: Context<AppEnv>) => {
   // acting in a customer project through impersonation passes (`userId`
   // stays the operator's). A platform admin whose session did not pass TOTP
   // gets the coded step-up 403 (CASA ASVS 3.3.1).
-  if (isOperatorOnlyFeatureFlag(feature)) {
+  if (isOperatorOnlyFeatureFlag(feature, enabled)) {
     const standing = isProjectSessionPrincipal(c) ? 'none' : await platformAdminStanding(c);
     if (standing === 'mfa_required') throw adminMfaRequiredError();
     if (standing !== 'verified') {
@@ -212,7 +227,19 @@ const patchFeatureFlagHandler = async (c: Context<AppEnv>) => {
       );
     }
   }
-  const row = await writeProjectFeatureFlag(projectId, feature, enabled);
+  let row: Awaited<ReturnType<typeof writeProjectFeatureFlag>>;
+  try {
+    // An operator-only flag reached here only past the operator check above.
+    row = await writeProjectFeatureFlag(projectId, feature, enabled, { operatorChecked: true });
+  } catch (err) {
+    // A flag that builds on another is refused while that one is off (registry `requires`).
+    if (err instanceof FeatureFlagRequiresError) return c.json({ error: err.message, code: err.code, feature: err.feature, requires: err.requires }, 409);
+    // `path_access` to on first refuses a Drive that holds a reserved top-level name, then moves every agent into its
+    // own file: either refusal is the answer, and the flag stays as it was.
+    const split = filesReservedNameHttpAnswer(err) ?? agentSplitHttpAnswer(err);
+    if (!split) throw err;
+    return c.json(split.body, split.status);
+  }
   if (!row) return c.json({ error: 'Not found' }, 404);
   // Kortix Vault needs no install step: turning its flag on adds it for every agent.
   if (feature === 'agent_vault' && enabled === true) await installKortixVault(projectId, loaded.row.accountId);
@@ -295,7 +322,10 @@ export function registerProjectSettingsRoutes(): void {
         request: {
           params: z.object({ workspaceId: z.string() }),
           body: { content: { 'application/json': { schema: lenientBody({
-              completed: z.boolean().optional().openapi({ description: 'true marks onboarding complete; false clears it.' }),
+              completed: z.boolean().optional().openapi({
+                description:
+                  'true marks onboarding complete, once: the response carries `onboarding_completed_now`, true only for the request that stamped it. false clears it.',
+              }),
               profile: z.record(z.string(), z.any()).optional().openapi({ description: 'Onboarding answers to merge.' }),
             }) } } },
         },
@@ -324,13 +354,25 @@ export function registerProjectSettingsRoutes(): void {
       // two concurrent writers into DIFFERENT sub-keys lose each other's update
       // one level down.
       metadataExpr = metadataMergeSubtree('onboarding', profile);
+    } else if (body.completed === true) {
+      // The first completion wins (KRTX-5732): only an unstamped project is
+      // stamped, in one statement. The request that stamped it is told
+      // `onboarding_completed_now: true` and starts the onboarding chat; two
+      // tabs finishing together get one true and one false.
+      const stamped = await stampProjectOnboardingOnce(projectId);
+      const row = stamped ?? (await loadProjectForUser(c, projectId, 'read'))?.row;
+      if (!row || row.status === 'archived') return c.json({ error: 'Not found' }, 404);
+      return c.json(
+        {
+          ...serializeProject(row, { projectRole: loaded.projectRole, effectiveRole: loaded.effectiveRole }),
+          onboarding_completed_now: stamped !== null,
+        },
+        200,
+      );
     } else if ('completed' in body) {
-      // FIX-J: SQL-side atomic merge of ONLY `onboarding_completed_at` (set /
-      // delete) so this write can't revert a routing pin written concurrently.
-      metadataExpr =
-        body.completed === true
-          ? metadataMerge({ onboarding_completed_at: new Date().toISOString() })
-          : metadataMerge({}, ['onboarding_completed_at']);
+      // FIX-J: SQL-side atomic delete of ONLY `onboarding_completed_at`, so
+      // this write can't revert a routing pin written concurrently.
+      metadataExpr = metadataMerge({}, ['onboarding_completed_at']);
     } else {
       // Nothing survived the allowlist and no completion flag was sent. Return
       // the project unchanged rather than issue a no-op UPDATE that would still
@@ -369,7 +411,7 @@ export function registerProjectSettingsRoutes(): void {
     createRoute({
       method: 'delete',
       path: '/{workspaceId}',
-      operationId: 'workspaces.delete',
+      operationId: PERSON_APPROVED_OPERATION.CLOSE_WORKSPACE,
       'x-kortix-action': ACCOUNT_ACTIONS.ACCOUNT_DELETE,
       'x-kortix-exposure': 'agent',
       tags: ['projects'],
@@ -391,22 +433,33 @@ export function registerProjectSettingsRoutes(): void {
             }),
             'Deleted',
           ),
-          ...errors(404, 500, 502),
+          ...errors(403, 404, 409, 500, 502),
       },
     }),
     async (c) => {
     const projectId = workspaceIdParam(c);
     const loaded = await loadProjectForUser(c, projectId, 'read');
     if (!loaded) return c.json({ error: 'Not found' }, 404);
-    // project.delete is the gate; the load above only proves membership.
-    await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_DELETE);
+    const session = isProjectSessionPrincipal(c);
+    // Only the reversible workspace-close path supports agent approval. The
+    // split-pending branch below may delete a managed repository immediately.
+    if (session && loaded.row.splitPending) return c.json({ error: 'Close a legacy shared-account workspace yourself.' }, 409);
+    if (!session) await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_DELETE);
 
     if (!loaded.row.splitPending) {
-      // Deleting a workspace closes its account: billing, members, keys. That is
-      // the owner's alone (account.delete), like Slack; an admin or a manager
-      // holds project.delete but not this.
-      await assertAuthorized(await actorOf(c, loaded.row.accountId), ACCOUNT_ACTIONS.ACCOUNT_DELETE);
-      const closed = await closeWorkspace({ workspaceId: asWorkspaceId(projectId), actorUserId: loaded.userId });
+      const actor = await actorOf(c, loaded.row.accountId);
+      // A manager can approve the card, but only a person holding both
+      // permissions can close the workspace. Recheck under the close lock.
+      if (!session) await assertAuthorized(actor, ACCOUNT_ACTIONS.ACCOUNT_DELETE);
+      const closed = await closeWorkspace({ workspaceId: asWorkspaceId(projectId), actorUserId: loaded.userId },
+        session ? async (workspace) => {
+          if (workspace.accountId !== actor.accountId) throw new HTTPException(403, { message: 'The workspace changed accounts.' });
+          const { person } = await approvedOperationPerson(actor, projectId, PERSON_APPROVED_OPERATION.CLOSE_WORKSPACE);
+          await assertAuthorized(person, PROJECT_ACTIONS.PROJECT_DELETE, { type: 'project', id: projectId });
+          await assertAuthorized(person, ACCOUNT_ACTIONS.ACCOUNT_DELETE);
+          return person.userId;
+        } : undefined,
+      );
       return c.json({
         ok: true,
         deleted: true,
@@ -701,7 +754,9 @@ export function registerProjectSettingsRoutes(): void {
         responses: {
           200: json(AnyObject, 'Updated project (with feature-flag state)'),
           // 409: `us_region` writes the workspace region, which is fixed once the workspace has Files or sessions.
-          ...errors(400, 401, 403, 404, 409),
+          // 409 `files_reserved_name_taken`: `path_access` to on while Files holds a top-level `Agents`, `Skills` or `Config` (any case).
+          // 409, 413, 422, 500, 503: `path_access` to on first moves every agent into its own file; its refusal (`agent_split_*`, a save refusal).
+          ...errors(400, 401, 403, 404, 409, 413, 422, 500, 503),
         },
       }),
       patchFeatureFlagHandler,

@@ -18,7 +18,7 @@ export function WeeklyCover({ media }: { media: WeeklyMedia }) {
         width={media.cover.width}
         height={media.cover.height}
         sizes="(min-width: 1024px) 50vw, 100vw"
-        className="h-auto w-full rounded-lg"
+        className="h-auto w-full rounded-xl"
         onError={() => setFailedUrl(media.cover.url)}
       />
       {media.videoUrl && (
@@ -30,7 +30,7 @@ export function WeeklyCover({ media }: { media: WeeklyMedia }) {
           width={media.cover.width}
           height={media.cover.height}
           aria-label={media.cover.alt}
-          className="mt-3 h-auto w-full rounded-lg"
+          className="mt-3 h-auto w-full rounded-xl"
         >
           <source src={media.videoUrl} />
         </video>

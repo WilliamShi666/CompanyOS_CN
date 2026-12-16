@@ -3,110 +3,69 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import { TooltipProvider } from '../../../primitives/tooltip';
 
-import { ToolPolicyControl } from './tool-policy-control';
-import { POLICY_SEGMENTS } from './tool-policy-labels';
+import { ToolPolicyControl, type ToolPolicyControlProps } from './tool-policy-control';
 
-const render = (markup: React.ReactElement) =>
-  renderToStaticMarkup(<TooltipProvider>{markup}</TooltipProvider>);
+const render = (props: Partial<ToolPolicyControlProps>) =>
+  renderToStaticMarkup(
+    <TooltipProvider>
+      <ToolPolicyControl value="default" onChange={() => {}} label="Permission for a" defaultNote="Default" resetLabel="Reset to default" {...props} />
+    </TooltipProvider>,
+  );
+
+const segment = (markup: string, label: string) =>
+  new RegExp(`<button[^>]*>${label}</button>`).exec(markup)?.[0] ?? '';
 
 describe('ToolPolicyControl', () => {
-  test('all four states are offered, Default first', () => {
-    const markup = render(
-      <ToolPolicyControl value="default" onChange={() => {}} label="Permission for a" />,
-    );
-    for (const label of ['Default', 'Allow', 'Ask', 'Block']) expect(markup).toContain(label);
-    const order = ['Default', 'Allow', 'Ask', 'Block'].map((l) => markup.indexOf(`>${l}<`));
+  test('three decisions, in order; no Inherit or Default segment', () => {
+    const markup = render({ defaultAction: 'always_run' });
+    const order = ['Allow', 'Ask', 'Block'].map((l) => markup.indexOf(`>${l}</button>`));
+    expect(order.every((i) => i > -1)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(order[0]).toBeGreaterThan(-1);
+    expect(markup).not.toContain('>Inherit');
+    expect(markup).not.toContain('Default ·');
   });
 
-  // Without a Default segment a tool can be set and never unset: pressing a
-  // lit segment does not clear it, the bulk menu offered only the three
-  // actions, and the pattern editor excludes exact rules for live tools.
-  test('Default is a real choice, not only a display state', () => {
-    const picked: string[] = [];
-    const markup = render(
-      <ToolPolicyControl value="block" onChange={(c) => picked.push(c)} label="a" />,
-    );
-    expect(markup).toContain('Default');
-    expect(POLICY_SEGMENTS[0]?.choice).toBe('default');
-    expect(picked).toEqual([]);
+  test('on the default: what it decides is lit in muted ink, unpressed, with "Default" beside it', () => {
+    const markup = render({ defaultAction: 'require_approval' });
+    expect(markup).toContain('data-testid="tool-policy-default"');
+    expect(markup.match(/aria-pressed="true"/g)).toBeNull();
+    expect(segment(markup, 'Ask')).toContain('text-muted-foreground');
+    expect(segment(markup, 'Ask')).toContain('bg-popover');
+    expect(markup).not.toContain('Reset to default');
   });
 
-  test('an always-ask tool offers only Default and Block: Allow and Ask are disabled', () => {
-    const markup = render(
-      <ToolPolicyControl value="default" onChange={() => {}} label="a" alwaysAsksReason="always asks" defaultLabel="Default · always asks" />,
-    );
-    const disabled = (label: string) => new RegExp(`<button[^>]*disabled=""[^>]*>${label}<`).test(markup);
-    expect(disabled('Allow')).toBe(true);
-    expect(disabled('Ask')).toBe(true);
-    expect(disabled('Block')).toBe(false);
-    expect(disabled('Default · always asks')).toBe(false);
-  });
-
-  test('the chosen action is the only pressed segment, in its own tint', () => {
-    const markup = render(
-      <ToolPolicyControl value="block" onChange={() => {}} label="Permission for a" />,
-    );
+  test('an override is pressed in its own ink and offers Reset; "Default" is gone', () => {
+    const markup = render({ value: 'block', defaultAction: 'always_run' });
     expect(markup.match(/aria-pressed="true"/g)).toHaveLength(1);
-    expect(markup).toContain('text-destructive');
+    expect(segment(markup, 'Block')).toContain('text-destructive');
+    expect(markup).toContain('Reset to default');
+    expect(markup).not.toContain('data-testid="tool-policy-default"');
   });
 
-  test('only Block carries a hue: Allow and Ask are plain ink', () => {
+  test('only Block carries a hue: Allow and Ask overrides are plain ink', () => {
     for (const value of ['always_run', 'require_approval'] as const) {
-      const markup = render(<ToolPolicyControl value={value} onChange={() => {}} label="a" />);
+      const markup = render({ value });
       expect(markup).not.toContain('text-kortix-');
-      // Block's own hover preview (`hover:text-destructive`) is allowed.
       expect(markup).not.toMatch(/[\s"]text-destructive[\s"]/);
     }
   });
 
-  // Following the connector default is a state the user can be IN and a choice
-  // they can RETURN to. It presses its own segment — never Allow, which would
-  // claim a decision nobody made.
-  test('a default choice presses Default and nothing else', () => {
-    const markup = render(
-      <ToolPolicyControl value="default" onChange={() => {}} label="Permission for a" />,
-    );
-    expect(markup.match(/aria-pressed="true"/g)).toHaveLength(1);
-
-    // The pressed segment is Default, and it wears no decision colour.
-    const pressed = [...markup.matchAll(/<button[^>]*aria-pressed="true"[^>]*class="([^"]*)"[^>]*>([^<]*)</g)];
-    expect(pressed).toHaveLength(1);
-    const [, pressedClass, pressedLabel] = pressed[0]!;
-    expect(pressedLabel).toBe('Default');
-    for (const tint of ['text-kortix-green', 'text-kortix-yellow', 'text-destructive']) {
-      expect(pressedClass!.split(' ').filter((c) => c === tint)).toEqual([]);
-    }
+  test('an always-ask tool keeps only Block open: Allow and Ask are disabled', () => {
+    const markup = render({ defaultAction: 'require_approval', alwaysAsksReason: 'always asks' });
+    expect(segment(markup, 'Allow')).toContain('disabled=""');
+    expect(segment(markup, 'Ask')).toContain('disabled=""');
+    expect(segment(markup, 'Block')).not.toContain('disabled=""');
   });
 
-  test('Default carries no hue — inheriting is not a decision', () => {
-    expect(POLICY_SEGMENTS[0]?.tint).toBe('text-foreground');
+  test('a group that decides differently lights nothing and offers Reset', () => {
+    const markup = render({ mixed: true, defaultAction: 'always_run' });
+    expect(markup).not.toContain('bg-popover');
+    expect(markup).toContain('Reset to default');
   });
 
-  test('a project-locked tool disables every segment', () => {
-    const markup = render(
-      <ToolPolicyControl
-        value="block"
-        onChange={() => {}}
-        label="Permission for a"
-        lockedReason="A project rule already decides this tool."
-      />,
-    );
-    expect(markup.match(/disabled=""/g)).toHaveLength(4);
-  });
-
-  test('press feedback animates `scale`, which `transition-transform` does not cover', () => {
-    const markup = render(<ToolPolicyControl value="block" onChange={() => {}} label="a" />);
-    expect(markup).toContain('active:scale-[0.96]');
-    expect(markup).toContain('transition-[color,background-color,box-shadow,scale]');
-    expect(markup).not.toContain('transition-all');
-  });
-  test('Default is labelled with what it resolves to', () => {
-    const markup = render(
-      <ToolPolicyControl value="default" onChange={() => {}} label="a" defaultLabel="Inherit · asks" />,
-    );
-    expect(markup).toContain('>Inherit · asks<');
-    expect(markup).not.toContain('>Default<');
+  test('a locked row disables every decision and offers no Reset', () => {
+    const markup = render({ value: 'block', lockedReason: 'A workspace rule decides this' });
+    for (const label of ['Allow', 'Ask', 'Block']) expect(segment(markup, label)).toContain('disabled=""');
+    expect(markup).not.toContain('Reset to default');
   });
 });

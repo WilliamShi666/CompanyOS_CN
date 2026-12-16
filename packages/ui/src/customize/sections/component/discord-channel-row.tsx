@@ -72,7 +72,7 @@ export function DiscordChannelRow({
             <>
               {channelsAction}
               <OpenDiscordButton guildId={install.guild_id} label={tPages('discordOpen')} />
-              <Button size="sm" variant="ghost" onClick={() => setUsersOpen(true)}>
+              <Button variant="ghost" onClick={() => setUsersOpen(true)}>
                 {t.raw('text2c3059c25723')}
                 {install.access_request_count ? <CountBadge count={install.access_request_count} tone="waiting" /> : null}
               </Button>
@@ -108,7 +108,7 @@ export function DiscordChannelRow({
 /** The connected server in Discord: the web app, or the desktop app when it handles discord.com links. */
 function OpenDiscordButton({ guildId, label }: { guildId: string; label: string }) {
   return (
-    <Button asChild size="sm" variant="ghost">
+    <Button asChild variant="ghost">
       <a href={`https://discord.com/channels/${encodeURIComponent(guildId)}`} target="_blank" rel="noreferrer">
         {label}
       </a>

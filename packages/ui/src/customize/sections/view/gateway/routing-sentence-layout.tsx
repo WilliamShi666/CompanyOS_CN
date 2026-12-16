@@ -58,9 +58,9 @@ function Row({ children, className }: { children: ReactNode; className?: string 
   return <div className={cn(COLUMNS, 'relative border-b px-4 py-3', className)}>{children}</div>;
 }
 
-/** A cell whose content lines up with the 32px controls in the row. */
+/** A cell whose content lines up with the 33px controls in the row. */
 function Cell({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('flex min-h-8 min-w-0 items-center', className)}>{children}</div>;
+  return <div className={cn('flex min-h-9 min-w-0 items-center', className)}>{children}</div>;
 }
 
 function ChainArrow() {
@@ -98,7 +98,7 @@ function ChainCell({
     }
   };
   return (
-    <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">
+    <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
       {chain.models.map((wire, index) => (
         <span key={wire} className="inline-flex min-w-0 items-center gap-2">
           {index > 0 ? <ChainArrow /> : null}
@@ -140,7 +140,7 @@ function ModeMenu({
       <DropdownMenuTrigger asChild disabled={disabled}>
         <Button
           type="button"
-          size="icon-sm"
+          size="icon"
           variant="ghost"
           aria-label={t('modeLabel')}
           className="text-muted-foreground hover:text-foreground"
@@ -196,7 +196,7 @@ export function RoutingSentenceLayout({
 
   return (
     <div className="space-y-8">
-      <div className="overflow-hidden rounded-lg border">
+      <div className="overflow-hidden rounded-xl border">
         <div
           className={cn(
             COLUMNS,
@@ -226,7 +226,7 @@ export function RoutingSentenceLayout({
               onChange={(defaultFallback) => setDraft({ ...draft, defaultFallback })}
             />
           ) : fallbackMode === 'inherit' ? (
-            <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-2">
+            <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
               <MutedText>{t('kortixPicks')}</MutedText>
               {inheritedBackups.map((wire, index) => (
                 <span key={wire} className="inline-flex items-center gap-2">
@@ -333,7 +333,7 @@ export function RoutingSentenceLayout({
                   <Hint label={t('removeException')}>
                     <Button
                       type="button"
-                      size="icon-sm"
+                      size="icon"
                       variant="ghost"
                       aria-label={t('removeException')}
                       className="text-muted-foreground hover:text-foreground"
@@ -353,7 +353,6 @@ export function RoutingSentenceLayout({
           {writable ? (
             <Button
               type="button"
-              size="sm"
               variant="ghost"
               className="text-muted-foreground hover:text-foreground"
               disabled={controlsDisabled || !addRule}
@@ -402,7 +401,7 @@ export function RoutingSentenceLayout({
         <DisclosureTrigger>
           <button
             type="button"
-            className="text-muted-foreground hover:text-foreground -mx-1 flex cursor-pointer items-center gap-1.5 rounded-md px-1 py-1 text-xs font-medium transition-colors"
+            className="text-muted-foreground hover:text-foreground -mx-1 flex cursor-pointer items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-medium transition-colors"
           >
             <CaretDownIcon
               className={cn('size-3.5 shrink-0 transition-transform', defaultsOpen && 'rotate-180')}

@@ -52,7 +52,6 @@ export function CallSnippetPanel({
       <CollapsibleTrigger asChild>
         <Button
           variant="ghost"
-          size="xs"
           className="group gap-1.5 text-muted-foreground"
         >
           <CodeIcon className="size-3" />
@@ -61,7 +60,7 @@ export function CallSnippetPanel({
         </Button>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="mt-1.5 space-y-3 rounded-md border border-border bg-muted/30 p-3">
+        <div className="mt-1.5 space-y-3 rounded-lg border border-border bg-muted/30 p-3">
           <p className="text-xs leading-relaxed text-muted-foreground">
             {snippet.summary}
           </p>
@@ -86,7 +85,7 @@ export function CallSnippetPanel({
           />
 
           {snippet.serverInjected.length > 0 && (
-            <div className="rounded-md border border-brand/30 bg-brand/5 px-2.5 py-2">
+            <div className="rounded-lg border border-brand/30 bg-brand/5 px-2.5 py-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs font-medium">
                   Added by the server, not the browser
@@ -192,7 +191,7 @@ function Block({
         {copyable && (
           <Button
             variant="ghost"
-            size="icon-xs"
+            size="icon"
             aria-label={`Copy the ${label} call`}
             data-copied={copied ? '' : undefined}
             onClick={copy}
@@ -206,7 +205,7 @@ function Block({
         )}
       </div>
       {copyable ? (
-        <pre className="mt-1 overflow-x-auto rounded-md border border-border bg-background p-2.5 text-[11px] leading-relaxed text-foreground/80 scrollbar-thin">
+        <pre className="mt-1 overflow-x-auto rounded-lg border border-border bg-background p-2.5 text-[11px] leading-relaxed text-foreground/80 scrollbar-thin">
           {/* Spans are slices of `code` in order — the copy button above still
               writes `code` itself, so what lands in an editor is byte for byte
               what this block shows (@kortix/white-label-shared/syntax-highlight). */}

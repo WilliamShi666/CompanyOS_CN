@@ -1,4 +1,4 @@
-import { afterAll, expect, mock, test } from 'bun:test';
+import { afterAll, beforeEach, expect, mock, test } from 'bun:test';
 import { configureKortix } from '@kortix/sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { UiProvider, defaultUiNavigation } from '@kortix/ui/providers/ui-provider';
@@ -8,17 +8,23 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
 
 /**
- * KRTX-5522: a person's first workspace opens the signup trial's Checkout as
- * soon as the create is accepted, while the repository is still being made,
- * not after the create ends. The real form, create hook, trial helper and SDK
- * transport run; only `fetch` answers, with synthetic values. The create's
- * stream stops after its `creating_repository` phase until the test lets it
- * end, as a slow repository create would.
+ * A new person's first workspace (KRTX-5516): two questions
+ * (`SignupQuestions`), and behind the first answer one create. The workspace
+ * opens on its setup wizard once both are done; no Checkout opens here, the
+ * wizard ends on it. The real form, create hook and SDK transport run; only
+ * `fetch` answers, with synthetic values. The create's stream stops after its
+ * `creating_repository` phase until the test lets it end, as a slow repository
+ * create would.
  */
 
 const requests: { method: string; path: string; body: string }[] = [];
+/** Fail the create instead of streaming it. */
+let createFails = false;
 let finishCreate = () => {};
-const createEnded = new Promise<void>((resolve) => (finishCreate = resolve));
+let createEnded = Promise.resolve();
+const holdCreate = () => {
+  createEnded = new Promise<void>((resolve) => (finishCreate = resolve));
+};
 
 function createStream(): Response {
   const encoder = new TextEncoder();
@@ -45,11 +51,12 @@ configureKortix({
     const method = init?.method ?? 'GET';
     requests.push({ method, path: url.pathname, body: String(init?.body ?? '') });
     if (url.pathname === '/v1/workspaces/git/backend') return Response.json({ configured: true, operator: false });
-    if (url.pathname === '/v1/workspaces' && method === 'POST') return createStream();
-    if (url.pathname === '/v1/billing/trial') {
-      return Response.json({ status: 'checkout_created', checkout_url: 'https://checkout.example.test/trial' });
+    if (url.pathname === '/v1/workspaces' && method === 'POST') {
+      return createFails ? Response.json({ error: 'GitHub unavailable' }, { status: 502 }) : createStream();
     }
-    // The onboarding stamp before the Checkout: the workspace does not exist yet.
+    if (url.pathname === '/v1/workspaces/proj-new/onboarding') {
+      return Response.json({ project_id: 'proj-new', account_id: 'acct-new', metadata: { onboarding: { use_case: 'sales' } } });
+    }
     return Response.json({ error: 'Workspace not found' }, { status: 404 });
   },
 });
@@ -57,8 +64,15 @@ configureKortix({
 const assigned: string[] = [];
 const replaced: string[] = [];
 const previousWindow = (globalThis as { window?: unknown }).window;
+const ANSWERED = { heard_from: 'youtube', use_case: 'sales' };
+const storage = new Map<string, string>();
+const localStorage = {
+  getItem: (key: string) => storage.get(key) ?? null,
+  setItem: (key: string, value: string) => void storage.set(key, value),
+  removeItem: (key: string) => void storage.delete(key),
+};
 Object.assign(globalThis, {
-  window: { location: { origin: 'https://app.example.test', assign: (url: string) => void assigned.push(url) } },
+  window: { location: { origin: 'https://app.example.test', assign: (url: string) => void assigned.push(url) }, localStorage },
 });
 afterAll(() => Object.assign(globalThis, { window: previousWindow }));
 
@@ -69,10 +83,15 @@ mock.module('next/navigation', () => ({
   useParams: () => ({}),
   usePathname: () => '/workspaces',
 }));
+const tracked: unknown[] = [];
+const realTrack = await import('@/lib/track');
+mock.module('@/lib/track', () => ({ ...realTrack, track: (event: string, properties: unknown) => void tracked.push([event, properties]) }));
 const realConfig = await import('@/lib/config');
 mock.module('@/lib/config', () => ({ ...realConfig, isBillingEnabled: () => true, isAccountCreationRestricted: () => false }));
+/** The signed-in person's Supabase profile fields; a test sets a name to see the default workspace name. */
+let userMetadata: Record<string, unknown> = {};
 mock.module('@/features/providers/auth-provider', () => ({
-  useAuth: () => ({ user: { id: 'user-1', email: 'pr-demo@example.test', user_metadata: {} }, isLoading: false }),
+  useAuth: () => ({ user: { id: 'user-1', email: 'pr-demo@example.test', user_metadata: userMetadata }, isLoading: false, signOut: async () => {} }),
 }));
 mock.module('@kortix/ui/workspace/sidebar/use-workspace-directory', () => ({
   useWorkspaceDirectory: () => ({
@@ -107,6 +126,15 @@ mock.module('motion/react', () => ({
   useReducedMotion: () => true,
 }));
 
+// The setup screen is a portal dialog; the test renderer has no DOM for it.
+const realDialog = await import('@kortix/ui/dialog');
+mock.module('@kortix/ui/dialog', () => ({
+  ...realDialog,
+  Dialog: ({ children }: { children: ReactNode }) => <>{children}</>,
+  DialogPortal: ({ children }: { children: ReactNode }) => <>{children}</>,
+  DialogPopup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+
 const { WorkspaceCreateForm } = await import('./workspace-create-form');
 
 async function settle(): Promise<void> {
@@ -117,7 +145,7 @@ async function settle(): Promise<void> {
   }
 }
 
-test('the first workspace opens the trial Checkout while its repository is still being created', async () => {
+async function mountFirst(): Promise<ReactTestRenderer | undefined> {
   let renderer: ReactTestRenderer | undefined;
   await act(async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -130,23 +158,121 @@ test('the first workspace opens the trial Checkout while its repository is still
     );
   });
   await settle();
+  return renderer;
+}
 
-  // The create is still open: no `done` yet.
-  const writes = requests.filter((request) => request.method !== 'GET').map((request) => `${request.method} ${request.path}`);
-  expect(writes).toContain('POST /v1/workspaces');
-  const trial = requests.find((request) => request.path === '/v1/billing/trial');
-  expect(JSON.parse(trial?.body ?? '{}')).toMatchObject({
-    account_id: 'acct-new',
-    success_url: 'https://app.example.test/workspaces/proj-new?signup_trial=acct-new',
-    cancel_url: 'https://app.example.test/workspaces/proj-new?signup_trial_canceled=acct-new',
-  });
-  expect(assigned).toEqual(['https://checkout.example.test/trial']);
+const button = (renderer: ReactTestRenderer, name: string) =>
+  renderer.root.find((node) => node.type === 'button' && node.findAll((part) => part.children.join('') === name).length > 0);
+const press = async (renderer: ReactTestRenderer, name: string) => {
+  await act(async () => button(renderer, name).props.onClick());
+  await settle();
+};
+const heading = (renderer: ReactTestRenderer) => renderer.root.findByType('h1').children.join('');
+const creates = () => requests.filter((request) => request.method === 'POST' && request.path === '/v1/workspaces');
+const bar = (renderer: ReactTestRenderer) => renderer.root.findByType('nav').props['aria-label'];
 
-  // The create ends while the Checkout loads: it opens nothing else and asks for no second Checkout.
+beforeEach(() => {
+  storage.clear();
+  requests.length = assigned.length = replaced.length = tracked.length = 0;
+  createFails = false;
+  createEnded = Promise.resolve();
+  userMetadata = {};
+});
+
+test('nothing is created until the first answer; the workspace then opens once both questions are done', async () => {
+  const renderer = (await mountFirst())!;
+  expect(heading(renderer)).toBe('How did you hear about Kortix?');
+  // This question, then the wizard's four steps with no chat app named on /signup.
+  expect(bar(renderer)).toBe('Step 1 of 5');
+  expect(creates()).toEqual([]);
+
+  await press(renderer, 'YouTube');
+  // The create has run and ended behind the second question: the person stays on it.
+  expect(creates()).toHaveLength(1);
+  expect(heading(renderer)).toBe('What will you use Kortix for?');
+  expect(bar(renderer)).toBe('Step 2 of 5');
+  expect(replaced).toEqual([]);
+
+  await press(renderer, 'Sales');
+  expect(creates()).toHaveLength(1);
+  // The use case is on the workspace before it opens, so its setup does not ask again.
+  const profile = requests.find((request) => request.path === '/v1/workspaces/proj-new/onboarding');
+  expect(JSON.parse(profile?.body ?? '{}')).toEqual({ profile: { use_case: 'sales' } });
+  expect(replaced).toEqual(['/workspaces/proj-new']);
+  // No Checkout before the setup: no trial call, no navigation away.
+  expect(requests.some((request) => request.path.endsWith('/trial'))).toBe(false);
+  expect(assigned).toEqual([]);
+  expect(tracked).toEqual([
+    ['signup_question_answered', { question: 'heard_from', answer: 'youtube' }],
+    ['signup_question_answered', { question: 'use_case', answer: 'sales' }],
+  ]);
+  await act(async () => renderer.unmount());
+});
+
+test('questions done before the create ends: the person waits on the create, and it opens by itself', async () => {
+  holdCreate();
+  const renderer = (await mountFirst())!;
+  await press(renderer, 'Skip for now');
+  await press(renderer, 'Skip for now');
+  expect(creates()).toHaveLength(1);
+  expect(replaced).toEqual([]);
+  // The same screen waits, with the server's steps: no form, no page between.
+  expect(heading(renderer)).toBe('Creating your workspace');
+  expect(bar(renderer)).toBe('Step 3 of 5');
+  const progress = renderer.root.findByProps({ role: 'status' });
+  const running = progress.findByProps({ 'aria-current': 'step' });
+  expect(running.findAllByType('span').at(-1)?.children.join('')).toBe('Creating repository');
   finishCreate();
   await settle();
-  expect(requests.filter((request) => request.path === '/v1/billing/trial')).toHaveLength(1);
-  expect(assigned).toHaveLength(1);
+  expect(replaced).toEqual(['/workspaces/proj-new']);
+  // Nothing to save, and the wizard starts past the question: skipped is not asked twice.
+  expect(requests.some((request) => request.path.endsWith('/onboarding'))).toBe(false);
+  // The step and its bar are kept, for the screen that stands until the wizard is up.
+  expect(JSON.parse(storage.get('kortix:onboarding-draft:proj-new')!)).toEqual({
+    step: 'apps',
+    bar: { current: 2, total: 5, asked: 1, signOut: true },
+  });
+  expect(heading(renderer)).toBe('Creating your workspace');
+  await act(async () => renderer.unmount());
+});
+
+test('a reload on the second question asks only that one and repeats the same create', async () => {
+  holdCreate();
+  let renderer = (await mountFirst())!;
+  await press(renderer, 'YouTube');
+  await act(async () => renderer.unmount());
+  renderer = (await mountFirst())!;
+  expect(heading(renderer)).toBe('What will you use Kortix for?');
+  expect(creates()).toHaveLength(2);
+  const keys = creates().map((request) => JSON.parse(request.body).idempotency_key);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  finishCreate();
+  await settle();
+  await act(async () => renderer.unmount());
+});
+
+test('a failed create shows the form with its error after the questions, never a second automatic create', async () => {
+  createFails = true;
+  const renderer = (await mountFirst())!;
+  await press(renderer, 'YouTube');
+  expect(heading(renderer)).toBe('What will you use Kortix for?');
+  await press(renderer, 'Sales');
+  expect(renderer.root.findAll((node) => node.props['data-testid'] === 'workspace-create-form')).not.toEqual([]);
+  expect(renderer.root.findAll((node) => node.props.role === 'alert')).not.toEqual([]);
+  expect(creates()).toHaveLength(1);
   expect(replaced).toEqual([]);
-  await act(async () => renderer?.unmount());
+  await act(async () => renderer.unmount());
+});
+
+test.each([
+  [{ full_name: 'Ada Lovelace' }, 'Ada workspace'],
+  // No profile name: the neutral default, never a part of the email.
+  [{}, 'My workspace'],
+])('the first workspace is named after its owner (KRTX-5734): %p', async (metadata, name) => {
+  userMetadata = metadata;
+  storage.set('kortix:signup-answers', JSON.stringify(ANSWERED));
+  const renderer = (await mountFirst())!;
+  expect(JSON.parse(creates()[0]?.body ?? '{}').name).toBe(name);
+  await act(async () => renderer.unmount());
 });

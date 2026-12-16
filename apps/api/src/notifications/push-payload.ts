@@ -69,6 +69,7 @@ export function pushBodyFor(kind: NotificationKindName, detail: string, locale?:
     if (kind === 'automation_failed') return detail ? `失败：${detail}` : '此触发器运行失败。';
     if (kind === 'automation_recovered') return '此触发器已恢复正常。';
     if (kind === 'capture_device_down' || kind === 'capture_device_recovered') return detail || '打开 Kortix Capture 查看详情。';
+    if (kind === 'review_waiting') return detail || '打开审核页面查看详情。';
     if (kind === 'channel_failed') return detail ? `失败：${detail}` : '此渠道发生异常。';
     if (kind === 'channel_recovered') return '此渠道已恢复正常。';
     return detail || '打开 Kortix 查看详情。';
@@ -77,6 +78,7 @@ export function pushBodyFor(kind: NotificationKindName, detail: string, locale?:
   if (kind === 'automation_failed') return detail ? `Failing: ${detail}` : 'This trigger is failing.';
   if (kind === 'automation_recovered') return 'This trigger works again.';
   if (kind === 'capture_device_down' || kind === 'capture_device_recovered') return detail || 'Open Kortix Capture to see it.';
+  if (kind === 'review_waiting') return detail || 'Open Review to see them.';
   if (kind === 'channel_failed') return detail ? `Failing: ${detail}` : 'This channel is failing.';
   if (kind === 'channel_recovered') return 'This channel works again.';
   return detail || 'Open Kortix to see it.';
@@ -109,6 +111,10 @@ export function notificationUrl(input: {
   if (input.kind?.startsWith('capture_device_') && input.accountId) {
     return `/capture/${encodeURIComponent(input.accountId)}/devices${query}`;
   }
+  // Changes waiting for review open the workspace's Review page (flag `review_automation`).
+  if (input.kind === 'review_waiting' && input.projectId) {
+    return `/projects/${encodeURIComponent(input.projectId)}/review${query}`;
+  }
   // A channel health alert opens the Channels tab of the workspace's connectors.
   if (input.kind?.startsWith('channel_') && input.projectId) {
     return `/projects/${encodeURIComponent(input.projectId)}/admin/connectors?scope=channels&notification=${encodeURIComponent(input.notificationId)}`;
@@ -135,11 +141,13 @@ export function buildPushContent(input: {
   accountId?: string;
   answerButtons?: PushAnswerButtons | null;
   locale?: string | null;
+  /** The push body in place of the kind's line (`pushBodyFor`): a report's first line. */
+  pushBody?: string | null;
 }): NotificationPushContent {
   return {
     ...(input.answerButtons ? { answerButtons: input.answerButtons } : {}),
     title: input.title.trim() || DEFAULT_PUSH_TITLE,
-    body: pushBodyFor(input.kind, input.body, input.locale),
+    body: input.pushBody?.trim() || pushBodyFor(input.kind, input.body, input.locale),
     payload: {
       notificationId: input.notificationId,
       kind: input.kind,
@@ -163,6 +171,7 @@ const SOUNDS: Record<NotificationKindName, { sound: string; channelId: string }>
   automation_failed: { sound: 'kortix_error.wav', channelId: 'session-error' },
   capture_device_down: { sound: 'kortix_error.wav', channelId: 'session-error' },
   capture_device_recovered: { sound: 'kortix_complete.wav', channelId: 'session-complete' },
+  review_waiting: { sound: 'kortix_attention.wav', channelId: 'session-attention' },
   channel_failed: { sound: 'kortix_error.wav', channelId: 'session-error' },
   channel_recovered: { sound: 'kortix_complete.wav', channelId: 'session-complete' },
 };

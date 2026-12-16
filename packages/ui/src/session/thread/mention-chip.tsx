@@ -125,7 +125,7 @@ export function chipAriaLabel(kind: string, label: string): string {
 export function chipClass(kind: string): string {
   // A change request's title can be long: the chip caps its width and the
   // title truncates inside it (the hover card shows it whole).
-  return (kind === 'review' ? 'max-w-60 ' : '') + 'kortix-chip-tip relative inline-flex items-baseline gap-1 rounded-sm px-1.5 py-px [overflow-wrap:anywhere] font-medium whitespace-nowrap align-baseline text-sm bg-primary/[0.08] text-foreground';
+  return (kind === 'review' ? 'max-w-60 ' : '') + 'kortix-chip-tip relative inline-flex items-baseline gap-1 rounded-md px-1.5 py-px [overflow-wrap:anywhere] font-medium whitespace-nowrap align-baseline text-sm bg-primary/[0.08] text-foreground';
 }
 
 /** Phosphor (regular) glyphs, as path data: the editor's chip is plain DOM, not React. */

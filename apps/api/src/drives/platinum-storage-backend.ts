@@ -195,6 +195,8 @@ export class PlatinumDriveStorageBackend implements DriveStorageBackend {
     const origin = volume ? volumeOrigin(volume) : undefined;
     const resendable = !(init.body instanceof ReadableStream);
     let res: Response;
+    const started = Date.now();
+    let attempts = 1;
     const isRetryableGetSocketError = (err: unknown): boolean => {
       if (method !== 'GET' || !resendable || init.signal?.aborted) return false;
       const { name, code } = (err ?? {}) as { name?: unknown; code?: unknown };
@@ -209,6 +211,7 @@ export class PlatinumDriveStorageBackend implements DriveStorageBackend {
         if (!isRetryableGetSocketError(err)) throw err;
         await Bun.sleep(500);
         init.signal?.throwIfAborted();
+        attempts++;
         return await platinumFetch(path, init, origin);
       }
     };
@@ -223,6 +226,7 @@ export class PlatinumDriveStorageBackend implements DriveStorageBackend {
         await res.body?.cancel();
         await Bun.sleep(delay);
         init.signal?.throwIfAborted();
+        attempts++;
         res = await platinumFetch(path, init, origin);
       }
       for (let attempt = 0; attempt < RESENDS; attempt++) {
@@ -234,6 +238,7 @@ export class PlatinumDriveStorageBackend implements DriveStorageBackend {
         await res.body?.cancel();
         await Bun.sleep(wait);
         init.signal?.throwIfAborted();
+        attempts++;
         res = await platinumFetch(path, init, origin);
       }
     } catch (err) {
@@ -296,6 +301,17 @@ export class PlatinumDriveStorageBackend implements DriveStorageBackend {
           code === 'transfer_limit_exceeded' ? limitDetail('transfer_bytes', refusal) : undefined,
           retryAfterSeconds(res.headers.get('retry-after')),
         );
+      case 502:
+      case 503:
+      case 504: {
+        const route = platinumRoute(method, path);
+        const { log, suppressed } = logWindowDecision(`unavailable ${res.status} ${route}`, Date.now());
+        if (log) logger.warn('[drives] Platinum storage unavailable', {
+          route, upstream_status: res.status, upstream_code: code ?? null,
+          upstream_ms: Date.now() - started, attempts, suppressed,
+        });
+        throw new DriveStorageError(503, 'Drive storage is unavailable, try again shortly', code);
+      }
       default:
         if (res.status === 401 || res.status === 500) logPlatinumRefusal(method, path, res.status, code);
         else logger.warn(`[drives] ${init.method ?? 'GET'} ${path} -> ${res.status} ${text.slice(0, 300)}`);
@@ -690,14 +706,19 @@ export class PlatinumDriveStorageBackend implements DriveStorageBackend {
   }
 
   async makeFolder(volume: DriveVolume, path: string): Promise<void> {
+    await this.createFolder(volume, path);
+  }
+
+  async createFolder(volume: DriveVolume, path: string): Promise<boolean> {
     try {
       await this.call(volume, `${v(volume)}/files/folder`, {
         method: 'POST',
         body: JSON.stringify({ path }),
         signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
       });
+      return true;
     } catch (err) {
-      if (err instanceof DriveStorageError && err.code === 'path_exists') return;
+      if (err instanceof DriveStorageError && err.code === 'path_exists') return false;
       throw err;
     }
   }

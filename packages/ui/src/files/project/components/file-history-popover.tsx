@@ -100,7 +100,7 @@ function CompactCommitDiff({ filePath, commitHash }: { filePath: string; commitH
         </span>
       </div>
       {patchContent ? (
-        <div className="border-border bg-background max-h-[220px] overflow-auto rounded-md border">
+        <div className="border-border bg-background max-h-[220px] overflow-auto rounded-lg border">
           <DiffView patch={patchContent} layout="unified" hideFileHeader />
         </div>
       ) : (
@@ -137,10 +137,10 @@ function CompactCommitRow({ commit, filePath }: { commit: GitCommit; filePath: s
   // An open config volume version shows the rest of its message. A git row stays as it was.
   const body = expanded && isConfigVersionId(commit.hash) ? commit.body.trim() : '';
   return (
-    <li className={cn('relative rounded-md', expanded && 'bg-muted')}>
+    <li className={cn('relative rounded-lg', expanded && 'bg-muted')}>
       <div
         className={cn(
-          'group/row has-[button[aria-expanded]:focus-visible]:ring-ring flex w-full items-start gap-3 rounded-md has-[button[aria-expanded]:focus-visible]:ring-1',
+          'group/row has-[button[aria-expanded]:focus-visible]:ring-ring flex w-full items-start gap-3 rounded-lg has-[button[aria-expanded]:focus-visible]:ring-1',
           !expanded && 'hover:bg-muted',
         )}
       >
@@ -169,7 +169,7 @@ function CompactCommitRow({ commit, filePath }: { commit: GitCommit; filePath: s
         <button
           type="button"
           onClick={handleCopyHash}
-          className="text-muted-foreground hover:text-foreground my-2 mr-2 flex shrink-0 items-center gap-1 rounded-sm px-1 font-mono text-xs leading-5"
+          className="text-muted-foreground hover:text-foreground my-2 mr-2 flex shrink-0 items-center gap-1 rounded-md px-1 font-mono text-xs leading-5"
           title={tHardcodedUi.raw(
             'featuresProjectFilesComponentsFileHistoryPopover.line160JsxAttrTitleCopyCheckpointId',
           )}
@@ -215,7 +215,7 @@ export function FileHistoryPopoverContent({ filePath, onClose }: FileHistoryPopo
             {totalCheckpoints !== 1 ? 's' : ''}
           </span>
         )}
-        <Button variant="secondary" size="icon-sm" className="shrink-0" onClick={onClose}>
+        <Button variant="secondary" size="icon" className="shrink-0" onClick={onClose}>
           <X className="size-3.5" />
         </Button>
       </div>
@@ -225,7 +225,7 @@ export function FileHistoryPopoverContent({ filePath, onClose }: FileHistoryPopo
         {isLoading && (
           <div className="space-y-2 p-3">
             {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-12 w-full rounded-lg" />
+              <Skeleton key={i} className="h-12 w-full rounded-xl" />
             ))}
           </div>
         )}

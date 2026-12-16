@@ -60,6 +60,13 @@ describe('custom provider definitions', () => {
     expect(CustomLlmProviderInputSchema.safeParse({ ...base, models: [] }).success).toBe(false);
   });
 
+  test('a malformed base URL is a validation issue, not a throw', () => {
+    const base = { name: 'X', models: [{ id: 'm', name: 'M' }] };
+    for (const base_url of ['//h.example', 'not a url', 'https//x']) {
+      expect(CustomLlmProviderInputSchema.safeParse({ ...base, base_url }).success).toBe(false);
+    }
+  });
+
   test('upsert replaces by id, strips the provider prefix and a trailing slash, and sorts', () => {
     const list = upsertCustomProvider([railway], 'acme', {
       name: 'Acme', base_url: 'http://acme.example/v1/', models: [{ id: 'acme/m1', name: 'M1' }, { id: 'm1', name: 'M1 again' }],

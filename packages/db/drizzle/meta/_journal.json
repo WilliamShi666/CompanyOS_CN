@@ -2168,12 +2168,110 @@
     {
       "idx": 309,
       "version": "7",
-      "when": 1796711187096,
-      "tag": "20261208062627_merged_cn_schema",
+      "when": 1796674358694,
+      "tag": "20261207201238_agent_connector_access",
       "breakpoints": true
     },
     {
       "idx": 310,
+      "version": "7",
+      "when": 1796895810801,
+      "tag": "20261210094330_agent_bots",
+      "breakpoints": true
+    },
+    {
+      "idx": 311,
+      "version": "7",
+      "when": 1796996370241,
+      "tag": "20261211141344_password_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 312,
+      "version": "7",
+      "when": 1797004885000,
+      "tag": "20261211160125_artifact_edit_user_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 313,
+      "version": "7",
+      "when": 1797008126968,
+      "tag": "20261211165526_tunnel_setup_token_last_used",
+      "breakpoints": true
+    },
+    {
+      "idx": 314,
+      "version": "7",
+      "when": 1797010374851,
+      "tag": "20261211173255_agent_chat_messages",
+      "breakpoints": true
+    },
+    {
+      "idx": 315,
+      "version": "7",
+      "when": 1797019654665,
+      "tag": "20261211200734_artifact_canvas_type",
+      "breakpoints": true
+    },
+    {
+      "idx": 316,
+      "version": "7",
+      "when": 1797027410758,
+      "tag": "20261211221650_sandbox_provider_add_managed_pi",
+      "breakpoints": true
+    },
+    {
+      "idx": 317,
+      "version": "7",
+      "when": 1797127351589,
+      "tag": "20261213020231_access_grant_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 318,
+      "version": "7",
+      "when": 1797162696405,
+      "tag": "20261213115136_agent_file_defaults",
+      "breakpoints": true
+    },
+    {
+      "idx": 319,
+      "version": "7",
+      "when": 1797258557978,
+      "tag": "20261214142935277_session_turns_ended_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 320,
+      "version": "7",
+      "when": 1797267980771,
+      "tag": "20261214170620_agent_chat_threads",
+      "breakpoints": true
+    },
+    {
+      "idx": 321,
+      "version": "7",
+      "when": 1797319484028,
+      "tag": "20261215072444_review_waiting_notification_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 322,
+      "version": "7",
+      "when": 1797341344320,
+      "tag": "20261215143100_board_channels",
+      "breakpoints": true
+    },
+    {
+      "idx": 323,
+      "version": "7",
+      "when": 1797345706424,
+      "tag": "20261215144146_agent_chat_message_artifacts",
+      "breakpoints": true
+    },
+    {
+      "idx": 324,
       "version": "7",
       "when": 1797347025643,
       "tag": "20261215150345_add_goal_harness",

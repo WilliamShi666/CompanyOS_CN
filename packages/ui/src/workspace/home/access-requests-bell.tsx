@@ -83,7 +83,7 @@ export function AccessRequestsBell({
           }}
           className={cn('absolute top-2 right-2 z-20', className)}
         >
-          <HoverCard open={open} onOpenChange={setOpen} openDelay={300} closeDelay={100}>
+          <HoverCard open={open} onOpenChange={setOpen}>
             <HoverCardTrigger asChild>
               <Button
                 asChild={Boolean(to)}
@@ -131,7 +131,7 @@ export function AccessRequestsBell({
               </FadedScrollArea>
               {to ? (
                 <div className="border-border border-t p-1">
-                  <Button asChild variant="ghost" size="sm" className="w-full justify-center">
+                  <Button asChild variant="ghost" className="w-full justify-center">
                     <HubLink to={to} onClick={() => setOpen(false)}>
                       {t.raw('textaff0766a5290')}
                     </HubLink>

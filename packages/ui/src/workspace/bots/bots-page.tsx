@@ -1,80 +1,78 @@
 'use client';
 
-import type { Bot } from '@kortix/sdk';
-import { useBots, useFeatureFlag } from '@kortix/sdk/react';
-import { PlusIcon, RobotIcon } from '@phosphor-icons/react';
-import { useState, type ReactNode } from 'react';
+import type { Bot, BotRun } from '@kortix/sdk';
+import { useAllBotRuns, useBots, useFeatureFlag } from '@kortix/sdk/react';
+import { PlusIcon } from '@phosphor-icons/react';
+import { lazy, Suspense, useCallback, useMemo, useState, type ReactNode } from 'react';
 
-import { AgentCoverCard } from '../../customize/agents/agent-cover-card';
 import { CatalogNoMatch } from '../../customize/shared/catalog/catalog-empty-state';
 import { GRID_CLASSNAME } from '../../customize/shared/catalog/catalog-grid-tokens';
 import { FeatureGateScreen } from '../../customize/shared/feature-gate-screen';
-import { useLocale, useTranslations } from '../../i18n';
+import { useTranslations } from '../../i18n';
 import { useIsMobile } from '../../internal/hooks';
 import { ProjectPageHeader } from '../../internal/layout/project-page-header';
 import { SidebarToggle } from '../../internal/layout/sidebar-toggle';
-import { relativeTime } from '../../internal/lib/relative-time';
 import { uiRoutes } from '../../lib/routes';
 import { cn } from '../../lib/utils';
 import { Button } from '../../primitives/button';
 import { CountBadge } from '../../primitives/count-badge';
-import { EmptyArt } from '../../primitives/empty-art';
 import { EmptyState } from '../../primitives/empty-state';
 import { ErrorState } from '../../primitives/error-state';
 import { ExpandableSearch } from '../../primitives/expandable-search';
 import Loading from '../../primitives/loading';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../primitives/resizable';
 import { useOptionalSidebar } from '../../primitives/sidebar';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../primitives/tabs';
 import { UiLink as Link, useUiRouter } from '../../providers/ui-provider';
-import { BotRailActions, BotSidebarList, sortBots, useBotOpenIntent } from './bot-sidebar-list';
-import { botMarkSlug, BotRowState } from './bot-status';
+import { BotHomeCard } from './bot-home-card';
+import { useTasksHref, useTasksNavCount } from '../sidebar/footer/project-tasks-nav';
+import {
+  botMatches,
+  botsInTab,
+  groupRunsByBot,
+  sidebarListsBots,
+  type BotsTab,
+} from './bot-nav-model';
+import { useMinuteClock } from './bot-sessions-section';
+import { BotRailActions, BotSidebarList } from './bot-sidebar-list';
 import { BotLoadingShell, BotView } from './bot-view';
-import { BOT_TEMPLATE_SHORTCUTS, findBotTemplate, type BotTemplate } from './bot-templates';
-import { CreateBotDialog } from './create-bot-dialog';
+import { PixelMarkTile } from '../../internal/components/bot-mark';
+import { BOT_TEMPLATES, botTemplateMarkSlug } from './bot-templates';
 
-/** The template library, from the same entry point (`@kortix/ui/workspace/bots/bots-page`). */
-export { BotTemplatesPage } from './bot-templates-page';
+const CreateBotDialog = lazy(() =>
+  import('./create-bot-dialog').then((m) => ({ default: m.CreateBotDialog })),
+);
 
-/** The one leading slot of every row and group header: all names start on one x. */
-const LEAD = 'flex w-5 shrink-0 justify-center';
-
-type HomeGroup = 'needsYou' | 'working' | 'idle' | 'archived';
-/** Order of urgency: what waits on the viewer, what runs, what rests. */
-const GROUP_ORDER: readonly HomeGroup[] = ['needsYou', 'working', 'idle', 'archived'];
-
-function groupOf(bot: Bot): HomeGroup {
-  if (bot.archived_at) return 'archived';
-  if (bot.open_inbox_count > 0 || bot.status === 'waiting') return 'needsYou';
-  if (bot.status === 'working') return 'working';
-  return 'idle';
-}
+const EMPTY_RUNS: BotRun[] = [];
+/** The Tasks page (`/workspaces/<id>/tasks`), from the same entry point. */
+export { TasksPage } from './tasks/tasks-page';
 
 /**
- * `/workspaces/<id>/bot[/<botId>]` (flag `kortix_bot`). Bots are the point of
- * contact: a person chats with a Bot, and the Bot does the work in the
+ * `/workspaces/<id>/bot[/<botId>]` (flag `kortix_v2_ux`). A Bot is a primary
+ * agent the person chats with one to one; it does the work in the
  * background and brings back the result.
  *
- * `/bot`: the Bots home, every Bot in groups by what it needs, or the first-Bot
- * empty state with template shortcuts. `/bot/<botId>`: the Bot's chat. With
- * the icon rail the sidebar panel lists the Bots; without it the chat page
- * keeps its own resizable Bots column, the same `BotSidebarList`. Below `md`
- * the chat stands alone.
+ * `/bot`: All bots, the Personal and Team tabs of Bot cards. `/bot/<botId>`:
+ * the Bot's chat, alone: the sidebar lists the Bots (the plain sidebar under
+ * its Bots row, the icon rail in its Bots panel). Only the agent rail, which
+ * takes over the sidebar, leaves the page its own resizable Bots column, the
+ * same `BotSidebarList`. Below `md` the chat stands alone.
  */
 export function BotsPage({ projectId, botId = null }: { projectId: string; botId?: string | null }) {
   const t = useTranslations('botPage');
-  const flag = useFeatureFlag(projectId, 'kortix_bot');
+  const flag = useFeatureFlag(projectId, 'kortix_v2_ux');
   const railFlag = useFeatureFlag(projectId, 'sidebar_rail').enabled;
+  const agentRailFlag = useFeatureFlag(projectId, 'agent_rail').enabled;
   const isMobile = useIsMobile();
   // Archived Bots come too: the API adds only the ones the viewer can configure (and so unarchive).
   const bots = useBots(flag.enabled ? projectId : null, { archived: true });
   const router = useUiRouter();
   const [creating, setCreating] = useState(false);
-  // A template shortcut opens the dialog at its form, filled from that template.
-  const [startTemplateId, setStartTemplateId] = useState<string | null>(null);
-  const startCreating = (templateId: string | null = null) => {
-    setStartTemplateId(templateId);
-    setCreating(true);
-  };
+  const startCreating = useCallback(() => setCreating(true), []);
+  const activeBots = useMemo(
+    () => (bots.data ?? []).filter((bot) => !bot.archived_at),
+    [bots.data],
+  );
 
   // While the flag loads, the page's own shell: the header and the one spinner, never a blank page.
   if (flag.isLoading) {
@@ -83,34 +81,44 @@ export function BotsPage({ projectId, botId = null }: { projectId: string; botId
         {botId ? (
           <BotLoadingShell />
         ) : (
-          <BotsHome projectId={projectId} bots={[]} loading error={false} onRetry={() => {}} onCreate={() => {}} />
+          <BotsHome
+            projectId={projectId}
+            live={false}
+            bots={[]}
+            loading
+            error={false}
+            onRetry={() => {}}
+            onCreate={() => {}}
+          />
         )}
       </div>
     );
   }
   if (!flag.enabled) {
-    return <FeatureGateScreen featureKey="kortix_bot" featureName={t('title')} description={t('description')} />;
+    return <FeatureGateScreen featureKey="kortix_v2_ux" featureName={t('title')} description={t('description')} />;
   }
 
-  const dialog = (
-    <CreateBotDialog
-      projectId={projectId}
-      open={creating}
-      onOpenChange={setCreating}
-      startTemplateId={startTemplateId}
-      onCreated={(bot) => {
-        const href = uiRoutes().bots?.(projectId, bot.bot_id);
-        if (href) router.push(href);
-      }}
-    />
-  );
+  const dialog = creating ? (
+    <Suspense fallback={null}>
+      <CreateBotDialog
+        projectId={projectId}
+        open={creating}
+        onOpenChange={setCreating}
+        onCreated={(bot) => {
+          const href = uiRoutes().bots?.(projectId, bot.bot_id);
+          if (href) router.push(href);
+        }}
+      />
+    </Suspense>
+  ) : null;
 
   if (!botId) {
     return (
       <div className="bg-background flex h-svh max-h-svh min-h-0 flex-1 flex-col overflow-clip">
         <BotsHome
           projectId={projectId}
-          bots={bots.data ?? []}
+          live
+          bots={activeBots}
           loading={bots.isLoading}
           error={bots.isError}
           onRetry={() => void bots.refetch()}
@@ -121,11 +129,11 @@ export function BotsPage({ projectId, botId = null }: { projectId: string; botId
     );
   }
 
-  // With the rail on a desktop, the sidebar panel is the Bots list (resized by
-  // the sidebar's own edge): no second column here. Without the rail the Bots
-  // column and the chat share one resizable group; the width is saved per
-  // browser (`autoSaveId`). Below `md` the chat stands alone, its header links back.
-  if (railFlag || isMobile) {
+  // The sidebar lists the Bots (the plain sidebar or the icon rail's panel): no
+  // second column here. Only with the agent rail, whose panel shows an agent,
+  // do the Bots column and the chat share one resizable group; the width is
+  // saved per browser (`autoSaveId`). Below `md` the chat stands alone, its header links back.
+  if (isMobile || sidebarListsBots({ sidebarRail: railFlag, agentRail: agentRailFlag, mobile: isMobile })) {
     return (
       <div className="bg-background flex h-svh max-h-svh min-h-0 flex-1 overflow-clip">
         <div className="flex min-w-0 flex-1 flex-col">
@@ -160,7 +168,7 @@ export function BotsPage({ projectId, botId = null }: { projectId: string; botId
  * as `BotHeader` in bot-view.tsx (`kx-titlebar-row`, `px-2`, an inner `h-10`
  * row with `px-1`), so the two rows are one height on the web and in the
  * desktop title band, and their bottom borders form one line. The sidebar
- * opener, the title, then All bots, New bot and the ⋯ menu.
+ * opener, the title, then New Bot and All bots.
  */
 function BotsColumnHeader({ projectId, onCreate }: { projectId: string; onCreate: () => void }) {
   const t = useTranslations('botPage');
@@ -180,13 +188,20 @@ function BotsColumnHeader({ projectId, onCreate }: { projectId: string; onCreate
 }
 
 /**
- * `/bot` with no Bot open: one header, then the Bots in groups (Needs you,
- * Working, Idle, Archived), each row one link with its mark, name, one line
- * of description, the open-item count or live dot, and when it last moved.
- * No Bot yet: the first-Bot empty state and three template shortcuts.
+ * `/bot` with no Bot open: All bots. The header holds search and New Bot
+ * (the one filled button). Under it, while any of the caller's
+ * tasks needs them or is ready for review, one line: "N tasks need you ·
+ * Open Tasks" (the Tasks page groups them). Then the Personal and Team tabs
+ * with their counts (`botsTabOf`): Personal is My Kortix (each person has
+ * their own chat with it) plus the caller's Personal Bots not shared with the
+ * workspace; Team is every Bot shared with the workspace and every other Bot
+ * they may use. Then one card per Bot with what it holds for the caller
+ * (`BotHomeCard`). `live`: false while the flag loads, so no read starts before the
+ * flag says yes.
  */
 function BotsHome({
   projectId,
+  live,
   bots,
   loading,
   error,
@@ -194,185 +209,189 @@ function BotsHome({
   onCreate,
 }: {
   projectId: string;
+  live: boolean;
   bots: Bot[];
   loading: boolean;
   error: boolean;
   onRetry: () => void;
-  onCreate: (templateId?: string | null) => void;
+  onCreate: () => void;
 }) {
   const t = useTranslations('botPage');
-  const hasBots = !loading && !error && bots.length > 0;
-  // While the list loads, Search and New bot hold their place (hidden), so View templates does not move when they appear.
-  const showActions = hasBots || loading;
-  const templatesHref = uiRoutes().botTemplates?.(projectId) ?? null;
+  const tHome = useTranslations('bots.home');
+  const ready = live && !loading && !error;
+  // What waits on the caller is task work: one line to the Tasks page, the sidebar Tasks row's count.
+  const tasksHref = useTasksHref(projectId);
+  const tasksWaiting = useTasksNavCount(projectId, ready && !!tasksHref);
+  const runs = useAllBotRuns(ready ? projectId : null);
+  const hasRunningRuns = useMemo(
+    () => (runs.data ?? []).some((run) => run.status === 'running'),
+    [runs.data],
+  );
+  const now = useMinuteClock(hasRunningRuns);
   const [query, setQuery] = useState('');
+  const [tab, setTab] = useState<BotsTab>('personal');
 
-  let body: ReactNode;
-  if (loading) {
-    body = (
-      <div aria-busy className="flex justify-center py-16">
-        <Loading className="size-5" />
-      </div>
-    );
-  } else if (error) {
-    body = (
-      <ErrorState
-        size="sm"
-        className="py-16"
-        title={t('home.loadFailed')}
-        description={t('home.loadFailedDescription')}
-        action={
-          <Button variant="outline" size="sm" onClick={onRetry}>
-            {t('tryAgain')}
-          </Button>
-        }
-      />
-    );
-  } else if (bots.length === 0) {
-    body = (
-      <div className="flex flex-col items-center gap-6 px-3 pt-4 pb-16">
-        <EmptyState
-          media={<EmptyArt icon={RobotIcon} />}
-          title={t('home.emptyTitle')}
-          description={t('home.emptyDescription')}
+  const personal = useMemo(() => botsInTab(bots, 'personal'), [bots]);
+  const team = useMemo(() => botsInTab(bots, 'team'), [bots]);
+  const needle = query.trim().toLowerCase();
+  const shownPersonal = useMemo(
+    () => (needle ? personal.filter((bot) => botMatches(bot, needle)) : personal),
+    [personal, needle],
+  );
+  const shownTeam = useMemo(
+    () => (needle ? team.filter((bot) => botMatches(bot, needle)) : team),
+    [team, needle],
+  );
+  const runsByBot = useMemo(() => {
+    const map = new Map<string, BotRun[]>();
+    if (!runs.data) return map;
+    for (const group of groupRunsByBot(runs.data)) {
+      map.set(group.botId, group.runs);
+    }
+    return map;
+  }, [runs.data]);
+  // Cards never read an unanswered Tasks read as "nothing here".
+  const activityPending = !runs.data && runs.isLoading;
+  const activityFailed = !runs.data && runs.isError;
+
+  const grid = (list: Bot[]) => (
+    // Cards stretch to their row's height (the grid's default), so a row of cards is one height.
+    <div className={GRID_CLASSNAME}>
+      {list.map((bot) => (
+        <BotHomeCard
+          key={bot.bot_id}
+          projectId={projectId}
+          bot={bot}
+          runs={runsByBot.get(bot.bot_id) ?? EMPTY_RUNS}
+          now={now}
+          activityPending={activityPending}
+          activityFailed={activityFailed}
+        />
+      ))}
+    </div>
+  );
+
+  const bodyOf = (which: BotsTab): ReactNode => {
+    if (loading) {
+      return (
+        <div aria-busy className="flex justify-center py-16">
+          <Loading className="size-5" />
+        </div>
+      );
+    }
+    if (error) {
+      return (
+        <ErrorState
+          size="sm"
+          className="py-16"
+          title={t('home.loadFailed')}
+          description={t('home.loadFailedDescription')}
           action={
-            <Button size="sm" className="gap-1.5" onClick={() => onCreate()}>
-              <PlusIcon />
-              {t('newBot')}
+            <Button variant="outline" onClick={onRetry}>
+              {t('tryAgain')}
             </Button>
           }
         />
-        <TemplateShortcuts onPick={onCreate} />
-      </div>
-    );
-  } else {
-    const needle = query.trim().toLowerCase();
-    const sorted = sortBots(bots).filter(
-      (bot) => !needle || `${bot.name} ${bot.description ?? ''}`.toLowerCase().includes(needle),
-    );
-    body = sorted.length === 0 ? (
-      <CatalogNoMatch query={query} />
-    ) : (
-      <div className="space-y-8">
-        {GROUP_ORDER.map((group) => {
-          const groupBots = sorted.filter((bot) => groupOf(bot) === group);
-          if (groupBots.length === 0) return null;
-          const headingId = `bot-home-group-${group}`;
-          return (
-            <section key={group} aria-labelledby={headingId} className="space-y-2">
-              <h2 id={headingId} className="text-foreground flex items-center gap-1.5 text-sm font-medium">
-                {t(`home.groups.${group}`)}
-                <CountBadge count={groupBots.length} />
-              </h2>
-              <div className={GRID_CLASSNAME}>
-                {groupBots.map((bot) => (
-                  <BotHomeCard key={bot.bot_id} projectId={projectId} bot={bot} />
-                ))}
-              </div>
-            </section>
-          );
-        })}
-      </div>
-    );
-  }
+      );
+    }
+    const all = which === 'personal' ? personal : team;
+    const shown = which === 'personal' ? shownPersonal : shownTeam;
+    if (all.length === 0) {
+      return (
+        <div className="flex flex-col items-center gap-6 px-3 pt-4 pb-16">
+          <EmptyState
+            size="sm"
+            media={<BotFacesArt />}
+            title={which === 'personal' ? tHome('emptyPersonalTitle') : tHome('emptyTeamTitle')}
+            description={which === 'personal' ? tHome('emptyPersonalDescription') : tHome('emptyTeamDescription')}
+          />
+        </div>
+      );
+    }
+    if (shown.length === 0) return <CatalogNoMatch query={query} />;
+    return grid(shown);
+  };
 
   return (
     <>
-      <ProjectPageHeader title={t('title')}>
-        {showActions ? (
-          <div aria-hidden={!hasBots || undefined} className={cn('contents', !hasBots && 'invisible')}>
-            <ExpandableSearch
-              value={query}
-              onValueChange={setQuery}
-              label={t('home.search')}
-              size="sm"
-              buttonVariant="outline"
-              className="w-40 sm:w-56"
-            />
-          </div>
-        ) : null}
-        {templatesHref ? (
-          <Button asChild variant="outline" size="sm">
-            <Link href={templatesHref} prefetch>
-              {t('viewTemplates')}
-            </Link>
+      <ProjectPageHeader title={tHome('title')}>
+        {/* While the list loads, Search and New Bot hold their place (hidden), so the header does not move. */}
+        <div aria-hidden={!ready || undefined} className={cn('contents', !ready && 'invisible')}>
+          <ExpandableSearch
+            value={query}
+            onValueChange={setQuery}
+            label={t('home.search')}
+            size="sm"
+            buttonVariant="outline"
+            className="w-40 sm:w-56"
+          />
+        </div>
+        <div aria-hidden={!ready || undefined} className={cn('contents', !ready && 'invisible')}>
+          <Button className="gap-1.5" disabled={!ready} onClick={() => onCreate()}>
+            <PlusIcon />
+            {tHome('createBot')}
           </Button>
-        ) : null}
-        {/* The empty state carries its own New bot: one call to action per screen. */}
-        {showActions ? (
-          <div aria-hidden={!hasBots || undefined} className={cn('contents', !hasBots && 'invisible')}>
-            <Button size="sm" className="gap-1.5" disabled={!hasBots} onClick={() => onCreate()}>
-              <PlusIcon />
-              {t('newBot')}
-            </Button>
-          </div>
-        ) : null}
+        </div>
       </ProjectPageHeader>
       {/* The Apps gallery's column: capped at 7xl, the same gutter, so the grid
           spans the page with the sidebar open or closed. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col px-4 py-6 pb-20 md:px-8">{body}</div>
+        <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col gap-4 px-4 py-6 pb-20 md:px-8">
+          {ready && tasksHref && tasksWaiting > 0 ? (
+            // One line, not a list: the Tasks page groups what needs the caller and what is ready.
+            <p className="text-muted-foreground text-sm">
+              <span className="text-foreground tabular-nums">{tHome('tasksNeedYou', { count: tasksWaiting })}</span>
+              <span aria-hidden> · </span>
+              <Link href={tasksHref} prefetch className="text-foreground underline-offset-4 hover:underline">
+                {tHome('openTasks')}
+              </Link>
+            </p>
+          ) : null}
+          <Tabs value={tab} onValueChange={(value) => setTab(value as BotsTab)} className="gap-4">
+            <TabsList type="secondary" size="sm" aria-label={tHome('tabs')} className="justify-start">
+              <TabsTrigger value="personal" className="gap-1.5 text-xs">
+                {tHome('personal')}
+                <CountBadge count={personal.length} />
+              </TabsTrigger>
+              <TabsTrigger value="team" className="gap-1.5 text-xs">
+                {tHome('team')}
+                <CountBadge count={team.length} />
+              </TabsTrigger>
+            </TabsList>
+            {ready && activityFailed ? (
+              <div className="text-muted-foreground flex items-center gap-2 text-xs">
+                <span>{tHome('activityLoadFailed')}</span>
+                <Button
+                  variant="ghost"
+                  onClick={() => void runs.refetch()}
+                >
+                  {t('tryAgain')}
+                </Button>
+              </div>
+            ) : null}
+            <TabsContent value="personal">{bodyOf('personal')}</TabsContent>
+            <TabsContent value="team">{bodyOf('team')}</TabsContent>
+          </Tabs>
+        </div>
       </div>
     </>
   );
 }
 
-/**
- * One Bot as the Agents page's cover card: the Bot's pixel mark on its own
- * tile, then name, description, and its state with the last update.
- */
-function BotHomeCard({ projectId, bot }: { projectId: string; bot: Bot }) {
-  const locale = useLocale();
-  // Hover or focus starts the Bot's reads (never its chat's POST).
-  const intent = useBotOpenIntent(projectId, bot.bot_id);
-  const href = uiRoutes().bots?.(projectId, bot.bot_id);
-  if (!href) return null;
-  return (
-    <AgentCoverCard
-      slug={botMarkSlug(bot)}
-      href={href}
-      onIntent={intent.onFocus}
-      title={bot.name}
-      description={bot.description}
-      meta={
-        <>
-          <BotRowState bot={bot} />
-          <span className="tabular-nums">{relativeTime(bot.updated_at, locale)}</span>
-        </>
-      }
-    />
-  );
-}
+/** The faces of three templates, the largest in the middle: the empty Bots tab's art, in pixel marks. */
+const FACES = [
+  { index: 3, size: 14, tile: 28 },
+  { index: 0, size: 28, tile: 40 },
+  { index: 9, size: 14, tile: 28 },
+] as const;
 
-/** Under the first-Bot empty state: a few templates that open "New bot" at its form, already filled in. */
-function TemplateShortcuts({ onPick }: { onPick: (templateId: string) => void }) {
-  const t = useTranslations('botPage');
-  const templates = BOT_TEMPLATE_SHORTCUTS.map(findBotTemplate).filter((tpl): tpl is BotTemplate => tpl !== undefined);
+function BotFacesArt() {
   return (
-    <section aria-labelledby="bot-template-shortcuts" className="w-full max-w-md space-y-2">
-      <h2 id="bot-template-shortcuts" className="text-muted-foreground px-3 text-xs font-medium">
-        {t('home.templates')}
-      </h2>
-      <ul className="divide-border border-border bg-background divide-y overflow-hidden rounded-md border">
-        {templates.map((template) => {
-          const TemplateIcon = template.icon;
-          return (
-            <li key={template.id}>
-              <button
-                type="button"
-                className="focus-visible:ring-ring duration-fast hover:bg-hover flex h-11 w-full items-center gap-3 px-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset"
-                onClick={() => onPick(template.id)}
-              >
-                <span className={LEAD}>
-                  <TemplateIcon className="text-muted-foreground size-4" />
-                </span>
-                <span className="text-foreground shrink-0 truncate text-sm">{template.name}</span>
-                <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">{template.tagline}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+    <span aria-hidden className="flex items-center gap-1.5">
+      {FACES.map(({ index, size, tile }) => {
+        const face = BOT_TEMPLATES[index % BOT_TEMPLATES.length];
+        return face ? <PixelMarkTile key={index} slug={botTemplateMarkSlug(face)} size={size} tile={tile} /> : null;
+      })}
+    </span>
   );
 }

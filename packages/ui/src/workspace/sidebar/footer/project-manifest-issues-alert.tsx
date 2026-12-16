@@ -77,7 +77,7 @@ export function ProjectManifestIssuesAlertView({
         <ManifestIssueList health={health} />
       </SidebarAlertBody>
       <SidebarAlertActions>
-        <Button size="sm" className="w-full" disabled={pending} onClick={onFix}>
+        <Button className="w-full" disabled={pending} onClick={onFix}>
           {pending ? <Loading className="size-3.5 shrink-0" /> : null}
           <span className="truncate">{myKortix ? t('fix') : t('fixInSession')}</span>
         </Button>

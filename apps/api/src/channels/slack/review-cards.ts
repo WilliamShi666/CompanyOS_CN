@@ -58,7 +58,7 @@ function escapeMrkdwn(s: string): string {
 
 /** The primary CTA label per kind, in plain language. */
 function primaryLabel(kind: ReviewCardItem['kind']): string {
-  if (kind === 'change') return 'Ship it';
+  if (kind === 'change') return 'Merge';
   if (kind === 'decision') return 'Answer';
   return 'Approve';
 }

@@ -135,8 +135,9 @@ describe('managed skills drift', () => {
     expect(commands.has('skills')).toBe(true);
     const unknown: string[] = [];
     for (const file of SKILL_FILES) {
-      // One space after `kortix`: a wider gap is a table column, not a command.
-      for (const m of file.text.matchAll(/(?<![\w./@$-])kortix ([a-z][a-z0-9-]*)(?![\w:])/g)) {
+      // One space after `kortix`: a wider gap is a table column, not a command. A dotted
+      // name (`kortix memory.me.agent.get`) is an API operation id the CLI runs as is.
+      for (const m of file.text.matchAll(/(?<![\w./@$-])kortix ([a-z][a-z0-9-]*)(?![\w:]|\.[a-z])/g)) {
         if (!commands.has(m[1])) unknown.push(`${file.path}:${lineOf(file.text, m.index)} kortix ${m[1]}`);
       }
     }

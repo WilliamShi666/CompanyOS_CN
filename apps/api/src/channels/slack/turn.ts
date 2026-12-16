@@ -1149,6 +1149,7 @@ const THREAD_FOLLOW_UP_SOURCES: ReadonlySet<string> = new Set([
   'system:connector-connected',
   'system:browser-request',
   'system:auto-recovery',
+  'system:session-resize',
 ]);
 
 /** The turn a channel relay ends, named by its wire message id, and how to read its prompt source. */

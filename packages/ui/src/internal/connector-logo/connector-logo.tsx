@@ -20,11 +20,11 @@ import {
 export type { ConnectorLogoSource } from './connector-logo-source';
 
 const TILE = {
-  xs: 'size-5 rounded-sm',
-  sm: 'size-6 rounded-sm',
-  md: 'size-8 rounded-md',
-  lg: 'size-9 rounded-md',
-  xl: 'size-14 rounded-xl',
+  xs: 'size-5 rounded-md',
+  sm: 'size-6 rounded-md',
+  md: 'size-8 rounded-lg',
+  lg: 'size-9 rounded-lg',
+  xl: 'size-14 rounded-2xl',
 } as const;
 
 const MARK = { xs: 'size-3', sm: 'size-3.5', md: 'size-4', lg: 'size-5', xl: 'size-7' } as const;
@@ -39,6 +39,22 @@ const DARK_LOGO_TILE = 'dark:bg-white';
 const DARK_LOGO_INSET = { xs: 'dark:p-px', sm: 'dark:p-0.5', md: 'dark:p-0.5', lg: 'dark:p-1', xl: 'dark:p-1.5' } as const;
 
 export type ConnectorLogoSize = keyof typeof TILE;
+
+/**
+ * Catalogue logos drawn as one near-black shape. Bare on the dark theme they
+ * vanish, so they invert there (GitHub's mark turns white, as GitHub draws it
+ * on dark). The browser cannot read the pixels of these cross-origin images,
+ * so this is a list, not a measurement: add a slug when a new dark mark shows up.
+ */
+const DARK_MONO_LOGOS: ReadonlySet<string> = new Set([
+  'github', 'notion', 'vercel', 'cursor', 'cal', 'calcom', 'render', 'wordpress', 'threads', 'nextjs', 'railway',
+]);
+
+function isDarkMonoLogo(slug: string | null | undefined, src: string): boolean {
+  const fromUrl = /logos\.composio\.dev\/api\/([^/?#]+)/.exec(src)?.[1];
+  const key = (fromUrl ? decodeURIComponent(fromUrl) : (slug ?? '')).toLowerCase().replace(/^composio:/, '');
+  return DARK_MONO_LOGOS.has(key);
+}
 
 /**
  * The marks of the Kortix-built connectors, as their channel banners draw
@@ -105,7 +121,8 @@ function MarkTile({
  *
  * `bare` draws the logo alone, with no tile behind it in either theme: the
  * mark or image fills the box with no inset. For a row whose own surface is
- * the ground (the colleague access card).
+ * the ground (the colleague access card). A near-black single-colour logo
+ * inverts on the dark theme (`DARK_MONO_LOGOS`) so it never disappears.
  */
 export function ConnectorLogo({
   source,
@@ -153,7 +170,12 @@ export function ConnectorLogo({
         decoding="async"
         referrerPolicy="no-referrer"
         draggable={false}
-        className={cn('size-full object-contain select-none', !bare && TILE[size], !bare && DARK_LOGO_INSET[size])}
+        className={cn(
+          'size-full object-contain select-none',
+          !bare && TILE[size],
+          !bare && DARK_LOGO_INSET[size],
+          bare && isDarkMonoLogo(source.slug, logo.src) && 'dark:invert',
+        )}
         onError={() => setFailedUrl(logo.src)}
       />
     </span>

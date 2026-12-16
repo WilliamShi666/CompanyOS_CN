@@ -59,7 +59,7 @@ import { type AccountGroup, createGroup, deleteGroup, listGroups } from '@/lib/i
 
 /** A Linear list row: flat on the page, a hover fill, no border or card.
  *  Overrides `AccessRow`'s card dialect through its `className`. */
-const FLAT_ROW_CLASS = 'hover:bg-hover rounded-md border-0 bg-transparent px-3 py-2';
+const FLAT_ROW_CLASS = 'hover:bg-hover rounded-lg border-0 bg-transparent px-3 py-2';
 
 interface GroupsTabProps {
   accountId: string;
@@ -196,14 +196,14 @@ function GroupsList({
   const createAction =
     canCreate && settled && !upsellOnly ? (
       rbacEnabled ? (
-        <Button onClick={() => setCreateOpen(true)} size="sm" variant="secondary" className="gap-1.5">
+        <Button onClick={() => setCreateOpen(true)} variant="secondary" className="gap-1.5">
           <PlusIcon className="size-4" />
           {tHardcodedUi.raw('i18nComplete.texte3c4877576de')}
         </Button>
       ) : (
         <Hint label={RBAC_UPSELL_MESSAGE} side="top" className="max-w-xs">
           <span className="inline-flex">
-            <Button size="sm" variant="secondary" className="gap-1.5" disabled>
+            <Button variant="secondary" className="gap-1.5" disabled>
               <PlusIcon className="size-4" />
               {tHardcodedUi.raw('i18nComplete.texte3c4877576de')}
             </Button>
@@ -249,7 +249,7 @@ function GroupsList({
           title={tHardcodedUi.raw('i18nComplete.textab76ead329cc')}
           description={(groupsQuery.error as Error)?.message}
           action={
-            <Button variant="outline" size="sm" onClick={() => groupsQuery.refetch()}>
+            <Button variant="outline" onClick={() => groupsQuery.refetch()}>
               {tHardcodedUi.raw('i18nComplete.text942087cc2d41')}
             </Button>
           }
@@ -259,7 +259,7 @@ function GroupsList({
       {groupsQuery.isLoading && (
         <div className="space-y-1">
           {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-11 w-full rounded-md" />
+            <Skeleton key={i} className="h-11 w-full rounded-lg" />
           ))}
         </div>
       )}
@@ -404,7 +404,7 @@ function CreateGroupDialog({
         onOpenChange(next);
       }}
     >
-      <ModalContent className="sm:max-w-md">
+      <ModalContent className="lg:max-w-md">
         <ModalHeader>
           <ModalTitle>{tHardcodedUi.raw('i18nComplete.texte3c4877576de')}</ModalTitle>
           <ModalDescription>
@@ -450,8 +450,7 @@ function CreateGroupDialog({
           <ModalFooter className="sm:justify-between">
             <Button
               type="button"
-              variant="outline-ghost"
-              size="sm"
+              variant="outline"
               onClick={() => onOpenChange(false)}
               disabled={createMutation.isPending}
             >
@@ -459,7 +458,6 @@ function CreateGroupDialog({
             </Button>
             <Button
               type="submit"
-              size="sm"
               disabled={!name.trim() || createMutation.isPending}
               className="gap-1.5"
             >

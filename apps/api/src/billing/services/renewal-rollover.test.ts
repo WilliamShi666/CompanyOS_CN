@@ -180,7 +180,7 @@ describe('monthly renewal on the credits plan', () => {
 
   test('a period already renewed is skipped', async () => {
     subscription = sub(CREDITS_PRICE, 10_000);
-    account = { accountId: 'acct-1', tier: 'credits', planMonthlyUsd: '100', lastRenewalPeriodStart: 1_900_000_000 };
+    account = { accountId: 'acct-1', tier: 'credits', planMonthlyUsd: '100', lastRenewalPeriodStart: 1_900_000_000, lastProcessedInvoiceId: 'in_cycle' };
 
     await processStripeWebhook('{}', 'sig');
 

@@ -3,12 +3,13 @@
 import { useLocale, useTranslations } from '@/i18n/use-translations';
 import type { ProjectGoal } from '@kortix/sdk';
 import { useProjectConfig, useProjectGoals } from '@kortix/sdk/react';
-import { useUiViewerId } from '@kortix/ui';
+import { cn, useUiViewerId } from '@kortix/ui';
 import { Button } from '@kortix/ui/button';
 import { CountBadge } from '@kortix/ui/count-badge';
 import { EmptyArt } from '@kortix/ui/empty-art';
 import { EmptyState } from '@kortix/ui/empty-state';
 import { ErrorState } from '@kortix/ui/error-state';
+import { Hint } from '@kortix/ui/hint';
 import { InputGroupSearch, InputGroupSearchClear, InputGroupSearchIcon, InputGroupSearchInput } from '@kortix/ui/input-group';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { SortMenu, useStoredSort } from '@kortix/ui/sort-menu';
@@ -24,7 +25,7 @@ import {
   goalPaused,
   goalProgress,
   GoalStatusIcon,
-  ProjectPageHeader,
+  SidebarToggle,
   spaceFilterLabel,
   SpaceFilterTabs,
   spaceScope,
@@ -35,14 +36,21 @@ import {
   useSpacesEnabled,
 } from '@kortix/ui/workspace';
 import { MagnifyingGlassIcon, PlusIcon, TargetIcon } from '@phosphor-icons/react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { GoalStarter } from './goal-starter';
-import { NewGoalModal } from './new-goal-modal';
+
+const NewGoalModal = dynamic(
+  () => import('./new-goal-modal').then((m) => m.NewGoalModal),
+  { ssr: false },
+);
 
 type GoalSort = 'activity' | 'name' | 'created';
 const GOAL_SORTS: GoalSort[] = ['activity', 'name', 'created'];
+/** The page column, as on the Artifacts page: the title, the sticky toolbar and the list share its edges. */
+const PAGE = 'mx-auto w-full max-w-5xl px-4 md:px-10';
 
 /** Goals in the picked order; each group below keeps it. */
 function sortGoals(goals: ProjectGoal[], sort: GoalSort): ProjectGoal[] {
@@ -73,13 +81,17 @@ export function GoalsPage({ projectId }: { projectId: string }) {
   // A goal sits in its bound space, else its agent's space, else Project-wide.
   // Spaces are Work in progress: with `chat` off every goal is project-wide.
   const spacesOn = useSpacesEnabled(projectId);
-  const { spaces, groups, spaceOf } = spaceScope(
-    goals.data ?? [],
-    config,
-    spacesOn,
-    (goal: ProjectGoal) => goal.goal,
+  const { spaces, groups, spaceOf } = useMemo(
+    () =>
+      spaceScope(
+        goals.data ?? [],
+        config,
+        spacesOn,
+        (goal: ProjectGoal) => goal.goal,
+      ),
+    [goals.data, config, spacesOn],
   );
-  const labels = new Map(groups.map((group) => [group.name, group.label]));
+  const labels = useMemo(() => new Map(groups.map((group) => [group.name, group.label])), [groups]);
   const [space, setSpace] = useSpaceFilter(projectId);
   const viewerId = useUiViewerId();
   const [mine, setMine] = useState(false);
@@ -103,6 +115,42 @@ export function GoalsPage({ projectId }: { projectId: string }) {
     router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }, [askedNew, pathname, router, searchParams]);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
+  const now = useGoalClock();
+  // Search folds into its icon, as on the Artifacts page; "/" opens it from anywhere on the page.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
+  const showSearch = searchOpen || !!search;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
+      event.preventDefault();
+      setSearchOpen(true);
+      requestAnimationFrame(() => searchRef.current?.focus());
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  // The toolbar sticks under the scrolled-away title; its hairline shows only once it sticks.
+  // Cache title height via ResizeObserver so scroll events never force synchronous layout.
+  const [stuck, setStuck] = useState(false);
+  const titleRef = useRef<HTMLDivElement>(null);
+  const titleHeightRef = useRef(0);
+  useEffect(() => {
+    const el = titleRef.current;
+    if (!el) return;
+    titleHeightRef.current = el.offsetHeight;
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const h = entries[0]?.borderBoxSize?.[0]?.blockSize ?? el.offsetHeight;
+      titleHeightRef.current = h;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const [sort, setSort] = useStoredSort<GoalSort>('kortix:goals-sort', GOAL_SORTS, 'activity');
   const tSort = useTranslations('listSort');
   const tCommon = useTranslations('common');
@@ -111,32 +159,49 @@ export function GoalsPage({ projectId }: { projectId: string }) {
     name: tSort('name'),
     created: tSort('created'),
   };
-  const query = search.trim().toLowerCase();
-  const all = sortGoals(
-    (goals.data ?? []).filter(
-      (goal) =>
-        (space === ALL_SPACES || spaceOf(goal) === space) &&
-        (!mine || goalAssignedTo(goal, viewerId)) &&
-        (!query ||
-          goal.record.title.toLowerCase().includes(query) ||
-          goal.record.summary.toLowerCase().includes(query)),
-    ),
-    sort,
-  );
+  const query = deferredSearch.trim().toLowerCase();
+  const { all, needsYou, attention, paused, working, closed } = useMemo(() => {
+    const filtered = sortGoals(
+      (goals.data ?? []).filter(
+        (goal) =>
+          (space === ALL_SPACES || spaceOf(goal) === space) &&
+          (!mine || goalAssignedTo(goal, viewerId)) &&
+          (!query ||
+            goal.record.title.toLowerCase().includes(query) ||
+            goal.record.summary.toLowerCase().includes(query)),
+      ),
+      sort,
+    );
+    const needsYouBucket: ProjectGoal[] = [];
+    const attentionBucket: ProjectGoal[] = [];
+    const pausedBucket: ProjectGoal[] = [];
+    const workingBucket: ProjectGoal[] = [];
+    const closedBucket: ProjectGoal[] = [];
+    for (const g of filtered) {
+      const isClosed = g.health.state === 'closed';
+      const isNeedsYou = goalNeedsYou(g);
+      const isAttention = goalNeedsAttention(g);
+      const isPaused = goalPaused(g);
+      if (isNeedsYou) needsYouBucket.push(g);
+      if (isAttention) attentionBucket.push(g);
+      if (isPaused) pausedBucket.push(g);
+      if (isClosed) closedBucket.push(g);
+      if (!isClosed && !isNeedsYou && !isAttention && !isPaused) workingBucket.push(g);
+    }
+    return {
+      all: filtered,
+      needsYou: needsYouBucket,
+      attention: attentionBucket,
+      paused: pausedBucket,
+      working: workingBucket,
+      closed: closedBucket,
+    };
+  }, [goals.data, space, spaceOf, mine, viewerId, query, sort]);
   const spaceLabel = (goal: ProjectGoal) =>
     spacesOn && space === ALL_SPACES ? labels.get(spaceOf(goal)) : undefined;
-  const needsYou = all.filter(goalNeedsYou);
-  const attention = all.filter(goalNeedsAttention);
-  const paused = all.filter(goalPaused);
-  const working = all.filter(
-    (g) =>
-      g.health.state !== 'closed' && !goalNeedsYou(g) && !goalNeedsAttention(g) && !goalPaused(g),
-  );
-  const closed = all.filter((g) => g.health.state === 'closed');
   const hasGoals = (goals.data ?? []).length > 0;
   const newGoal = (
     <Button
-      size="sm"
       className="gap-1.5"
       onClick={() => setCreating(true)}
       data-testid="goals-new"
@@ -147,29 +212,116 @@ export function GoalsPage({ projectId }: { projectId: string }) {
   );
 
   return (
-    <div className="flex h-svh flex-col overflow-hidden">
-      <ProjectPageHeader title={t('title')}>
-        {hasGoals ? (
-          <>
-            <SortMenu
-              value={sort}
-              onValueChange={setSort}
-              options={GOAL_SORTS.map((mode) => ({ value: mode, label: sortLabel[mode] }))}
-              label={tSort('sortBy', { mode: sortLabel[sort] })}
-            />
-            {newGoal}
-          </>
-        ) : null}
-      </ProjectPageHeader>
-      <NewGoalModal projectId={projectId} open={creating} onOpenChange={setCreating} />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col gap-8 px-4 py-6 pb-20 md:px-8">
+    // The Artifacts page's frame: the title scrolls away, the toolbar under it sticks, and the
+    // sidebar opener floats in the top-left corner while the sidebar is hidden.
+    <div className="relative flex h-svh flex-col overflow-hidden">
+      <div className="absolute start-3 top-2 z-20">
+        <SidebarToggle />
+      </div>
+      {creating ? (
+        <NewGoalModal projectId={projectId} open={creating} onOpenChange={setCreating} />
+      ) : null}
+      <div
+        className="min-h-0 flex-1 overflow-y-auto"
+        onScroll={(event) => {
+          const next = event.currentTarget.scrollTop > titleHeightRef.current;
+          setStuck((prev) => (prev === next ? prev : next));
+        }}
+      >
+        <div ref={titleRef} className={cn(PAGE, 'pt-14 pb-1')}>
+          <h1 className="text-foreground text-2xl font-medium tracking-tight">{t('title')}</h1>
+        </div>
+        <div
+          data-stuck={stuck || undefined}
+          className="group/bar bg-background data-[stuck]:border-border sticky top-0 z-10 border-b border-transparent transition-colors duration-(--duration-fast)"
+        >
+          {/* One row when it fits; a phone wraps the tools under the tabs. Narrow and stuck, the
+              bar starts after the floating sidebar opener. */}
+          <div
+            className={cn(
+              PAGE,
+              'flex min-h-12 items-center max-sm:flex-wrap gap-x-3 gap-y-1.5 py-2 max-md:group-data-[stuck]/bar:ps-12',
+            )}
+          >
+            {hasGoals ? (
+              <Tabs
+                value={mine ? 'mine' : 'all'}
+                onValueChange={(value) => setMine(value === 'mine')}
+                className={cn('min-w-0 shrink-[4]', showSearch && 'max-sm:hidden')}
+              >
+                <div className="[scrollbar-width:none] overflow-x-auto">
+                  <TabsList type="secondary" size="sm" aria-label={t('assignedToMe')} className="w-max">
+                    <TabsTrigger value="all">{t('allGoals')}</TabsTrigger>
+                    <TabsTrigger value="mine">{t('assignedToMe')}</TabsTrigger>
+                  </TabsList>
+                </div>
+              </Tabs>
+            ) : null}
+            {hasGoals ? (
+              <div className={cn('ms-auto flex min-w-0 items-center gap-1', showSearch && 'max-sm:w-full')}>
+                {/* From `sm` up the row never wraps: the tabs give way first (and scroll), then the field, down to its floor. */}
+                {showSearch ? (
+                  <InputGroupSearch className="w-full min-w-28 sm:w-56">
+                    <InputGroupSearchIcon>
+                      <MagnifyingGlassIcon />
+                    </InputGroupSearchIcon>
+                    <InputGroupSearchInput
+                      ref={searchRef}
+                      autoFocus
+                      placeholder={t('search')}
+                      aria-label={t('search')}
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      onBlur={() => setSearchOpen(false)}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Escape') return;
+                        setSearch('');
+                        setSearchOpen(false);
+                        // The field unmounts: focus returns to the button that opened it.
+                        requestAnimationFrame(() => searchButtonRef.current?.focus());
+                      }}
+                      variant="popover"
+                      // 29px (`xs`), the height of the `sm` buttons and tabs beside it; the text stays their 14px.
+                      size="sm"
+                      className="text-sm"
+                    />
+                    {search ? (
+                      <InputGroupSearchClear aria-label={tCommon('clear')} onClick={() => setSearch('')} />
+                    ) : null}
+                  </InputGroupSearch>
+                ) : (
+                  <Hint label={t('search')} side="bottom">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={t('search')}
+                      onClick={() => setSearchOpen(true)}
+                      data-testid="goals-search"
+                      ref={searchButtonRef}
+                    >
+                      <MagnifyingGlassIcon />
+                    </Button>
+                  </Hint>
+                )}
+                <SortMenu
+                  variant="ghost"
+                  value={sort}
+                  onValueChange={setSort}
+                  options={GOAL_SORTS.map((mode) => ({ value: mode, label: sortLabel[mode] }))}
+                  label={tSort('sortBy', { mode: sortLabel[sort] })}
+                />
+                {newGoal}
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className={cn(PAGE, 'flex min-h-full flex-col gap-8 pt-6 pb-20')}>
           {goals.isError ? (
             <ErrorState
               size="sm"
               title={t('loadError')}
               action={
-                <Button size="sm" variant="outline" onClick={() => goals.refetch()}>
+                <Button variant="outline" onClick={() => goals.refetch()}>
                   {t('retry')}
                 </Button>
               }
@@ -177,7 +329,7 @@ export function GoalsPage({ projectId }: { projectId: string }) {
           ) : goals.isLoading ? (
             <div className="flex flex-col gap-2">
               {[0, 1, 2].map((i) => (
-                <Skeleton key={i} className="h-14 w-full rounded-md" />
+                <Skeleton key={i} className="h-14 w-full rounded-lg" />
               ))}
             </div>
           ) : !hasGoals ? (
@@ -201,37 +353,7 @@ export function GoalsPage({ projectId }: { projectId: string }) {
             </section>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Tabs
-                  value={mine ? 'mine' : 'all'}
-                  onValueChange={(value) => setMine(value === 'mine')}
-                >
-                  <TabsList aria-label={t('assignedToMe')}>
-                    <TabsTrigger value="all">{t('allGoals')}</TabsTrigger>
-                    <TabsTrigger value="mine">{t('assignedToMe')}</TabsTrigger>
-                  </TabsList>
-                </Tabs>
-                <SpaceFilterTabs
-                  spaces={spaces}
-                  groups={groups}
-                  value={space}
-                  onValueChange={setSpace}
-                />
-                <InputGroupSearch className="min-w-0 flex-1 sm:w-64 sm:flex-none">
-                  <InputGroupSearchIcon>
-                    <MagnifyingGlassIcon />
-                  </InputGroupSearchIcon>
-                  <InputGroupSearchInput
-                    placeholder={t('search')}
-                    aria-label={t('search')}
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    variant="popover"
-                    size="sm"
-                  />
-                  {search ? <InputGroupSearchClear aria-label={tCommon('clear')} onClick={() => setSearch('')} /> : null}
-                </InputGroupSearch>
-              </div>
+              <SpaceFilterTabs spaces={spaces} groups={groups} value={space} onValueChange={setSpace} />
               {all.length === 0 ? (
                 <EmptyState
                   size="sm"
@@ -247,7 +369,6 @@ export function GoalsPage({ projectId }: { projectId: string }) {
                   }
                   action={
                     <Button
-                      size="sm"
                       variant="outline"
                       onClick={() => {
                         setSearch('');
@@ -265,6 +386,7 @@ export function GoalsPage({ projectId }: { projectId: string }) {
                 title={t('needsYou')}
                 goals={needsYou}
                 spaceLabel={spaceLabel}
+                now={now}
                 countTone="waiting"
               />
               <GoalGroup
@@ -272,24 +394,28 @@ export function GoalsPage({ projectId }: { projectId: string }) {
                 title={t('needsAttention')}
                 goals={attention}
                 spaceLabel={spaceLabel}
+                now={now}
               />
               <GoalGroup
                 projectId={projectId}
                 title={t('working')}
                 goals={working}
                 spaceLabel={spaceLabel}
+                now={now}
               />
               <GoalGroup
                 projectId={projectId}
                 title={t('pausedGroup')}
                 goals={paused}
                 spaceLabel={spaceLabel}
+                now={now}
               />
               <GoalGroup
                 projectId={projectId}
                 title={t('closed')}
                 goals={closed}
                 spaceLabel={spaceLabel}
+                now={now}
               />
             </>
           )}
@@ -304,18 +430,21 @@ function GoalGroup({
   title,
   goals,
   spaceLabel,
+  now,
   countTone = 'neutral',
 }: {
   projectId: string;
   title: string;
   goals: ProjectGoal[];
+  now: number;
   countTone?: 'waiting' | 'neutral';
   /** The space of a row: only while every space is shown. */
   spaceLabel: (goal: ProjectGoal) => string | undefined;
 }) {
   if (goals.length === 0) return null;
   return (
-    <section className="flex flex-col gap-1" aria-label={title}>
+    // `-mx-3`: the rows' text sits on the page edge (the title's); their hover fill reaches past it.
+    <section className="-mx-3 flex flex-col gap-1" aria-label={title}>
       <h2 className="text-muted-foreground flex items-center gap-1.5 px-3 text-xs font-medium">
         {title}
         <CountBadge count={goals.length} tone={countTone} />
@@ -327,6 +456,7 @@ function GoalGroup({
             projectId={projectId}
             goal={goal}
             space={spaceLabel(goal)}
+            now={now}
           />
         ))}
       </ul>
@@ -339,18 +469,19 @@ function GoalGroup({
  * is for, and criteria met. No state chip: the group heading and the sentence
  * already say it.
  */
-function GoalRow({
+const GoalRow = memo(function GoalRow({
   projectId,
   goal,
   space,
+  now,
 }: {
   projectId: string;
   goal: ProjectGoal;
   space?: string;
+  now: number;
 }) {
   const t = useTranslations('goals');
   const locale = useLocale();
-  const now = useGoalClock();
   const stateText = useGoalStateText();
   const personOf = useGoalPerson(projectId);
   const viewerId = useUiViewerId();
@@ -371,10 +502,10 @@ function GoalRow({
   ].filter(Boolean);
 
   return (
-    <li>
+    <li className="[content-visibility:auto] [contain-intrinsic-size:auto_56px]">
       <Link
         href={goalHref(projectId, goal) ?? '#'}
-        className="hover:bg-hover flex items-start gap-3 rounded-md px-3 py-2.5"
+        className="hover:bg-hover flex items-start gap-3 rounded-lg px-3 py-2.5"
         data-testid="goal-row"
       >
         <GoalStatusIcon
@@ -399,4 +530,4 @@ function GoalRow({
       </Link>
     </li>
   );
-}
+});

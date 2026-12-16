@@ -67,7 +67,6 @@ export function ChromeConnectionsTab() {
         action={
           list.length > 0 ? (
             <Button
-              size="sm"
               variant="secondary"
               className="gap-1.5"
               onClick={() => setConnectOpen(true)}
@@ -81,14 +80,14 @@ export function ChromeConnectionsTab() {
 
       {connections.isPending ? (
         <div className="space-y-2">
-          <Skeleton className="h-24 rounded-md" />
+          <Skeleton className="h-24 rounded-lg" />
         </div>
       ) : connections.isError ? (
         <ErrorState
           size="sm"
           title={t('loadFailed')}
           action={
-            <Button variant="outline" size="sm" onClick={() => connections.refetch()}>
+            <Button variant="outline" onClick={() => connections.refetch()}>
               {t('retry')}
             </Button>
           }
@@ -142,7 +141,7 @@ function ChromeEmptyTab() {
       ) : null}
       <ChromeMock />
       {unsupported ? null : (
-        <div className="bg-popover flex flex-col gap-5 rounded-md border px-4 py-5">
+        <div className="bg-popover flex flex-col gap-5 rounded-lg border px-4 py-5">
           <ChromeConnectSteps state={state} showActions={false} />
         </div>
       )}
@@ -206,7 +205,7 @@ function ChromeRow({ chrome, displayName }: { chrome: ChromeConnection; displayN
                   type="button"
                   aria-label={t('rename', { name: displayName })}
                   title={displayName}
-                  className="focus-visible:ring-ring/50 -mx-1 flex min-w-0 items-center gap-1.5 rounded-sm px-1 text-left outline-none focus-visible:ring-3"
+                  className="focus-visible:ring-ring/50 -mx-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 text-left outline-none focus-visible:ring-3"
                   onClick={() => setDraft(chrome.name)}
                 >
                   <span className="truncate text-sm font-medium">{displayName}</span>
@@ -237,10 +236,17 @@ function ChromeRow({ chrome, displayName }: { chrome: ChromeConnection; displayN
               {sessions > 0 ? t('usedBy', { count: sessions }) : ''}
             </InlineMeta>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => setConfirmOpen(true)}>
+          <Button variant="ghost" onClick={() => setConfirmOpen(true)}>
             {t('disconnect')}
           </Button>
         </div>
+        {chrome.updateRequired ? (
+          <div className="px-4 pb-3">
+            <Alert variant="warning">
+              <AlertDescription>{t('updateRequired')}</AlertDescription>
+            </Alert>
+          </div>
+        ) : null}
 
         <SettingsRow label={t('access.label')} description={t('access.description')}>
           <Select
@@ -248,7 +254,7 @@ function ChromeRow({ chrome, displayName }: { chrome: ChromeConnection; displayN
             disabled={update.isPending}
             onValueChange={(value) => save({ accessMode: value as ChromeAccessMode })}
           >
-            <SelectTrigger size="sm" className="w-44" aria-label={t('access.label')}>
+            <SelectTrigger className="w-44" aria-label={t('access.label')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -266,7 +272,7 @@ function ChromeRow({ chrome, displayName }: { chrome: ChromeConnection; displayN
             disabled={update.isPending}
             onValueChange={(value) => save({ tabScope: value as ChromeTabScope })}
           >
-            <SelectTrigger size="sm" className="w-44" aria-label={t('scope.label')}>
+            <SelectTrigger className="w-44" aria-label={t('scope.label')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

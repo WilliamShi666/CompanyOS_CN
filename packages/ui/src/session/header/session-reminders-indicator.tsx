@@ -209,7 +209,7 @@ export function SessionRemindersIndicator({ runtimeSessionId }: { runtimeSession
     return (
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         aria-label={t('chipLabel', { count: activeCount })}
         className="relative"
         data-testid="session-reminders-chip"
@@ -235,7 +235,7 @@ export function SessionRemindersIndicator({ runtimeSessionId }: { runtimeSession
         <PopoverTrigger asChild>
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label={t('chipLabel', { count: activeCount })}
             className="relative"
             data-testid="session-reminders-chip"
@@ -251,7 +251,7 @@ export function SessionRemindersIndicator({ runtimeSessionId }: { runtimeSession
               {activeCount > 0 ? <CountBadge count={activeCount} tone="reminder" /> : null}
             </h3>
             {manageHref ? (
-              <Button asChild variant="ghost" size="xs" className="text-muted-foreground -mr-2.5">
+              <Button asChild variant="ghost" className="text-muted-foreground -mr-2.5">
                 <HoverPrefetchLink href={manageHref} onClick={() => setOpen(false)}>
                   {t('cardManage')}
                 </HoverPrefetchLink>
@@ -275,7 +275,7 @@ export function SessionRemindersIndicator({ runtimeSessionId }: { runtimeSession
                     }}
                     className={cn(
                       REMINDER_ROW_GRID,
-                      'hover:bg-hover focus-visible:ring-ring data-active:bg-hover rounded-lg px-2.5 py-1.5 outline-none focus-visible:ring-2',
+                      'hover:bg-hover focus-visible:ring-ring data-active:bg-hover rounded-xl px-2.5 py-1.5 outline-none focus-visible:ring-2',
                     )}
                   >
                     <ReminderRowCells reminder={reminder} view={v} />
@@ -283,7 +283,7 @@ export function SessionRemindersIndicator({ runtimeSessionId }: { runtimeSession
                     <span className="col-start-3 row-span-2 row-start-1 hidden items-center pointer-coarse:flex">
                       <Button
                         variant="ghost"
-                        size="icon-sm"
+                        size="icon"
                         aria-label={v.pauseLabel}
                         disabled={controls.pending}
                         onClick={() => controls.setEnabled(reminder, v.paused)}
@@ -292,7 +292,7 @@ export function SessionRemindersIndicator({ runtimeSessionId }: { runtimeSession
                       </Button>
                       <Button
                         variant="ghost"
-                        size="icon-sm"
+                        size="icon"
                         aria-label={t('remove')}
                         onClick={() => controls.requestRemove(reminder)}
                       >

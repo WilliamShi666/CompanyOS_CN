@@ -72,7 +72,7 @@ export function WalkTabs({
           aria-selected={i === selected}
           tabIndex={i === selected ? 0 : -1}
           onClick={() => pick(i)}
-          className="text-muted-foreground hover:text-foreground aria-selected:bg-background aria-selected:text-foreground outline-ring duration-normal aria-selected:border-border flex items-center gap-2 rounded-md border border-transparent px-3 py-1.5 text-sm transition-colors ease-out focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="text-muted-foreground hover:text-foreground aria-selected:bg-background aria-selected:text-foreground outline-ring duration-normal aria-selected:border-border flex items-center gap-2 rounded-lg border border-transparent px-3 py-1.5 text-sm transition-colors ease-out focus-visible:outline-2 focus-visible:outline-offset-2"
         >
           <span className="font-mono text-xs tabular-nums">{i + 1}</span>
           {s.label}

@@ -232,7 +232,7 @@ export function ConnectorIntakeView({
           <BannerAlert variant="destructive" ><BannerAlertMedia>{<WarningIcon weight="fill" />}</BannerAlertMedia><BannerAlertTitle>{error}</BannerAlertTitle></BannerAlert>
         ) : null
       ) : connected ? (
-        <div className="bg-muted flex items-center gap-3 rounded-md px-4 py-3">
+        <div className="bg-muted flex items-center gap-3 rounded-lg px-4 py-3">
           <ConnectorAppMark name={app} iconUrl={info?.icon_url ?? null} size="md" />
           <div className="min-w-0">
             <p className="text-foreground truncate text-sm font-medium" data-testid="connector-intake-connected-as">
@@ -243,7 +243,7 @@ export function ConnectorIntakeView({
         </div>
       ) : opened ? (
         <div className="space-y-3">
-          <div className="bg-muted flex items-center gap-3 rounded-md px-4 py-3">
+          <div className="bg-muted flex items-center gap-3 rounded-lg px-4 py-3">
             <Loading className="size-4 shrink-0" />
             <p className="text-foreground text-sm">{fill(copy.waiting, { app })}</p>
           </div>
@@ -259,7 +259,7 @@ export function ConnectorIntakeView({
               </Button>
             </div>
           ) : (
-            <Button variant="outline-ghost" className="w-full" onClick={onConnect}>
+            <Button variant="outline" className="w-full" onClick={onConnect}>
               <ArrowSquareOutIcon className="size-4" />
               {copy.reopen}
             </Button>

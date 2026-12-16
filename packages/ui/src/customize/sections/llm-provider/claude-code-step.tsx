@@ -60,10 +60,10 @@ export function ClaudeCodeStep({
 
   return (
     <div className="space-y-4" data-provider-claude-code="">
-      <ol className="bg-muted/60 divide-border divide-y rounded-lg px-4">
+      <ol className="bg-muted/60 divide-border divide-y rounded-xl px-4">
         <ClaudeStep number={1} title={t('stepApproveTitle')} description={t('stepApproveDescription')}>
           {url ? (
-            <Button size="sm" variant="secondary" className="gap-1.5" asChild>
+            <Button variant="secondary" className="gap-1.5" asChild>
               <a href={url} target="_blank" rel="noopener noreferrer">
                 {tSheet('openLink', { host: hostOf(url) })}
                 <ArrowSquareOutIcon className="shrink-0" />
@@ -129,7 +129,7 @@ function ClaudeStep({
     <li className="flex gap-3 py-3">
       <span
         aria-hidden
-        className="bg-background text-muted-foreground flex size-6 shrink-0 items-center justify-center rounded-sm text-xs font-medium tabular-nums"
+        className="bg-background text-muted-foreground flex size-6 shrink-0 items-center justify-center rounded-md text-xs font-medium tabular-nums"
       >
         {number}
       </span>
