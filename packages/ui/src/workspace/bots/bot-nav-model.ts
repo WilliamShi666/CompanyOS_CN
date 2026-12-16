@@ -52,11 +52,20 @@ export function ownBotCount(
 
 /**
  * Whether the sidebar draws the `chat` layout (the Spaces list). With
- * `kortix_bot` on the sidebar has one layout, and `/chat` and `/dm/<agent>`
+ * `kortix_v2_ux` on the sidebar has one layout, and `/chat` and `/dm/<agent>`
  * open the Bot instead, so `chat` no longer changes the sidebar.
  */
 export function chatSidebarLayout(flags: { chat: boolean; kortixBot: boolean }): boolean {
   return flags.chat && !flags.kortixBot;
+}
+
+/**
+ * Whether the sidebar lists sessions (Spaces, Pinned, Sessions). With
+ * `kortix_v2_ux` on, or while that flag still loads, it does not: the sidebar
+ * is Review, Agents and Channels, and New session stays its first row. Pure.
+ */
+export function sidebarShowsSessionList(flags: { kortixBot: boolean; kortixBotLoading: boolean }): boolean {
+  return !flags.kortixBot && !flags.kortixBotLoading;
 }
 
 /** The Tasks row's count: the caller's open tasks that need them, plus the ones ready for their review. */
@@ -80,7 +89,7 @@ export function botRowSignal(
 }
 
 /**
- * The Bot an agent's chat route opens with `kortix_bot` on: `/chat` (no name:
+ * The Bot an agent's chat route opens with `kortix_v2_ux` on: `/chat` (no name:
  * My Kortix) and `/dm/<agent>` go to that agent's Bot. Every primary agent is
  * a Bot, and a Bot's id is its agent name; My Kortix's legacy name maps to its
  * current one. Null for a blank name. Pure.

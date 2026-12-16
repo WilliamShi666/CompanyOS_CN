@@ -1,6 +1,6 @@
 /**
  * The last message of a person's Bot chat, for the sidebar row, and whether
- * the Bot wrote after the person last read the chat (v1, flag `kortix_bot`).
+ * the Bot wrote after the person last read the chat (v1, flag `kortix_v2_ux`).
  *
  * A chat with a stored DM (`agent_chat_messages`) reads its newest message
  * there (`loadChatMessageTails`), so a post from `kortix board post` or a task

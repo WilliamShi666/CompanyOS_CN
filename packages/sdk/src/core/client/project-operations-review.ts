@@ -76,13 +76,13 @@ export function bindProjectOperationsReview(projectId: string) {
     },
 
     /**
-     * What waits on the caller across the workspace (`kortix_bot` flag):
+     * What waits on the caller across the workspace (`kortix_v2_ux` flag):
      * `{ items, resolved_today, by_bot }`. `{ bot }` keeps one Bot's items.
      */
     needsYou: (options?: P.NeedsYouOptions) => P.getNeedsYou(projectId, options),
 
     /**
-     * Bots (`kortix_bot` flag). v1: a Bot is a primary agent; `bot_id` is its
+     * Bots (`kortix_v2_ux` flag). v1: a Bot is a primary agent; `bot_id` is its
      * slug. `chat(botId)` gets or creates the caller's one-to-one chat; open
      * its `session_id` as a session.
      */
@@ -97,9 +97,11 @@ export function bindProjectOperationsReview(projectId: string) {
       /** @deprecated Bots v1 retired this route (410 bot_route_retired). Kept permanently. */
       unarchive: (botId: string) => P.unarchiveBot(projectId, botId),
       /** The caller's chat with the Bot: `{ session_id, generation, previous_session_ids, member_count }`. */
-      chat: (botId: string) => P.openBotChat(projectId, botId),
+      chat: (botId: string, options?: P.BotChatOpenOptions) => P.openBotChat(projectId, botId, options),
       /** One page of the caller's DM with the Bot, oldest first: `{ messages, has_more }`. `{ before }` reads older ones. */
       messages: (botId: string, options?: P.BotMessageListOptions) => P.listBotMessages(projectId, botId, options),
+      /** Send a person's message to the caller's chat with the Bot: `{ message_id, text, files?, thread_root_id? }` → the stored message. */
+      send: (botId: string, input: P.BotMessageSendInput) => P.sendBotMessage(projectId, botId, input),
       runs: (botId: string) => P.listBotRuns(projectId, botId),
       /** Mark the caller's chat with the Bot read (`unread` turns false). */
       read: (botId: string) => P.markBotRead(projectId, botId),
@@ -137,6 +139,28 @@ export function bindProjectOperationsReview(projectId: string) {
         add: (botId: string, principalType: P.BotMemberPrincipalType, principalId: string) => P.addBotMember(projectId, botId, principalType, principalId),
         remove: (botId: string, principalType: P.BotMemberPrincipalType, principalId: string) =>
           P.removeBotMember(projectId, botId, principalType, principalId),
+      },
+    },
+
+    /**
+     * The Board (`kortix_v2_ux` flag). `channels`: the workspace's topic
+     * channels. A message that names an agent of the channel wakes it in the
+     * message's thread; a message that names none wakes nothing.
+     */
+    board: {
+      channels: {
+        /** The workspace's channels, newest activity first. */
+        list: () => P.listBoardChannels(projectId),
+        create: (input: P.BoardChannelCreateInput) => P.createBoardChannel(projectId, input),
+        get: (channelId: string) => P.getBoardChannel(projectId, channelId),
+        /** Change the topic, or replace the agents. */
+        update: (channelId: string, input: P.BoardChannelUpdateInput) => P.updateBoardChannel(projectId, channelId, input),
+        /** One page of the channel's messages, oldest first: `{ messages, has_more }`. `{ thread_root_id }` reads one thread. */
+        messages: (channelId: string, options?: P.BotMessageListOptions) => P.listBoardChannelMessages(projectId, channelId, options),
+        /** Post a person's message: `{ message_id, text, files?, thread_root_id?, agent_name? }` → the stored message. */
+        post: (channelId: string, body: P.BoardChannelMessageInput) => P.postBoardChannelMessage(projectId, channelId, body),
+        /** The sessions working on the channel's threads, running first. */
+        workers: (channelId: string) => P.listBoardChannelWorkers(projectId, channelId),
       },
     },
 
@@ -205,6 +229,10 @@ export function bindProjectOperationsReview(projectId: string) {
         P.actReviewItem(projectId, ...a),
       bulkAct: (input: Parameters<typeof P.bulkActReviewItems>[1]) =>
         P.bulkActReviewItems(projectId, input),
+      /** The workspace review policy: reminders and dismissal after N days. */
+      policy: () => P.getReviewPolicy(projectId),
+      /** Change the review policy. A person only, with `project.gitops.merge`. */
+      updatePolicy: (patch: Parameters<typeof P.updateReviewPolicy>[1]) => P.updateReviewPolicy(projectId, patch),
     },
 
     /** The manager inbox of connector-gated actions awaiting approve/deny (APPROVE / ASK / BLOCK). */

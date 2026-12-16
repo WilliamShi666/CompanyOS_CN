@@ -1,5 +1,5 @@
 /**
- * Needs you: `GET /v1/workspaces/:workspaceId/needs-you` (flag `kortix_bot`).
+ * Needs you: `GET /v1/workspaces/:workspaceId/needs-you` (flag `kortix_v2_ux`).
  *
  * The route reads who calls and what they may do, then hands plain values to
  * `projects/lib/needs-you/service.ts`. Wire contract: @kortix/api-contract
@@ -35,7 +35,7 @@ export function registerNeedsYouRoutes(): void {
       description:
         'Open questions, permission asks, connector approvals, colleague access asks, review items, change requests and goals that wait on the caller, ' +
         `newest first (at most ${NEEDS_YOU_LIMITS.items_max}), and what the caller resolved since the start of the day (at most ${NEEDS_YOU_LIMITS.resolved_max}). ` +
-        'Only items the caller may decide, by each store\'s own rule. Each item names the agent that asked and the Bot it belongs to. Flag `kortix_bot`.',
+        'Only items the caller may decide, by each store\'s own rule. Each item names the agent that asked and the Bot it belongs to. Flag `kortix_v2_ux`.',
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string() }),
@@ -52,7 +52,7 @@ export function registerNeedsYouRoutes(): void {
       const projectId = workspaceIdParam(c) ?? '';
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
-      const gate = requireFeatureFlag(c, loaded.row.metadata, 'kortix_bot');
+      const gate = requireFeatureFlag(c, loaded.row.metadata, 'kortix_v2_ux');
       if (gate) return gate;
 
       const tz = c.req.query('tz')?.trim() || null;

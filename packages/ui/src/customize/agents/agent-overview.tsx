@@ -20,7 +20,7 @@
 import { isPrimaryAgent, type AgentCapabilityGrant, type AgentConfigBlock, type ProjectConfigSummary } from '@kortix/sdk';
 import { EyedropperIcon, PencilSimpleIcon } from '@phosphor-icons/react';
 import { useAgentFeedback, useFeatureFlag } from '@kortix/sdk/react';
-import { type KeyboardEvent, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useState } from 'react';
 
 import { useTranslations as useI18nTranslations } from '../../i18n';
 import { agentDisplayName } from '../../internal/components/agent-mark';
@@ -341,6 +341,7 @@ export function OverviewSettings({
   sourcePath,
   projectId,
   identityElsewhere = false,
+  environment,
 }: {
   agent: Agent;
   config: ProjectConfigSummary;
@@ -356,6 +357,8 @@ export function OverviewSettings({
    * so no Color row here, and the sidebar switch reads "In sidebar".
    */
   identityElsewhere?: boolean;
+  /** The agent's environment rows, after Space (the simple editor, `kortix_v2_ux` on). */
+  environment?: ReactNode;
 }) {
   const t = useI18nTranslations('agentEditor.tabs');
   const tPrimary = useI18nTranslations('agentPrimary');
@@ -445,6 +448,7 @@ export function OverviewSettings({
             )}
           </SettingRow>
         ) : null}
+        {environment}
         {identityElsewhere ? null : (
           <SettingRow label={t('color')} help={t('colorHelp')}>
             {editor ? (

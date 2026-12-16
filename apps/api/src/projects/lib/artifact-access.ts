@@ -16,6 +16,7 @@
  * never 403.
  */
 import type { Context } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import { PROJECT_ACTIONS } from '../../iam';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { agentListAllows, getAgentGrant } from '../../iam/agent-scope';
@@ -71,6 +72,23 @@ export async function authorizeArtifactCaller(c: Context, projectId: string, mod
     projectRights: (action) => projectCapabilityAllowed(c, loaded.userId as string, loaded.row.accountId, projectId, action),
   };
   return { ok: true as const, loaded, viewer, can };
+}
+
+/**
+ * The caller's artifact read access ({@link authorizeArtifactCaller} `read`),
+ * or null when it has none here: no `project.artifact.read` (for the role or
+ * the agent's grant), no Drive, no project. For a caller that hands artifacts
+ * over (`kortix board post --artifact`): a refusal is the caller's answer to
+ * give, never a 403 of its own. Any other error still throws.
+ */
+export async function artifactReaderOf(c: Context, projectId: string): Promise<Viewer | null> {
+  try {
+    const access = await authorizeArtifactCaller(c, projectId, 'read');
+    return access.ok ? access.viewer : null;
+  } catch (error) {
+    if (error instanceof HTTPException && (error.status === 403 || error.status === 404)) return null;
+    throw error;
+  }
 }
 
 /**

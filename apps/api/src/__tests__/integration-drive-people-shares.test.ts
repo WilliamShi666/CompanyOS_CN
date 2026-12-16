@@ -2,7 +2,7 @@
  * Integration test (real Postgres, the real app, Platinum faked at `fetch`,
  * git from local bare repositories): sharing a plain Files folder with a
  * person or a team while `path_access` is on (Drive-style Access Plan A2.10;
- * decisions AD1, AD12, AD18, AD22, AD36, AD37).
+ * decisions AD1, AD12, AD18, AD22, AD37, AD81).
  *
  * `PUT /v1/drives/:id/access` takes `user` and `group` on a Files folder,
  * and on a Bot folder (`/Agents/<agent>`, a Drive folder), at read, write or
@@ -90,12 +90,12 @@ const BEFORE = {
   issues: [{ code: 'invalid_value', values: ['agent'], path: ['principalType'], message: 'Invalid input: expected "agent"' }],
 };
 
-/** A workspace with `CONFIG` on git and its volume, `config_volume` on, `path_access` and `kortix_bot` as given, and its Drive holding `files`. */
+/** A workspace with `CONFIG` on git and its volume, `config_volume` on, `path_access` and `kortix_v2_ux` as given, and its Drive holding `files`. */
 async function peopleWorkspace(flags: { pathAccess: boolean; kortixBot?: boolean }, files: Record<string, string> = { 'Research/a.md': NOTES, 'Sales/a.md': NOTES }) {
   const w = await fx.workspace('on', { main: CONFIG, volume: CONFIG });
   await db
     .update(projects)
-    .set({ metadata: { experimental: { config_volume: true, path_access: flags.pathAccess, kortix_bot: flags.kortixBot === true } } })
+    .set({ metadata: { experimental: { config_volume: true, path_access: flags.pathAccess, kortix_v2_ux: flags.kortixBot === true } } })
     .where(eq(projects.projectId, w.projectId));
   const drive = await ensureProjectDrive(w.accountId, w.projectId);
   const volume = `vol_drive${w.label.replace(/[^a-z0-9]/g, '')}`;
@@ -266,7 +266,7 @@ describe('path_access on: a Files folder is shared with a person or a team (A2.1
     const member = await person(w);
     expect((await d.share(w.token, '/', 'user', member.userId, 'read')).status).toBe(400);
     expect((await d.share(w.token, '/Users', 'user', member.userId, 'read')).status).toBe(400);
-    expect((await d.share(w.token, '/agents', 'user', member.userId, 'read')).json.code).toBe('files_reserved_name_taken');
+    expect((await d.share(w.token, '/config', 'user', member.userId, 'read')).json.code).toBe('files_reserved_name_taken');
     expect(await folderShares(w)).toEqual([]);
   });
 
@@ -426,7 +426,7 @@ describe('path_access on: a Files folder is shared with a person or a team (A2.1
     expect(rows[0]!.at.getTime()).toBeGreaterThanOrEqual(PEOPLE_GRANTS_FROM.getTime());
   });
 
-  test('a Bot folder (/Agents/<agent>, kortix_bot on) is a Drive folder: shared with a person, who finds it in /Agents and reads it', async () => {
+  test('a Bot folder (/Agents/<agent>, kortix_v2_ux on) is a Drive folder: shared with a person, who finds it in /Agents and reads it', async () => {
     const { w, driveId } = await peopleWorkspace({ pathAccess: true, kortixBot: true }, { 'Agents/alpha/notes.md': NOTES });
     const d = on(driveId);
     const ana = await person(w);
@@ -436,8 +436,8 @@ describe('path_access on: a Files folder is shared with a person or a team (A2.1
     const agents = await d.list(ana.token, '/Agents');
     expect((agents.json.entries as Array<{ path: string; access: string }>).filter((e) => e.path === '/Agents/alpha')).toEqual([expect.objectContaining({ path: '/Agents/alpha', access: 'read' })]);
     expect((await folderShares(w)).map((r) => [r.who, r.path, r.role])).toEqual([[`user:${ana.userId}`, '/Agents/alpha', 'folder-reader']]);
-    // The definition beside it stays a config path: a person share there is a config grant, never a Files one.
-    expect((await d.share(w.token, '/Agents/alpha.yaml', 'user', ana.userId, 'read')).status).toBe(200);
+    // The definition is a config path in /Config/agents (AD81): a person share there is a config grant, never a Files one.
+    expect((await d.share(w.token, '/Config/agents/alpha.yaml', 'user', ana.userId, 'read')).status).toBe(200);
     expect((await folderShares(w)).length).toBe(1);
   });
 });

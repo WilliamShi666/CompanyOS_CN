@@ -678,12 +678,17 @@ test('a closed account erases Bot content at day 80, not day 79', async () => {
   const [card] = await db.insert(agentChatTasks).values({ taskId: crypto.randomUUID(), chatId: chat.chatId, title: 'synthetic task',
     brief: 'synthetic brief', state: 'started', origin: 'person', sessionId: c.sessionId }).returning();
   await db.insert(agentChatMessages).values({ chatId: chat.chatId, seq: 1, author: 'person', userId: USER, sessionId: c.sessionId, text: 'synthetic words', source: 'person' });
+  // The threaded chat: a person's message and a notice name no session; a closed account loses them too.
+  await db.insert(agentChatMessages).values([
+    { chatId: chat.chatId, seq: 2, author: 'person', userId: USER, sessionId: null, text: 'synthetic thread root', source: 'person' },
+    { chatId: chat.chatId, seq: 3, author: 'agent', userId: null, sessionId: null, text: 'synthetic notice', source: 'notice' },
+  ]);
   const chatRows = () => db.select().from(agentChatMessages).where(eq(agentChatMessages.chatId, chat.chatId));
   expect(await tick(79)).toMatchObject({ sessions: 0, failed: 0 });
   expect(await db.select().from(botRuns).where(eq(botRuns.sessionId, c.sessionId))).toEqual([run]);
   expect(await db.select().from(agentChatRuns).where(eq(agentChatRuns.sessionId, c.sessionId))).toEqual([task]);
   expect(await db.select().from(agentChatTasks).where(eq(agentChatTasks.sessionId, c.sessionId))).toEqual([card]);
-  expect(await chatRows()).toHaveLength(1);
+  expect(await chatRows()).toHaveLength(3);
   expect(await tick(80)).toMatchObject({ sessions: 1, failed: 0 });
   expect(await db.select().from(botRuns).where(eq(botRuns.sessionId, c.sessionId))).toEqual([{ ...run, title: '' }]);
   expect(await db.select().from(agentChatRuns).where(eq(agentChatRuns.sessionId, c.sessionId))).toEqual([{ ...task, title: '', steps: [], report: null, outputs: [] }]);

@@ -202,19 +202,22 @@ export function AgentKortixView({
   // The boundary holds whether or not the agent calls the Kortix API itself.
   if (part === 'agents') return <div data-testid="agent-agents">{rulesEditor('agents')}</div>;
 
-  const rulesBody = !kortixOn ? (
+  // One tree shape whether the switch is on or off, so flipping it in the
+  // same pane (In Kortix) keeps the rules editor mounted and its draft.
+  const rulesBody = (
     <>
-      <p className="text-muted-foreground text-sm text-pretty" data-testid="agent-kortix-off">
-        {t('kortixOff', { agent: agentLabel })}
-      </p>
-      {part === 'operations' ? null : rulesEditor('agents')}
+      {!kortixOn ? (
+        <p className="text-muted-foreground text-sm text-pretty" data-testid="agent-kortix-off">
+          {t('kortixOff', { agent: agentLabel })}
+        </p>
+      ) : null}
+      {!kortixOn && part === 'operations' ? null : rulesEditor(!kortixOn ? 'agents' : part === 'operations' ? 'operations' : undefined)}
     </>
-  ) : (
-    rulesEditor(part === 'operations' ? 'operations' : undefined)
   );
   if (part === 'rules') {
     return (
-      <div data-testid="agent-kortix-rules">
+      // Old links to the Agents and Actions views (`view=agents|actions`) scroll to the rules.
+      <div data-testid="agent-kortix-rules" data-editor-focus="agents actions" className="scroll-mt-6">
         {/* Bare: the rules draw their own tables, so no box around them. */}
         <EditorSection title={t('rulesTitle')} description={t('rulesDescription', { agent: agentLabel })} bare>
           {rulesBody}
@@ -283,9 +286,13 @@ export function AgentKortixView({
       ) : null}
 
       {part === 'access' ? null : (
-        <EditorSection title={t('rulesTitle')} description={t('rulesDescription', { agent: agentLabel })}>
-          {rulesBody}
-        </EditorSection>
+        // `all` (the simple editor's In Kortix row): bare, as `rules` is. The rules draw their own tables.
+        // Old links to the Agents and Actions views (`view=agents|actions`) scroll here.
+        <div data-editor-focus="agents actions" className="scroll-mt-6">
+          <EditorSection title={t('rulesTitle')} description={t('rulesDescription', { agent: agentLabel })} bare={part === 'all'}>
+            {rulesBody}
+          </EditorSection>
+        </div>
       )}
     </div>
   );

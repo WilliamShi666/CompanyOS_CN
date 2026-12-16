@@ -122,9 +122,9 @@ What an agent may do to the workspace through the CLI, the API and Git.
 `kortix whoami --token-only` prints your grant. It says `none` right after a
 `kortix.yaml` change? The change broke your grant: revert it first.
 
-Where Drive-style access is on, each agent's file (`/Agents/<name>.yaml` in
-Files) has its own read, write and manage. Its permission lines (every key but
-`title`, `description`, `color`, `primary`, `prompt`, `model`, `variant`,
+Where Drive-style access is on, each agent's file (`/Config/agents/<name>.yaml`
+in Files) has its own read, write and manage. Its permission lines (every key
+but `title`, `description`, `color`, `primary`, `prompt`, `model`, `variant`,
 `temperature`, `top_p`, `steps`, `context`) need manage on that file: from
 write, a change to them becomes a suggestion a person accepts. `kortix
 validate` names the agent files that have them.
@@ -144,7 +144,7 @@ imports:
   `imports`.
 - One name lives in one file. A duplicate fails the whole manifest.
 - A dashboard, CLI or API edit lands in the file that declares the entry;
-  a new entry lands in `kortix.yaml`.
+  a new entry lands in `kortix.yaml`. With Drive-style access on, a new agent goes in `agents/<name>.yaml` only (anywhere else: `422 config_agent_file_invalid`).
 - One file per agent: `agents/<name>.yaml` (or `.yml`) beside `kortix.yaml`
   holds only `agents: { <name>: ... }`, prompt and permission lines included.
   Any other key or agent in it is a warning. Write a multi-line `prompt` as a

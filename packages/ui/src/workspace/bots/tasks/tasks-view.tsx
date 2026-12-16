@@ -83,7 +83,7 @@ export interface TasksViewProps {
 }
 
 /**
- * The Tasks view (flag `kortix_bot`): the caller's tasks with their Bots.
+ * The Tasks view (flag `kortix_v2_ux`): the caller's tasks with their Bots.
  * One component, two layouts (`layout`). The URL holds the state: `?task`
  * (the open task), `?view=scheduled|done` and `?bot` (page only), so Back
  * and Forward walk the selection and every state is a link.

@@ -291,7 +291,7 @@ export function registerAgentConfigRoutes(): void {
       tags: ['projects'],
       summary: 'Get an agent\'s configuration',
       description:
-        'With `path_access` on and the config volume serving the workspace, a person\'s answer adds `access` (their level on `/Agents/<name>.yaml`: `read`, `write` or `manage`, and `saves`, the keys a save at write applies) and, when their own open suggestion holds the agent\'s file, `suggestion` (`cr_id`, `number`, `revision`): `block` is then the suggestion\'s copy, and the next save joins it. An agent the caller may run and whose file is not shared with them: 403 `agent_config_not_shared`.',
+        'With `path_access` on and the config volume serving the workspace, a person\'s answer adds `access` (their level on `/Config/agents/<name>.yaml`: `read`, `write` or `manage`, and `saves`, the keys a save at write applies) and, when their own open suggestion holds the agent\'s file, `suggestion` (`cr_id`, `number`, `revision`): `block` is then the suggestion\'s copy, and the next save joins it. An agent the caller may run and whose file is not shared with them: 403 `agent_config_not_shared`.',
       ...auth,
       request: { params: z.object({ workspaceId: z.string(), agentName: z.string() }) },
       responses: { 200: json(z.any(), 'The agent config block'), ...errors(400, 403, 404, 409) },

@@ -214,7 +214,7 @@ export async function launchSessionBrowser(input: LaunchInput): Promise<LaunchAn
   if (!resolveFeatureFlag(input.projectMetadata, 'platinum_browser')) {
     return local('flag_off', 'The Agent browser is off for this workspace. Using the browser inside the sandbox.');
   }
-  // Bots v1: a session whose agent's list leaves out `browser`. True with `kortix_bot` off or no per-agent list.
+  // Bots v1: a session whose agent's list leaves out `browser`. True with `kortix_v2_ux` off or no per-agent list.
   if (!(await sessionMayUseCapability(input.projectId, input.sessionId, 'browser'))) {
     return local('agent_off', 'This agent may not use the Agent browser. Using the browser inside the sandbox.');
   }

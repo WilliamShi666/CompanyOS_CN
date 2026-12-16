@@ -41,6 +41,7 @@ import {
   BellIcon,
   ChatCircleSlashIcon,
   ChecksIcon,
+  GitPullRequestIcon,
   GearSixIcon,
   QuestionIcon,
   ShareIcon,
@@ -79,6 +80,7 @@ const KIND_MARK: Record<LiveKind, { icon: KindIcon; className: string }> = {
   // A channel whose messages start no session (an email inbox, a Slack team…).
   channel_failed: { icon: solid(ChatCircleSlashIcon), className: 'text-kortix-red' },
   channel_recovered: { icon: SolidCheckIcon, className: 'text-kortix-green' },
+  review_waiting: { icon: solid(GitPullRequestIcon), className: 'text-kortix-yellow' },
 };
 
 /** Where "Notification settings" goes: a page (outside a project) or the Settings overlay (inside one). */

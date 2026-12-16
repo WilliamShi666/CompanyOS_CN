@@ -26,7 +26,7 @@ import { contract } from './query-contracts';
 import { qk } from './query-keys';
 
 /*
- * Bot tasks (flag `kortix_bot`). Every hook takes `null` ids while the flag is
+ * Bot tasks (flag `kortix_v2_ux`). Every hook takes `null` ids while the flag is
  * off: nothing loads. No hook here calls `/start`: opening a task reads the
  * server only, so a done task never wakes its box. The writes send
  * `showErrors: false`; the caller shows the refusal (an `ApiError`).

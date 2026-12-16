@@ -17,7 +17,7 @@
  * head or at a version cannot be read, a caller the scope applies to sees
  * none of that version's paths. With `path_access` on, a person without
  * that permission reads where their level reads some config path
- * (`/Agents` by the role rule, or a config grant; Drive-style Access Plan
+ * (`/Config/agents` by the role rule, or a config grant; Drive-style Access Plan
  * A2.11), and the scope then hides every path their level leaves at none:
  * a plain member reads the agent files of the agents IAM lets them use.
  * Writes load the project for read, take `project.file.read` too (a write
@@ -408,7 +408,7 @@ export function registerConfigVersionRoutes(): void {
       description:
         `Each version with its id, parent, author, message, time and the paths it changed, and \`head\`, the current version. \`limit\` from 1 to ${CONFIG_VERSIONS_PAGE_MAX} (default ${CONFIG_VERSIONS_PAGE_DEFAULT}); send \`next_cursor\` as \`cursor\` for the next page. ` +
         `Paths the caller's agent and skill scope hides at the head, at the version or at its parent are left out; when that scope applies, a page holds at most ${CONFIG_VERSIONS_SCOPED_PAGE_MAX} versions, and a version whose config cannot be read lists no paths. ` +
-        'With `path_access` on, a person without `project.file.read` reads the versions where their level reads some config path (`/Agents` by the role rule, or a config grant), and every path their level leaves at none is left out. ' +
+        'With `path_access` on, a person without `project.file.read` reads the versions where their level reads some config path (`/Config/agents` by the role rule, or a config grant), and every path their level leaves at none is left out. ' +
         'In view mode an agent session never sees workspace content (`memory/`, `apps/<name>/`): its paths are left out at every level. ' +
         `Each version names at most ${LIST_PATHS_PER_VERSION} of its paths, in byte order: from the path index, else from one page of ${LIST_PATHS_PER_VERSION} changes of Platinum's diff against its parent (folders and workspace content count). A version that changed more has \`paths_truncated: true\`; the detail names up to ${CONFIG_VERSION_FILES_MAX}. ` +
         'Every Platinum call stops at the request deadline (503 `request_deadline`). A read never answers 202. ' +

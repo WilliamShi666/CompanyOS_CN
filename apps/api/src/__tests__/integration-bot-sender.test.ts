@@ -37,7 +37,7 @@ beforeAll(async () => {
     sql`INSERT INTO auth.users (id, email, instance_id, aud, role) VALUES (${OWNER}::uuid, ${`bot-sender-${OWNER.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated')`,
   );
   await db.insert(accounts).values({ accountId: ACCOUNT, name: 'bot-sender' });
-  await db.insert(projects).values({ projectId: PROJECT, accountId: ACCOUNT, name: 'bot-sender', repoUrl: 'https://example.test/s.git', metadata: { experimental: { kortix_bot: true } } });
+  await db.insert(projects).values({ projectId: PROJECT, accountId: ACCOUNT, name: 'bot-sender', repoUrl: 'https://example.test/s.git', metadata: { experimental: { kortix_v2_ux: true } } });
   await db.insert(bots).values({ botId: BOT, projectId: PROJECT, name: 'Ops', ownerUserId: OWNER, visibility: 'private', currentSessionId: CHAT });
   await db.insert(projectSessions).values([
     // A chat created before Part B carried `bot_id`; the stamp no longer reads it.

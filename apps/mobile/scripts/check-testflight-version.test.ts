@@ -1,22 +1,23 @@
 import { expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setVersion, VERSION_SITES } from './set-version.mjs';
 
 const source = join(import.meta.dir, '..');
 
+// build: the GitHub output the daily workflow reads; '' = none written.
 test.each([
-  ['app change without a bump', 'components/example.ts', '1.6.99', false, 1, 'without a newer version'],
-  ['app change with a numeric bump', 'components/example.ts', '1.6.100', false, 0, 'version advanced'],
-  ['version-only recovery', '', '1.6.107', false, 0, 'version advanced'],
-  ['app change with a lower version', 'components/example.ts', '1.6.98', false, 1, 'without a newer version'],
-  ['app change with mismatched runtime', 'components/example.ts', '1.6.100', true, 1, 'fields disagree'],
-  ['documentation only', 'BUILD_GUIDE.md', '1.6.99', false, 0, 'No app changes'],
-  ['test only', 'components/example.test.tsx', '1.6.99', false, 0, 'No app changes'],
-  ['release tooling only', 'scripts/store-release.mjs', '1.6.99', false, 0, 'No app changes'],
-] as const)('%s', (_name, changed, version, mismatch, status, message) => {
+  ['app change without a bump', 'components/example.ts', '1.6.99', false, 1, 'without a newer version', ''],
+  ['app change with a numeric bump', 'components/example.ts', '1.6.100', false, 0, 'version advanced', 'build=true\n'],
+  ['version-only recovery', '', '1.6.107', false, 0, 'version advanced', 'build=true\n'],
+  ['app change with a lower version', 'components/example.ts', '1.6.98', false, 1, 'without a newer version', ''],
+  ['app change with mismatched runtime', 'components/example.ts', '1.6.100', true, 1, 'fields disagree', ''],
+  ['documentation only', 'BUILD_GUIDE.md', '1.6.99', false, 0, 'No app changes', 'build=false\n'],
+  ['test only', 'components/example.test.tsx', '1.6.99', false, 0, 'No app changes', 'build=false\n'],
+  ['release tooling only', 'scripts/store-release.mjs', '1.6.99', false, 0, 'No app changes', 'build=false\n'],
+] as const)('%s', (_name, changed, version, mismatch, status, message, build) => {
   const repo = mkdtempSync(join(tmpdir(), 'mobile-version-check-'));
   const mobile = join(repo, 'apps/mobile');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
@@ -40,9 +41,15 @@ test.each([
     }
     if (mismatch) writeFileSync(join(mobile, 'ios/Kortix/Supporting/Expo.plist'), '<key>EXUpdatesRuntimeVersion</key><string>1.6.99</string>');
     commit();
-    const result = spawnSync('node', [join(mobile, 'scripts/check-testflight-version.mjs'), before], { encoding: 'utf8' });
+    const githubOutput = join(repo, 'github-output');
+    writeFileSync(githubOutput, '');
+    const result = spawnSync('node', [join(mobile, 'scripts/check-testflight-version.mjs'), before], {
+      encoding: 'utf8',
+      env: { ...process.env, GITHUB_OUTPUT: githubOutput },
+    });
     expect(result.status).toBe(status);
     expect(status === 0 ? result.stdout : result.stderr).toContain(message);
+    expect(readFileSync(githubOutput, 'utf8')).toBe(build);
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }

@@ -2,15 +2,15 @@
  * Sharing a config tree path while `path_access` is on (Drive-style Access
  * Plan A2.5). Maps to spec §10b (DRIVE-8). The operator imports a split
  * config, turns `config_volume` on, then `path_access` on (which seeds each
- * agent's config grants). The owner shares `/Agents/scout.yaml` with a person
+ * agent's config grants). The owner shares `/Config/agents/scout.yaml` with a person
  * at read, with the agent `worker` at write and with a second person at
  * write; the share reads back with the role rule as general access. A person
  * who writes the file but does not manage it cannot share it.
  *
  * DRIVE-10 (A2.12): the switch stores general access per top folder; the
- * owner sets everyone in the workspace to write on `/Agents` with the real
+ * owner sets everyone in the workspace to write on `/Config/agents` with the real
  * CLI, a member saves an edit with `kortix config push`, a new agent from
- * them is a suggestion until everyone manages `/Agents` (decided: AD44), and
+ * them is a suggestion until everyone manages `/Config/agents` (decided: AD44), and
  * then it saves and pulls back. General access reaches only the agents the
  * member may use (decided: AD45). Every fixture is synthetic.
  *
@@ -64,7 +64,7 @@ flow(
     for (const p of [reader, writer]) await team.grantProjectRole(project.id, p.userId!, 'user');
     let driveId = '';
     const listFiles = { query: { projectId: project.id } };
-    const path = '/Agents/scout.yaml';
+    const path = '/Config/agents/scout.yaml';
     const accessOf = async (as: typeof owner, at = path) => (await as.get(ACCESS, { params: { driveId }, query: { path: at } })).status(200).json<Access>();
     let readerGrant = '';
     try {
@@ -121,7 +121,7 @@ flow(
       });
 
       await ctx.step('a path the config does not hold → 404; ANON → 401', async () => {
-        (await owner.put(ACCESS, { path: '/Agents/nobody.yaml', principalType: 'user', principalId: reader.userId!, level: 'read' }, { params: { driveId } })).status(404);
+        (await owner.put(ACCESS, { path: '/Config/agents/nobody.yaml', principalType: 'user', principalId: reader.userId!, level: 'read' }, { params: { driveId } })).status(404);
         (await ctx.client.as(ctx.P.ANON).get(ACCESS, { params: { driveId }, query: { path } })).status(401);
       });
 
@@ -162,7 +162,7 @@ flow(
   async (ctx) => {
     const { team, project, world } = await openWorld(ctx);
     const owner = ctx.client.as(ctx.P.OWNER);
-    // Decided behavior (AD45): general access on /Agents reaches only the agents a person may use. An agent is closed
+    // Decided behavior (AD45): general access on /Config/agents reaches only the agents a person may use. An agent is closed
     // to a member until an IAM grant names them (object policy `agent`: closed), so the member uses `scout` through one.
     const useAgent = async (userId: string, agent: string) =>
       (
@@ -179,11 +179,11 @@ flow(
     const head = async () => (await owner.get(VERSIONS, { params: { projectId: project.id }, query: { limit: 1 } })).status(200).json<{ head: string }>().head;
     let driveId = '';
     const accessOf = async (as: typeof owner, path: string) => (await as.get(ACCESS, { params: { driveId }, query: { path } })).status(200).json<Access>();
-    const row = (access: Access, who: 'workspace' | 'role', path = '/Agents') => access.general?.find((r) => r.principalType === who && r.path === path);
+    const row = (access: Access, who: 'workspace' | 'role', path = '/Config/agents') => access.general?.find((r) => r.principalType === who && r.path === path);
     try {
       const member = await team.addMember('member');
       await team.grantProjectRole(project.id, member.userId!, 'member');
-      // A project Manager: project.members.manage, and write (not manage) on /Skills and /Config.
+      // A project Manager: project.members.manage, and write (not manage) on /Config/skills and /Config.
       const manager = await team.addMember('member');
       await team.grantProjectRole(project.id, manager.userId!, 'manager');
 
@@ -209,30 +209,30 @@ flow(
         await waitForStatus(() => ctx.client.as(member).get('/v1/drives', { query: { projectId: project.id } }), 200);
       });
 
-      await ctx.step('GET access /Agents → general: everyone in the workspace reads (seed), the Manager role manages (seed); the member reads /Agents and cannot open /Config', async () => {
-        const access = await accessOf(owner, '/Agents');
+      await ctx.step('GET access /Config/agents → general: everyone in the workspace reads (seed), the Manager role manages (seed); the member reads /Config/agents and cannot open /Config', async () => {
+        const access = await accessOf(owner, '/Config/agents');
         const everyone = row(access, 'workspace');
-        if (everyone?.level !== 'read' || everyone.source !== 'seed' || everyone.principalId !== null || everyone.label !== 'Everyone in the workspace') fail('everyone reads /Agents, seeded', access.general);
+        if (everyone?.level !== 'read' || everyone.source !== 'seed' || everyone.principalId !== null || everyone.label !== 'Everyone in the workspace') fail('everyone reads /Config/agents, seeded', access.general);
         const manager = row(access, 'role');
-        if (manager?.level !== 'manage' || manager.source !== 'seed' || manager.label !== 'Manager') fail('the Manager role manages /Agents, seeded', access.general);
-        if ((await accessOf(ctx.client.as(member), '/Agents')).access !== 'read') fail('the member reads /Agents', null);
+        if (manager?.level !== 'manage' || manager.source !== 'seed' || manager.label !== 'Manager') fail('the Manager role manages /Config/agents, seeded', access.general);
+        if ((await accessOf(ctx.client.as(member), '/Config/agents')).access !== 'read') fail('the member reads /Config/agents', null);
         (await ctx.client.as(member).get(ACCESS, { params: { driveId }, query: { path: '/Config/kortix.yaml' } })).status(404);
       });
 
-      await ctx.step("the member's kortix drive share /Agents --everyone --write → exit 1: setting general access needs manage", async () => {
-        const r = await memberCli.run(['drive', 'share', '/Agents', '--everyone', '--write', ...at]);
-        if (r.exitCode !== 1 || !r.stderr.includes('You need manage on /Agents to share it.')) fail('the refusal', r.all);
+      await ctx.step("the member's kortix drive share /Config/agents --everyone --write → exit 1: setting general access needs manage", async () => {
+        const r = await memberCli.run(['drive', 'share', '/Config/agents', '--everyone', '--write', ...at]);
+        if (r.exitCode !== 1 || !r.stderr.includes('You need manage on /Config/agents to share it.')) fail('the refusal', r.all);
       });
 
-      await ctx.step("OWNER's kortix drive share /Agents --everyone --write → exit 0; kortix drive access /Agents lists everyone at write (manual)", async () => {
-        const r = await ownerCli.run(['drive', 'share', '/Agents', '--everyone', '--write', ...at]);
-        if (r.exitCode !== 0 || !r.stdout.includes('Shared /Agents with everyone in the workspace (write)')) fail('the general access write', r.all);
-        const everyone = row(await accessOf(owner, '/Agents'), 'workspace');
-        if (everyone?.level !== 'write' || everyone.source !== 'manual') fail('everyone writes /Agents, set by a person', everyone);
-        const listed = await ownerCli.run(['drive', 'access', '/Agents', ...at]);
+      await ctx.step("OWNER's kortix drive share /Config/agents --everyone --write → exit 0; kortix drive access /Config/agents lists everyone at write (manual)", async () => {
+        const r = await ownerCli.run(['drive', 'share', '/Config/agents', '--everyone', '--write', ...at]);
+        if (r.exitCode !== 0 || !r.stdout.includes('Shared /Config/agents with everyone in the workspace (write)')) fail('the general access write', r.all);
+        const everyone = row(await accessOf(owner, '/Config/agents'), 'workspace');
+        if (everyone?.level !== 'write' || everyone.source !== 'manual') fail('everyone writes /Config/agents, set by a person', everyone);
+        const listed = await ownerCli.run(['drive', 'access', '/Config/agents', ...at]);
         const lines = listed.stdout.split('\n').map((line) => line.trim());
         if (!lines.some((line) => /^everyone\s+Everyone in the workspace\s+write\s+\S+$/.test(line))) fail('kortix drive access lists it', listed.all);
-        if ((await accessOf(ctx.client.as(member), '/Agents/scout.yaml')).access !== 'write') fail('the member writes /Agents/scout.yaml', null);
+        if ((await accessOf(ctx.client.as(member), '/Config/agents/scout.yaml')).access !== 'write') fail('the member writes /Config/agents/scout.yaml', null);
       });
 
       let saved = '';
@@ -256,9 +256,9 @@ flow(
         rmSync(join(memberCli.cwd, 'cfg', 'agents', 'helper.yaml'));
       });
 
-      await ctx.step("OWNER's kortix drive share /Agents --everyone --level manage → exit 0; the member's new agents/maker.yaml and kortix config push → exit 0, saved", async () => {
-        const r = await ownerCli.run(['drive', 'share', '/Agents', '--everyone', '--level', 'manage', ...at]);
-        if (r.exitCode !== 0 || !r.stdout.includes('Shared /Agents with everyone in the workspace (manage)')) fail('the general access write', r.all);
+      await ctx.step("OWNER's kortix drive share /Config/agents --everyone --level manage → exit 0; the member's new agents/maker.yaml and kortix config push → exit 0, saved", async () => {
+        const r = await ownerCli.run(['drive', 'share', '/Config/agents', '--everyone', '--level', 'manage', ...at]);
+        if (r.exitCode !== 0 || !r.stdout.includes('Shared /Config/agents with everyone in the workspace (manage)')) fail('the general access write', r.all);
         writeFileSync(join(memberCli.cwd, 'cfg', 'agents', 'maker.yaml'), newAgent('maker'));
         const pushed = await memberCli.run(['config', 'push', 'cfg', ...at]);
         if (pushed.exitCode !== 0 || !pushed.stdout.includes('Saved version')) fail('the new agent saves', pushed.all);
@@ -271,18 +271,18 @@ flow(
         if (!existsSync(file) || readFileSync(file, 'utf8') !== newAgent('maker')) fail('the pulled agents/maker.yaml', existsSync(file) ? readFileSync(file, 'utf8') : 'missing');
       });
 
-      await ctx.step("OWNER's kortix drive share /Skills --role manager --level read → exit 0; GET access /Skills lists the Manager role at read (manual)", async () => {
-        const r = await ownerCli.run(['drive', 'share', '/Skills', '--role', 'manager', '--level', 'read', ...at]);
-        if (r.exitCode !== 0 || !r.stdout.includes('Shared /Skills with role manager (read)')) fail('the role row', r.all);
-        const manager = row(await accessOf(owner, '/Skills'), 'role', '/Skills');
-        if (manager?.level !== 'read' || manager.source !== 'manual' || manager.label !== 'Manager') fail('the Manager role reads /Skills', manager);
+      await ctx.step("OWNER's kortix drive share /Config/skills --role manager --level read → exit 0; GET access /Config/skills lists the Manager role at read (manual)", async () => {
+        const r = await ownerCli.run(['drive', 'share', '/Config/skills', '--role', 'manager', '--level', 'read', ...at]);
+        if (r.exitCode !== 0 || !r.stdout.includes('Shared /Config/skills with role manager (read)')) fail('the role row', r.all);
+        const manager = row(await accessOf(owner, '/Config/skills'), 'role', '/Config/skills');
+        if (manager?.level !== 'read' || manager.source !== 'manual' || manager.label !== 'Manager') fail('the Manager role reads /Config/skills', manager);
         // A role row is set on a top folder only.
-        (await owner.put(ACCESS, { path: '/Agents/scout.yaml', principalType: 'role', principalId: 'manager', level: 'read' }, { params: { driveId } })).status(400).body().has('$.code', 'general_role_top_folder_only');
+        (await owner.put(ACCESS, { path: '/Config/agents/scout.yaml', principalType: 'role', principalId: 'manager', level: 'read' }, { params: { driveId } })).status(400).body().has('$.code', 'general_role_top_folder_only');
       });
 
-      await ctx.step("a project Manager's DELETE /v1/accounts/:accountId/iam/assignments/:assignmentId of the Manager row on /Skills and of everyone's row on /Agents → 403 config_access_via_drive; OWNER's kortix access revoke of everyone's row → exit 1 naming the Drive route; both rows stay", async () => {
-        const skills = row(await accessOf(owner, '/Skills'), 'role', '/Skills') ?? fail('the Manager row on /Skills', 'none');
-        const everyone = row(await accessOf(owner, '/Agents'), 'workspace') ?? fail("everyone's row on /Agents", 'none');
+      await ctx.step("a project Manager's DELETE /v1/accounts/:accountId/iam/assignments/:assignmentId of the Manager row on /Config/skills and of everyone's row on /Config/agents → 403 config_access_via_drive; OWNER's kortix access revoke of everyone's row → exit 1 naming the Drive route; both rows stay", async () => {
+        const skills = row(await accessOf(owner, '/Config/skills'), 'role', '/Config/skills') ?? fail('the Manager row on /Config/skills', 'none');
+        const everyone = row(await accessOf(owner, '/Config/agents'), 'workspace') ?? fail("everyone's row on /Config/agents", 'none');
         for (const assignmentId of [skills.grantId, everyone.grantId]) {
           (await ctx.client.as(manager).del('/v1/accounts/:accountId/iam/assignments/:assignmentId', { params: { accountId: team.id, assignmentId } }))
             .status(403)
@@ -291,10 +291,10 @@ flow(
         }
         const r = await ownerCli.run(['access', 'revoke', everyone.grantId, ...at]);
         if (r.exitCode !== 1 || !r.all.includes('PUT or DELETE /v1/drives/:driveId/access')) fail("OWNER's kortix access revoke of a general row", r.all);
-        const skillsAfter = row(await accessOf(owner, '/Skills'), 'role', '/Skills');
-        const everyoneAfter = row(await accessOf(owner, '/Agents'), 'workspace');
-        if (skillsAfter?.grantId !== skills.grantId || skillsAfter.level !== 'read') fail('the Manager row on /Skills stays at read', skillsAfter);
-        if (everyoneAfter?.grantId !== everyone.grantId || everyoneAfter.level !== everyone.level) fail("everyone's row on /Agents stays", everyoneAfter);
+        const skillsAfter = row(await accessOf(owner, '/Config/skills'), 'role', '/Config/skills');
+        const everyoneAfter = row(await accessOf(owner, '/Config/agents'), 'workspace');
+        if (skillsAfter?.grantId !== skills.grantId || skillsAfter.level !== 'read') fail('the Manager row on /Config/skills stays at read', skillsAfter);
+        if (everyoneAfter?.grantId !== everyone.grantId || everyoneAfter.level !== everyone.level) fail("everyone's row on /Config/agents stays", everyoneAfter);
       });
     } finally {
       ownerCli.dispose();

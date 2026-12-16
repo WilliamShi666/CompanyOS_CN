@@ -1,5 +1,5 @@
 /**
- * Pure helpers for Bots over iMessage (flag `kortix_bot`): pairing
+ * Pure helpers for Bots over iMessage (flag `kortix_v2_ux`): pairing
  * codes, the pairing text, and handle normalization. No I/O; the channel
  * module and the Bot services both import this file.
  */

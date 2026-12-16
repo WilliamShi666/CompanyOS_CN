@@ -26,6 +26,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
+  type ListObjectsV2CommandOutput,
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -69,6 +70,13 @@ export interface BucketStorage {
   remove(paths: string[]): Promise<BucketResult<{ name: string }[]>>;
   /** One level under `prefix`: object and folder names, relative to it. */
   list(prefix: string, options?: { limit?: number }): Promise<BucketResult<{ name: string }[]>>;
+  /**
+   * S3 backend only: delete every object under `prefix/`, then its folders.
+   * Supabase Storage has no such call, so its callers walk folders with
+   * `list`. That walk cannot finish on a store whose folders are real
+   * (Platinum's volume S3 lists every folder, empty too): use this when it exists.
+   */
+  removeTree?(prefix: string): Promise<BucketResult<null>>;
   createSignedUrl(
     path: string,
     expiresIn: number,
@@ -101,6 +109,8 @@ export function storageBackend(): StorageBackend {
 export const SIGNED_UPLOAD_TTL_SECONDS = 60 * 60;
 /** A call without a caller deadline gives up after this. */
 const DEFAULT_TIMEOUT_MS = 60_000;
+/** Delete passes `removeTree` makes before it reports files that keep coming back. */
+const TREE_PASSES = 3;
 /** The longest name one path component may have on the store's file system. */
 export const MAX_KEY_COMPONENT_BYTES = 255;
 
@@ -198,6 +208,47 @@ export function createS3Bucket(
   }
   const get = (path: string, caller?: AbortSignal) =>
     store.client().send(new GetObjectCommand({ Bucket: store.bucket, Key: safeObjectKey(path) }), signal(caller));
+  /**
+   * Every page of a listing of `prefix`. A page may end early with no keys
+   * (Platinum stops a page after 1,000 folder listings): only a page that is
+   * not truncated ends the walk.
+   */
+  async function walk(
+    prefix: string,
+    delimiter: '/' | undefined,
+    onPage: (page: ListObjectsV2CommandOutput) => Promise<void>,
+  ): Promise<void> {
+    let token: string | undefined;
+    for (;;) {
+      const page = await store.client().send(
+        new ListObjectsV2Command({ Bucket: store.bucket, Prefix: prefix, Delimiter: delimiter, MaxKeys: 1000, ContinuationToken: token }),
+        signal(),
+      );
+      await onPage(page);
+      if (!page.IsTruncated) return;
+      if (!page.NextContinuationToken || page.NextContinuationToken === token)
+        throw new Error(`listing of ${prefix} did not move past its last page`);
+      token = page.NextContinuationToken;
+    }
+  }
+  /**
+   * Delete keys exactly as the store listed them (no `safeObjectKey`: that
+   * would drop a folder key's trailing `/`). A refused file fails the call. A
+   * refused folder key is a store that keeps no folder there: it is skipped.
+   */
+  async function deleteKeys(keys: string[], folders: boolean): Promise<void> {
+    for (let i = 0; i < keys.length; i += 1000) {
+      const res = await store.client().send(
+        new DeleteObjectsCommand({
+          Bucket: store.bucket,
+          Delete: { Objects: keys.slice(i, i + 1000).map((Key) => ({ Key })), Quiet: true },
+        }),
+        signal(),
+      );
+      const refused = (res.Errors ?? []).filter((e) => e.Code !== 'NoSuchKey');
+      if (refused.length && !folders) throw new Error(`delete refused for ${refused.length} object(s): ${refused[0]?.Code}`);
+    }
+  }
 
   return {
     upload: (path, body, opts = {}) =>
@@ -279,6 +330,42 @@ export function createS3Bucket(
           .sort()
           .slice(0, limit)
           .map((name) => ({ name }));
+      }),
+    removeTree: (prefix) =>
+      attempt(async () => {
+        const root = `${safeObjectKey(prefix)}/`;
+        // Files: a listing without a delimiter names files only, on every
+        // store. Delete each page as it is read, then list again: a pass that
+        // finds nothing proves the tree empty.
+        for (let pass = 1; ; pass++) {
+          let found = 0;
+          await walk(root, undefined, async (page) => {
+            const keys = (page.Contents ?? []).flatMap((o) => (o.Key ? [o.Key] : []));
+            found += keys.length;
+            await deleteKeys(keys, false);
+          });
+          if (found === 0) break;
+          if (pass === TREE_PASSES) throw new Error(`files under ${root} reappeared after ${pass} deletes`);
+        }
+        // Folders, deepest level first. On Platinum a folder is removed only
+        // once it is empty, and one request deletes its keys in any order. On
+        // a store without folders the listing names none, and deleting `root`
+        // deletes a missing key: a success.
+        const levels: string[][] = [];
+        for (let level = [root]; level.length > 0; ) {
+          levels.push(level);
+          const next: string[] = [];
+          for (const folder of level) {
+            await walk(folder, '/', async (page) => {
+              for (const p of page.CommonPrefixes ?? []) {
+                if (p.Prefix && p.Prefix.length > folder.length && p.Prefix.startsWith(folder)) next.push(p.Prefix);
+              }
+            });
+          }
+          level = next;
+        }
+        for (const level of levels.reverse()) await deleteKeys(level, true);
+        return null;
       }),
     createSignedUrl: (path, expiresIn, opts = {}) =>
       attempt(async () => {
@@ -413,9 +500,11 @@ export function bucketStorage(
     ? createS3Bucket(s3StoreFor(bucket), { timeoutMs: options.timeoutMs, publicBase: publicBase() })
     : supabase();
   if (config.KORTIX_STORAGE_DRAIN !== 'enabled') return store;
+  const removeTree = store.removeTree;
   return {
     upload: (...args) => withStorageWrite(() => store.upload(...args)),
     remove: (...args) => withStorageWrite(() => store.remove(...args)),
+    ...(removeTree ? { removeTree: (prefix: string) => withStorageWrite(() => removeTree(prefix)) } : {}),
     createSignedUploadUrl: (...args) => withStorageWrite(() => store.createSignedUploadUrl(...args), true),
     download: (...args) => store.download(...args),
     list: (...args) => store.list(...args),

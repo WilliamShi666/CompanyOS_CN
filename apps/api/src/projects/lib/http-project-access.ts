@@ -127,9 +127,9 @@ async function configReadVerdict(actor: Actor, projectId: string, request: Confi
  * `project.file.read` gate of the config routes (Drive-style Access Plan S4,
  * A2.11). With `path_access` on, the caller's level satisfies the gate for
  * that request (iam/path-access.ts `configLevelReads`): the role rule (read
- * in `/Agents`; `/Skills` and `/Config` read only with `project.file.read`)
+ * in `/Config/agents`; `/Config/skills` and `/Config` read only with `project.file.read`)
  * and the config grants that reach the caller. A person whose role lacks
- * `project.file.read` (the built-in member) reads `/Agents`, and reads and
+ * `project.file.read` (the built-in member) reads `/Config/agents`, and reads and
  * saves where a grant opens the config. The scope and the write path still
  * decide each path after the gate, and a read the level opened filters every
  * path by level (`fileRead: false`). With the flag off (read from `row`, no

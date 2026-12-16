@@ -85,8 +85,6 @@ export async function recordChannelFailure(input: ChannelDeliveryFailure): Promi
   const message = input.message.slice(0, FAILURE_MESSAGE_MAX_CHARS);
   const code = input.code ? input.code.slice(0, 128) : null;
   try {
-    // `now()` is the transaction's time, so `failing_since = last_failure_at`
-    // exactly when this statement opened the streak.
     const [row] = await db
       .insert(chatDeliveryHealth)
       .values({
@@ -111,8 +109,11 @@ export async function recordChannelFailure(input: ChannelDeliveryFailure): Promi
           updatedAt: sql`now()`,
         },
       })
-      .returning({ since: chatDeliveryHealth.failingSince, at: chatDeliveryHealth.lastFailureAt });
-    const opened = Boolean(row?.since && row.at && row.since.getTime() === row.at.getTime());
+      .returning({ since: chatDeliveryHealth.failingSince, count: chatDeliveryHealth.failureCount });
+    // The upsert writes count 1 exactly when it opens the streak. Comparing
+    // `failing_since` with `last_failure_at` as JS dates cannot tell: they keep
+    // milliseconds, so a second failure in the same millisecond read as a new streak.
+    const opened = Boolean(row?.since && row.count === 1);
     if (opened) {
       announce('channel_failed', input, `channel_failed:${input.projectId}:${input.platform}:${input.workspaceId}:${row!.since!.getTime()}`, message);
     }

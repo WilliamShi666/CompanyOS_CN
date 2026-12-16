@@ -465,7 +465,7 @@ export async function withTurnStartLayers(req: TurnLayerRequest, input: ArrayBuf
       return state.requestBody;
     }
     const board = myKortix ? await chatThreadBoardTurn(req.record.projectId, sessionId, req.userId) : null;
-    // Flags off (`chat`, `kortix_bot` for a Bot session, `config_volume` for workspace memory): the memory and drives services are never loaded on this path.
+    // Flags off (`chat`, `kortix_v2_ux` for a Bot session, `config_volume` for workspace memory): the memory and drives services are never loaded on this path.
     if (!(await memoryChannelsOn(req.record.projectId)) && !(await botMemoryOn(req.record.projectId)) && !(await workspaceMemoryOn(req.record.projectId))) {
       put([board]);
       return state.requestBody;

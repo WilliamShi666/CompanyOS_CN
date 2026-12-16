@@ -8,7 +8,7 @@
  * | a DM id      | `/Users/<owner>/Memory`, agent folder `Memory/<agent>` first | the DM owner only |
  * | `mykortix`   | the viewer's own `/Users/<viewer>/Memory/mykortix` | the viewer only     |
  * | a Space (session group) id | `/Spaces/<group_id>/Memory` | the people who see the Space (`canSeeGroup`), flag `session_groups` on |
- * | `bot:<bot_id>` | `/Bots/<bot_id>/Memory` | everyone who sees the Bot; written by the people who configure it, flag `kortix_bot` on |
+ * | `bot:<bot_id>` | `/Bots/<bot_id>/Memory` | everyone who sees the Bot; written by the people who configure it, flag `kortix_v2_ux` on |
  * | `bot:<bot_id>:me` | `/Users/<viewer>/Memory/bots/<bot_id>` | the viewer only, while they see the Bot |
  * | `company`    | the project folder's `/Project/Memory`, flag `config_volume` on | whoever reads the project folder; written by whoever writes it |
  *

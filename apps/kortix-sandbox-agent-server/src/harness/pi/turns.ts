@@ -20,9 +20,9 @@ const NOT_ROOT = answer(404, { error: 'not the session root' })
 /** The box's own session log, built from the runtime's store, and its queued prompts; null while the runtime is down.
  * No per-message hashing: a log read never consumes the hash map, and on a long session
  * digesting every entry's JSON costs more than the derivation it wraps (KRTX-4488). */
-function sessionLogOf(rt: PiRuntime, tail?: number) {
+function sessionLogOf(rt: PiRuntime) {
   const snapshot = rt.sessionLogSnapshot()
-  return snapshot ? { ...piSessionLog(snapshot, { hashes: false, tail }), queued: piQueued(snapshot) } : null
+  return snapshot ? { ...piSessionLog(snapshot, { hashes: false }), queued: piQueued(snapshot) } : null
 }
 
 /** Branch entries read per message of a newest page: a tool call, its result and a reply per turn, with room. */
@@ -239,9 +239,12 @@ export function createPiTurnService(runtime: () => PiRuntime | null): HarnessTur
       const rt = runtime()
       if (!rt) return NOT_STARTED
       const id = threadId ?? rt.rootId
+      // Both derivations are synchronous: reuse this request's snapshot, never a previous read's.
+      const snapshot = rt.sessionLogSnapshot(id)
+      if (!snapshot) return NOT_STARTED
+      const queuedPrompts = piQueued(snapshot)
       const page = (tail?: number): HarnessTurnResponse => {
-        const exported = sessionLogOf(rt, tail)
-        if (!exported) return NOT_STARTED
+        const exported = { ...piSessionLog(snapshot, { hashes: false, tail, threadId: id }), queued: queuedPrompts }
         const { threads, ...session } = exported.log
         const thread = threads.find((t) => t.thread_id === id)
         if (!thread) return answer(404, { error: 'unknown thread' })

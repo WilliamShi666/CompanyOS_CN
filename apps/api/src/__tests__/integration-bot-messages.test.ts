@@ -1,6 +1,6 @@
 /**
  * Integration test (real local DB, real routes, real git): the DM of a Bot
- * chat (flag `kortix_bot`, projects/lib/agent-bots/messages.ts).
+ * chat (flag `kortix_v2_ux`, projects/lib/agent-bots/messages.ts).
  *
  * People: OWNER (account owner), A (a member with a grant on `ledger` and a
  * chat with it), B (a member with a grant and no chat).
@@ -72,7 +72,7 @@ agents:
     tools: "*"
 `;
 
-const FLAGS = { experimental: { kortix_bot: true } };
+const FLAGS = { experimental: { kortix_v2_ux: true } };
 const ACCOUNT = crypto.randomUUID();
 const PROJECT = crypto.randomUUID();
 const FLAG_OFF_PROJECT = crypto.randomUUID();

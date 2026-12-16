@@ -71,7 +71,7 @@ beforeAll(async () => {
     accountId: ACCOUNT,
     name: 'Bots',
     repoUrl: 'https://example.test/bot-chat-reach.git',
-    metadata: { experimental: { kortix_bot: true }, default_agent: 'kortix' },
+    metadata: { experimental: { kortix_v2_ux: true }, default_agent: 'kortix' },
   });
   await insertIntoView(db, accountMembers, [
     { userId: OWNER, accountId: ACCOUNT, accountRole: 'owner' as const, isSuperAdmin: false },

@@ -72,7 +72,7 @@ export type ProjectDrawerRoute =
   | typeof PROJECT_NEEDS_YOU_ROUTE;
 
 /** A tab-store page the drawer opens: shown in the view route, not a route of its own. */
-export type DrawerPageId = 'page:review' | 'page:apps';
+export type DrawerPageId = 'page:review' | 'page:apps' | `page:agent:${string}`;
 
 /**
  * The drawer opens `route`. `stack` is the project stack's route names,
@@ -351,7 +351,7 @@ export function projectRouteAnimation(params: unknown): 'none' | 'default' {
   return value === '1' ? 'none' : 'default';
 }
 
-/** The view a drawer page opens (`projectViewKey` of Review or Apps). */
+/** The view a drawer page opens (`projectViewKey` of Review, Apps or an Agent chat). */
 export function drawerPageViewKey(pageId: DrawerPageId): string {
   return `page:${pageId}`;
 }

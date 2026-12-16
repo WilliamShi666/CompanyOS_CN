@@ -1,13 +1,15 @@
 'use client';
 
+import { createPortal } from 'react-dom';
 import { useTranslations } from '../../i18n';
 /**
  * Review Center — the unified human-in-the-loop inbox. One place to see what
  * finished, what changed, what needs approval, and what's waiting on a decision,
  * across web and Slack-triggered sessions.
  *
- * Built for speed: keyboard-driven (j/k, Enter, a, e, d, x, 1-3, /, ?), every
- * action is undoable, and live search. In Needs you, a row's checkbox (on
+ * Built for speed: keyboard-driven (j/k, Enter, a, e, d, x, 1-3, /, ?) and
+ * live search. Dismissing a change request offers Undo (it reopens it); a merged
+ * change offers Undo merge. In Needs you, a row's checkbox (on
  * hover) or `x` starts select mode: the floating bar approves, denies or
  * dismisses up to 50 items through `onBulkAct`.
  * Prototype: mock data, optimistic local actions.
@@ -17,6 +19,10 @@ import { Badge } from '../../primitives/badge';
 import { Checkbox } from '../../primitives/checkbox';
 import { ConfirmDialog } from '../../primitives/confirm-dialog';
 import { CountBadge } from '../../primitives/count-badge';
+import { isEasyApply, riskReasonLine } from '../../files/project/risk-copy';
+import { RiskGlyph, RiskSignal } from '../../files/project/components/risk-badge';
+import { mergeFailure } from '../../files/project/merge-failure';
+import { mergeNote } from '../../files/project/undo-copy';
 import { Button } from '../../primitives/button';
 import {
   DropdownMenu,
@@ -27,7 +33,6 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -43,8 +48,10 @@ import { Kbd } from '../../primitives/kbd';
 import Loading from '../../primitives/loading';
 import { Modal, ModalBody, ModalContent, ModalHeader, ModalTitle } from '../../primitives/modal';
 import { Skeleton } from '../../primitives/skeleton';
+import { ReviewPageSkeleton } from './review-skeleton';
 import { DiffStat } from '../../primitives/status';
 import { Tabs, TabsList, TabsTrigger } from '../../primitives/tabs';
+import { SidebarToggle } from '../../internal/layout/sidebar-toggle';
 import {
   errorToast,
   infoToast,
@@ -58,19 +65,21 @@ import { ErrorState } from '../../primitives/error-state';
 import { localizeUiCatalog } from '../../i18n/ui-catalog/localize-ui-catalog';
 import { PRODUCT_CATALOG_TRANSLATION_KEYS } from '../../i18n/ui-catalog/product-catalog-translation-keys.generated';
 import { cn } from '../../internal/lib/utils';
-import { useMountAfterOpen } from '../../hooks/use-lazy-dialog';
 import { hasOpenFloatingLayer } from '../../lib/z-stack';
 import { SelectionBar, type SelectionBarAction } from '../../internal/selection/selection-bar';
 import { selectRange, toggleId } from '../../internal/selection/selection';
-import type { SessionAsk, ReviewVerdict } from '@kortix/sdk';
+import type {
+  ChangeRequestDismissInput,
+  ChangeRequestReplyInput,
+  SessionAsk,
+  ReviewVerdict,
+} from '@kortix/sdk';
 import {
   ArrowLeftIcon as ArrowLeft,
   CardsIcon as Cards,
   ChatsIcon as Chats,
   CheckCircleIcon as CheckCircleSolid,
-  CheckSquareIcon,
   ClockCountdownIcon as ClockCountdown,
-  DotsThreeIcon as DotsThree,
   FunnelSimpleIcon as FunnelSimple,
   MagnifyingGlassIcon as Search,
   ShapesIcon as Shapes,
@@ -85,6 +94,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import { statusToVerdict } from './map';
 import { getLocalizedMockItems } from './mock-data';
 import {
+  crChangeRequestId,
   BULK_MAX,
   BULK_VERDICT,
   type BulkResult,
@@ -107,7 +117,13 @@ import {
   reviewApprovalDenyOnly,
   reviewApprovalDetails,
 } from './approval-modal';
-import { ClosePaneButton, type ReviewActions, ReviewDetail } from './review-detail';
+import { ClosePaneButton, type PaneHandle, REVIEW_BAR, type ReviewActions, ReviewCrumb, ReviewDetail } from './review-detail';
+import { REVIEW_PEEK_SEARCH_ID, ReviewListPane, ReviewListToggle } from './review-list-peek';
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../primitives/resizable';
+import { facetCount, matchesFacets, NO_FACETS, type ReviewFacets, ReviewFilterMenu } from './review-filter-menu';
+import { type RecentReviewItem, type ReviewPageView, ReviewViewMenu } from './review-view-menu';
+import type { SettableRisk } from './risk-menu';
+import { canReplyOn, changeChoices } from './review-v2';
 import { ReviewSwipeDeck } from './review-swipe-deck';
 import {
   ROW_MERGED_GLYPH,
@@ -155,7 +171,6 @@ function ExpiresIn({ iso, mounted }: { iso: string; mounted: boolean }) {
   if (!left) return null;
   return (
     <>
-      <Dot />
       {left.soon ? (
         <ClockCountdown aria-hidden className="text-kortix-orange size-3.5 shrink-0" />
       ) : null}
@@ -183,6 +198,7 @@ const KIND_FILTERS: { value: ReviewKind | 'all'; label: string }[] = [
 
 const SHORTCUTS: { keys: string[]; label: string }[] = [
   { keys: ['j', 'k'], label: 'Move down / up' },
+  { keys: ['←', '→'], label: 'Previous / next item' },
   { keys: ['↵'], label: 'Open the focused item' },
   { keys: ['a'], label: 'Approve / ship' },
   { keys: ['e'], label: 'Ask for changes' },
@@ -194,6 +210,8 @@ const SHORTCUTS: { keys: string[]; label: string }[] = [
 
 /** Flat rows, no chrome: the row itself lifts on hover, focus and selection. */
 const LIST_CLASS = 'space-y-px';
+/** Whether the Review page's list pane was left open, per browser. */
+const REVIEW_LIST_OPEN_KEY = 'kortix:review-list-open';
 
 function Dot() {
   return (
@@ -216,6 +234,7 @@ function RowTile({ item, className }: { item: ReviewItem; className?: string }) 
   const who = connector ? approvalIdentity(connector) : null;
   const tile = ROW_TILE[item.kind];
   const conflicted = item.kind === 'change' && (item.detail.conflicts?.length ?? 0) > 0;
+  const oneLine = item.kind === 'change' && !who;
   const badge = who
     ? { icon: ShieldCheck, className: pending ? 'text-kortix-orange' : 'text-muted-foreground' }
     : conflicted
@@ -223,7 +242,8 @@ function RowTile({ item, className }: { item: ReviewItem; className?: string }) 
       : null;
   return (
     <span
-      className={cn('relative flex size-8 shrink-0', className)}
+      // A change row is one line: its slot is 24 px tall so the row stays ~36 px.
+      className={cn('relative flex shrink-0', oneLine ? 'h-6 w-8' : 'size-8', className)}
       aria-label={reviewKindLabel(item.kind, tI18nComplete)}
       role="img"
     >
@@ -234,6 +254,8 @@ function RowTile({ item, className }: { item: ReviewItem; className?: string }) 
           iconUrl={who.iconUrl}
           size="md"
         />
+      ) : item.risk ? (
+        <RiskSignal risk={item.risk} pending={pending} className={oneLine ? 'h-6 w-8' : undefined} />
       ) : (
         <span
           className={cn(
@@ -262,11 +284,9 @@ const ItemRow = memo(function ItemRow({
   fresh,
   sessionLabel,
   onOpen,
-  canAskChanges,
-  onAskChanges,
-  canDismiss,
-  onDismiss,
-  onOpenSession,
+  onIntent,
+  note,
+  mergeNote,
   hasSelection,
   selectionChecked,
   selectionSelecting,
@@ -287,14 +307,16 @@ const ItemRow = memo(function ItemRow({
    *  Omitted in the grouped view (the session already names the group). */
   sessionLabel?: string;
   onOpen: (id: string) => void;
-  /** Row menu — the mouse path to the `e` and `d` shortcuts. Absent when the
-   *  viewer may not give that verdict on this item. */
-  canAskChanges: boolean;
-  onAskChanges: (item: ReviewItem) => void;
-  canDismiss: boolean;
-  onDismiss: (id: string) => void;
-  onOpenSession?: (sessionId: string) => void;
-  /** Flat selection props so memo holds across unrelated renders. */
+  /** Hover or focus: the person may open it next, so its pane data loads now. */
+  onIntent?: (item: ReviewItem) => void;
+  /** A one-line note that replaces the row's facts (a Merge all that skipped it). */
+  note?: string;
+  /** A merged change's line: "Merge undone", "Merged as part of #8", "Merged automatically · …". */
+  mergeNote?: string | null;
+  /** Flat selection props so memo holds across unrelated renders. `hasSelection`
+   *  false: the row shows no checkbox. `selectionSelecting`: select mode is on,
+   *  so a click toggles the row (shift: a range) instead of opening it.
+   *  `selectionDisabled`: in select mode, a row no bar verb acts on. */
   hasSelection: boolean;
   selectionChecked: boolean;
   selectionSelecting: boolean;
@@ -304,8 +326,7 @@ const ItemRow = memo(function ItemRow({
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tBulk = useTranslations('hardcodedUi.reviewBulk');
   const tReview = useTranslations('hardcodedUi.approvalPage');
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuMounted = useMountAfterOpen(menuOpen);
+  const tRisk = useTranslations('hardcodedUi.reviewRisk');
   const segment = segmentForStatus(item.status);
   const pending = segment === 'needs_you';
   const number = item.kind === 'change' ? item.detail.number : undefined;
@@ -324,6 +345,7 @@ const ItemRow = memo(function ItemRow({
   const selecting = hasSelection && selectionSelecting;
   const selectable = hasSelection && !selectionDisabled;
   const highRisk = segment !== 'done' && item.risk === 'high';
+  const riskLine = riskReasonLine(item, (key, values) => tRisk(key as never, values as never));
 
   // One fixed 32 px slot: the tile, swapped for the checkbox on row hover and
   // for the whole of select mode. Nothing shifts.
@@ -336,7 +358,7 @@ const ItemRow = memo(function ItemRow({
   const leading = !selectable ? (
     tile
   ) : (
-    <span className="flex size-8 shrink-0 items-center justify-center">
+    <span className={cn('flex shrink-0 items-center justify-center', item.kind === 'change' ? 'h-6 w-8' : 'size-8')}>
       {selecting ? (
         <Checkbox
           checked={selectionChecked}
@@ -374,56 +396,75 @@ const ItemRow = memo(function ItemRow({
         ) : null}
         <span
           className={cn(
-            'truncate text-sm',
+            'min-w-0 flex-1 truncate text-sm',
             pending || fresh ? 'text-foreground font-medium' : 'text-muted-foreground',
           )}
         >
           {item.title}
         </span>
+        {/* Fixed columns: every row's number and age line up. */}
         {number != null && (
-          <span className="text-muted-foreground shrink-0 text-sm tabular-nums">#{number}</span>
+          <span className="text-muted-foreground w-11 shrink-0 text-right text-sm tabular-nums">#{number}</span>
         )}
       </span>
-      <span className="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1.5 text-xs">
-        {denyOnly ? (
-          <span className="flex min-w-0 items-center gap-1">
-            <WarningIcon aria-hidden className="text-kortix-orange size-3.5 shrink-0" />
-            <span className="truncate">{tReview('canOnlyBeDenied')}</span>
-          </span>
-        ) : (
-          <>
-            <span className="max-w-[45%] shrink-0 truncate">{item.agent}</span>
-            {item.kind === 'approval' && segment !== 'done' && item.expiresAt ? (
-              <ExpiresIn iso={item.expiresAt} mounted={mounted} />
-            ) : diff && (diff.additions > 0 || diff.deletions > 0) ? (
-              <>
-                <Dot />
+      {/* A change is its title and its outputs: no second line, unless a
+          Merge all refused it and the row says why. */}
+      {item.kind === 'change' && !note ? null : (
+        <span className="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1.5 text-xs">
+          {note ? (
+            <span className="flex min-w-0 items-center gap-1">
+              <WarningIcon aria-hidden className="text-kortix-orange size-3.5 shrink-0" />
+              <span className="truncate">{note}</span>
+            </span>
+          ) : denyOnly ? (
+            <span className="flex min-w-0 items-center gap-1">
+              <WarningIcon aria-hidden className="text-kortix-orange size-3.5 shrink-0" />
+              <span className="truncate">{tReview('canOnlyBeDenied')}</span>
+            </span>
+          ) : mergeNote ? (
+            <span className="truncate">{mergeNote}</span>
+          ) : pending && riskLine ? (
+            <>
+              <span className="truncate">{riskLine}</span>
+              {diff && (diff.additions > 0 || diff.deletions > 0) ? (
+                <>
+                  <Dot />
+                  <DiffStat additions={diff.additions} deletions={diff.deletions} className="shrink-0 text-xs" />
+                </>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {/* One fact, no author: the agent's name is noise on every row. */}
+              {item.kind === 'approval' && segment !== 'done' && item.expiresAt ? (
+                <ExpiresIn iso={item.expiresAt} mounted={mounted} />
+              ) : diff && (diff.additions > 0 || diff.deletions > 0) ? (
                 <DiffStat additions={diff.additions} deletions={diff.deletions} className="shrink-0 text-xs" />
-              </>
-            ) : where ? (
-              <>
-                <Dot />
+              ) : where ? (
                 <span className="truncate">{where}</span>
-              </>
-            ) : null}
-          </>
-        )}
-      </span>
+              ) : null}
+            </>
+          )}
+        </span>
+      )}
     </>
   );
 
-  // Right column: where it stands on top, how old it is below.
+  // Right column: where it stands on top (not shown for a change), how old it is below.
   const trailing = (
     <span className="flex shrink-0 flex-col items-end gap-1 pt-0.5">
       {/* A native span carries the label and Hint's ref: the weighted glyph
           wrappers (review-meta.ts) forward only `className`. */}
-      <Hint label={statusLabel}>
-        <span role="img" aria-label={statusLabel} className="flex shrink-0">
-          <glyph.icon className={cn('size-4 shrink-0', glyph.className)} />
-        </span>
-      </Hint>
-      <span className="text-muted-foreground flex items-center gap-1 text-xs">
-        {highRisk ? (
+      {item.kind === 'change' ? null : (
+        <Hint label={statusLabel}>
+          <span role="img" aria-label={statusLabel} className="flex shrink-0">
+            <glyph.icon className={cn('size-4 shrink-0', glyph.className)} />
+          </span>
+        </Hint>
+      )}
+      <span className="text-muted-foreground flex min-w-8 shrink-0 items-center justify-end gap-1 text-xs tabular-nums">
+        {/* A change says high risk once, with its leading red square. */}
+        {highRisk && item.kind !== 'change' ? (
           <Hint label={tBulk('riskHigh')}>
             <WarningIcon
               weight="fill"
@@ -437,11 +478,13 @@ const ItemRow = memo(function ItemRow({
     </span>
   );
 
-  // The menu's Select hands focus to the row (select mode drops the menu), not
-  // back to the trigger that is about to unmount.
-  const enteringSelect = useRef(false);
-
-  const rowClass = 'relative flex items-start gap-3 rounded-lg px-2.5 py-2.5';
+  // A change leads with its 16 px risk glyph centred in the 32 px slot: the
+  // slot's own inset already spaces it from the title.
+  // With one line of title, it centres on the outputs-and-time column.
+  const rowClass = cn(
+    'relative flex rounded-lg px-2.5 py-1.5',
+    item.kind === 'change' ? 'items-center gap-1.5' : 'items-start gap-3',
+  );
 
   // Select mode: the whole row is the option (trigger-list.tsx), with no
   // open button and no menu inside it to steal the click.
@@ -477,7 +520,10 @@ const ItemRow = memo(function ItemRow({
   return (
     <li
       data-idx={idx}
+      data-item-id={item.id}
       aria-current={active || undefined}
+      onPointerEnter={onIntent ? () => onIntent(item) : undefined}
+      onFocus={onIntent ? () => onIntent(item) : undefined}
       className={cn(
         'group',
         rowClass,
@@ -495,73 +541,7 @@ const ItemRow = memo(function ItemRow({
         {body}
       </button>
 
-      <span className="relative flex shrink-0">
-        <span className="group-focus-within:invisible group-hover:invisible">{trailing}</span>
-        {/* The row menu takes the right column's place on hover and focus. */}
-        <span className="invisible absolute top-0 right-0 group-focus-within:visible group-hover:visible">
-          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={tI18nComplete('textcbd7bbfcd257', { value0: item.title })}
-                className="text-muted-foreground"
-              >
-                <DotsThree className="size-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            {menuMounted ? (
-              <DropdownMenuContent
-                align="end"
-                className="w-52"
-                onCloseAutoFocus={(e) => {
-                  if (enteringSelect.current) e.preventDefault();
-                  enteringSelect.current = false;
-                }}
-              >
-                <DropdownMenuItem onClick={() => onOpen(item.id)}>
-                  {tI18nComplete.raw('texted077f3d8125')}
-                  <DropdownMenuShortcut>↵</DropdownMenuShortcut>
-                </DropdownMenuItem>
-                {item.sessionId && onOpenSession && (
-                  <DropdownMenuItem onClick={() => onOpenSession(item.sessionId!)}>
-                    {tI18nComplete.raw('textb205bb47f81a')}
-                  </DropdownMenuItem>
-                )}
-                {pending && (canAskChanges || canDismiss) && <DropdownMenuSeparator />}
-                {pending && canAskChanges && (
-                  <DropdownMenuItem onClick={() => onAskChanges(item)}>
-                    {tI18nComplete.raw('text705364916412')}
-                    <DropdownMenuShortcut>e</DropdownMenuShortcut>
-                  </DropdownMenuItem>
-                )}
-                {pending && canDismiss && (
-                  <DropdownMenuItem variant="destructive" onClick={() => onDismiss(item.id)}>
-                    {tI18nComplete.raw('text48845bff334a')}
-                    <DropdownMenuShortcut>d</DropdownMenuShortcut>
-                  </DropdownMenuItem>
-                )}
-                {/* The touch and Tab path into select mode (Triggers parity). */}
-                {selectable ? (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        enteringSelect.current = true;
-                        onToggleSelect(item.id, false);
-                      }}
-                    >
-                      <CheckSquareIcon />
-                      {tI18nComplete.raw('text2a78025de6aa')}
-                      <DropdownMenuShortcut>x</DropdownMenuShortcut>
-                    </DropdownMenuItem>
-                  </>
-                ) : null}
-              </DropdownMenuContent>
-            ) : null}
-          </DropdownMenu>
-        </span>
-      </span>
+      <span className="flex shrink-0">{trailing}</span>
     </li>
   );
 });
@@ -579,6 +559,16 @@ function ListSkeleton({ rows = 4 }: { rows?: number }) {
 
 function KeyboardHelp({ open, onClose }: { open: boolean; onClose: () => void }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tHelp = useTranslations('hardcodedUi.reviewV2.help');
+  // The keys of an open change: its pane's actions.
+  const paneKeys = [
+    { keys: ['m'], label: tHelp('merge') },
+    { keys: ['a'], label: tHelp('ask') },
+    { keys: ['e'], label: tHelp('changes') },
+    { keys: ['d'], label: tHelp('dismiss') },
+    { keys: ['1', '2', '3'], label: tHelp('choose') },
+    { keys: ['Esc'], label: tHelp('close') },
+  ];
   const localized = localizeUiCatalog(SHORTCUTS, tI18nComplete, PRODUCT_CATALOG_TRANSLATION_KEYS);
   // `x` after `d`. Its label is the shared "Select" message, which the
   // generated catalog map does not list.
@@ -601,6 +591,21 @@ function KeyboardHelp({ open, onClose }: { open: boolean; onClose: () => void })
                 <span className="flex shrink-0 items-center gap-1">
                   {s.keys.map((k) => (
                     <Kbd key={k}>{k}</Kbd>
+                  ))}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="text-foreground mt-6 mb-2 text-sm font-medium">{tHelp('openChange')}</p>
+          <ul className="space-y-2">
+            {paneKeys.map((s) => (
+              <li key={s.label} className="flex items-center justify-between gap-4">
+                <span className="text-muted-foreground text-sm">{s.label}</span>
+                <span className="flex shrink-0 items-center gap-1">
+                  {s.keys.map((k) => (
+                    <Kbd key={k} className={k.length > 1 ? 'w-auto' : undefined}>
+                      {k}
+                    </Kbd>
                   ))}
                 </span>
               </li>
@@ -663,10 +668,11 @@ export type ReviewView = 'list' | 'cards';
 const REVIEW_VIEW_KEY = 'kortix.review.view';
 
 /** The Needs you view, kept per browser. Storage may be absent or throw. */
-function useReviewView(fallback: ReviewView): [ReviewView, (next: ReviewView) => void] {
+function useReviewView(fallback: ReviewView): [ReviewView, (next: ReviewView) => void, boolean] {
   // The viewer's own choice, else the default (which can change once the
-  // project's flags load).
+  // project's flags load). `read`: storage was read, so the view is settled.
   const [choice, setChoice] = useState<ReviewView | null>(null);
+  const [read, setRead] = useState(false);
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(REVIEW_VIEW_KEY);
@@ -674,6 +680,7 @@ function useReviewView(fallback: ReviewView): [ReviewView, (next: ReviewView) =>
     } catch {
       // No storage: the fallback stands.
     }
+    setRead(true);
   }, []);
   const view = choice ?? fallback;
   const choose = useCallback((next: ReviewView) => {
@@ -684,7 +691,7 @@ function useReviewView(fallback: ReviewView): [ReviewView, (next: ReviewView) =>
       // No storage: the choice lasts this visit.
     }
   }, []);
-  return [view, choose];
+  return [view, choose, read];
 }
 
 export function ReviewCenter({
@@ -694,6 +701,8 @@ export function ReviewCenter({
   loadMore,
   onAct,
   onBulkAct,
+  onMergeLowRisk,
+  onMergeLowRiskDone,
   onOpenSession,
   onRecoverChange,
   recoveringCrId,
@@ -711,7 +720,37 @@ export function ReviewCenter({
   selectedAskId,
   defaultView = 'list',
   deckEnabled = false,
+  lowRiskReadyTotal,
+  needsYouTotal,
+  segmentTotals,
+  listLowRiskReady,
+  onReply,
+  onSetRisk,
+  onPrefetch,
+  onDismissChange,
+  layout = 'panes',
 }: {
+  /**
+   * `panes`: the list beside the open item. `focus` (the Review page): one item at a time, the first one open; the view lives in
+   * the breadcrumb's switcher, and ↑ ↓ walk the queue.
+   */
+  layout?: 'panes' | 'focus';
+  /** Connected mode: every open low-risk change ready to merge, on every page (`low_risk_ready_total`). */
+  lowRiskReadyTotal?: number;
+  /** Connected mode: the review items waiting on the viewer, on every page: the Needs you tab's count. */
+  needsYouTotal?: number;
+  /** How many items Waiting and Done hold (the review summary): the Review page offers no empty view. */
+  segmentTotals?: { waiting: number; done: number };
+  /** Connected mode: the ids Merge all merges, read through every page. Absent: the loaded rows. */
+  listLowRiskReady?: () => Promise<string[]>;
+  /** Send a reply to a change's origin session. Rejects with the API error. */
+  onReply?: (id: string, input: ChangeRequestReplyInput) => Promise<unknown>;
+  /** Set a change's risk level. Rejects with the API error. */
+  onSetRisk?: (id: string, level: SettableRisk) => Promise<unknown>;
+  /** A row the person hovers or focuses: load what its pane reads before the click. */
+  onPrefetch?: (item: ReviewItem) => void;
+  /** Dismiss a change with a reason; the host offers Undo. */
+  onDismissChange?: (id: string, input: ChangeRequestDismissInput) => Promise<unknown>;
   /** The `review_swipe` flag: Needs you may show as the swipe deck. Off, it is the list. */
   deckEnabled?: boolean;
   /**
@@ -753,6 +792,11 @@ export function ReviewCenter({
     ids: string[],
     verdict: ReviewVerdict,
   ) => void | Promise<readonly BulkResult[] | undefined>;
+  /** Connected mode: merge one change only if the server rates it low risk now
+   *  (Merge all in the Low risk section). Rejects when it does not merge. */
+  onMergeLowRisk?: (id: string) => Promise<void>;
+  /** Connected mode: a Merge all run ended; read the inbox again. */
+  onMergeLowRiskDone?: () => void;
   /** Connected mode: open a session (e.g. to watch the agent revise a change). */
   onOpenSession?: (sessionId: string) => void;
   /** Connected mode: start a recovery session for a conflicted change. */
@@ -802,11 +846,41 @@ export function ReviewCenter({
   const [localSegment, setLocalSegment] = useState<ReviewSegment>('needs_you');
   const segment = segmentProp ?? localSegment;
   const setSegment = onSegmentChange ?? setLocalSegment;
+  // Questions agents ask live in their own tab, apart from the review items.
+  const [questionsTab, setQuestionsTab] = useState(false);
+  const showQuestions = questionsTab && !!needsYouDeck;
   const [kindFilter, setKindFilter] = useState<ReviewKind | 'all'>('all');
+  const [riskFilter, setRiskFilter] = useState<ReviewRisk | 'all'>('all');
+  const tRisk = useTranslations('hardcodedUi.reviewRisk');
+  const tFail = useTranslations('hardcodedUi.mergeFailure');
+  const tChange = useTranslations('sessionUi.changeRequest');
   const [query, setQuery] = useState('');
+  // The Review page's bar row sits above the list split, full width: the open
+  // item's bar renders into it, so only the content below resizes.
+  const [barEl, setBarEl] = useState<HTMLDivElement | null>(null);
+  // The Review page's list pane, left of the open change. Closed by default;
+  // the bar's toggle (or `/`) opens it, and the choice is kept per browser.
+  const [peekOpen, setPeekOpenState] = useState(() => {
+    try {
+      return globalThis.localStorage?.getItem(REVIEW_LIST_OPEN_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setPeekOpen = useCallback((next: boolean) => {
+    setPeekOpenState(next);
+    // A search lives with the pane: closed, ← → walk the whole view again.
+    if (!next) setQuery('');
+    try {
+      globalThis.localStorage?.setItem(REVIEW_LIST_OPEN_KEY, next ? '1' : '0');
+    } catch {
+      // Private mode: the pane still opens, it is just not remembered.
+    }
+  }, []);
   const deferredQuery = useDeferredValue(query);
   const [searchOpen, setSearchOpen] = useState(false);
   const tPane = useTranslations('hardcodedUi.reviewPane');
+  const tPage = useTranslations('hardcodedUi.reviewPage');
   // Two panes from `@3xl` (48rem) of the inbox's own width. CSS lays the panes
   // out; this flag only decides where the asks deck mounts, once.
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -815,16 +889,27 @@ export function ReviewCenter({
   // a session's reviews + approvals sit together. Both operate on `sessionId`.
   const [sessionFilter, setSessionFilter] = useState<string | 'all'>('all');
   const [grouped, setGrouped] = useState(false);
-  const [view, setView] = useReviewView(defaultView);
+  const [view, setView, viewRead] = useReviewView(defaultView);
   // The deck shows Needs you only: Waiting and Done hold nothing to decide.
-  const cards = deckEnabled && view === 'cards' && segment === 'needs_you';
+  const focus = layout === 'focus';
+  const cards = !focus && deckEnabled && view === 'cards' && segment === 'needs_you';
+  // The Review page as cards: Needs you shows the swipe deck where the open
+  // item would be. A card opens its item; closing the item returns to the deck.
+  // `viewRead`: the saved Cards/List choice is known, so neither view flashes first.
+  const focusCards = focus && deckEnabled && viewRead && view === 'cards' && segment === 'needs_you' && !showQuestions;
   const [deckTabChoice, setDeckTab] = useState<'reviews' | 'questions' | null>(null);
   // The open review lives in the URL (`?id=<review item id>`), not in state,
   // so a refresh or a shared link lands on the same page.
   const search = useUiSearchParams();
   const router = useUiRouter();
   const pathname = useUiPathname();
-  const idParam = search?.get('id') ?? null;
+  const urlId = search?.get('id') ?? null;
+  // The id a click or a key just chose, shown before the URL catches up (a
+  // soft navigation takes 100-400 ms): the pane opens on the input frame.
+  // Any change of the URL, the one asked for or another (Back), ends it.
+  const [chosen, setChosen] = useState<{ id: string | null; from: string | null } | null>(null);
+  if (chosen && chosen.from !== urlId) setChosen(null);
+  const idParam = chosen ? chosen.id : urlId;
   const [focusedIdx, setFocusedIdx] = useState(0);
   // Only show the focused-row highlight while the user is actually navigating by
   // keyboard — otherwise the first row looks arbitrarily tinted on load.
@@ -869,6 +954,7 @@ export function ReviewCenter({
   const listLoaded = !connected || isFetched === true;
   const setSelectedId = useCallback(
     (id: string | null, how?: 'push' | 'replace') => {
+      setChosen({ id, from: urlId });
       const params = new URLSearchParams(search?.toString() ?? '');
       if (id) params.set('id', id);
       else params.delete('id');
@@ -883,13 +969,80 @@ export function ReviewCenter({
         router.replace(href, { scroll: false });
       }
     },
-    [idParam, pathname, router, search],
+    [idParam, urlId, pathname, router, search],
   );
   const labelFor = useMemo(() => (id: string) => sessionLabels?.[id], [sessionLabels]);
-  const visible = useMemo(
-    () => filterItems(items, segment, kindFilter, deferredQuery, sessionFilter),
-    [items, segment, kindFilter, deferredQuery, sessionFilter],
+  // The Low risk section leads Needs you: low-risk changes that merge cleanly
+  // now, ready for Merge all. Everything else keeps its order below it.
+  const easyApplyOn = connected && !!onMergeLowRisk && segment === 'needs_you';
+  // The Review page's filter (Risk, State, Output). Empty narrows nothing.
+  const [facets, setFacets] = useState<ReviewFacets>(NO_FACETS);
+  const viewItems = useMemo(
+    () =>
+      filterItems(items, segment, kindFilter, deferredQuery, sessionFilter).filter(
+        (i) => riskFilter === 'all' || i.risk === riskFilter,
+      ),
+    [items, segment, kindFilter, deferredQuery, sessionFilter, riskFilter],
   );
+  const matchingItems = useMemo(
+    () => (facetCount(facets) > 0 ? viewItems.filter((i) => matchesFacets(i, facets)) : viewItems),
+    [viewItems, facets],
+  );
+  const visible = useMemo(() => {
+    if (!easyApplyOn) return matchingItems;
+    const easy = matchingItems.filter((i) => isEasyApply(i) && verdictAllowed(i, 'approve'));
+    const ids = new Set(easy.map((i) => i.id));
+    return [...easy, ...matchingItems.filter((i) => !ids.has(i.id))];
+  }, [matchingItems, easyApplyOn, verdictAllowed]);
+  const easyApply = useMemo(
+    () => (easyApplyOn ? visible.filter((i) => isEasyApply(i) && verdictAllowed(i, 'approve')) : []),
+    [visible, easyApplyOn, verdictAllowed],
+  );
+  // "Low risk N" counts every page: the server's total.
+  const lowRiskCount = lowRiskReadyTotal != null ? Math.max(easyApply.length, lowRiskReadyTotal) : easyApply.length;
+  const paneRef = useRef<PaneHandle | null>(null);
+  const tV2 = useTranslations('hardcodedUi.reviewV2');
+
+  /** Merge the Low risk section one change at a time. A failure never stops the rest. */
+  const runMergeAll = async () => {
+    setMergeConfirm(false);
+    if (!onMergeLowRisk) return;
+    stopMergeRef.current = false;
+    setMergeRun({ done: 0, total: lowRiskCount });
+    // Every eligible change on every page, not only the loaded rows.
+    let targets: { id: string }[] = easyApply;
+    if (listLowRiskReady) {
+      try {
+        targets = (await listLowRiskReady()).map((id) => ({ id }));
+      } catch {
+        // The walk failed: merge what is loaded.
+      }
+    }
+    setMergeRun({ done: 0, total: targets.length });
+    const skipped = new Map<string, string>();
+    let merged = 0;
+    let done = 0;
+    for (const item of targets) {
+      if (stopMergeRef.current) break;
+      try {
+        await onMergeLowRisk(item.id);
+        merged += 1;
+        setItems((current) => setStatus(current, item.id, 'approved'));
+      } catch (e) {
+        // The row keeps the reason in plain words: never the server's raw text.
+        skipped.set(item.id, mergeFailure(e, 'merge', (key, values) => tFail(key as never, values as never)).title);
+      }
+      done += 1;
+      setMergeRun({ done, total: targets.length });
+    }
+    const left = targets.length - done;
+    setMergeRun(null);
+    setNotMerged(skipped);
+    onMergeLowRiskDone?.();
+    if (stopMergeRef.current) infoToast(tRisk('stopped', { merged, left }));
+    else if (skipped.size === 0) successToast(tRisk('doneAll', { count: merged }));
+    else infoToast(tRisk('doneSome', { merged, skipped: skipped.size }));
+  };
   // Reviews first; questions when no review waits, until the viewer picks.
   // With no questions there is no switch: the deck is the reviews.
   const deckTab =
@@ -899,12 +1052,20 @@ export function ReviewCenter({
   // The deck shows one card at a time: as it runs low, read the next page.
   const loadNext = loadMore && !loadMore.isLoading && !loadMore.isError ? loadMore.onLoadMore : null;
   useEffect(() => {
-    if (cards && loadNext && visible.length < 3) loadNext();
-  }, [cards, loadNext, visible.length]);
+    if ((cards || focusCards) && loadNext && visible.length < 3) loadNext();
+  }, [cards, focusCards, loadNext, visible.length]);
   /** After a verdict the item leaves its list: open the row that took its
    *  place (the next one, else the one above).
    *  Reads the list as it was before the verdict. */
+  /** Opens the row above (-1) or below (1) the open item; undefined at an end. */
+  const neighbour = (id: string, step: -1 | 1) => {
+    const at = visible.findIndex((i) => i.id === id);
+    const to = at >= 0 ? visible[at + step] : undefined;
+    return to ? () => setSelectedId(to.id, 'replace') : undefined;
+  };
   const advanceFrom = (id: string) => {
+    // Cards: a decided item hands back to the deck, which shows the next card.
+    if (focusCards) return setSelectedId(null, 'replace');
     const at = visible.findIndex((i) => i.id === id);
     const next = at >= 0 ? (visible[at + 1] ?? visible[at - 1]) : undefined;
     setSelectedId(next?.id ?? null, 'replace');
@@ -954,6 +1115,11 @@ export function ReviewCenter({
   // 'key' when `x` opened it: the bar then skips its enter animation.
   const [selectMode, setSelectMode] = useState<false | 'pointer' | 'key'>(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  // Merge all in the Low risk section: progress, a stop, and why a change was skipped.
+  const [mergeRun, setMergeRun] = useState<{ done: number; total: number } | null>(null);
+  const [mergeConfirm, setMergeConfirm] = useState(false);
+  const [notMerged, setNotMerged] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const stopMergeRef = useRef(false);
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [bulkProgress, setBulkProgress] = useState<{
     label: string;
@@ -1194,6 +1360,21 @@ export function ReviewCenter({
     connected,
     pendingId,
     pendingDecision,
+    reply: onReply ? (item, input) => onReply(item.id, input) : undefined,
+    setRisk: onSetRisk ? (item, level) => onSetRisk(item.id, level) : undefined,
+    dismissChange: onDismissChange
+      ? (item, input) => {
+          if (!allowsId(item.id, 'dismiss') || inFlight?.id === item.id) return;
+          apply(
+            setStatus(items, item.id, 'dismissed'),
+            tI18nComplete.raw('text5280b011dd29'),
+            'info',
+            // The host shows Dismissed with Undo.
+            () => Promise.resolve(onDismissChange(item.id, input)).then(() => REVIEW_VERDICT_ANNOUNCED),
+            { id: item.id, status: 'dismissed' },
+          );
+        }
+      : undefined,
   };
 
   /** Legacy quick-decision handler. The eligibility helper currently returns
@@ -1213,7 +1394,7 @@ export function ReviewCenter({
     }
     // Change Requests never one-click-ship from the inbox, even via the `a`
     // shortcut — merging needs the full diff in view, so this always opens
-    // the detail (its "Ship it" button is the real merge action).
+    // the detail (its "Merge" button is the real merge action).
     if (item.kind === 'approval' || item.kind === 'decision' || item.kind === 'change') {
       setSelectedId(item.id); // needs a choice / full context — open the detail
       return;
@@ -1254,7 +1435,12 @@ export function ReviewCenter({
   };
 
   const dismissIds = (requested: string[]) => {
-    const ids = requested.filter((id) => allowsId(id, 'dismiss'));
+    const allowed = requested.filter((id) => allowsId(id, 'dismiss'));
+    // A change request has no bulk path: Dismiss closes each one through its
+    // own flow, which offers Undo (reopen).
+    const changeIds = connected ? allowed.filter((id) => crChangeRequestId(id) !== null) : [];
+    for (const id of changeIds) actions.resolve(id, 'dismissed', tI18nComplete.raw('text5280b011dd29'));
+    const ids = allowed.filter((id) => !changeIds.includes(id));
     if (ids.length === 0) return;
     if (connected && onBulkAct) {
       const outcome = connectedBulkOutcome(ids, 'dismiss');
@@ -1345,7 +1531,9 @@ export function ReviewCenter({
       if (typing) return (el as HTMLElement).blur();
       // A modal closes itself on Escape and marks it handled: only the top
       // layer closes (a file preview opened from the item, then the item).
-      if (selectedId && !e.defaultPrevented) return setSelectedId(null);
+      // The Review page always has an item open: Escape closes nothing there,
+      // except over the cards, where it returns to the deck.
+      if (selectedId && !e.defaultPrevented && (!focus || focusCards)) return back();
       // An Esc that a dialog or menu already handled is theirs, not the selection's.
       if (selectMode && !bulkProgress && !e.defaultPrevented && !hasOpenFloatingLayer()) {
         exitSelectMode();
@@ -1358,11 +1546,53 @@ export function ReviewCenter({
     if (typing) return; // don't hijack search typing
     if (hasOpenFloatingLayer()) return; // a menu or dialog owns its keys
 
+    // Cards hide the list and its search: `/` has nothing to open.
+    if (e.key === '/' && focusCards) return;
+    if (e.key === '/' && focus && !showQuestions) {
+      // `/` opens the list pane (if closed) and puts the cursor in its search.
+      e.preventDefault();
+      setPeekOpen(true);
+      requestAnimationFrame(() => document.getElementById(REVIEW_PEEK_SEARCH_ID)?.focus());
+      return;
+    }
     if (e.key === '/') {
       e.preventDefault();
       setSearchOpen(true);
       requestAnimationFrame(() => document.getElementById('review-search')?.focus());
       return;
+    }
+    // An open change with choices: 1 to 3 pick a choice, not a list.
+    const paneItem = selectedId
+      ? (items.find((i) => i.id === selectedId) ?? sourceItems.find((i) => i.id === selectedId))
+      : undefined;
+    if (paneItem && !selectMode && paneItem.kind === 'change') {
+      const digit = ['1', '2', '3'].indexOf(e.key);
+      if (digit >= 0 && digit < changeChoices(paneItem).length) {
+        e.preventDefault();
+        paneRef.current?.choose(digit);
+        return;
+      }
+      const replies = Boolean(onReply) && canReplyOn(paneItem);
+      if (e.key === 'a' && replies) {
+        e.preventDefault();
+        paneRef.current?.compose('ask');
+        return;
+      }
+      if (e.key === 'e' && replies && verdictAllowed(paneItem, 'changes')) {
+        e.preventDefault();
+        paneRef.current?.compose('changes');
+        return;
+      }
+      if (e.key === 'm' && paneItem.status === 'needs_you' && verdictAllowed(paneItem, 'approve')) {
+        e.preventDefault();
+        paneRef.current?.merge();
+        return;
+      }
+      if (e.key === 'd' && onDismissChange && paneItem.status === 'needs_you' && verdictAllowed(paneItem, 'dismiss')) {
+        e.preventDefault();
+        paneRef.current?.dismiss();
+        return;
+      }
     }
     if (e.key === '1' || e.key === '2' || e.key === '3') {
       setSegment(segments[Number(e.key) - 1].value);
@@ -1382,7 +1612,7 @@ export function ReviewCenter({
     }
     // The deck owns its keys; the hidden list's cursor must not decide
     // an item the deck does not show.
-    if (cards) return;
+    if (cards || focusCards) return;
     if (visible.length === 0) return;
     // j/k/x move from the open item's row when one is open, else from the
     // cursor's row. Select mode moves the cursor, not the open item: there
@@ -1392,9 +1622,11 @@ export function ReviewCenter({
       visible[Math.min(focusedIdx, visible.length - 1)];
     setKbNav(true);
 
-    if (e.key === 'j' || e.key === 'ArrowDown' || e.key === 'k' || e.key === 'ArrowUp') {
+    // ← → step through open items like ↑ ↓; with nothing open they do nothing.
+    const sideways = (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !!selectedId && !selectMode;
+    if (e.key === 'j' || e.key === 'ArrowDown' || e.key === 'k' || e.key === 'ArrowUp' || sideways) {
       e.preventDefault();
-      const down = e.key === 'j' || e.key === 'ArrowDown';
+      const down = e.key === 'j' || e.key === 'ArrowDown' || e.key === 'ArrowRight';
       // From the open item's row when one is open (rows of a deep link
       // can arrive after it), else from the keyboard cursor.
       const openAt = cur ? visible.indexOf(cur) : -1;
@@ -1442,21 +1674,19 @@ export function ReviewCenter({
   }, []);
 
   // Stable row callbacks so `memo(ItemRow)` holds across state updates.
-  const rowHandlersRef = useRef({ quickAskChanges, dismissIds, toggleSelected });
-  rowHandlersRef.current = { quickAskChanges, dismissIds, toggleSelected };
-  const handleRowOpen = useCallback((id: string) => setSelectedId(id), [setSelectedId]);
-  const handleRowAskChanges = useCallback(
-    (item: ReviewItem) => rowHandlersRef.current.quickAskChanges(item),
-    [],
-  );
-  const handleRowDismiss = useCallback(
-    (id: string) => rowHandlersRef.current.dismissIds([id]),
-    [],
+  const rowHandlersRef = useRef({ toggleSelected, onPrefetch });
+  rowHandlersRef.current = { toggleSelected, onPrefetch };
+  const handleRowOpen = useCallback(
+    (id: string) => {
+      setSelectedId(id);
+    },
+    [setSelectedId],
   );
   const handleRowToggleSelect = useCallback(
     (id: string, range: boolean) => rowHandlersRef.current.toggleSelected(id, range, 'pointer'),
     [],
   );
+  const handleRowIntent = useCallback((item: ReviewItem) => rowHandlersRef.current.onPrefetch?.(item), []);
 
   // Prefer the optimistic copy (it carries the status you just set); fall
   // back to the server row for the one commit before the copy catches up.
@@ -1465,6 +1695,99 @@ export function ReviewCenter({
       sourceItems.find((i) => i.id === selectedId) ??
       null)
     : null;
+
+  /* ── The Review page (`layout="focus"`): one item open at a time ── */
+  // Nothing open: open the first item of the view. A `?id=` the list holds
+  // wins; one it does not hold (gone, or another view's) yields to the first.
+  const firstVisibleId = visible[0]?.id ?? null;
+  useEffect(() => {
+    // Wait for the saved Cards/List choice: Cards opens on the deck, not an item.
+    if (!focus || !viewRead || focusCards || showQuestions || selectedId || !listLoaded || !firstVisibleId) return;
+    if (idParam === firstVisibleId) return;
+    setSelectedId(firstVisibleId, 'replace');
+  }, [focus, viewRead, focusCards, showQuestions, selectedId, listLoaded, firstVisibleId, idParam, setSelectedId]);
+  // The items opened on this page, newest first: the switcher's Recent.
+  const [recent, setRecent] = useState<RecentReviewItem[]>([]);
+  const openedTitle = selected?.title;
+  const openedNumber = selected?.kind === 'change' ? selected.detail.number : null;
+  // Recorded while rendering the item that opened, as `chosen` is above.
+  if (focus && selectedId && openedTitle && recent[0]?.id !== selectedId) {
+    const entry = { id: selectedId, title: openedTitle, number: openedNumber };
+    setRecent((prev) => [entry, ...prev.filter((r) => r.id !== entry.id)].slice(0, 4));
+  }
+  const pageView: ReviewPageView = showQuestions ? 'questions' : segment;
+  const switchView = (next: ReviewPageView) => {
+    if (next === pageView) return;
+    setQuestionsTab(next === 'questions');
+    if (next !== 'questions') setSegment(next);
+    markSeen();
+    setSelectedId(null, 'replace');
+  };
+  // The open item stays while the menu is open: swapping it would remount
+  // the bar and close the menu. On close, an open item the filter hides gives
+  // way to the first match.
+  const changeFacets = (next: ReviewFacets) => setFacets(next);
+  const settleFacets = () => {
+    // Cards: a hidden card returns to the deck.
+    if (selectedId && !visible.some((i) => i.id === selectedId)) {
+      setSelectedId(focusCards ? null : (visible[0]?.id ?? null), 'replace');
+    }
+  };
+  // The Review page's filter sits at the bar's right end, before ↑ ↓.
+  // The Review page's list: the toggle always shows at the bar's start.
+  const listPaneShown = focus && !showQuestions && !focusCards && peekOpen;
+  const listToggle =
+    focus && !showQuestions && !focusCards ? <ReviewListToggle open={peekOpen} onToggle={() => setPeekOpen(!peekOpen)} /> : null;
+  const toBar = (node: React.ReactNode) => (focus && barEl ? createPortal(node, barEl) : focus ? null : node);
+  // Needs you on the Review page: Cards or List, the viewer's choice kept in this browser.
+  const viewToggle =
+    focus && deckEnabled && pageView === 'needs_you' ? (
+      <Hint label={focusCards ? tDeck('showList') : tDeck('showCards')} side="bottom">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={focusCards ? tDeck('showList') : tDeck('showCards')}
+          data-testid="review-view-toggle"
+          className="text-muted-foreground hover:text-foreground shrink-0"
+          onClick={() => {
+            const next = focusCards ? 'list' : 'cards';
+            setView(next);
+            // Cards open on the deck, unfiltered by the hidden list's search;
+            // the list opens its first item again.
+            if (next === 'cards') {
+              setQuery('');
+              setSelectedId(null, 'replace');
+            }
+          }}
+        >
+          {focusCards ? <Rows className="size-4" /> : <Cards className="size-4" />}
+        </Button>
+      </Hint>
+    ) : null;
+  const filterMenu =
+    focus && !showQuestions ? (
+      <>
+        {viewToggle}
+        <ReviewFilterMenu items={viewItems} facets={facets} onChange={changeFacets} onClose={settleFacets} />
+      </>
+    ) : null;
+  const viewMenu = focus ? (
+    <ReviewViewMenu
+      view={pageView}
+      onViewChange={switchView}
+      hasQuestions={!!needsYouDeck}
+      counts={{
+        needs_you: needsYouTotal ?? (segment === 'needs_you' ? visible.length : undefined),
+        questions: sessionAsks.length,
+        waiting: segmentTotals?.waiting,
+        done: segmentTotals?.done,
+      }}
+      // Only items this view holds open in place; the open one is not recent.
+      recent={recent.filter((r) => r.id !== selectedId && sourceItems.some((i) => i.id === r.id)).slice(0, 3)}
+      onOpenRecent={(id) => setSelectedId(id, 'replace')}
+    />
+  ) : null;
 
   const renderRow = (item: ReviewItem, idx: number, inGroup: boolean) => {
     const isSelectable = selectableIdSet.has(item.id);
@@ -1479,11 +1802,13 @@ export function ReviewCenter({
         fresh={freshIds.has(item.id)}
         sessionLabel={!inGroup && item.sessionId ? labelFor(item.sessionId) : undefined}
         onOpen={handleRowOpen}
-        canAskChanges={verdictAllowed(item, 'changes')}
-        onAskChanges={handleRowAskChanges}
-        canDismiss={verdictAllowed(item, 'dismiss')}
-        onDismiss={handleRowDismiss}
-        onOpenSession={onOpenSession}
+        onIntent={onPrefetch ? handleRowIntent : undefined}
+        note={notMerged.get(item.id)}
+        mergeNote={
+          item.kind === 'change' && item.status === 'approved'
+            ? mergeNote(item.detail, (key, values) => tChange(key as never, values as never))
+            : null
+        }
         hasSelection={!!selectMode || isSelectable}
         selectionChecked={selectedIds.has(item.id)}
         selectionSelecting={!!selectMode}
@@ -1619,14 +1944,24 @@ export function ReviewCenter({
   const activeKind = kindFilter === 'all' ? null : kindFilters.find((f) => f.value === kindFilter);
   const activeSession =
     sessionFilter === 'all' ? null : sessionOpts.find((s) => s.sessionId === sessionFilter);
-  const filtered = !!activeKind || !!activeSession || grouped;
+  const filtered = !!activeKind || !!activeSession || grouped || riskFilter !== 'all';
   const showSearch = searchOpen || query.length > 0;
   const clearFilters = () => {
     setKindFilter('all');
     setSessionFilter('all');
     setGrouped(false);
   };
-  const back = () => setSelectedId(null);
+  // Closing the pane hands focus back to the row it was opened from.
+  const back = () => {
+    const closed = selectedId;
+    setSelectedId(null);
+    if (!closed) return;
+    requestAnimationFrame(() =>
+      listRef.current
+        ?.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(closed)}"] [data-row-open]`)
+        ?.focus({ preventScroll: true }),
+    );
+  };
 
   const matchingAsksFor = (session: string) => segment === 'needs_you' && kindFilter === 'all'
     ? sessionAsks.filter((ask) =>
@@ -1655,8 +1990,7 @@ export function ReviewCenter({
       // Nothing on the pages read so far matches, and more pages exist:
       // offer them, never the empty state (KRTX-1727).
       <div className="pt-6">{loadMoreButton}</div>
-    ) : visible.length === 0 && wide && visibleAsks.length > 0 ? null
-    : visible.length === 0 && segment === 'needs_you' && needsYouDeck && !query && !wide ? (
+    ) : visible.length === 0 && segment === 'needs_you' && needsYouDeck && !query && !wide && cards ? (
       // Narrow inbox: the deck above owns the Needs you empty state; an empty
       // list under open asks must not say "all caught up". Once the deck
       // draws nothing (`peer-empty`), it does.
@@ -1675,11 +2009,7 @@ export function ReviewCenter({
         title={
           query
             ? tI18nComplete.raw('text2df01a03ff43')
-            : segment === 'needs_you' && needsYouDeck
-              ? // The asks deck beside the list still waits on you: not "all
-                // caught up", only no review items.
-                tI18nComplete.raw('textf4c7f41c12d6')
-              : segment === 'needs_you'
+            : segment === 'needs_you'
                 ? tI18nComplete.raw('text2f485b9971df')
               : tI18nComplete.raw('textf4c7f41c12d6')
         }
@@ -1717,40 +2047,130 @@ export function ReviewCenter({
         ))}
       </div>
     ) : (
-      <ul {...listProps} {...listboxProps} className={LIST_CLASS}>
-        {visible.map((item, idx) => renderRow(item, idx, false))}
-      </ul>
+      <div {...listProps}>
+        {easyApply.length > 0 ? (
+          <section
+            aria-label={tRisk('sectionTitle')}
+            className="pb-2"
+          >
+            <div className="flex h-9 items-center gap-2 px-2.5">
+              <h2 className="text-foreground text-sm font-medium">{tRisk('sectionTitle')}</h2>
+              <CountBadge count={lowRiskCount} />
+              {mergeRun ? (
+                <span className="text-muted-foreground ml-auto flex items-center gap-2 text-xs tabular-nums">
+                  <Loading className="size-3.5 shrink-0" />
+                  {tRisk('merging', { done: mergeRun.done, total: mergeRun.total })}
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      stopMergeRef.current = true;
+                    }}
+                  >
+                    {tRisk('stop')}
+                  </Button>
+                </span>
+              ) : (
+                <Button size="xs" variant="secondary" className="ml-auto" onClick={() => setMergeConfirm(true)}>
+                  {tRisk('mergeAll')}
+                </Button>
+              )}
+            </div>
+            <ul {...listboxProps} className={LIST_CLASS}>
+              {easyApply.map((item, idx) => renderRow(item, idx, false))}
+            </ul>
+          </section>
+        ) : null}
+        <ul
+          {...listboxProps}
+          className={cn(LIST_CLASS, easyApply.length > 0 && 'border-t pt-2')}
+        >
+          {visible
+            .slice(easyApply.length)
+            .map((item, idx) => renderRow(item, idx + easyApply.length, false))}
+        </ul>
+      </div>
     );
 
+  // A linked item (`?id=`) still loading holds the page: the deck waits, hidden and paused.
+  const linkPending = !!idParam && !selected && !listLoaded && !isError;
+  // Nothing on the pages read so far, and more pages exist: never "caught up"
+  // (KRTX-1727). The deck stays mounted behind Load more: a staged verdict keeps its Undo.
+  const deckAwaitsPages = visible.length === 0 && !!loadMore;
   const deckBody =
     (isError || isLoading) && items.length === 0 ? (
       listBody
-    ) : visible.length === 0 && loadMore ? (
-      // Nothing on the pages read so far, and more pages exist: never
-      // "caught up" (KRTX-1727).
-      <div className="pt-6">{loadMoreButton}</div>
     ) : (
-      <ReviewSwipeDeck
-        items={visible}
-        allows={verdictAllowed}
-        paused={!!selected || deckTab !== 'reviews'}
-        onOpen={(item) => setSelectedId(item.id)}
-        onDecide={(item, verdict, feedback, reviewed) =>
-          actions.resolve(
-            item.id,
-            verdict === 'approve'
-              ? 'approved'
-              : verdict === 'reject'
-                ? 'rejected'
-                : verdict === 'changes'
-                  ? 'changes_requested'
-                  : 'dismissed',
-            undefined,
-            feedback,
-            reviewed,
-          )
-        }
-      />
+      <>
+        {deckAwaitsPages ? <div className="pt-6">{loadMoreButton}</div> : null}
+        <div className={cn('flex min-h-0 flex-1 flex-col', deckAwaitsPages && 'hidden')}>
+          <ReviewSwipeDeck
+            items={visible}
+            allows={verdictAllowed}
+            paused={!!selected || linkPending || deckAwaitsPages || deckTab !== 'reviews'}
+            onOpen={(item) => setSelectedId(item.id)}
+            onDecide={(item, verdict, feedback, reviewed) =>
+              actions.resolve(
+                item.id,
+                verdict === 'approve'
+                  ? 'approved'
+                  : verdict === 'reject'
+                    ? 'rejected'
+                    : verdict === 'changes'
+                      ? 'changes_requested'
+                      : 'dismissed',
+                undefined,
+                feedback,
+                reviewed,
+              )
+            }
+          />
+        </div>
+      </>
+    );
+
+  /** The Review page with nothing to open: the view is empty, or still loading. */
+  // Until the list and the Cards/List choice settle, the page is loading, not empty.
+  const focusEmpty =
+    !isError &&
+    (((isLoading || isFetching) && visible.length === 0) ||
+      !listLoaded ||
+      !viewRead ||
+      // The list opens its first item on the next effect: no empty flash before it.
+      (!focusCards && !showQuestions && visible.length > 0)) ? (
+      <ReviewPageSkeleton />
+    ) : (
+      <div className="flex min-h-full flex-1 items-center justify-center px-6 py-8">
+        {isError ? (
+          listBody
+        ) : facetCount(facets) > 0 ? (
+          <EmptyState
+            media={<EmptyArt icon={Tray} />}
+            size="sm"
+            title={tPage('filter.emptyTitle')}
+            description={tPage('filter.emptyDescription')}
+            action={
+              <Button variant="outline" size="sm" data-testid="review-filter-empty-clear" onClick={() => setFacets(NO_FACETS)}>
+                {tPage('filter.clear')}
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            media={<EmptyArt icon={Tray} />}
+            size="sm"
+            title={tPage(`empty.${segment}.title`)}
+            description={tPage(`empty.${segment}.description`)}
+            action={
+              loadMore ? (
+                <Button variant="outline" size="sm" onClick={loadMore.onLoadMore} disabled={loadMore.isLoading}>
+                  {tPage('loadMore')}
+                </Button>
+              ) : undefined
+            }
+          />
+        )}
+      </div>
     );
 
   /** Nothing open: a quiet prompt to pick a row. */
@@ -1770,9 +2190,26 @@ export function ReviewCenter({
   const detail = selected ? (
     approval ? (
       <div className="flex min-h-full flex-col">
-        <div className="flex h-11 shrink-0 items-center px-4 @3xl/inbox:justify-end">
-          <ClosePaneButton onClick={back} />
-        </div>
+        {focus ? (
+          toBar(
+            <header className={REVIEW_BAR}>
+              <SidebarToggle />
+              {focusCards ? <ClosePaneButton onClick={back} part="back" /> : null}
+              <ReviewCrumb viewMenu={viewMenu} title={selected.title} />
+              {filterMenu}
+              {focusCards ? (
+                <>
+                  <span aria-hidden className="bg-border mx-1 hidden h-4 w-px @3xl/inbox:block" />
+                  <ClosePaneButton onClick={back} part="close" />
+                </>
+              ) : null}
+            </header>,
+          )
+        ) : (
+          <div className="flex h-11 shrink-0 items-center px-4 @3xl/inbox:justify-end">
+            <ClosePaneButton onClick={back} />
+          </div>
+        )}
         <div className="flex flex-1 items-start justify-center px-6 py-8">
           <ApprovalDecisionPane
             key={selected.id}
@@ -1812,374 +2249,523 @@ export function ReviewCenter({
         actions={actions}
         onBack={back}
         onResolved={() => advanceFrom(selected.id)}
+        paneRef={paneRef}
+        // Cards: an open card returns to the deck; the hidden list has no order to walk.
+        onPrev={focusCards ? undefined : neighbour(selected.id, -1)}
+        onNext={focusCards ? undefined : neighbour(selected.id, 1)}
+        stepper={!focusCards}
+        viewMenu={viewMenu}
+        tools={filterMenu}
+        barTarget={focus ? barEl : undefined}
+        closable={!focus || focusCards}
       />
     )
   ) : idParam && !listLoaded && !isError ? (
     // A `?id=` we cannot resolve yet: hold a skeleton until the list has
     // fetched once, so a refresh never flashes the empty pane on the way.
-    <div className="space-y-4 px-6 py-6">
-      <Skeleton className="h-6 w-2/3" />
-      <Skeleton className="h-4 w-1/3" />
-      <Skeleton className="h-40 w-full" />
-    </div>
+    <ReviewPageSkeleton />
+  ) : focus ? (
+    focusEmpty
   ) : (
     paneEmpty
   );
-  // Wide inbox, Needs you: the asks deck holds the empty pane.
-  const deckInPane = wide && segment === 'needs_you' && !!needsYouDeck && !cards;
+  // Wide inbox, Needs you: the asks deck holds the empty pane. The Review
+  // page shows the questions in its one pane at every width.
+  const deckInPane = (focus || wide) && showQuestions && !cards;
+  // The Review page as cards: the deck where the open item would be. It stays
+  // mounted (paused, hidden) while a card is open, so a staged verdict keeps
+  // its Undo window.
+  const focusDeckShown = focusCards;
+  // Nothing to deal (filters hide every card, or Needs you is empty): the empty
+  // state shows, and the deck stays mounted behind it so a staged verdict keeps its Undo.
+  const deckEmpty = focusCards && visible.length === 0 && !isLoading && !isError && !loadMore;
 
   return (
     // Two panes in a named container: the inbox's own width picks the layout,
     // not the viewport, since this view also mounts in the narrow settings
     // panel. Below `@3xl` one pane shows at a time: the list, or the open item.
     <div ref={rootRef} className="@container/inbox relative flex h-full min-h-0">
-      <div
-        className={cn(
-          'border-border min-h-0 w-full min-w-0 flex-col',
-          // The deck takes the whole inbox: one card, centred, no pane beside it.
-          cards
-            ? selected ? 'hidden' : 'flex'
-            : cn(
-                '@3xl/inbox:flex @3xl/inbox:w-sm @3xl/inbox:shrink-0 @6xl/inbox:w-md @3xl/inbox:border-r',
-                selected ? 'hidden' : 'flex',
-              ),
-        )}
-      >
-        {/* List header: which list on the left, how to narrow it on the right. */}
-        <div className="border-border flex h-11 shrink-0 items-center gap-1 border-b px-2.5">
-          <Tabs
-            value={segment}
-            onValueChange={(v) => {
-              setSegment(v as ReviewSegment);
-              markSeen();
-            }}
-            className="min-w-0"
-          >
-            <TabsList variant="secondary" size="sm">
-              {segments.map((s) => (
-                <TabsTrigger key={s.value} value={s.value} className="w-fit flex-none px-2.5">
-                  {s.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-
-          <div className="ml-auto flex shrink-0 items-center gap-0.5">
-            {deckEnabled && segment === 'needs_you' ? (
-              <Hint label={cards ? tDeck('showList') : tDeck('showCards')}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={cards ? tDeck('showList') : tDeck('showCards')}
-                  data-testid="review-view-toggle"
-                  className="text-muted-foreground"
-                  onClick={() => setView(cards ? 'list' : 'cards')}
-                >
-                  {cards ? <Rows className="size-4" /> : <Cards className="size-4" />}
-                </Button>
-              </Hint>
-            ) : null}
-            <Hint
-              label={
-                <span className="flex items-center gap-1.5">
-                  {tI18nComplete.raw('text49c266baaaa7')}
-                  <Kbd>/</Kbd>
-                </span>
-              }
-            >
-              <Button
-                type="button"
-                variant={showSearch ? 'secondary' : 'ghost'}
-                size="icon"
-                aria-label={tI18nComplete.raw('text49c266baaaa7')}
-                aria-expanded={showSearch}
-                className={cn(!showSearch && 'text-muted-foreground')}
-                onClick={() => {
-                  if (showSearch && !query) {
-                    setSearchOpen(false);
-                    return;
-                  }
-                  setSearchOpen(true);
-                  requestAnimationFrame(() => document.getElementById('review-search')?.focus());
-                }}
-              >
-                <Search className="size-4" />
-              </Button>
-            </Hint>
-
-            {/* One filter control: each facet a submenu. */}
-            <DropdownMenu>
-              <Hint label={tI18nComplete.raw('text638e249f4a15')}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    type="button"
-                    variant={filtered ? 'secondary' : 'ghost'}
-                    size="icon"
-                    aria-label={tI18nComplete.raw('text638e249f4a15')}
-                    className={cn(!filtered && 'text-muted-foreground')}
-                  >
-                    <FunnelSimple className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </Hint>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>
-                    <Shapes />
-                    {tI18nComplete.raw('textbaaddf70fb5d')}
-                  </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="w-52">
-                    <DropdownMenuRadioGroup
-                      value={kindFilter}
-                      onValueChange={(v) => setKindFilter(v as ReviewKind | 'all')}
-                    >
-                      {kindFilters.map((f) => {
-                        const Glyph = f.value === 'all' ? Shapes : ROW_TILE[f.value].icon;
-                        return (
-                          <DropdownMenuRadioItem key={f.value} value={f.value} side="left">
-                            <Glyph className="text-muted-foreground size-4 shrink-0" />
-                            {f.label}
-                            {(kindCounts[f.value] ?? 0) > 0 && (
-                              <CountBadge count={kindCounts[f.value] ?? 0} className="ml-auto" />
-                            )}
-                          </DropdownMenuRadioItem>
-                        );
-                      })}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-                {/* Per-session view: filter to one session, and/or group by
-                    session. Only offered once the list has session-linked items. */}
-                {sessionOpts.length > 0 && (
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger>
-                      <Chats />
-                      {tI18nComplete.raw('text6959b4159575')}
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent className="max-h-72 w-64 overflow-y-auto">
-                      <DropdownMenuRadioGroup value={sessionFilter} onValueChange={setSessionFilter}>
-                        <DropdownMenuRadioItem value="all" side="left">
-                          {tI18nComplete.raw('text78648d4d6649')}
-                          <CountBadge
-                            count={filterItems(items, segment, kindFilter, query, 'all').length + matchingAsksFor('all').length}
-                            className="ml-auto"
-                          />
-                        </DropdownMenuRadioItem>
-                        {sessionOpts.map((s) => (
-                          <DropdownMenuRadioItem key={s.sessionId} value={s.sessionId} side="left">
-                            <span className="truncate">{s.label}</span>
-                            <CountBadge
-                              count={filterItems(items, segment, kindFilter, query, s.sessionId).length + matchingAsksFor(s.sessionId).length}
-                              className="ml-auto"
-                            />
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                )}
-                {sessionOpts.length > 0 && (
-                  <>
-                    <DropdownMenuSeparator />
-                    {/* `pl-8` lines this label up with the rows above. */}
-                    <DropdownMenuCheckboxItem
-                      checked={grouped}
-                      onCheckedChange={setGrouped}
-                      className="pl-8"
-                    >
-                      {tI18nComplete.raw('text137f98df3b9b')}
-                    </DropdownMenuCheckboxItem>
-                  </>
-                )}
-                {filtered ? (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={clearFilters}>
-                      {tI18nComplete.raw('text7179ea0035fc')}
-                    </DropdownMenuItem>
-                  </>
-                ) : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
-
-        {/* Second header row, only when it has something to show: the search
-            field and the filters in effect. */}
-        {showSearch || filtered ? (
-          <div className="border-border flex shrink-0 flex-col gap-2 border-b px-2.5 py-2">
-            {showSearch ? (
-              <InputGroupSearch className="w-full">
-                <InputGroupSearchIcon>
-                  <Search />
-                </InputGroupSearchIcon>
-                <InputGroupSearchInput
-                  id="review-search"
-                  value={query}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setFocusedIdx(0);
-                  }}
-                  onBlur={() => {
-                    if (!query) setSearchOpen(false);
-                  }}
-                  placeholder={tI18nComplete.raw('text49c266baaaa7')}
-                  aria-label={tI18nComplete.raw('text49c266baaaa7')}
-                  variant="popover"
-                  size="md"
-                />
-              </InputGroupSearch>
-            ) : null}
-            {filtered ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {activeKind ? (
-                  <FilterChip label={activeKind.label} onRemove={() => setKindFilter('all')} />
-                ) : null}
-                {activeSession ? (
-                  <FilterChip label={activeSession.label} onRemove={() => setSessionFilter('all')} />
-                ) : null}
-                {grouped ? (
-                  <FilterChip
-                    label={tI18nComplete.raw('text137f98df3b9b')}
-                    onRemove={() => setGrouped(false)}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* The list owns its scroll. The select bar covers the last row: pad for it. */}
+      {/* The Review page has no list: the breadcrumb's switcher picks the view. */}
+      {focus ? null : (
         <div
           className={cn(
-            'min-h-0 flex-1 overflow-y-auto p-1.5',
-            // The deck fills what the asks above it leave.
-            cards && 'flex flex-col',
-            selectMode && segment === 'needs_you' && 'pb-20',
+            'border-border min-h-0 w-full min-w-0 flex-col',
+            // The deck takes the whole inbox: one card, centred, no pane beside it.
+            cards
+              ? selected ? 'hidden' : 'flex'
+              : cn(
+                  '@3xl/inbox:flex @3xl/inbox:w-md @3xl/inbox:shrink-0 @5xl/inbox:w-130 @6xl/inbox:w-lg @3xl/inbox:border-r',
+                  selected ? 'hidden' : 'flex',
+                ),
           )}
         >
-          {/* Narrow inbox: no detail pane beside the list, so the deck sits
-              above it. It mounts in one place only, and never while an item
-              hides the list: its keys answer asks. */}
-          {cards && needsYouDeck && sessionAsks.length > 0 ? (
-            // One stack at a time: the review cards, or the questions agents
-            // ask. Two decks stacked on one screen read as clutter.
-            <div className="flex shrink-0 justify-center pt-1">
-              <Tabs value={deckTab} onValueChange={(v) => setDeckTab(v as 'reviews' | 'questions')}>
-                <TabsList variant="secondary" size="sm">
-                  <TabsTrigger value="reviews" className="w-fit flex-none gap-1.5 px-2.5">
-                    {tDeck('reviews')}
-                    <CountBadge count={visible.length} />
+          {/* List header: which list on the left, how to narrow it on the right. */}
+          <div className="border-border flex h-11 shrink-0 items-center gap-1 border-b px-2.5">
+            {/* The page has no title row: the sidebar opener lives here. It draws
+                nothing while the sidebar is open. */}
+            <SidebarToggle />
+            <Tabs
+              value={showQuestions ? 'questions' : segment}
+              onValueChange={(v) => {
+                if (v === 'questions') {
+                  setQuestionsTab(true);
+                  setSelectedId(null);
+                  return;
+                }
+                setQuestionsTab(false);
+                setSegment(v as ReviewSegment);
+                markSeen();
+              }}
+              // A narrow list scrolls its tabs rather than drawing them under the actions.
+              // The list takes the chips' own height: a fixed-height list inside a scroller
+              // cropped the active chip's corners.
+              className="min-w-0 overflow-x-auto [scrollbar-width:none]"
+            >
+              <TabsList variant="secondary" size="xs" className="h-auto">
+                {segments.map((s) => (
+                  <TabsTrigger key={s.value} value={s.value} size="xs" className="w-fit flex-none gap-1.5 data-[state=active]:bg-action data-[state=active]:text-action-foreground">
+                    {s.label}
+                    {s.value === 'needs_you' && needsYouTotal ? <CountBadge count={needsYouTotal} /> : null}
                   </TabsTrigger>
-                  <TabsTrigger value="questions" className="w-fit flex-none gap-1.5 px-2.5">
+                ))}
+                {needsYouDeck && !cards ? (
+                  <TabsTrigger value="questions" size="xs" className="w-fit flex-none gap-1.5 data-[state=active]:bg-action data-[state=active]:text-action-foreground">
                     {tDeck('questions')}
                     <CountBadge count={sessionAsks.length} />
                   </TabsTrigger>
-                </TabsList>
-              </Tabs>
-            </div>
-          ) : null}
-          {segment === 'needs_you' && needsYouDeck && (cards || !wide) ? (
-            // `peer`: when the deck draws nothing (its Undo window after the
-            // last card), the list's empty state below shows instead. In
-            // cards mode the stack not shown stays mounted, paused: switching
-            // must not send what waits in its Undo window.
-            <div className={cn('peer px-1 pt-1 pb-3 empty:hidden', cards && deckTab !== 'questions' && 'hidden')}>
-              {needsYouDeck({ paused: !!selected || (cards && deckTab !== 'questions') })}
-            </div>
-          ) : null}
-          {segment === 'needs_you' && needsYouRequests ? <div className="px-1 pt-1 pb-3 empty:hidden">{needsYouRequests}</div> : null}
-          {cards ? (
-            <div className={cn('flex min-h-0 flex-1 flex-col', deckTab !== 'reviews' && 'hidden')}>{deckBody}</div>
-          ) : null}
-          {/* A failed next-page read stops the automatic paging: offer Retry under the deck. */}
-          {cards && deckTab === 'reviews' && visible.length > 0 && loadMore?.isError ? (
-            <div className="flex shrink-0 justify-center pb-2">{loadMoreButton}</div>
-          ) : null}
-          {wide && !cards ? visibleAsks.map((ask) => (
-            <Button
-              key={ask.id}
-              data-testid="review-ask-row"
-              variant="ghost"
-              aria-pressed={!selected && selectedAskId === ask.id}
-              className={cn(
-                'h-auto w-full justify-start gap-2 px-2.5 py-3 text-left whitespace-normal',
-                !selected && selectedAskId === ask.id && 'bg-active',
-              )}
-              onClick={() => {
-                setSelectedId(null);
-                onSelectAsk?.(ask.id);
-              }}
-            >
-              <span className="flex size-8 shrink-0 items-center justify-center">
-                <Chats className="text-muted-foreground size-4" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="line-clamp-2 text-sm font-medium">{ask.title}</span>
-                {ask.session_title ? <span className="text-muted-foreground block truncate text-xs">{ask.session_title}</span> : null}
-              </span>
-            </Button>
-          )) : null}
-          {cards ? null : listBody}
-          {visible.length > 0 && loadMore && !cards ? <div className="pt-2">{loadMoreButton}</div> : null}
-        </div>
+                ) : null}
+              </TabsList>
+            </Tabs>
 
-        {selectMode && segment === 'needs_you' ? (
-          // Pinned to the bottom of the inbox, not to the end of the list
-          // (`sticky` stops where a short list ends, schedule-view.tsx), and
-          // across the whole inbox: the list column is too narrow for its verbs.
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center px-4">
-            <div className="pointer-events-auto w-full max-w-xl">
-              <SelectionBar
-                selectedCount={selectedItems.length}
-                allSelected={
-                  selectableIds.length > 0 &&
-                  selectedItems.length >= Math.min(BULK_MAX, selectableIds.length)
+            <div className="ml-auto flex shrink-0 items-center gap-0.5">
+              {deckEnabled && segment === 'needs_you' ? (
+                <Hint label={cards ? tDeck('showList') : tDeck('showCards')}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={cards ? tDeck('showList') : tDeck('showCards')}
+                    data-testid="review-view-toggle"
+                    className="text-muted-foreground"
+                    onClick={() => setView(cards ? 'list' : 'cards')}
+                  >
+                    {cards ? <Rows className="size-4" /> : <Cards className="size-4" />}
+                  </Button>
+                </Hint>
+              ) : null}
+              <Hint
+                label={
+                  <span className="flex items-center gap-1.5">
+                    {tI18nComplete.raw('text49c266baaaa7')}
+                    <Kbd>/</Kbd>
+                  </span>
                 }
-                canSelectAll={selectableIds.length > 0}
-                onSelectAll={() => setSelectedIds(new Set(selectableIds.slice(0, BULK_MAX)))}
-                onClear={() => setSelectedIds(new Set())}
-                onExit={exitSelectMode}
-                actions={bulkActions}
-                progress={bulkProgress}
-                animateIn={selectMode !== 'key'}
-                note={
-                  selectedItems.length >= BULK_MAX && selectableIds.length > BULK_MAX
-                    ? tBulk('limitNote', { count: BULK_MAX })
-                    : undefined
-                }
+              >
+                <Button
+                  type="button"
+                  variant={showSearch ? 'secondary' : 'ghost'}
+                  size="icon"
+                  aria-label={tI18nComplete.raw('text49c266baaaa7')}
+                  aria-expanded={showSearch}
+                  className={cn(!showSearch && 'text-muted-foreground')}
+                  onClick={() => {
+                    if (showSearch && !query) {
+                      setSearchOpen(false);
+                      return;
+                    }
+                    setSearchOpen(true);
+                    requestAnimationFrame(() => document.getElementById('review-search')?.focus());
+                  }}
+                >
+                  <Search className="size-4" />
+                </Button>
+              </Hint>
+
+              {/* One filter control: each facet a submenu. */}
+              <DropdownMenu>
+                <Hint label={tI18nComplete.raw('text638e249f4a15')}>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant={filtered ? 'secondary' : 'ghost'}
+                      size="icon"
+                      aria-label={tI18nComplete.raw('text638e249f4a15')}
+                      className={cn(!filtered && 'text-muted-foreground')}
+                    >
+                      <FunnelSimple className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </Hint>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <Shapes />
+                      {tI18nComplete.raw('textbaaddf70fb5d')}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <DropdownMenuRadioGroup
+                        value={kindFilter}
+                        onValueChange={(v) => setKindFilter(v as ReviewKind | 'all')}
+                      >
+                        {kindFilters.map((f) => {
+                          const Glyph = f.value === 'all' ? Shapes : ROW_TILE[f.value].icon;
+                          return (
+                            <DropdownMenuRadioItem key={f.value} value={f.value} side="left">
+                              <Glyph className="text-muted-foreground size-4 shrink-0" />
+                              {f.label}
+                              {(kindCounts[f.value] ?? 0) > 0 && (
+                                <CountBadge count={kindCounts[f.value] ?? 0} className="ml-auto" />
+                              )}
+                            </DropdownMenuRadioItem>
+                          );
+                        })}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <RiskGlyph level="medium" className="size-4" />
+                      {tRisk('filter')}
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <DropdownMenuRadioGroup
+                        value={riskFilter}
+                        onValueChange={(v) => setRiskFilter(v as ReviewRisk | 'all')}
+                      >
+                        <DropdownMenuRadioItem value="all" side="left">
+                          {tRisk('any')}
+                        </DropdownMenuRadioItem>
+                        {(['high', 'medium', 'low', 'none'] as const).map((level) => {
+                          const count = filterItems(items, segment, kindFilter, query, sessionFilter).filter(
+                            (i) => i.risk === level,
+                          ).length;
+                          return (
+                            <DropdownMenuRadioItem key={level} value={level} side="left">
+                              <RiskSignal risk={level} pending small />
+                              {tRisk(`level.${level}`)}
+                              {count > 0 && <CountBadge count={count} className="ml-auto" />}
+                            </DropdownMenuRadioItem>
+                          );
+                        })}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                  {/* Per-session view: filter to one session, and/or group by
+                      session. Only offered once the list has session-linked items. */}
+                  {sessionOpts.length > 0 && (
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger>
+                        <Chats />
+                        {tI18nComplete.raw('text6959b4159575')}
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="max-h-72 w-64 overflow-y-auto">
+                        <DropdownMenuRadioGroup value={sessionFilter} onValueChange={setSessionFilter}>
+                          <DropdownMenuRadioItem value="all" side="left">
+                            {tI18nComplete.raw('text78648d4d6649')}
+                            <CountBadge
+                              count={filterItems(items, segment, kindFilter, query, 'all').length + matchingAsksFor('all').length}
+                              className="ml-auto"
+                            />
+                          </DropdownMenuRadioItem>
+                          {sessionOpts.map((s) => (
+                            <DropdownMenuRadioItem key={s.sessionId} value={s.sessionId} side="left">
+                              <span className="truncate">{s.label}</span>
+                              <CountBadge
+                                count={filterItems(items, segment, kindFilter, query, s.sessionId).length + matchingAsksFor(s.sessionId).length}
+                                className="ml-auto"
+                              />
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  )}
+                  {sessionOpts.length > 0 && (
+                    <>
+                      <DropdownMenuSeparator />
+                      {/* `pl-8` lines this label up with the rows above. */}
+                      <DropdownMenuCheckboxItem
+                        checked={grouped}
+                        onCheckedChange={setGrouped}
+                        className="pl-8"
+                      >
+                        {tI18nComplete.raw('text137f98df3b9b')}
+                      </DropdownMenuCheckboxItem>
+                    </>
+                  )}
+                  {filtered ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={clearFilters}>
+                        {tI18nComplete.raw('text7179ea0035fc')}
+                      </DropdownMenuItem>
+                    </>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </div>
+
+          {/* Second header row, only when it has something to show: the search
+              field and the filters in effect. */}
+          {showSearch || filtered ? (
+            <div className="border-border flex shrink-0 flex-col gap-2 border-b px-2.5 py-2">
+              {showSearch ? (
+                <InputGroupSearch className="w-full">
+                  <InputGroupSearchIcon>
+                    <Search />
+                  </InputGroupSearchIcon>
+                  <InputGroupSearchInput
+                    id="review-search"
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      setFocusedIdx(0);
+                    }}
+                    onBlur={() => {
+                      if (!query) setSearchOpen(false);
+                    }}
+                    placeholder={tI18nComplete.raw('text49c266baaaa7')}
+                    aria-label={tI18nComplete.raw('text49c266baaaa7')}
+                    variant="popover"
+                    size="md"
+                  />
+                </InputGroupSearch>
+              ) : null}
+              {filtered ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeKind ? (
+                    <FilterChip label={activeKind.label} onRemove={() => setKindFilter('all')} />
+                  ) : null}
+                  {activeSession ? (
+                    <FilterChip label={activeSession.label} onRemove={() => setSessionFilter('all')} />
+                  ) : null}
+                  {grouped ? (
+                    <FilterChip
+                      label={tI18nComplete.raw('text137f98df3b9b')}
+                      onRemove={() => setGrouped(false)}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* The list owns its scroll. The select bar covers the last row: pad for it. */}
+          <div
+            className={cn(
+              'min-h-0 flex-1 overflow-y-auto p-1.5',
+              // The deck fills what the asks above it leave.
+              cards && 'flex flex-col',
+              selectMode && segment === 'needs_you' && 'pb-20',
+            )}
+          >
+            {/* Narrow inbox: no detail pane beside the list, so the deck sits
+                above it. It mounts in one place only, and never while an item
+                hides the list: its keys answer asks. */}
+            {cards && needsYouDeck && sessionAsks.length > 0 ? (
+              // One stack at a time: the review cards, or the questions agents
+              // ask. Two decks stacked on one screen read as clutter.
+              <div className="flex shrink-0 justify-center pt-1">
+                <Tabs value={deckTab} onValueChange={(v) => setDeckTab(v as 'reviews' | 'questions')}>
+                  <TabsList variant="secondary" size="xs">
+                    <TabsTrigger value="reviews" size="xs" className="w-fit flex-none gap-1.5 data-[state=active]:bg-action data-[state=active]:text-action-foreground">
+                      {tDeck('reviews')}
+                      <CountBadge count={visible.length} />
+                    </TabsTrigger>
+                    <TabsTrigger value="questions" size="xs" className="w-fit flex-none gap-1.5 data-[state=active]:bg-action data-[state=active]:text-action-foreground">
+                      {tDeck('questions')}
+                      <CountBadge count={sessionAsks.length} />
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
+              </div>
+            ) : null}
+            {(cards ? segment === 'needs_you' : showQuestions) && needsYouDeck && (cards || !wide) ? (
+              // `peer`: when the deck draws nothing (its Undo window after the
+              // last card), the list's empty state below shows instead. In
+              // cards mode the stack not shown stays mounted, paused: switching
+              // must not send what waits in its Undo window.
+              <div className={cn('peer px-1 pt-1 pb-3 empty:hidden', cards && deckTab !== 'questions' && 'hidden')}>
+                {needsYouDeck({ paused: !!selected || (cards && deckTab !== 'questions') })}
+              </div>
+            ) : null}
+            {segment === 'needs_you' && needsYouRequests ? <div className="px-1 pt-1 pb-3 empty:hidden">{needsYouRequests}</div> : null}
+            {cards ? (
+              <div className={cn('flex min-h-0 flex-1 flex-col', deckTab !== 'reviews' && 'hidden')}>{deckBody}</div>
+            ) : null}
+            {/* A failed next-page read stops the automatic paging: offer Retry under the deck. */}
+            {cards && deckTab === 'reviews' && visible.length > 0 && loadMore?.isError ? (
+              <div className="flex shrink-0 justify-center pb-2">{loadMoreButton}</div>
+            ) : null}
+            {!cards && showQuestions && visibleAsks.length === 0 ? (
+              <EmptyState
+                icon={CheckCircleSolid}
+                size="sm"
+                title={tI18nComplete.raw('text2f485b9971df')}
+                description={tI18nComplete.raw('text67735374cc20')}
               />
-            </div>
+            ) : null}
+            {wide && !cards && showQuestions ? visibleAsks.map((ask) => (
+              <Button
+                key={ask.id}
+                data-testid="review-ask-row"
+                variant="ghost"
+                aria-pressed={!selected && selectedAskId === ask.id}
+                className={cn(
+                  'h-auto w-full justify-start gap-2 px-2.5 py-3 text-left whitespace-normal',
+                  !selected && selectedAskId === ask.id && 'bg-active',
+                )}
+                onClick={() => {
+                  setSelectedId(null);
+                  onSelectAsk?.(ask.id);
+                }}
+              >
+                <span className="flex size-8 shrink-0 items-center justify-center">
+                  <Chats className="text-muted-foreground size-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="line-clamp-2 text-sm font-medium">{ask.title}</span>
+                  {ask.session_title ? <span className="text-muted-foreground block truncate text-xs">{ask.session_title}</span> : null}
+                </span>
+              </Button>
+            )) : null}
+            {cards || showQuestions ? null : listBody}
+            {visible.length > 0 && loadMore && !cards && !showQuestions ? <div className="pt-2">{loadMoreButton}</div> : null}
           </div>
-        ) : null}
-      </div>
 
-      <div
-        className={cn(
-          'min-h-0 min-w-0 flex-1 flex-col',
-          !cards && '@3xl/inbox:flex',
-          selected ? 'flex' : 'hidden',
-        )}
-      >
-        {deckInPane && needsYouDeck ? (
-          // Not keyed by the open item and kept mounted while one is open
-          // (`paused`, hidden): a staged answer keeps its Undo window.
-          <div className={cn('min-h-0 flex-1 flex-col overflow-y-auto', selected ? 'hidden' : 'flex')}>
-            <div className="peer mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center px-6 py-8 empty:hidden">
-              {needsYouDeck({ paused: !!selected })}
+          {selectMode && segment === 'needs_you' ? (
+            // Pinned to the bottom of the inbox, not to the end of the list
+            // (`sticky` stops where a short list ends, schedule-view.tsx), and
+            // across the whole inbox: the list column is too narrow for its verbs.
+            <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center px-4">
+              <div className="pointer-events-auto w-full max-w-xl">
+                <SelectionBar
+                  selectedCount={selectedItems.length}
+                  allSelected={
+                    selectableIds.length > 0 &&
+                    selectedItems.length >= Math.min(BULK_MAX, selectableIds.length)
+                  }
+                  canSelectAll={selectableIds.length > 0}
+                  onSelectAll={() => setSelectedIds(new Set(selectableIds.slice(0, BULK_MAX)))}
+                  onClear={() => setSelectedIds(new Set())}
+                  onExit={exitSelectMode}
+                  actions={bulkActions}
+                  progress={bulkProgress}
+                  animateIn={selectMode !== 'key'}
+                  note={
+                    selectedItems.length >= BULK_MAX && selectableIds.length > BULK_MAX
+                      ? tBulk('limitNote', { count: BULK_MAX })
+                      : undefined
+                  }
+                />
+              </div>
             </div>
-            {/* The deck draws nothing in its Undo window after the last card. */}
-            <div className="hidden min-h-full flex-1 peer-empty:flex">{paneEmpty}</div>
+          ) : null}
+        </div>
+      )}
+
+      {(() => {
+        const split = (() => {
+          const column = (
+            <div
+              className={cn(
+                'min-h-0 min-w-0 flex-1 flex-col',
+                !cards && '@3xl/inbox:flex',
+                selected || focus ? 'flex' : 'hidden',
+              )}
+            >
+              {/* The Review page keeps its bar with nothing open: the view switcher. */}
+              {focus && !selected
+                ? toBar(
+                    <header className={REVIEW_BAR}>
+                      <SidebarToggle />
+                      <ReviewCrumb viewMenu={viewMenu} />
+                      {filterMenu}
+                    </header>,
+                  )
+                : null}
+              {deckInPane && needsYouDeck ? (
+                // Not keyed by the open item and kept mounted while one is open
+                // (`paused`, hidden): a staged answer keeps its Undo window.
+                <div className={cn('min-h-0 flex-1 flex-col overflow-y-auto', selected ? 'hidden' : 'flex')}>
+                  <div className="peer mx-auto flex min-h-full w-full max-w-2xl flex-col justify-center px-6 py-8 empty:hidden">
+                    {needsYouDeck({ paused: !!selected })}
+                  </div>
+                  {/* The deck draws nothing in its Undo window after the last card. */}
+                  <div className="hidden min-h-full flex-1 peer-empty:flex">{paneEmpty}</div>
+                </div>
+              ) : null}
+              {/* Access requests no session carries wait on the viewer too: above the deck or the empty page. */}
+              {focus && pageView === 'needs_you' && !selected && !listPaneShown && !linkPending && needsYouRequests ? (
+                <div className="mx-auto w-full max-w-2xl shrink-0 px-6 pt-6 empty:hidden">{needsYouRequests}</div>
+              ) : null}
+              {focusDeckShown ? (
+                <div
+                  className={cn(
+                    'min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto',
+                    selected || linkPending || deckEmpty ? 'hidden' : 'flex',
+                  )}
+                >
+                  <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-6 py-8">
+                    {deckBody}
+                    {/* A failed next-page read stops the automatic paging: offer Retry under the deck. */}
+                    {visible.length > 0 && loadMore?.isError ? (
+                      <div className="flex shrink-0 justify-center pb-2">{loadMoreButton}</div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+              {selected || (focusDeckShown && (linkPending || deckEmpty)) || !(deckInPane || focusDeckShown) ? (
+                // Keyed by the open item: each one opens scrolled to its top.
+                <div key={selected?.id ?? 'none'} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+                  {detail}
+                </div>
+              ) : null}
+            </div>
+          );
+          if (!listPaneShown) return column;
+          // The Review page with its list open: a resizable split, the list on
+          // the left and the open change on the right.
+          return (
+            <ResizablePanelGroup direction="horizontal" autoSaveId="kortix:review-list-split" className="min-h-0 flex-1">
+              <ResizablePanel id="review-list" order={1} minSize={18} maxSize={45} defaultSize={28} className="flex min-w-0 flex-col">
+                <ReviewListPane
+                  query={query}
+                  onQueryChange={(next) => {
+                    setQuery(next);
+                    setFocusedIdx(0);
+                  }}
+                >
+                  {/* Access requests no session carries wait on the viewer too. */}
+                  {segment === 'needs_you' && needsYouRequests ? (
+                    <div className="px-1 pt-1 pb-3 empty:hidden">{needsYouRequests}</div>
+                  ) : null}
+                  {listBody}
+                  {visible.length > 0 && loadMore ? <div className="pt-2">{loadMoreButton}</div> : null}
+                </ReviewListPane>
+              </ResizablePanel>
+              <ResizableHandle className="w-0 border-l after:absolute after:inset-y-0 after:-left-1.5 after:w-3" />
+              <ResizablePanel id="review-main" order={2} minSize={40} className="flex min-w-0 flex-col">
+                {column}
+              </ResizablePanel>
+            </ResizablePanelGroup>
+          );
+        })();
+        if (!focus) return split;
+        // The Review page: the bar on top, full width; below it the list
+        // toggle (top left) and the split of list and change.
+        return (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div ref={setBarEl} className="shrink-0" />
+            <div className="relative flex min-h-0 flex-1">
+              {listToggle ? <div className="absolute top-2.5 left-2.5 z-20">{listToggle}</div> : null}
+              {split}
+            </div>
           </div>
-        ) : null}
-        {selected || !deckInPane ? (
-          // Keyed by the open item: each one opens scrolled to its top.
-          <div key={selected?.id ?? 'none'} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-            {detail}
-          </div>
-        ) : null}
-      </div>
+        );
+      })()}
+
 
       <ConfirmDialog
         open={confirm.open}
@@ -2189,6 +2775,16 @@ export function ReviewCenter({
         confirmLabel={confirmCopy.confirm}
         confirmVariant={confirm.verb === 'approve' ? 'default' : 'destructive'}
         onConfirm={() => void runBulk(confirm.verb)}
+      />
+
+      <ConfirmDialog
+        open={mergeConfirm}
+        onOpenChange={setMergeConfirm}
+        title={tRisk('confirmTitle', { count: lowRiskCount })}
+        description={tRisk('confirmDescription')}
+        confirmLabel={tRisk('confirmAction', { count: lowRiskCount })}
+        confirmVariant="default"
+        onConfirm={() => void runMergeAll()}
       />
 
       <KeyboardHelp open={helpOpen} onClose={() => setHelpOpen(false)} />

@@ -27,4 +27,4 @@ registerAuthorizationMatrix('channels-needs-you', {
       else expect(body.message ?? body.error).toBe('You do not have access to this workspace');
     }
   },
-}, { metadata: { experimental: { kortix_bot: true } }, repoUrl: upstream.repoUrl });
+}, { metadata: { experimental: { kortix_v2_ux: true } }, repoUrl: upstream.repoUrl });

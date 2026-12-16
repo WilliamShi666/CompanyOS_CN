@@ -212,7 +212,7 @@ export function sessionOpenLockKey(projectId: string, sessionId: string): string
  * `opened_by_session`). When the session already has an open request it
  * opened itself from `values.headRef` into `values.baseRef`, that request
  * takes the new title, the description when the body gave one, the tips the
- * create resolved and the auto-merge marker when `values` carries it, and its
+ * create resolved, the auto-merge marker and the outcome when `values` carries them, and its
  * last activity is now; no row is written. A person's request that names the
  * session is never one of them. Several open ones (opened before the flag):
  * the newest. Else the row is inserted. Null when no number could be
@@ -254,7 +254,13 @@ export async function openSessionChangeRequest(input: {
       .orderBy(desc(changeRequests.number))
       .limit(1);
     if (open) {
-      const marker = (values.metadata as Record<string, unknown> | null | undefined)?.[AUTO_MERGE_ORIGIN_KEY];
+      const given = (values.metadata as Record<string, unknown> | null | undefined) ?? {};
+      const marker = given[AUTO_MERGE_ORIGIN_KEY];
+      // The marker and a new outcome (review v2: summary, checks, choices) replace the stored ones.
+      const patch = {
+        ...(typeof marker === 'string' ? { [AUTO_MERGE_ORIGIN_KEY]: marker } : {}),
+        ...(given.outcome !== undefined ? { outcome: given.outcome } : {}),
+      };
       const now = new Date();
       const [row] = await db
         .update(changeRequests)
@@ -268,8 +274,8 @@ export async function openSessionChangeRequest(input: {
           // The update is activity (lastActivitySql).
           metadata: withLastActivity(
             now,
-            typeof marker === 'string'
-              ? sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ [AUTO_MERGE_ORIGIN_KEY]: marker })}::jsonb`
+            Object.keys(patch).length > 0
+              ? sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb`
               : undefined,
           ),
         })

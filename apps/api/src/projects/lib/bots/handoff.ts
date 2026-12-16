@@ -1,5 +1,5 @@
 /**
- * The handoff of a Bot chat (flag `kortix_bot`, D3/D8). When `ensureBotChat`
+ * The handoff of a Bot chat (flag `kortix_v2_ux`, D3/D8). When `ensureBotChat`
  * replaces the chat's session (generation + 1), the new session must go on
  * with the same conversation. Two steps:
  *

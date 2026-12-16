@@ -162,9 +162,8 @@ function TreeChildren({ parent, depth, ...tree }: TreeProps & { parent: string; 
   const t = useTranslations('drives');
   const { drive, onLeaf } = tree;
   const list = useDriveFolder(drive.driveId, parent);
-  // People stay under Users; other holder folders give way to their named drives (not the config tree's `/Agents`).
-  const configTree = useConfigTreeInFiles(drive.projectId);
-  const held = useHeldDrives(drive.driveId, parent === '/' ? list.data?.entries : undefined, configTree);
+  // People stay under Users; other holder folders give way to their named drives.
+  const held = useHeldDrives(drive.driveId, parent === '/' ? list.data?.entries : undefined);
   const listed = parent === '/' ? held.entries : list.data?.entries;
   const openFileWithList = useFilesStore((s) => s.openFileWithList);
   const entries = (parent === USERS ? distinguishPeople(listed ?? []) : listed ?? [])

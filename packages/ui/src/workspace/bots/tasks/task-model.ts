@@ -1,7 +1,7 @@
 import type { BotTask, BotTaskStatus } from '@kortix/sdk';
 
 /**
- * The pure rules of the Tasks page (flag `kortix_bot`): which group a task
+ * The pure rules of the Tasks page (flag `kortix_v2_ux`): which group a task
  * sits in, the order of the groups and of their rows, the pager, the
  * keyboard map, the URL state and the "Remind me" presets. No React, no I/O:
  * `task-model.test.ts` reads them directly.

@@ -126,9 +126,9 @@ function viewDesired(w: W) {
 const paths = (files: ReadonlyArray<readonly [string, string, string]> | null | undefined) => (files ?? []).map(([path]) => path);
 
 describe('a write outside the config version reaches the next view load (#14190)', () => {
-  test("(a) a revoked `/Skills` grant: the very next load omits the skill, the key moves, and the release is built again", async () => {
+  test("(a) a revoked `/Config/skills` grant: the very next load omits the skill, the key moves, and the release is built again", async () => {
     const w = await setUp('crv-revoke-grant');
-    const assignment = await grant(w, '/Skills/vault');
+    const assignment = await grant(w, '/Config/skills/vault');
     const builds = spyOn(volumeReleaseModule, 'readVolumeViewFiles');
     try {
       const before = await viewDesired(w);
@@ -165,7 +165,7 @@ describe('a write outside the config version reaches the next view load (#14190)
 
   test('(c) an unchanged grant set: the same key, and the cached release is served (no second build)', async () => {
     const w = await setUp('crv-revoke-same');
-    await grant(w, '/Skills/vault');
+    await grant(w, '/Config/skills/vault');
     const builds = spyOn(volumeReleaseModule, 'readVolumeViewFiles');
     try {
       const first = await viewDesired(w);

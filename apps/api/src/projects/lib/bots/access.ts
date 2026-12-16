@@ -1,5 +1,5 @@
 /**
- * Who may do what with one Bot (flag `kortix_bot`). Pure rules, no I/O, so
+ * Who may do what with one Bot (flag `kortix_v2_ux`). Pure rules, no I/O, so
  * the memory layers (memory/layers.ts, through projects/surface.ts) and the
  * Bot service read the same rule. Wire contract: @kortix/api-contract bots.ts.
  * The caller loads the Bot's member grants (`loadBotMembers`, members.ts).

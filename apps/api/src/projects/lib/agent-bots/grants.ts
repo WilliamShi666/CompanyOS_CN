@@ -1,5 +1,5 @@
 /**
- * Who may run a Bot (v1, flag `kortix_bot`): the IAM object grants on the
+ * Who may run a Bot (v1, flag `kortix_v2_ux`): the IAM object grants on the
  * agent (`object_type = 'agent'`, `object_id = <slug>`), the rows the agent
  * access dialog writes. An agent with no grant row is closed to a member
  * (the `agent` type's unscoped default), so every Bot carries one:

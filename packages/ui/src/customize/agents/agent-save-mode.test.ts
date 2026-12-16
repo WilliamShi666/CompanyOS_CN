@@ -53,7 +53,7 @@ describe('agentSaveMode (A7.2): the level on the agent\'s file decides Save or S
 });
 
 describe('saveAgentParts (A7.7): each part reports its own outcome', () => {
-  const message = 'Sent to a person with manage on /Agents/scout.yaml.';
+  const message = 'Sent to a person with manage on /Config/agents/scout.yaml.';
   const held = (code: string) =>
     new ApiError(message, { status: 202, code, details: { ok: true, held: true, message, change_request: { cr_id: 'cr-1', number: 4, url: 'https://kortix.example.test/review?id=cr:cr-1' } } });
   const ok = async () => {};

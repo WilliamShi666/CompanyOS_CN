@@ -14,13 +14,13 @@
  * a merge preview (`GET /change-requests/:crId/merge-preview`: its
  * `conflicts`).
  *
- * Every read changes the same two files: `skills/notes/SKILL.md` (`/Skills`)
+ * Every read changes the same two files: `skills/notes/SKILL.md` (`/Config/skills`)
  * and `docs/open.md` (`/Config`). The reads: a config volume version's
  * diff, a git commit's diff, the diff of a change request between two git
  * branches, and of an open and a merged held config change.
  * - A project member (no `project.file.read`): no file, by name or content;
  *   a `path` that names one answers 404.
- * - The member with a writer grant on `/Skills`: the skill file alone.
+ * - The member with a writer grant on `/Config/skills`: the skill file alone.
  * - A person whose role writes skills (`project.skill.write`) without
  *   `project.file.read`: no file. Without the read no write action counts,
  *   as the Files tree decides it, and `files/content` refuses the skill.
@@ -98,13 +98,13 @@ const setMetadata = async (metadata: Record<string, unknown>) => {
   clearAuthorizeCaches();
 };
 
-/** A writer grant on `/Skills` to the member, as a share stores it; `false` removes it. */
+/** A writer grant on `/Config/skills` to the member, as a share stores it; `false` removes it. */
 async function skillsGrant(on: boolean) {
   await db.execute(sql`delete from kortix.role_assignments where account_id = ${w.accountId} and object_type = 'config' and principal_id = ${member.userId}`);
   if (on) {
     await db.execute(sql`
       insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id, object_type, object_id, source)
-      select ${w.accountId}, 'user', ${member.userId}, r.role_id, 'project', ${w.projectId}, 'config', '/Skills', 'manual'
+      select ${w.accountId}, 'user', ${member.userId}, r.role_id, 'project', ${w.projectId}, 'config', '/Config/skills', 'manual'
         from kortix.roles r where r.account_id is null and r.key = 'folder-writer'`);
   }
   clearAuthorizeCaches();
@@ -292,7 +292,7 @@ describe('view mode: a history read keeps only the files its caller may read', (
     expect((await readAs(w.token, 'volumeCommit', `?path=${encodeURIComponent(SKILL)}`)).status).toBe(200);
   });
 
-  test('a writer grant on /Skills opens the skill file in every read, never docs/open.md', async () => {
+  test('a writer grant on /Config/skills opens the skill file in every read, never docs/open.md', async () => {
     await setMetadata(VIEW);
     await skillsGrant(true);
     try {
@@ -330,7 +330,7 @@ describe('view mode: a commit, a path\'s commit list, a compare and a merge prev
     expect([text.includes('notes'), text.includes('open.md'), text.includes('open v')]).toEqual([false, false, false]);
   });
 
-  test('a writer grant on /Skills: the skill file alone, in every read', async () => {
+  test('a writer grant on /Config/skills: the skill file alone, in every read', async () => {
     await setMetadata(VIEW);
     await skillsGrant(true);
     try {
@@ -368,12 +368,12 @@ describe('flag off, and flag on but unseeded: the answers of today', () => {
 
 
 /** A reader grant (or `role`) on `/Config` to the member, as a share stores it; `false` removes it. */
-async function configGrant(on: boolean, role: 'folder-reader' | 'folder-writer' = 'folder-reader') {
+async function configGrant(on: boolean, role: 'folder-reader' | 'folder-writer' = 'folder-reader', object = '/Config') {
   await db.execute(sql`delete from kortix.role_assignments where account_id = ${w.accountId} and object_type = 'config' and principal_id = ${member.userId}`);
   if (on) {
     await db.execute(sql`
       insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id, object_type, object_id, source)
-      select ${w.accountId}, 'user', ${member.userId}, r.role_id, 'project', ${w.projectId}, 'config', '/Config', 'manual'
+      select ${w.accountId}, 'user', ${member.userId}, r.role_id, 'project', ${w.projectId}, 'config', ${object}, 'manual'
         from kortix.roles r where r.account_id is null and r.key = ${role}`);
   }
   clearAuthorizeCaches();
@@ -443,9 +443,10 @@ const pairedFor = (served: string[]) =>
   );
 
 describe('view mode: every history read names a file exactly where the file reads serve it to the same caller', () => {
-  test('a member with read on /Config: workspace content and a skill are refused by files/content and files/raw and named by no history read; kortix.yaml is served and named by all', async () => {
+  test('a member with read on /Config/kortix.yaml: workspace content and a skill are refused by files/content and files/raw and named by no history read; kortix.yaml is served and named by all', async () => {
     await setMetadata(VIEW);
-    await configGrant(true);
+    // Read on the manifest alone: read on /Config would cover the skill too (AD81).
+    await configGrant(true, 'folder-reader', '/Config/kortix.yaml');
     try {
       // A version another writer lands (a sandbox, the import) changes content, a skill and the manifest.
       const parent = fx.headOf(w);
@@ -462,10 +463,10 @@ describe('view mode: every history read names a file exactly where the file read
       expect(memberReads.out).toEqual(pairedFor([MANIFEST]));
       expect(memberReads.filesChanged).toBe(1);
       for (const leak of ['memory/', 'apps/a', 'Synthetic memory', 'synthetic app', 'Rival memory', 'rival app']) expect([leak, memberReads.text.includes(leak)]).toEqual([leak, false]);
-      // The listings of the content folders name nothing either.
+      // The listings of the content folders name nothing either: no grant reaches them, so the gate refuses them.
       for (const folder of ['memory', 'apps/a']) {
         const listed = await call(fx.as(w, member.token), 'GET', `/v1/projects/${w.projectId}/files?path=${encodeURIComponent(folder)}`);
-        expect([folder, listed.status, JSON.stringify(listed.body).includes('index.html') || JSON.stringify(listed.body).includes('x.md')]).toEqual([folder, 200, false]);
+        expect([folder, listed.status, JSON.stringify(listed.body).includes('index.html') || JSON.stringify(listed.body).includes('x.md')]).toEqual([folder, 403, false]);
       }
 
       // The owner reads every file, and every history read names every file.
@@ -487,7 +488,7 @@ const HARNESS = 'harnesses/opencode/x.json';
 const CLASS_PATHS = [AGENT_B, DOC, HARNESS, MANIFEST, MEMORY];
 /** The Files tree path of each of {@link CLASS_PATHS}: workspace content maps into `/Config` too, where no caller finds it. */
 const TREE_OF: Record<string, string> = {
-  [AGENT_B]: '/Agents/b.yaml',
+  [AGENT_B]: '/Config/agents/b.yaml',
   [DOC]: '/Config/docs/open.md',
   [HARNESS]: '/Config/harnesses/opencode/x.json',
   [MANIFEST]: '/Config/kortix.yaml',
@@ -630,9 +631,9 @@ describe('view mode: a file of the config volume that is no config path is /Proj
       const root = await call(fx.as(w, member.token), 'GET', `/v1/projects/${w.projectId}/files?depth=1`);
       const rootNames = ((root.body.entries ?? []) as Array<{ path: string }>).map((e) => e.path);
       expect([root.status, ['docs', 'harnesses', 'memory', MANIFEST].map((name) => rootNames.includes(name))]).toEqual([200, [false, true, false, true]]);
-      // The Files tree's /Config lists the same: no docs folder.
+      // The Files tree's /Config lists the same, and the agents and skills folders its grant reaches (AD81): no docs folder.
       const tree = await call(fx.as(w, member.token), 'GET', `/v1/drives/${drive.driveId}/files?path=${encodeURIComponent('/Config')}`);
-      expect(((tree.body.entries ?? []) as Array<{ path: string }>).map((e) => e.path)).toEqual(['/Config/harnesses', '/Config/kortix.yaml']);
+      expect(((tree.body.entries ?? []) as Array<{ path: string }>).map((e) => e.path)).toEqual(['/Config/agents', '/Config/harnesses', '/Config/kortix.yaml', '/Config/skills']);
 
       // The owner (project.file.read) reads every path as today; workspace content is never in /Config (the owner reads it in /Project).
       expect(await surfaceReads(w.token, drive.driveId, version, crId)).toEqual(servedBy(CLASS_PATHS));
@@ -645,7 +646,7 @@ describe('view mode: a file of the config volume that is no config path is /Proj
 });
 
 describe('view mode: a person merges a held change only at the level the Files tree and history read it with', () => {
-  test('a role that writes skills without project.file.read: 403 config_level_insufficient, nothing merged; a writer grant on /Skills merges it', async () => {
+  test('a role that writes skills without project.file.read: 403 config_level_insufficient, nothing merged; a writer grant on /Config/skills merges it', async () => {
     await setMetadata(VIEW);
     await skillsGrant(false);
     const cr = await hold(w, w.owner, { [SKILL]: skill(11) });
@@ -668,7 +669,7 @@ describe('view mode: a person merges a held change only at the level the Files t
     const [open] = await db.select({ status: changeRequests.status }).from(changeRequests).where(eq(changeRequests.crId, cr));
     expect(open!.status).toBe('open');
 
-    // The member with a writer grant on /Skills (no project.gitops.merge, no project.file.read) accepts it.
+    // The member with a writer grant on /Config/skills (no project.gitops.merge, no project.file.read) accepts it.
     await asOwnBy(member.userId);
     await skillsGrant(true);
     try {
@@ -835,7 +836,7 @@ describe('view mode: a role that writes agents without project.file.read accepts
     const [row] = await db.update(changeRequests).set({ createdBy: agentWriter.userId }).where(eq(changeRequests.crId, cr)).returning({ sessionId: changeRequests.originSessionId, metadata: changeRequests.metadata });
     await db.update(projectSessions).set({ createdBy: agentWriter.userId }).where(eq(projectSessions.sessionId, row!.sessionId!));
     const head = fx.headOf(w);
-    // Its diff names the agent file: the role reads /Agents.
+    // Its diff names the agent file: the role reads /Config/agents.
     const diff = await call(fx.as(w, agentWriter.bearer.token), 'GET', fx.changeRequestsPath(w, `/${cr}/diff`));
     expect([diff.status, ((diff.body.files ?? []) as Array<{ path: string }>).map((f) => f.path)]).toEqual([200, [AGENT_B]]);
     const expected_revision = (row!.metadata as { held_change: { revision: number } }).held_change.revision;
@@ -845,7 +846,7 @@ describe('view mode: a role that writes agents without project.file.read accepts
   });
 });
 
-/** An agent file the member holds no grant of: `/Agents/c.yaml`, agent `c`. */
+/** An agent file the member holds no grant of: `/Config/agents/c.yaml`, agent `c`. */
 const AGENT_C = 'agents/c.yaml';
 const agentC = (n: number) => `agents:\n  c:\n    description: Synthetic c v${n}.\n    tools: "*"\n    kortix_permissions: []\n    connectors: []\n    secrets: []\n`;
 
@@ -889,7 +890,7 @@ describe('view mode: every change request answer names no path, agent or skill i
     // The stored record names each: the owner reads it whole. The skill by its path: the manifest declares no skill.
     const whole = await call(w, 'GET', fx.changeRequestsPath(w, `/${crId}`));
     expect(heldRecordOf(whole.body.change_request as Record<string, unknown>)).toEqual({
-      paths: ['/Agents/b.yaml', '/Agents/c.yaml', '/Config/docs/open.md', '/Skills/notes/SKILL.md'],
+      paths: ['/Config/agents/b.yaml', '/Config/agents/c.yaml', '/Config/docs/open.md', '/Config/skills/notes/SKILL.md'],
       agents: ['b', 'c'],
       skills: [],
       reads: [],
@@ -919,7 +920,8 @@ describe('view mode: every change request answer names no path, agent or skill i
     expect([refusedMerge.status, ['docs/open.md', 'c.yaml', 'notes'].filter((name) => JSON.stringify(refusedMerge.body).includes(name))]).toEqual([403, []]);
     const patched = await call(as, 'PATCH', path(), { title: 'Synthetic edited title' });
     const requested = await call(as, 'POST', path('/request-changes'), { feedback: 'Synthetic feedback.' });
-    const closed = await call(as, 'POST', path('/close'));
+    // An empty JSON object, as the SDK and the CLI send it: the close route reads an optional dismissal from the body.
+    const closed = await call(as, 'POST', path('/close'), {});
     // A held change never reopens (its held files were deleted at close): a request on a branch with the same record does.
     const reopenRefused = await call(as, 'POST', path('/reopen'));
     await db.update(changeRequests).set({ headRef: 'change' }).where(eq(changeRequests.crId, crId));
@@ -935,7 +937,7 @@ describe('view mode: every change request answer names no path, agent or skill i
       const record = heldRecordOf(body);
       const text = JSON.stringify(body.metadata ?? {});
       // Agent b stays (the reviewer reads it); docs/open.md, agent c and skill notes are absent, and the detail with them.
-      expect([route, status, record]).toEqual([route, 200, { paths: ['/Agents/b.yaml'], agents: ['b'], skills: [], reads: [], detail: null }]);
+      expect([route, status, record]).toEqual([route, 200, { paths: ['/Config/agents/b.yaml'], agents: ['b'], skills: [], reads: [], detail: null }]);
       expect([route, ['docs/open.md', 'c.yaml', 'notes'].filter((name) => text.includes(name))]).toEqual([route, []]);
     }
   });
@@ -1038,7 +1040,7 @@ describe('view mode: a held change\'s detail is null for a reader without projec
     // The sentence the level check stores for a prompt file two agents share (config-source/apply-change.ts
     // `levelRefusal`): it names a path the reader reads and quotes an agent they may not use. A session's held change
     // stores no `requires`.
-    const detail = 'Saving this change needs write on /Agents/b.yaml. Its author has read there. Agent "worker" does not hold every grant of agent "c".';
+    const detail = 'Saving this change needs write on /Config/agents/b.yaml. Its author has read there. Agent "worker" does not hold every grant of agent "c".';
     const [row] = await db
       .update(changeRequests)
       .set({ createdBy: reader.userId, metadata: sql`jsonb_set(${changeRequests.metadata}, '{held_change,detail}', ${JSON.stringify(detail)}::jsonb)` })

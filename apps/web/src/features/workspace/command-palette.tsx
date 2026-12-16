@@ -1469,7 +1469,6 @@ export function CommandPalette({
       if (item.requiresRuntime && !runtimeSupports(runtimeCapabilities, item.requiresRuntime)) continue;
       if (item.requiresProject && !projectId) continue;
       if (item.requiresFlag && !projectFlags[item.requiresFlag]) continue;
-      if (item.hiddenByFlag && projectFlags[item.hiddenByFlag]) continue;
       // Channels replace New session: a thread starts from a channel's composer.
       if (item.id === 'new-session' && projectFlags.chat) continue;
       // Token substitution. An href that still holds an UNRESOLVED token after

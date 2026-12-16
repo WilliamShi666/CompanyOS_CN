@@ -14,7 +14,9 @@ mock.module('@/components/kortix/selectable-markdown', () => ({ SelectableMarkdo
 mock.module('@/components/ui/skeleton', () => ({ Skeleton: host('skeleton') }));
 mock.module('@/components/diff/PatchDiffView', () => ({ fileStatusMeta: () => ({}) }));
 mock.module('@/components/kortix/settings-list', () => ({ SettingsGroup: host('group'), SettingsRow: host('row') }));
-mock.module('@/lib/icons', () => ({ ClockIcon: host('clock') }));
+mock.module('@/lib/icons', () => ({ ClockIcon: host('clock'), LinkIcon: host('link') }));
+mock.module('@/components/files/file-icons', () => ({ FileGlyph: host('file-glyph') }));
+mock.module('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 mock.module('@/lib/utils/open-link', () => ({ openLink() {}, openExternalLink() {} }));
 const { ReviewBody } = await import('./ReviewItemBody');
 

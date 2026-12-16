@@ -1,6 +1,6 @@
 /**
  * Integration test (real local DB, real routes): a person who may use a Bot
- * prompts the Bot's chat without an agent grant (flag `kortix_bot`).
+ * prompts the Bot's chat without an agent grant (flag `kortix_v2_ux`).
  *
  * People: OWNER (account owner, owns the Bot), MEMBER and OUTSIDER (project
  * `member` role, no agent grant at all). MEMBER holds a `bot_members` grant;
@@ -102,7 +102,7 @@ async function gateStatus(userId: string, sessionId: string, requested: string |
 beforeAll(async () => {
   await db.insert(accounts).values({ accountId: ACCOUNT, name: 'bot-chat-agent-access' });
   await db.insert(projects).values([
-    { splitPending: true, projectId: PROJECT, accountId: ACCOUNT, name: 'Bots', repoUrl: 'https://example.test/b.git', metadata: { experimental: { kortix_bot: true }, default_agent: 'kortix' } },
+    { splitPending: true, projectId: PROJECT, accountId: ACCOUNT, name: 'Bots', repoUrl: 'https://example.test/b.git', metadata: { experimental: { kortix_v2_ux: true }, default_agent: 'kortix' } },
     { splitPending: true, projectId: FLAG_OFF_PROJECT, accountId: ACCOUNT, name: 'Off', repoUrl: 'https://example.test/o.git', metadata: { default_agent: 'kortix' } },
   ]);
   for (const id of USERS) {

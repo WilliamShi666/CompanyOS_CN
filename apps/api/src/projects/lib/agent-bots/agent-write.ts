@@ -1,5 +1,5 @@
 /**
- * Write a Bot's agent block in kortix.yaml (v1, flag `kortix_bot`).
+ * Write a Bot's agent block in kortix.yaml (v1, flag `kortix_v2_ux`).
  *
  * The same store path `PUT /agents/:name/config` takes (`routes/agent-config.ts`):
  * the manifest is read for edit (`loadManifestForEdit`), the block is edited,

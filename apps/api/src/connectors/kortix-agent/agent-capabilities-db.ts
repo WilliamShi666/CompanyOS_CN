@@ -1,6 +1,6 @@
 /**
  * Per-agent capabilities (Bots v1): the database reads behind
- * ./agent-capabilities.ts. A stored list is enforced with `kortix_bot` on or
+ * ./agent-capabilities.ts. A stored list is enforced with `kortix_v2_ux` on or
  * off. When no capability's workspace flag is on, nothing can be withheld, so
  * each function reads only the project row (or nothing, when the caller
  * passes the metadata) and no agent_profiles query runs.

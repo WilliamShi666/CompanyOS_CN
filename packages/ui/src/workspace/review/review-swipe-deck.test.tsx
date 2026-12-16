@@ -54,6 +54,7 @@ const change = {
   title: 'Add the pricing table',
   detail: {
     number: 7,
+    riskReasons: [],
     whatChanged: ['Adds a table'],
     impact: '',
     verification: [],
@@ -84,13 +85,13 @@ function mount(
     feedback?: string,
     reviewed?: { expectedRevision: number | undefined },
   ) => void,
-  options: { client?: QueryClient; projectId?: string } = {},
+  options: { client?: QueryClient; projectId?: string; onOpen?: (item: ReviewItem) => void } = {},
 ) {
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   const client = options.client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const deck = <ReviewSwipeDeck items={items} allows={() => true} onDecide={onDecide} onOpen={() => {}} />;
+  const deck = <ReviewSwipeDeck items={items} allows={() => true} onDecide={onDecide} onOpen={options.onOpen ?? (() => {})} />;
   act(() =>
     root!.render(
       <QueryClientProvider client={client}>
@@ -145,6 +146,31 @@ test('Merge on a change sends approve after the Undo window, not before', () => 
   expect(decided).toEqual([]);
   act(() => jest.advanceTimersByTime(2_000));
   expect(decided).toEqual([['cr:synthetic-1', 'approve']]);
+});
+
+test('Merge on a high-risk card opens the change, so its Merge confirms; nothing is sent', () => {
+  jest.useFakeTimers();
+  const decided: string[] = [];
+  const opened: string[] = [];
+  const high = { ...change, risk: 'high' } as unknown as ReviewItem;
+  const host = mount([high], (item) => decided.push(item.id), { onOpen: (item) => opened.push(item.id) });
+  act(() => button(host, 'Merge')!.click());
+  act(() => jest.advanceTimersByTime(10_000));
+  expect(opened).toEqual(['cr:synthetic-1']);
+  expect(decided).toEqual([]);
+  expect(host.querySelector('[data-testid="review-swipe-card"]')?.textContent).toContain('Add the pricing table');
+});
+
+test('Approve on a connector approval card opens its pane, which shows every parameter; nothing is sent', () => {
+  jest.useFakeTimers();
+  const decided: string[] = [];
+  const opened: string[] = [];
+  const approval = { ...base, id: 'ap:synthetic-1', kind: 'approval', title: 'Send the weekly email', detail: { actions: [] } } as unknown as ReviewItem;
+  const host = mount([approval], (item) => decided.push(item.id), { onOpen: (item) => opened.push(item.id) });
+  act(() => button(host, 'Approve')!.click());
+  act(() => jest.advanceTimersByTime(10_000));
+  expect(opened).toEqual(['ap:synthetic-1']);
+  expect(decided).toEqual([]);
 });
 
 test('Send back on a change asks what should change, then sends it with the note', async () => {

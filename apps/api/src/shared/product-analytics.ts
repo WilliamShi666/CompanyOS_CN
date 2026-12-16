@@ -118,7 +118,7 @@ export type ProductEvent =
   | 'artifact_usage_daily'
   /** A project feature flag was toggled. `key`, `enabled`. */
   | 'feature_flag_toggled'
-  // Bot tasks (flag `kortix_bot`, projects/lib/agent-bots/tasks.ts). Ids and kinds only: never a title, a step,
+  // Bot tasks (flag `kortix_v2_ux`, projects/lib/agent-bots/tasks.ts). Ids and kinds only: never a title, a step,
   // reply text or a Bot slug. Every one carries `task_id` and `bot_kind`: my_kortix | custom.
   /** A task was created. `origin`: person (quick add) | bot (a background child the Bot started from its chat) | suggestion (the person started a suggested task). */
   | 'bot_task_created'

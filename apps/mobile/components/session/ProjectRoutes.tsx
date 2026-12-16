@@ -161,9 +161,9 @@ export interface ProjectRouteValue {
    */
   renderSubPage: (pageId: SubPageId, onBack: () => void, onOpenPage?: (pageId: SubPageId) => void) => React.ReactNode;
   /**
-   * Open the caller's current chat with a Bot (`kortix_bot`): the drawer Bot
-   * row's open, with the push slide. A covering route then replaces itself
-   * with the view (useCoveringRoute). Stable.
+   * Open the caller's chat with an Agent (`kortix_bot`): its chat page
+   * (`page:agent:<botId>`, `AgentChatPage`), with the push slide. A covering
+   * route then replaces itself with the view (useCoveringRoute). Stable.
    */
   openBotChat: (bot: Bot) => void;
 }

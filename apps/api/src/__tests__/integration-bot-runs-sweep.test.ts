@@ -58,7 +58,7 @@ beforeAll(async () => {
     sql`INSERT INTO auth.users (id, email, instance_id, aud, role) VALUES (${OWNER}::uuid, ${`bot-runs-${OWNER.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated')`,
   );
   await db.insert(accounts).values({ accountId: ACCOUNT, name: 'bot-runs-sweep' });
-  await db.insert(projects).values({ projectId: PROJECT, accountId: ACCOUNT, name: 'bot-runs-sweep', repoUrl: 'https://example.test/r.git', metadata: { experimental: { kortix_bot: true } } });
+  await db.insert(projects).values({ projectId: PROJECT, accountId: ACCOUNT, name: 'bot-runs-sweep', repoUrl: 'https://example.test/r.git', metadata: { experimental: { kortix_v2_ux: true } } });
   await db.insert(bots).values({ botId: BOT, projectId: PROJECT, name: 'Ops', ownerUserId: OWNER, visibility: 'private', currentSessionId: S.chat });
   await db.insert(projectSessions).values([
     { ...session(S.chat, 'completed', new Date(NOW.getTime() - 24 * HOUR)), parentSessionId: null },

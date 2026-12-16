@@ -1,5 +1,5 @@
 /**
- * Needs you (flag `kortix_bot`): `GET /v1/workspaces/:workspaceId/needs-you`.
+ * Needs you (flag `kortix_v2_ux`): `GET /v1/workspaces/:workspaceId/needs-you`.
  *
  * One list of what waits on the caller, from the stores that hold it, with no
  * store of its own (bots-as-agents D12). The stores are read at the same time,

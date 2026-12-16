@@ -26,6 +26,7 @@ import {
 import Hint from '../../primitives/hint';
 import { errorToast, successToast } from '../../primitives/toast';
 import { useSessionIds } from '../../providers/session-ids';
+import { UiLink as Link } from '../../providers/ui-provider';
 import { markdownToPlainText } from '../spaces/space-timeline';
 import { messageTime, replyExcerpt } from './bot-conversation-items';
 import { remindPresets, type RemindPreset } from './tasks/task-model';
@@ -75,9 +76,14 @@ export function messageAge(at: string, locale: string, now: number): string {
   return locale.toLowerCase().startsWith('en') ? label.replace(/\.(?=\s)/g, '') : label;
 }
 
-function MessageAge({ at, align }: { at: string; align: 'start' | 'end' }) {
+/** Now (ms) from the page's one age clock: it moves each second while any age label is mounted. 0 on the server. */
+export function useAgeClock(): number {
+  return useSyncExternalStore(subscribeClock, () => clockNow, () => 0);
+}
+
+export function MessageAge({ at, align }: { at: string; align: 'start' | 'end' }) {
   const locale = useLocale();
-  const now = useSyncExternalStore(subscribeClock, () => clockNow, () => 0);
+  const now = useAgeClock();
   const iso = messageTime(at);
   if (!now) return null;
   return (
@@ -96,7 +102,7 @@ function MessageAge({ at, align }: { at: string; align: 'start' | 'end' }) {
  * unmounted, so Tab reaches them. Copy and Reply on every message, in one order:
  * a reply copies as plain text, a person's message as
  * typed. A reply adds the More menu: Copy as Markdown and Remind me (three
- * preset times, a reminder on the chat session). Copying confirms in place,
+ * preset times, a reminder on the session that wrote the reply). Copying confirms in place,
  * the icon turns into a check; no toast.
  *
  * The parent row must carry `group/message`.
@@ -109,6 +115,9 @@ export function BotMessageActions({
   time,
   at,
   side = reply ? 'start' : 'end',
+  workHref,
+  remindSessionId,
+  toolbar = false,
 }: {
   text: string;
   /** A Bot reply (markdown): copy as plain text; its menu adds Copy as Markdown. */
@@ -123,18 +132,30 @@ export function BotMessageActions({
   at?: string;
   /** Which side of the bubble the actions sit on: `start` right of it (a reply, someone else's message), `end` left of it (your own). */
   side?: 'start' | 'end';
+  /** The page of the session that wrote this reply: the menu adds "View work". Absent: no such session. */
+  workHref?: string;
+  /** The session "Remind me" sets its reminder on. Absent: the scope's session. */
+  remindSessionId?: string;
+  /**
+   * The buttons only, for a row's floating toolbar (`MessageRow`'s `toolbar`,
+   * a channel): the toolbar's `icon` size, and More on every message (its
+   * time and Copy for a person's). The toolbar shows and hides them.
+   */
+  toolbar?: boolean;
 }) {
   const t = useTranslations('botPage');
   // One copy state for the button and the menu: Copy as Markdown flips the same icon.
   const { copied, copy } = useCopy({ toast: false });
   const label = copied ? t('chat.copied') : t('chat.copy');
+  const size = toolbar ? 'icon' : 'icon-xs';
+  const action = toolbar ? 'text-muted-foreground hover:text-foreground' : ACTION;
 
   const copyButton = (
     <Hint key="copy" label={label} side="top">
       <Button
         variant="ghost"
-        size="icon-xs"
-        className={ACTION}
+        size={size}
+        className={action}
         aria-label={label}
         onClick={() => void copy(reply ? markdownToPlainText(text) : text)}
       >
@@ -146,7 +167,7 @@ export function BotMessageActions({
   );
   const replyButton = onReply ? (
     <Hint key="reply" label={t('chat.reply')} side="top">
-      <Button variant="ghost" size="icon-xs" className={ACTION} aria-label={t('chat.reply')} onClick={onReply}>
+      <Button variant="ghost" size={size} className={action} aria-label={t('chat.reply')} onClick={onReply}>
         <ArrowBendUpLeftIcon />
       </Button>
     </Hint>
@@ -155,12 +176,12 @@ export function BotMessageActions({
     <DropdownMenu key="more">
       <Hint label={t('chat.moreActions')} side="top">
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-xs" className={ACTION} aria-label={t('chat.moreActions')}>
+          <Button variant="ghost" size={size} className={action} aria-label={t('chat.moreActions')}>
             <DotsThreeIcon />
           </Button>
         </DropdownMenuTrigger>
       </Hint>
-      <DropdownMenuContent align={reply ? 'start' : 'end'} className="min-w-48">
+      <DropdownMenuContent align={reply && !toolbar ? 'start' : 'end'} className="min-w-48">
         {time ? (
           <>
             <DropdownMenuLabel className="text-muted-foreground font-normal tabular-nums">{time}</DropdownMenuLabel>
@@ -178,13 +199,30 @@ export function BotMessageActions({
             {t('chat.copy')}
           </DropdownMenuItem>
         )}
-        {reply && remind ? <RemindMeMenu text={text} /> : null}
+        {reply && remind ? <RemindMeMenu text={text} sessionId={remindSessionId} /> : null}
+        {reply && workHref ? (
+          <DropdownMenuItem asChild>
+            <Link href={workHref}>
+              <ArrowUpRightIcon />
+              {t('chat.viewWork')}
+            </Link>
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
   // One order on both sides, so the eye finds the same control in the same place:
   // Copy, Reply, More. A person's message has no More menu.
-  const actions = reply ? [copyButton, replyButton, moreMenu] : [copyButton, replyButton];
+  const actions = reply || toolbar ? [copyButton, replyButton, moreMenu] : [copyButton, replyButton];
+  if (toolbar)
+    return (
+      <>
+        {actions}
+        <span role="status" aria-live="polite" className="sr-only">
+          {copied ? t('chat.copied') : ''}
+        </span>
+      </>
+    );
   return (
     <div
       data-slot="message-actions"
@@ -210,13 +248,16 @@ export function BotMessageActions({
  * "Remind me ›": In 1 hour, Later today (before 17:00 only) and Tomorrow
  * (`remindPresets`, shared with the Tasks page), each
  * with its absolute local time on the right. A pick sets a one-time reminder
- * on the chat session (the scope's session, the current one) that fires as the
+ * on the session that wrote the reply (`sessionId`), else on the scope's
+ * session (the current one). It fires as the
  * viewer with "Remind me about: <the message>". The times are read when the
  * submenu opens. Nothing draws while the `reminders` flag is off or the scope
  * names no session.
  */
-function RemindMeMenu({ text }: { text: string }) {
-  const { projectId, sessionId } = useSessionIds();
+function RemindMeMenu({ text, sessionId: own }: { text: string; sessionId?: string }) {
+  const ids = useSessionIds();
+  const projectId = ids.projectId;
+  const sessionId = own || ids.sessionId;
   const flag = useFeatureFlag(projectId, 'reminders');
   if (!projectId || !sessionId || !flag.enabled) return null;
   return <RemindMeSub projectId={projectId} sessionId={sessionId} text={text} />;

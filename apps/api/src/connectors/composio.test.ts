@@ -516,6 +516,75 @@ test('executeComposio resumes the selected connection session and returns real d
   ]);
 });
 
+test('parallel and sequential calls share only the resumed handle, not account checks or writes', async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const writes: unknown[] = [];
+  const resumed = session({
+    id: 'persisted',
+    async execute(_, args = {}) {
+      writes.push(args);
+      return { data: args, error: null, logId: 'log-' + writes.length };
+    },
+  });
+  let checks = 0;
+  let account = 'selected';
+  resumed.toolkits = async () => {
+    checks++;
+    return {
+      items: [{ slug: 'gmail', name: 'Gmail', isNoAuth: false, connection: {
+        isActive: true, connectedAccount: { id: account, status: 'ACTIVE' },
+      } }],
+      totalPages: 1,
+      cursor: undefined,
+    };
+  };
+  const input = {
+    projectId: 'workspace', connectorSlug: 'mail', connectionId: 'row', sessionId: 'persisted',
+    toolkit: 'gmail', toolSlug: 'GMAIL_SEND_EMAIL', connectedAccountId: 'selected',
+    runtime: fakeRuntime({ resumed, calls }),
+  };
+  const send = (index: number) => executeComposio({ ...input, args: { index } });
+  await Promise.all([send(1), send(2)]);
+  await send(3);
+  account = 'replaced';
+  await expect(send(4)).rejects.toThrow('composio_connected_account_mismatch');
+  expect(checks).toBe(4);
+  expect(writes).toEqual([{ index: 1 }, { index: 2 }, { index: 3 }]);
+  expect(calls).toEqual([{ type: 'use', sessionId: 'persisted' }]);
+});
+
+test('a rejected resume is retried and a different connection, session or runtime never reuses it', async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const resumed = session({ id: 'first', toolkit: { slug: 'search', name: 'Search', isNoAuth: true } });
+  const runtime = fakeRuntime({ resumed, calls });
+  runtime.sessions.use = async () => { throw new Error('unavailable'); };
+  const input = {
+    projectId: 'workspace', connectorSlug: 'search', connectionId: 'row', sessionId: 'first',
+    toolkit: 'search', toolSlug: 'SEARCH_READ', connectedAccountId: null, args: {}, runtime,
+  };
+  await expect(executeComposio(input)).rejects.toThrow('unavailable');
+  runtime.sessions.use = async id => {
+    calls.push({ sessionId: id });
+    return { ...resumed, sessionId: id };
+  };
+  try {
+    const now = Date.now();
+    setSystemTime(new Date(now));
+    await executeComposio(input);
+    await executeComposio(input);
+    await executeComposio({ ...input, connectionId: 'other' });
+    await executeComposio({ ...input, projectId: 'another-workspace' });
+    expect(await executeComposio({ ...input, sessionId: 'second' })).toMatchObject({ data: { sessionId: 'second' } });
+    await executeComposio({ ...input, runtime: fakeRuntime({ resumed, calls }) });
+    expect(calls.map(call => call.sessionId)).toEqual(['first', 'first', 'first', 'second', 'first']);
+    setSystemTime(new Date(now + 61_000));
+    await executeComposio(input);
+    expect(calls).toHaveLength(6);
+  } finally {
+    setSystemTime();
+  }
+});
+
 test('executeComposio treats invalid Linear GraphQL as caller error, not provider failure', async () => {
   const resumed = session({
     id: 'persisted-session',

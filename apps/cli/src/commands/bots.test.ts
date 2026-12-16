@@ -87,7 +87,7 @@ async function cli(args: string[], stdin?: string) {
       KORTIX_TOKEN: 'person',
       KORTIX_PROJECT_ID: 'p1',
       KORTIX_SESSION_ID: '',
-      KORTIX_FEATURE_FLAGS: 'kortix_bot,reminders',
+      KORTIX_FEATURE_FLAGS: 'kortix_v2_ux,reminders',
       NO_COLOR: '1',
     },
     stdin: stdin === undefined ? 'ignore' : new Blob([stdin]),

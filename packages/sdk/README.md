@@ -419,7 +419,7 @@ React: `useWorkspaceAgentDirectory(workspaceId, { enabled })` and `useSetWorkspa
 
 ### Bots
 
-Experimental, behind the workspace flag `kortix_bot`. Bots v1: a Bot is a primary agent of kortix.yaml (`agents.<slug>.primary: true`), and `bot_id` is the agent's slug. Its name, description and instructions are the agent's own; who may use it is the agent's grants. My Kortix, when the workspace has it, is the first Bot (`builtin: true`). Each person has one chat with each Bot, a one-to-one DM, and the Bot's background work runs in its own sessions (`BotRun`).
+Experimental, behind the workspace flag `kortix_v2_ux`. Bots v1: a Bot is a primary agent of kortix.yaml (`agents.<slug>.primary: true`), and `bot_id` is the agent's slug. Its name, description and instructions are the agent's own; who may use it is the agent's grants. My Kortix, when the workspace has it, is the first Bot (`builtin: true`). Each person has one chat with each Bot, a one-to-one DM, and the Bot's background work runs in its own sessions (`BotRun`).
 
 ```ts
 const bots = kortix.workspace(workspaceId).bots;
@@ -436,7 +436,7 @@ const feed = await kortix.workspace(workspaceId).needsYou({ bot: 'release-helper
 
 React: `useBots`, `useBot`, `useBotChat`, `useBotRuns`, `useAllBotRuns(workspaceId)` (re-reads every 5 s while a run runs, else every 60 s), `useNeedsYou(workspaceId, { bot })` (re-reads every 15 s), `useMarkBotRead(workspaceId)` (optimistic, rolls back on a refusal), `useCreateBot` and `useUpdateBot`.
 
-**Messages.** The chat is a stored DM, apart from the sessions that do the work. Every prompt a person sends is a `person` message. A Bot posts an `agent` message with `kortix board post` (`source: 'cli'`), and the platform posts a chat session turn's last visible text when the turn ends (`source: 'auto'`), unless the Bot already posted that text since the turn's prompt. `seq` orders the chat from 1, across all its sessions.
+**Messages.** The chat is a stored DM, apart from the sessions that do the work. Every prompt a person sends is a `person` message. A Bot posts an `agent` message with `kortix board post` (`source: 'cli'`), and the platform posts a chat session turn's last visible text when the turn ends (`source: 'auto'`), unless the Bot already posted that text since the turn's prompt. `seq` orders the chat from 1, across all its sessions. A message's `artifacts` (`BotMessageArtifact[]`, `{ artifact_id, url }`) are the Kortix artifacts it hands over (a deck, doc, sheet or page): the ones the agent names with `kortix board post --artifact <id|url>`, plus, once per chat, the ones its session made and the ones its text links. Draw each as a live preview that opens `url`. An older server leaves the field out.
 
 ```ts
 const page = await bots.messages('release-helper'); // { messages, has_more }: the newest 50, oldest first
@@ -444,7 +444,7 @@ const older = await bots.messages('release-helper', { before: page.messages[0].s
 const found = await bots.messages('release-helper', { q: 'weekly update' }); // text contains, case-insensitive
 ```
 
-The REST function is `listBotMessages(workspaceId, botId, { before, limit, q })`, and it rejects with 404 `bot_not_found` while `kortix_bot` is off. React: `useBotMessages(workspaceId, botId, { sessionId, live })` reads the pages newest first and serves `{ messages, hasOlder, loadOlder, refetch }`, every message once, oldest first. With `sessionId` (the chat's current session), it reads the DM again when that session's log says a prompt landed, a tool call finished or a turn settled; a streamed word never re-reads it. `live: true` adds a read every 5 s (a task's post is not in the chat's log). `botLiveReply(messages, thread, { sessionId, busy })` is the reply the turn writes now, from the session's root thread: its `text`, `streaming`, the turn's `activity` ("Reading files..."), and `postedAs`, the stored message that carries it once one does. Draw the live reply until `postedAs` is set, then draw that message instead.
+The REST function is `listBotMessages(workspaceId, botId, { before, limit, q })`, and it rejects with 404 `bot_not_found` while `kortix_v2_ux` is off. React: `useBotMessages(workspaceId, botId, { sessionId, live })` reads the pages newest first and serves `{ messages, hasOlder, loadOlder, refetch }`, every message once, oldest first. With `sessionId` (the chat's current session), it reads the DM again when that session's log says a prompt landed, a tool call finished or a turn settled; a streamed word never re-reads it. `live: true` adds a read every 5 s (a task's post is not in the chat's log). `botLiveReply(messages, thread, { sessionId, busy })` is the reply the turn writes now, from the session's root thread: its `text`, `streaming`, the turn's `activity` ("Reading files..."), and `postedAs`, the stored message that carries it once one does. Draw the live reply until `postedAs` is set, then draw that message instead.
 
 **Tasks.** A task is one unit of Bot work the caller sees, opens, replies to and closes. Each belongs to the caller's chat with one Bot and is private to the caller. The quick-add field starts one (`origin: 'person'`), and every background session the Bot starts from its chat is one too (`origin: 'bot'`). The server derives `status` on every read: `needs_you`, `working`, `scheduled` (`next_at`), `failed`, `ready_for_review`, `done`, `archived`. The task's `session_id` is also its reply thread.
 
@@ -478,6 +478,23 @@ Suggestions in React: `useBotTasks(workspaceId, { view: 'suggested', botId })` l
 **Retired in v1.** Archive, unarchive, the inbox, channels, members and iMessage answer `410 bot_route_retired`. Their functions and hooks stay exported, unchanged, and carry `@deprecated`.
 
 Refusals reject with an `ApiError`: 404 `bot_not_found`, 403 `bot_forbidden`, 400 `bot_invalid`, 409 `bot_exists`, 410 `bot_route_retired`.
+
+### Board channels
+
+Experimental, behind the workspace flag `kortix_v2_ux`. A channel is a topic chat of the workspace on the same store as the 1:1 chat: its id is the `chat_id` of its messages, and its messages are `BotMessage`s. Every member reads and posts. A message that names an agent of the channel (`agent_name`, or the first `@name` in its text) wakes that agent in the message's thread: the thread gets one worker session, run as the person who asked, and a reply in the thread reaches it. A new thread that names no agent goes to the channel's lead agent: the first agent of `channel.agents` the poster may use. A reply that names no agent in a thread without one, and any message in a channel with no agents, wake nothing.
+
+```ts
+const channels = kortix.workspace(workspaceId).board.channels;
+const list = await channels.list(); // newest activity first; each with name, topic, agents, last_message
+const channel = await channels.create({ name: 'launch', topic: 'The launch plan', agents: ['writer'] });
+await channels.post(channel.channel_id, { message_id: crypto.randomUUID(), text: '@writer draft the launch post' });
+const page = await channels.messages(channel.channel_id); // { messages, has_more }, oldest first; { thread_root_id } reads one thread
+const workers = await channels.workers(channel.channel_id); // [{ session_id, thread_root_id, status, agent_name, … }], running first
+```
+
+React: `useBoardChannels`, `useBoardChannel`, `useCreateBoardChannel`, `useUpdateBoardChannel` (optimistic, rolls back on a refusal), `useBoardChannelMessages(workspaceId, channelId, { threadRootId, sessionIds, live })` (the `useBotMessages` view; re-reads every 5 s while `live`, every 10 s otherwise), `usePostBoardChannelMessage` (optimistic, like `useSendBotMessage`) and `useBoardChannelWorkers` (re-reads every 5 s while a worker runs). A worker's live text is `useBotThreadLiveReply(workspaceId, worker.session_id, { enabled, threadRootId, messages })`.
+
+Refusals reject with an `ApiError`: 403 `feature_disabled`, 403 `operation_not_for_agents` (an agent credential: the agent gate answers first), 403 `board_forbidden` (any other session token), 403 `board_agent_forbidden` (a post to an agent of the channel the caller may not use), 404 `board_channel_not_found`, 400 `board_invalid` (also an agent the caller may not use on create or change), 409 `board_channel_name_taken`, 409 `board_thread_agent`, 429 `bot_thread_limit`.
 
 ### Apps
 
@@ -1612,9 +1629,16 @@ access, you need manage on the path.
 
 - A Files folder can be shared with agents (`shared_drives` on). A person
   reaches it through an agent they may use.
-- With `path_access` on, Files also shows the workspace config (`/Agents`,
-  `/Skills`, `/Config`). Any path, a config path or a Files folder, can be
-  shared with a person (`user`), a team (`group`) or an `agent`. A share
+- With `path_access` on, Files also shows the workspace config in one
+  folder, `/Config`. It mirrors the repository path for path:
+  `/Config/kortix.yaml`, `/Config/agents/<name>.yaml`,
+  `/Config/skills/<slug>/SKILL.md`, `/Config/workflows/...`. Access on a
+  folder covers everything below it, so access on `/Config` covers the whole
+  config. Workspace owners and admins manage `/Config`.
+- `/Agents/<agent>` is each agent's own Files folder, as `/Users/<name>` is a
+  person's. It holds no config.
+- Any path, a config path or a Files folder, can be shared with a person
+  (`user`), a team (`group`) or an `agent`. A share
   with a person or a team counts for them, never for a session of theirs.
   `/Project` is the exception: people reach it at their repository level,
   so only an agent is shared there.
@@ -1628,17 +1652,17 @@ import {
   driveAccessRefusal, driveWriteHeld,
 } from "@kortix/sdk";
 
-const view = await getFolderAccess(driveId, "/Agents/writer.yaml");
+const view = await getFolderAccess(driveId, "/Config/agents/writer.yaml");
 // view.grants: principalType "user" | "group" | "agent", principalId, label, level
 // grantId: what unshareFolder takes; null for a grant Kortix derives (your level on /Project
 // follows repository access): no stored row, nothing to unshare
 // view.general: a config path's stored general access, once the workspace has it (path_access on):
 //   principalType "workspace" (everyone in the workspace) or "role" (principalId: the role's id),
-//   level, path (the top folder it is set on), inherited, source "seed" | "manual", grantId
+//   level, path (the folder or file it is set on), inherited, source "seed" | "manual", grantId
 // view.generalAccess: deprecated, derived from view.general (or the role rule before general access is stored)
 
 try {
-  await shareFolder(driveId, { path: "/Agents/writer.yaml", principalType: "user", principalId: userId, level: "write" });
+  await shareFolder(driveId, { path: "/Config/agents/writer.yaml", principalType: "user", principalId: userId, level: "write" });
 } catch (err) {
   const refusal = driveAccessRefusal(err); // null when it is not a sharing refusal
   if (refusal?.code === "principal_not_accepted") {
@@ -1646,12 +1670,13 @@ try {
   }
 }
 
-// General access of a top folder: everyone in the workspace, or the holders of one role.
-await shareFolder(driveId, { path: "/Agents", principalType: "workspace", level: "read" });
-await shareFolder(driveId, { path: "/Skills", principalType: "role", principalId: "manager", level: "write" });
+// General access: everyone in the workspace, or the holders of one role.
+// A role's row stands on /Config or on a file or folder directly in it.
+await shareFolder(driveId, { path: "/Config/agents", principalType: "workspace", level: "read" });
+await shareFolder(driveId, { path: "/Config/skills", principalType: "role", principalId: "manager", level: "write" });
 
 try {
-  await uploadDriveFile(driveId, "/Agents/writer.yaml", file);
+  await uploadDriveFile(driveId, "/Config/agents/writer.yaml", file);
 } catch (err) {
   const held = driveWriteHeld(err); // the write became a suggestion: nothing was saved
   if (held) console.log(held.message, held.change_request.number, held.reason?.code);
@@ -1674,13 +1699,19 @@ try {
   - `share_needs_manage` (403): sharing, stopping a share, or moving or
     deleting a shared folder needs manage there;
   - `session_cannot_share`, `key_scope_insufficient` (403);
-  - `grantee_not_in_workspace`, `config_path_follows_agent` (400);
+  - `grantee_not_in_workspace` (400);
+  - `config_path_follows_agent` (400): a path in an agent's folder
+    (`/Config/agents/<name>.md`, `/Config/agents/<name>/prompt.md`) takes
+    the access of the agent's file `/Config/agents/<name>.yaml`. Share that
+    file instead;
   - `project_folder_not_shareable` (400, or 409 on a move);
   - `project_folder_follows_repository` (409): a person or a team named in
     `/Project` while `path_access` is on. Their access there is their
     repository access; share the folder with an agent instead;
-  - `files_reserved_name_taken` (409; its `folders` names them),
-    `files_move_crosses_config` (409);
+  - `files_reserved_name_taken` (409): a top-level Drive folder whose name
+    looks like `Config`; its `folders` names them. `Agents` and `Skills`
+    are plain Drive names;
+  - `files_move_crosses_config` (409);
   - `agent_view_follows_release` (409) from an API before 2026-12-11 only:
     the API now removes an agent's config grant, and the agent's running
     sessions take their narrower view;
@@ -1688,8 +1719,10 @@ try {
   - `general_access_not_stored` (409): a `workspace` or `role` share on a
     workspace whose general access is not stored yet (it is stored when
     `path_access` turns on);
-  - `general_role_top_folder_only` (400): a `role` row below a top folder.
-    A role's general access is set on `/Agents`, `/Skills` or `/Config`.
+  - `general_role_top_folder_only` (400): a `role` row too deep. A role's
+    general access is set on `/Config` or on a file or folder directly in
+    it (`/Config/agents`, `/Config/skills`, `/Config/workflows`,
+    `/Config/kortix.yaml`).
 
   `shareFolder` and `unshareFolder` raise no app-wide error. The caller
   shows the refusal.
@@ -1737,9 +1770,9 @@ await changeRequests.close(change_request.cr_id); // reject
 - `listConfigSuggestions(workspaceId, { status, from, path, limit, cursor })`
   reads one page of suggestions. The API filters them before it cuts the
   page: `from` is `person` or `session` (default: both), and `path` is a
-  Files tree path (`/Agents/writer.yaml`, `/Skills/triage`, `/Config`). A
-  `path` matches only open suggestions, because a merged or closed one
-  keeps no held files. `listChangeRequests` takes the same filters as
+  Files tree path (`/Config/agents/writer.yaml`, `/Config/skills/triage`,
+  `/Config`). A `path` matches only open suggestions, because a merged or
+  closed one keeps no held files. `listChangeRequests` takes the same filters as
   `held` (`person`, `session`, `any`) and `path`.
 - A suggestion's `held.reason` and a held write's `reason.code`
   (`CONFIG_HOLD_REASON_CODES`): `config_level_insufficient` (a level below
@@ -1750,9 +1783,9 @@ await changeRequests.close(change_request.cr_id); // reject
   AD39), `automerge` (an agent may
   not save it alone), or another check's code.
 - `held.requires.reads` lists the Files paths an accepter must read: a
-  skill's folder (`/Skills/<name>`, or `/Skills` for a list that gives an
-  agent every skill), or the file of a prompt, a tool, an extension or a
-  command (`/Config/...`). It is absent when the suggestion gives an agent
+  skill's folder (`/Config/skills/<name>`, or `/Config/skills` for a list
+  that gives an agent every skill), or the file of a prompt, a tool, an
+  extension or a command (`/Config/...`). It is absent when the suggestion gives an agent
   none of them.
 - `CONFIG_SUGGESTION_REFUSAL_CODES` lists every code:
   - `config_level_insufficient`, `removal_needs_manage` (403; `action`

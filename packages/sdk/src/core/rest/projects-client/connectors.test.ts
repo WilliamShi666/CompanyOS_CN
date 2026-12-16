@@ -1849,7 +1849,7 @@ test('launchConnectionOAuth2Authorization sends the ticket with the browser cook
 const HELD_WIRE = {
   held: true as const,
   change_request: { cr_id: 'cr-9', number: 9, url: 'https://kortix.example.test/review?id=cr:cr-9' },
-  reason: { code: 'config_level_insufficient', text: 'Saving this change needs manage on /Agents/support.yaml. Its author has write there.' },
+  reason: { code: 'config_level_insufficient', text: 'Saving this change needs manage on /Config/agents/support.yaml. Its author has write there.' },
   message: 'Nothing was saved yet: a person must merge change request #9 to apply this change.',
 };
 const caughtError = (promise: Promise<unknown>) => promise.then(() => null, (error: unknown) => error);

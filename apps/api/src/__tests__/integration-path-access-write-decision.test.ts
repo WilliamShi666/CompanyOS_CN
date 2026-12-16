@@ -14,7 +14,7 @@
  * Agents: `worker` (the sessions' agent: `project.agent.write`,
  * `project.file.write`), `alpha` (the edited agent), `narrow` (grants less
  * than `worker`), `wide` (a secret `worker` lacks), `gated` (grants less, but
- * holds a config grant of write on `/Skills`, which `worker` only reads).
+ * holds a config grant of write on `/Config/skills`, which `worker` only reads).
  * Every fixture is synthetic.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
@@ -122,7 +122,7 @@ describe('path_access on: the level decides between a save and a suggestion (A3.
     const first = await change(w, viewer.bearer, [edit('alpha', 'Suggested.')]);
     expect(first.status).toBe(202);
     expect(first.body).toMatchObject({ status: 'held', reason: { code: 'config_level_insufficient' } });
-    expect(String((first.body.reason as { text: string }).text)).toContain('needs write on /Agents/alpha.yaml. Its author has read there.');
+    expect(String((first.body.reason as { text: string }).text)).toContain('needs write on /Config/agents/alpha.yaml. Its author has read there.');
     const cr = await heldRequest(w, first.body);
     expect([cr.headRef, cr.originSessionId, cr.createdBy, cr.status]).toEqual(['held:person', null, viewer.userId, 'open']);
     // The author reads their own suggestion.
@@ -150,7 +150,7 @@ describe('path_access on: the level decides between a save and a suggestion (A3.
     expect([saved.status, saved.body.status]).toEqual([200, 'applied']);
     expect(fx.fileAtHead(w, 'agents/alpha.yaml')).toContain('Saved by a writer.');
     const granted = await personWithId(w, { actions: READS }, 'granted');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: granted.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: granted.userId }, 'write');
     const byGrant = await change(w, granted.bearer, [edit('alpha', 'Saved by a grant.')]);
     expect([byGrant.status, byGrant.body.status]).toEqual([200, 'applied']);
   });
@@ -173,7 +173,7 @@ describe('path_access on: the level decides between a save and a suggestion (A3.
     const filesOnly = await personWithId(w, { actions: [...READS, FILE] }, 'files');
     const mixed = await change(w, filesOnly.bearer, [{ path: 'workflows/files.md', content: '# files\n' }, edit('alpha', 'Mixed.')]);
     expect(mixed.status).toBe(202);
-    expect(String((mixed.body.reason as { text: string }).text)).toContain('/Agents/alpha.yaml');
+    expect(String((mixed.body.reason as { text: string }).text)).toContain('/Config/agents/alpha.yaml');
     expect(fx.headOf(w)).toBe(head);
     expect((await fx.heldFiles((await heldRequest(w, mixed.body)).crId)).map((f) => f.path)).toEqual(['agents/alpha.yaml', 'workflows/files.md']);
   });
@@ -203,18 +203,18 @@ describe('A7.1 (AD13): an agent\'s permission lines need manage on its file', ()
     const w = await workspace();
     const withSecret = { path: 'agents/alpha.yaml', content: agentFile('alpha', 'Before.').replace('secrets: []', 'secrets: [ALPHA_KEY]') };
     const writer = await personWithId(w, { actions: READS }, 'filewriter');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: writer.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: writer.userId }, 'write');
     const lines = await change(w, writer.bearer, [withSecret]);
     expect(lines.status).toBe(202);
-    expect(String((lines.body.reason as { text: string }).text)).toContain('needs manage on /Agents/alpha.yaml. Its author has write there.');
+    expect(String((lines.body.reason as { text: string }).text)).toContain('needs manage on /Config/agents/alpha.yaml. Its author has write there.');
     expect((await change(w, writer.bearer, [edit('beta', 'x')])).status).toBe(202);
     const prompt = await personWithId(w, { actions: READS }, 'prompt');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: prompt.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: prompt.userId }, 'write');
     expect((await change(w, prompt.bearer, [edit('alpha', 'Only the description.')])).status).toBe(200);
     const manager = await personWithId(w, { actions: [...READS, AGENT] }, 'manager');
     expect((await change(w, manager.bearer, [{ ...withSecret, content: fx.fileAtHead(w, 'agents/alpha.yaml')!.replace('secrets: []', 'secrets: [ALPHA_KEY]') }])).status).toBe(200);
     const granted = await personWithId(w, { actions: READS }, 'grantmanager');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: granted.userId }, 'manage');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: granted.userId }, 'manage');
     const next = fx.fileAtHead(w, 'agents/alpha.yaml')!.replace('connectors: []', 'connectors: [gmail]');
     expect((await change(w, granted.bearer, [{ path: 'agents/alpha.yaml', content: next }])).status).toBe(200);
   });
@@ -240,7 +240,7 @@ describe('A2.4 (AD20 + AD28): an agent writes another agent\'s file only when it
   test('a wider agent: 202; a narrower one: 200; one with a config grant the writer does not reach: 202', async () => {
     const w = await workspace();
     const gated = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'gated' });
-    await storeGrant(w, 'config', '/Skills', { type: 'service_account', id: gated }, 'write');
+    await storeGrant(w, 'config', '/Config/skills', { type: 'service_account', id: gated }, 'write');
     const session = async () => (await fx.agentSession(w, w.owner, [...AGENT_READS, AGENT, FILE, AUTOMERGE])).bearer.token;
     const wide = await change(w, await session(), [editWide('Edited by worker.')]);
     expect(wide.status).toBe(202);
@@ -255,7 +255,7 @@ describe('A2.4 (AD20 + AD28): an agent writes another agent\'s file only when it
     expect((await change(w, manager.bearer, [editWide('Edited by a person.')])).status).toBe(200);
   });
 
-  test('PR4 with PR6b: an agent\'s prompt is its agent\'s (`levelTreePath`): AD20 holds a wider agent\'s prompt; a /Config grant opens no prompt', async () => {
+  test('PR4 with PR6b: an agent\'s prompt is its agent\'s (`levelTreePath`): AD20 holds a wider agent\'s prompt; a grant on the rest of /Config opens no prompt, one on /Config does (AD81)', async () => {
     const w = await workspace();
     const session = async () => (await fx.agentSession(w, w.owner, [...AGENT_READS, AGENT, FILE, AUTOMERGE])).bearer.token;
     const prompt = (name: string, text: string) => ({ path: `agents/${name}.md`, content: `${text}\n` });
@@ -263,13 +263,17 @@ describe('A2.4 (AD20 + AD28): an agent writes another agent\'s file only when it
     expect(wide.status).toBe(202);
     expect(String((wide.body.reason as { text: string }).text)).toContain('does not hold every grant of agent "wide"');
     expect((await change(w, await session(), [prompt('narrow', 'A prompt by worker.')])).status).toBe(200);
-    // A person who writes files and reads agents: a /Config write grant saves a workflow, and holds an agent's prompt.
+    // A person who writes files and reads agents: a /Config/workflows write grant saves a workflow, and holds an agent's prompt.
     const filer = await personWithId(w, { actions: READS }, 'configwriter');
-    await storeGrant(w, 'config', '/Config', { type: 'user', id: filer.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/workflows', { type: 'user', id: filer.userId }, 'write');
     expect((await change(w, filer.bearer, [{ path: 'workflows/by-filer.md', content: '# filer\n' }])).status).toBe(200);
-    const held = await change(w, filer.bearer, [prompt('narrow', 'A prompt by a /Config writer.')]);
+    const held = await change(w, filer.bearer, [prompt('narrow', 'A prompt by a /Config/workflows writer.')]);
     expect(held).toMatchObject({ status: 202, body: { held: true, reason: { code: 'config_level_insufficient' } } });
     expect(String((held.body.reason as { text: string }).text)).toContain('/Config/agents/narrow.md');
+    // A write grant on /Config itself covers the whole repository, the agents folder included (AD81): the prompt saves.
+    const rooted = await personWithId(w, { actions: READS }, 'rootwriter');
+    await storeGrant(w, 'config', '/Config', { type: 'user', id: rooted.userId }, 'write');
+    expect((await change(w, rooted.bearer, [prompt('narrow', 'A prompt by a /Config writer.')])).status).toBe(200);
   });
 });
 
@@ -288,14 +292,14 @@ describe('AD73: a change that stops or starts declaring an agent, and leaves its
 
     // Reads every agent file, and writes one of them.
     const reader = await personWithId(w, { actions: READS }, 'importreader');
-    await storeGrant(w, 'config', '/Agents', { type: 'user', id: reader.userId }, 'read');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: reader.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents', { type: 'user', id: reader.userId }, 'read');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: reader.userId }, 'write');
     // The same change edits the file it stops declaring: still a removal, never the write of its text.
     const held = await change(w, reader.bearer, [withoutFolder, edit('alpha', 'Edited.')]);
     expect(held.status).toBe(202);
     expect(held.body).toMatchObject({ reason: { code: 'config_level_insufficient' } });
     const record = ((await heldRequest(w, held.body)).metadata as { held_change: { requires: { paths: unknown[]; agents: string[] } } }).held_change;
-    expect(record.requires.paths).toEqual(['alpha', 'gated', 'narrow', 'wide', 'worker'].map((name) => ({ tree: `/Agents/${name}.yaml`, need: 'manage' })));
+    expect(record.requires.paths).toEqual(['alpha', 'gated', 'narrow', 'wide', 'worker'].map((name) => ({ tree: `/Config/agents/${name}.yaml`, need: 'manage' })));
     expect(record.requires.agents).toEqual(['alpha', 'gated', 'narrow', 'wide', 'worker']);
     expect(fx.headOf(w)).toBe(head);
   });
@@ -303,7 +307,7 @@ describe('AD73: a change that stops or starts declaring an agent, and leaves its
   test('adding the import back over files that stayed: the same answers; a person who manages each agent saves both', async () => {
     const w = await workspace();
     const manager = await personWithId(w, { actions: [...READS, AGENT] }, 'importmanager');
-    await storeGrant(w, 'config', '/Agents', { type: 'user', id: manager.userId }, 'manage');
+    await storeGrant(w, 'config', '/Config/agents', { type: 'user', id: manager.userId }, 'manage');
     expect((await change(w, manager.bearer, [withoutFolder])).status).toBe(200);
     const writer = await personWithId(w, { actions: [...READS, AGENT] }, 'importwriter');
     const back = { path: 'kortix.yaml', content: `${withoutFolder.content}imports:\n  - agents/\n` };
@@ -369,7 +373,7 @@ describe('A3.2 (AD17): a person with write on every held path reads and merges a
     expect(fx.fileAtHead(w, 'agents/alpha.yaml')).toContain('Before.');
     // Config grants of write on both paths make an accepter too.
     const granted = await personWithId(w, { actions: GIT_READ }, 'granted');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: granted.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: granted.userId }, 'write');
     await storeGrant(w, 'config', '/Config/workflows', { type: 'user', id: granted.userId }, 'write');
     expect([(await detail(granted.bearer)).status, await listed(granted.bearer)]).toEqual([200, true]);
 
@@ -426,19 +430,19 @@ describe('security review 1 (AD13): an allowlist of content keys; every other ke
     // A writer of the file, one per change: each suggestion is that person's own.
     const writer = async () => {
       const person = await personWithId(w, { actions: READS }, 'allowlist');
-      await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: person.userId }, 'write');
+      await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: person.userId }, 'write');
       return person;
     };
     const withLine = (line: string) => ({ path: 'agents/alpha.yaml', content: `${agentFile('alpha', 'Before.')}    ${line}\n` });
     for (const line of ['run: ./synthetic-deploy.sh', 'permission:\n      bash: allow', 'subagents: all', 'space: synthetic-ops']) {
       const r = await change(w, (await writer()).bearer, [withLine(line)]);
-      expect([line, r.status, String((r.body.reason as { text?: string } | undefined)?.text ?? r.body.error)]).toEqual([line, 202, expect.stringContaining('needs manage on /Agents/alpha.yaml')]);
+      expect([line, r.status, String((r.body.reason as { text?: string } | undefined)?.text ?? r.body.error)]).toEqual([line, 202, expect.stringContaining('needs manage on /Config/agents/alpha.yaml')]);
     }
     const unknown = await change(w, (await writer()).bearer, [withLine('not_a_key_yet: 1')]);
     expect(unknown.status).toBe(422);
     expect(fx.headOf(w)).toBe(head);
     const content = await personWithId(w, { actions: READS }, 'content');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: content.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: content.userId }, 'write');
     const saved = await change(w, content.bearer, [{ path: 'agents/alpha.yaml', content: `${agentFile('alpha', 'Described again.')}    prompt: A synthetic prompt.\n` }]);
     expect([saved.status, saved.body.status]).toEqual([200, 'applied']);
   });
@@ -495,7 +499,7 @@ describe('security review 3 (AD17): a suggestion is read by who meets the requir
     expect(held.status).toBe(202);
     const cr = await heldRequest(w, held.body);
     const writer = await personWithId(w, { actions: GIT_READ }, 'linewriter');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: writer.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: writer.userId }, 'write');
     expect(await seen(w, writer.bearer, cr.crId)).toEqual([404, false]);
     expect((await call({ ...w, token: writer.bearer }, 'POST', `${crPath(w, cr.crId)}/merge`, {})).status).toBe(404);
     const manager = await personWithId(w, { actions: [...GIT_READ, AGENT] }, 'linemanager');
@@ -687,7 +691,7 @@ describe('security review 7b: a token scope refusal is never a suggestion', () =
   test('a workspace key whose scope leaves out project.agent.write: 403 key_scope_insufficient at the route and at the save; the same person\'s full key suggests', async () => {
     const w = await workspace();
     const person = await personWithId(w, { actions: READS }, 'scopedkey');
-    await storeGrant(w, 'config', '/Agents/alpha.yaml', { type: 'user', id: person.userId }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/alpha.yaml', { type: 'user', id: person.userId }, 'write');
     const scoped = (await createAccountToken({ accountId: w.accountId, userId: person.userId, name: 'synthetic-scoped-key', projectId: w.projectId, scopes: { permissions: ['project.file.read', 'project.trigger.create'] } })).secretKey;
     const route = await call({ ...w, token: scoped }, 'PUT', `/v1/projects/${w.projectId}/agents/alpha/config`, { behavior: { description: 'By a scoped key.' } });
     expect([route.status, route.body.code]).toEqual([403, 'key_scope_insufficient']);
@@ -758,7 +762,7 @@ describe('decision on AD26: an activated agent session acts as its agent, not as
       const saved = await change(w, session.bearer.token, [{ path: `workflows/${label}.md`, content: `# by the ${label} session\n` }]);
       expect([label, saved.status, saved.body.status]).toEqual([label, 200, 'applied']);
       expect(fx.fileAtHead(w, `workflows/${label}.md`)).toBe(`# by the ${label} session\n`);
-      // No grant and no project.agent.write on /Agents/alpha.yaml: read, so its hold rule holds it on its session.
+      // No grant and no project.agent.write on /Config/agents/alpha.yaml: read, so its hold rule holds it on its session.
       const held = await change(w, session.bearer.token, [edit('alpha', `Held for the ${label} session.`)]);
       expect([label, held.status]).toEqual([label, 202]);
       expect(held.body).toMatchObject({ reason: { code: 'config_level_insufficient' } });
@@ -773,12 +777,12 @@ describe('decision on AD26: an activated agent session acts as its agent, not as
 });
 
 describe('AD20 and AD28, fail closed: an activated session with no agent grant holds no other agent', () => {
-  test("a write grant on /Agents/beta.yaml: 202, never 200, reason names beta; a write grant on its own /Agents/worker.yaml: 200 by the normal rule", async () => {
+  test("a write grant on /Config/agents/beta.yaml: 202, never 200, reason names beta; a write grant on its own /Config/agents/worker.yaml: 200 by the normal rule", async () => {
     const w = await workspace({ 'agents/beta.yaml': agentFile('beta', 'Another agent.') });
     const worker = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'worker' });
     await activate(w, worker, ['project.read', ...AGENT_READS, FILE]);
-    await storeGrant(w, 'config', '/Agents/beta.yaml', { type: 'service_account', id: worker }, 'write');
-    await storeGrant(w, 'config', '/Agents/worker.yaml', { type: 'service_account', id: worker }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/beta.yaml', { type: 'service_account', id: worker }, 'write');
+    await storeGrant(w, 'config', '/Config/agents/worker.yaml', { type: 'service_account', id: worker }, 'write');
     const session = await ungovernedSession(w, w.owner, worker);
     const head = fx.headOf(w);
     const other = await change(w, session.bearer.token, [edit('beta', 'Edited by the session of worker.')]);
@@ -804,7 +808,7 @@ describe('AD20 and AD28, fail closed: an activated session with no agent grant h
     });
     const worker = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'worker' });
     await activate(w, worker, ['project.read', ...AGENT_READS, FILE]);
-    for (const path of ['/Agents/beta.yaml', '/Agents/gamma.yaml', '/Config']) await storeGrant(w, 'config', path, { type: 'service_account', id: worker }, 'write');
+    for (const path of ['/Config/agents/beta.yaml', '/Config/agents/gamma.yaml', '/Config']) await storeGrant(w, 'config', path, { type: 'service_account', id: worker }, 'write');
     const head = fx.headOf(w);
     for (const [agent, path] of [
       ['beta', 'agents/beta.md'],

@@ -149,6 +149,27 @@ export interface AgentDraft {
 }
 
 /**
+ * The draft with one behavior key set or cleared (`undefined` or `''`). A
+ * block whose saved baseline had behavior keeps an empty one: an absent `behavior` tells the
+ * API to keep the saved keys, so clearing the last one (a Reset of
+ * Temperature, say) would not save. Pure.
+ */
+export function withBehaviorKey<K extends keyof RuntimeAgentConfig>(
+  d: AgentConfigBlock,
+  key: K,
+  value: RuntimeAgentConfig[K] | undefined,
+  savedHadBehavior: boolean,
+): AgentConfigBlock {
+  const oc: RuntimeAgentConfig = { ...(d.behavior ?? {}) };
+  if (value === undefined || (value as unknown) === '') delete oc[key];
+  else oc[key] = value;
+  const next = { ...d };
+  if (Object.keys(oc).length > 0 || savedHadBehavior) next.behavior = oc;
+  else delete next.behavior;
+  return next;
+}
+
+/**
  * A served block with its behavior under `behavior` only. An older API answers
  * the pre-W4 `opencode` alias beside it; a draft that kept both would send two
  * copies of every edit.
@@ -163,7 +184,15 @@ export function behaviorBlock(block: AgentConfigBlock): AgentConfigBlock {
  * The draft of one agent block. `initial` is read once — the caller keys the
  * component on the agent name so switching agents remounts rather than leaks.
  */
-export function useAgentDraft(initial: AgentConfigBlock): AgentDraft {
+export function useAgentDraft(
+  initial: AgentConfigBlock,
+  /**
+   * Clearing the last saved behavior key saves as an empty `behavior`, so a
+   * Reset clears it (the simpler settings, flag `kortix_v2_ux`). Off: the
+   * earlier behavior, where the block omits `behavior` and the API keeps it.
+   */
+  { clearsLastBehaviorKey = false }: { clearsLastBehaviorKey?: boolean } = {},
+): AgentDraft {
   const [draft, setDraft] = useState<AgentConfigBlock>(() => behaviorBlock(initial));
   const [baseline, setBaseline] = useState<AgentConfigBlock>(() => behaviorBlock(initial));
   const isDirty = useMemo(
@@ -184,17 +213,10 @@ export function useAgentDraft(initial: AgentConfigBlock): AgentDraft {
 
   // Behavior fields live nested under `draft.behavior` — same clear-on-empty
   // semantics as `set`, folded into the sub-object.
+  const keepEmptyBehavior = clearsLastBehaviorKey && baseline.behavior !== undefined;
   const setOc = useCallback<SetRuntime>((key, value) => {
-    setDraft((d) => {
-      const oc: RuntimeAgentConfig = { ...(d.behavior ?? {}) };
-      if (value === undefined || value === '') delete oc[key];
-      else oc[key] = value;
-      const next = { ...d };
-      if (Object.keys(oc).length > 0) next.behavior = oc;
-      else delete next.behavior;
-      return next;
-    });
-  }, []);
+    setDraft((d) => withBehaviorKey(d, key, value, keepEmptyBehavior));
+  }, [keepEmptyBehavior]);
 
   const discard = useCallback(() => setDraft(baseline), [baseline]);
   const commit = useCallback((saved: AgentConfigBlock) => {

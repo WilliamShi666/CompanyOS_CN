@@ -11,6 +11,8 @@ import {
   botInstructionsLocked,
   botUpdateFromDraft,
   configBackedRow,
+  rulesDraftReachesSaveBar,
+  saveBarRows,
 } from './agent-editor';
 import { IdentityHero } from './agent-editor-general';
 
@@ -89,6 +91,112 @@ describe('agentEditorRows', () => {
   test('My Kortix: General, and Identity while a capability is on', () => {
     expect(agentEditorRows({ mode: 'read', isBot: true, builtin: true, drivesOn: true, capabilities: true })).toEqual(['general', 'identity']);
     expect(agentEditorRows({ mode: 'read', isBot: true, builtin: true, drivesOn: true, capabilities: false })).toEqual(['general']);
+  });
+});
+
+describe('agentEditorRows, simple nav (flag `kortix_v2_ux` on)', () => {
+  const simple = { simple: true } as const;
+  test('a writer on a Bot: Agent, Access and Work, Rules/Commands/Workspace merged away', () => {
+    expect(agentEditorRows({ mode: 'config', isBot: true, drivesOn: true, capabilities: true, ...simple })).toEqual([
+      'general',
+      'instructions',
+      'model',
+      'identity',
+      'people',
+      'connections',
+      'apps',
+      'files',
+      'secrets',
+      'kortix',
+      'triggers',
+      'channels',
+      'skills',
+      'extensions',
+      'tools',
+    ]);
+  });
+  test('a writer on an agent not in the sidebar, no drives: no Identity, no Files; Channels stays', () => {
+    expect(agentEditorRows({ mode: 'config', isBot: false, drivesOn: false, capabilities: true, ...simple })).toEqual([
+      'general',
+      'instructions',
+      'model',
+      'people',
+      'connections',
+      'apps',
+      'secrets',
+      'kortix',
+      'triggers',
+      'channels',
+      'skills',
+      'extensions',
+      'tools',
+    ]);
+  });
+  test('the Bot API mode: the rows it can see today, in the new order', () => {
+    expect(agentEditorRows({ mode: 'bot', isBot: true, drivesOn: true, capabilities: true, ...simple })).toEqual([
+      'general',
+      'instructions',
+      'model',
+      'identity',
+      'people',
+      'files',
+      'kortix',
+      'triggers',
+      'channels',
+    ]);
+  });
+  test('a reader: no row that only kortix.yaml writers see', () => {
+    expect(agentEditorRows({ mode: 'read', isBot: false, drivesOn: true, capabilities: false, ...simple })).toEqual([
+      'general',
+      'instructions',
+      'model',
+      'people',
+      'kortix',
+      'triggers',
+      'channels',
+    ]);
+  });
+  test('My Kortix: unchanged', () => {
+    expect(agentEditorRows({ mode: 'read', isBot: true, builtin: true, drivesOn: true, capabilities: true, ...simple })).toEqual(['general', 'identity']);
+    expect(agentEditorRows({ mode: 'read', isBot: true, builtin: true, drivesOn: true, capabilities: false, ...simple })).toEqual(['general']);
+  });
+  test('no mode sees a row in the simple nav that it cannot see with the flag off (merged rows map to their holder)', () => {
+    const merged: Record<string, string> = { rules: 'kortix', commands: 'skills', workspace: 'general' };
+    for (const mode of ['config', 'bot', 'read'] as const) {
+      for (const isBot of [true, false]) {
+        for (const drivesOn of [true, false]) {
+          for (const capabilities of [true, false]) {
+            const off = agentEditorRows({ mode, isBot, drivesOn, capabilities }).map((row) => merged[row] ?? row);
+            const on = agentEditorRows({ mode, isBot, drivesOn, capabilities, simple: true });
+            expect(on.filter((row) => !off.includes(row))).toEqual([]);
+            expect([...new Set(off)].filter((row) => !on.includes(row as never))).toEqual([]);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe('the rules draft reaches the Save bar', () => {
+  test('flag on: from the merged In Kortix row, for a kortix.yaml writer', () => {
+    expect(rulesDraftReachesSaveBar({ mode: 'config', simple: true, row: 'kortix' })).toBe(true);
+    expect(rulesDraftReachesSaveBar({ mode: 'bot', simple: true, row: 'kortix' })).toBe(false);
+    expect(rulesDraftReachesSaveBar({ mode: 'read', simple: true, row: 'kortix' })).toBe(false);
+  });
+  test('flag off: only from the Rules row, as before', () => {
+    expect(rulesDraftReachesSaveBar({ mode: 'config', simple: false, row: 'rules' })).toBe(true);
+    expect(rulesDraftReachesSaveBar({ mode: 'config', simple: false, row: 'kortix' })).toBe(false);
+    expect(rulesDraftReachesSaveBar({ mode: 'read', simple: false, row: 'rules' })).toBe(false);
+  });
+  test('flag on: a rules edit marks In Kortix in nav order', () => {
+    expect(saveBarRows(['skills'], true, true)).toEqual(['kortix', 'skills']);
+    expect(saveBarRows(['kortix'], true, true)).toEqual(['kortix']);
+    expect(saveBarRows(['skills'], false, true)).toEqual(['skills']);
+  });
+  test('flag off: Rules goes last, as before', () => {
+    expect(saveBarRows(['skills'], true, false)).toEqual(['skills', 'rules']);
+    expect(saveBarRows(['rules', 'skills'], true, false)).toEqual(['rules', 'skills']);
+    expect(saveBarRows([], false, false)).toEqual([]);
   });
 });
 

@@ -1,7 +1,7 @@
 /**
  * Bots over iMessage: the Bot side of the channel. Wire contract:
  * @kortix/api-contract bots.ts. iMessage has no flag of its own: it is on for
- * a workspace when `kortix_bot` is on and the server has an iMessage provider
+ * a workspace when `kortix_v2_ux` is on and the server has an iMessage provider
  * (`imessageConfigured()`). Without a provider the pairing and unpair routes
  * answer `404 imessage_unavailable` and the handle list `available: false`.
  *
@@ -85,7 +85,7 @@ async function maySessionStart(userId: string, accountId: string, projectId: str
 
 /**
  * Whether a text from `userId` may prompt this Bot now: the Bot exists and is
- * not archived, `kortix_bot` is on for its project, the server has an
+ * not archived, `kortix_v2_ux` is on for its project, the server has an
  * iMessage provider (`imessageConfigured()`), the person may start
  * sessions in the project and has `use` on the Bot. One call per inbound text.
  */
@@ -102,7 +102,7 @@ async function gateWithProject(botId: string, userId: string): Promise<{ gate: I
   if (bot.archivedAt) return refuse('archived');
   const project = await loadProjectRow(bot.projectId);
   if (!project) return refuse('not_found');
-  if (!resolveFeatureFlag(project.metadata, 'kortix_bot') || !imessageConfigured()) return refuse('flag_off');
+  if (!resolveFeatureFlag(project.metadata, 'kortix_v2_ux') || !imessageConfigured()) return refuse('flag_off');
   if (!(await maySessionStart(userId, project.accountId, project.projectId))) return refuse('forbidden');
   const [actor, members] = await Promise.all([phoneActor(userId, project.accountId), loadBotMembers(bot.botId)]);
   if (!botAccess(bot, actor, members).use) return refuse('forbidden');

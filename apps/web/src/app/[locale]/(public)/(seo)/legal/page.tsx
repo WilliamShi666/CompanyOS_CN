@@ -12,7 +12,7 @@ import { Fragment, Suspense, useState, type ReactNode } from 'react';
 
 import { TERMS_LAST_UPDATED, TERMS_OF_SERVICE } from './terms-of-service';
 
-const LEGAL_LAST_UPDATED = 'December 14, 2026';
+const LEGAL_LAST_UPDATED = 'December 15, 2026';
 
 type LegalTab = 'imprint' | 'terms' | 'privacy';
 
@@ -302,8 +302,10 @@ function PrivacyPolicy() {
           We use cookies that the Services need to work, such as the sign-in session. We use
           PostHog, hosted in the European Union, for product analytics on our website and in the
           Services: which pages and features are used, and which campaign brought a visitor to us.
-          PostHog stores an identifier in your browser only after you accept analytics in the cookie
-          banner. When you create an account, we save with it the website or campaign that brought
+          In the European Economic Area, the United Kingdom and Switzerland, PostHog stores an
+          identifier in your browser only after you accept analytics in the cookie banner. In other
+          countries our website shows no cookie banner, and PostHog stores the identifier when you
+          visit. When you create an account, we save with it the website or campaign that brought
           you to us, unless you rejected analytics. It receives a random account identifier, never your name or email address, and
           never your prompts, messages, files or other project content. PostHog also records a share
           of visits as session replays: which pages you open, where you click and how far you scroll.
@@ -315,9 +317,9 @@ function PrivacyPolicy() {
           visits. Our mobile apps send PostHog which screens you open, when the app opens and when
           you sign in, with the same random account identifier. The apps keep no analytics
           identifier on your device and record no session replays. On our marketing website we also use Vercel Analytics and, through Google Tag
-          Manager, advertising and measurement tags. A cookie banner asks for your consent before we
-          set non-essential cookies where the law requires consent, and you can change your choice
-          there at any time. We do not load advertising tags on signed-in pages of the Services.
+          Manager, advertising and measurement tags. In the European Economic Area, the United Kingdom
+          and Switzerland, a cookie banner asks for your consent before we set non-essential cookies,
+          and you can change your choice there at any time. We do not load advertising tags on signed-in pages of the Services.
         </P>
         <P>
           On our marketing website we also use RB2B, a service of Retention.com in the United
@@ -325,8 +327,8 @@ function PrivacyPolicy() {
           also tell us a business profile: name, job title, company and LinkedIn profile, matched
           from RB2B&apos;s own data. RB2B receives your IP address, the address and title of the
           page you open, the page that sent you there and the identifiers in its cookies. In the
-          United States it loads unless you turn off advertising cookies in the cookie banner;
-          everywhere else it loads only after you accept them. It never loads on signed-in pages
+          European Economic Area, the United Kingdom and Switzerland it loads only after you accept
+          advertising cookies in the cookie banner; in other countries it loads when you visit. It never loads on signed-in pages
           of the Services. You can also opt out with RB2B at{' '}
           <a
             href="https://app.retention.com/optout"

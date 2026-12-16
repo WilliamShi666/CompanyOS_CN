@@ -168,6 +168,16 @@ triggers:
     expect(plan.removes).toEqual([]);
   });
 
+  test('an empty prompt file stays `prompt_file`: inline, an empty prompt would change the compiled config', () => {
+    const files = tree({ 'kortix.yaml': 'agents:\n  worker:\n    description: Works.\n    prompt_file: agents/worker.md\n' });
+    for (const empty of ['', '\n', '---\nname: worker\n---\n']) {
+      const plan = split(planAgentSplit({ rootPath: 'kortix.yaml', files, prompts: new Map([['agents/worker.md', empty]]) }));
+      expect(plan.file('agents/worker.yaml')).toContain('prompt_file: agents/worker.md');
+      expect(plan.inlined).toEqual([]);
+      expect(plan.removes).toEqual([]);
+    }
+  });
+
   test('a manifest with no agent plans no version', () => {
     expect(planAgentSplit({ rootPath: 'kortix.yaml', files: tree({ 'kortix.yaml': 'skills:\n  triage: skills/triage\n' }), prompts: new Map() })).toEqual({
       status: 'unchanged',

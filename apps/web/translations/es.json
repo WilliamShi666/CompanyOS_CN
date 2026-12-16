@@ -668,6 +668,8 @@
       "languageDescription": "El idioma Kortix aparece en todas partes de la aplicación.",
       "motionTitle": "Reducir movimiento",
       "motionDescription": "Detiene los destellos, pulsos y transiciones en toda la app. Los indicadores de carga siguen girando.",
+      "tabsTitle": "Pestañas",
+      "tabsDescription": "Abre sesiones, artefactos y páginas en pestañas en la barra de título.",
       "keyboardTitle": "Atajos de teclado",
       "keyboardDescription": "La tecla modificadora utilizada para cambiar de pestaña y todos los accesos directos de la aplicación.",
       "modifierKey": "Tecla modificadora",
@@ -1380,10 +1382,6 @@
           "name": "Evals",
           "description": "Run your agents on a list of tasks and score the results. A task is an instruction, a sandbox and a test script that writes a score (the Harbor task format). Declare a set of tasks under `evals:` in kortix.yaml, run it against any agent and model, and compare runs to see whether a change made the agent better or worse."
         },
-        "desktop_tabs": {
-          "name": "Pestañas de escritorio",
-          "description": "La app de escritorio muestra pestañas como las de un navegador en la barra de título: cada sesión, artefacto y página se abre en su propia pestaña, y ⌘T, ⌘W y ⌘1–9 funcionan como en un navegador. La app web no cambia."
-        },
         "review_swipe": {
           "name": "Tarjetas de revisión",
           "description": "«Te necesita» en la página de revisión se abre como un mazo de tarjetas: un elemento por tarjeta. Desliza a la derecha para aprobar o fusionar, a la izquierda para devolverlo al agente con lo que debe cambiar."
@@ -1448,13 +1446,17 @@
           "name": "Canal telefónico",
           "description": "Los agentes obtienen números de teléfono en Telnyx: envían SMS, hacen llamadas y hablan en directo, y las personas los contactan por SMS o llamada. En desarrollo."
         },
-        "kortix_bot": {
-          "name": "Kortix Bot",
-          "description": "Una página de Bots bajo Inicio en la barra lateral. Cada persona chatea en privado con un bot. El bot trabaja en segundo plano, pregunta cuando te necesita y trae el resultado."
+        "kortix_v2_ux": {
+          "name": "v2 UX",
+          "description": "El espacio de trabajo centrado en agentes: Agentes con los que chateas uno a uno y Canales donde cada mensaje inicia un hilo y un agente @mencionado trabaja en él. Desactivado: el producto actual."
         },
-        "library": {
-          "name": "Library",
-          "description": "Una sola página Library para todo lo que crean los agentes: las Apps que despliegan y los documentos, presentaciones, hojas y páginas que publican comparten una cuadrícula, una búsqueda y un conjunto de carpetas, con una pestaña por tipo y Crear para presentaciones y hojas. Desactivada, Apps y Artifacts son dos páginas con sus propias filas en la barra lateral. En desarrollo."
+        "kortix_bot": {
+          "name": "Agentes",
+          "description": "Una página de Agentes bajo Inicio en la barra lateral. Cada persona chatea en privado con un agente. El agente trabaja en segundo plano, pregunta cuando te necesita y trae el resultado."
+        },
+        "review_automation": {
+          "description": "Las personas reciben aviso de los cambios propuestos que esperan revisión: el 2.º día laborable quien inició la sesión, el 5.º también quienes pueden fusionar. Aproximadamente una semana después de la última actividad, y un día después del último recordatorio, un cambio que sigue esperando se descarta; su trabajo se conserva y Reabrir lo recupera y reinicia la espera. Nada se fusiona nunca por su antigüedad.",
+          "name": "Recordatorios de revisión"
         }
       },
       "channelsSwitch": {
@@ -1802,7 +1804,7 @@
       "loadError": "No se pudo cargar esta lista",
       "searchGoals": "Buscar objetivos",
       "noMatches": "Sin coincidencias",
-      "bot": "Bots"
+      "bot": "Agentes"
     },
     "customize": "Personalizar",
     "sessions": "Sesiones",
@@ -2478,7 +2480,9 @@
       "revertDescription": "Un nuevo commit en {branch} deshace lo que fusionó esta solicitud de cambio. Los commits posteriores se mantienen.",
       "revertedToast": "Solicitud de cambio #{number} revertida",
       "revertFailed": "No se pudo revertir la solicitud de cambio.",
-      "suggestionChanged": "Esta sugerencia cambió: revísala de nuevo antes de aceptarla."
+      "suggestionChanged": "Esta sugerencia cambió: revísala de nuevo antes de aceptarla.",
+      "autoDismissed": "Descartado automáticamente tras {days, plural, one {# día} other {# días}}",
+      "reopenFailed": "No se pudo restaurar la solicitud de cambio."
     }
   },
   "agents": {
@@ -3831,7 +3835,8 @@
       "capture_device_down": "Ordenador de Capture detenido",
       "capture_device_recovered": "Ordenador de Capture graba de nuevo",
       "channel_failed": "Canal con fallos",
-      "channel_recovered": "Canal funciona de nuevo"
+      "channel_recovered": "Canal funciona de nuevo",
+      "review_waiting": "Cambios esperando revisión"
     },
     "kindDescription": {
       "turn_done": "Un turno termina.",
@@ -3844,7 +3849,8 @@
       "capture_device_down": "Un ordenador de Kortix Capture no graba. Se envía a quien administra Capture.",
       "capture_device_recovered": "Un ordenador de Kortix Capture que se detuvo vuelve a grabar.",
       "channel_failed": "Un buzón de correo o una app de chat no inicia ninguna sesión a partir de sus mensajes. Se envía a quien administra el espacio de trabajo.",
-      "channel_recovered": "Un canal con fallos vuelve a iniciar sesiones."
+      "channel_recovered": "Un canal con fallos vuelve a iniciar sesiones.",
+      "review_waiting": "Hay cambios esperando tu revisión. Como máximo un mensaje al día."
     },
     "inbox": {
       "title": "Bandeja de entrada",
@@ -22030,6 +22036,53 @@
       "reasonNotFound": "no encontrado",
       "reasonNotBulkActionable": "decidir una a una"
     },
+    "reviewRisk": {
+      "filter": "Riesgo",
+      "any": "Cualquier riesgo",
+      "level": {
+        "none": "Sin riesgo",
+        "low": "Riesgo bajo",
+        "medium": "Riesgo medio",
+        "high": "Riesgo alto"
+      },
+      "sectionTitle": "Riesgo bajo",
+      "sectionHint": "Listos para fusionar. Cada uno solo edita documentos, datos o imágenes.",
+      "mergeAll": "Fusionar todo",
+      "merging": "Fusionando {done} de {total}",
+      "stop": "Detener",
+      "confirmTitle": "{count, plural, one {¿Fusionar # cambio?} other {¿Fusionar # cambios?}}",
+      "confirmDescription": "Kortix vuelve a comprobar cada uno antes de fusionarlo. Se omite un cambio que ya no sea de bajo riesgo.",
+      "confirmAction": "{count, plural, one {Fusionar # cambio} other {Fusionar # cambios}}",
+      "doneAll": "{count, plural, one {# fusionado} other {# fusionados}}",
+      "doneSome": "{merged} fusionados · {skipped} sin fusionar",
+      "stopped": "Detenido. {merged} fusionados, {left} sin empezar.",
+      "notMerged": "Sin fusionar: {reason}",
+      "reason": {
+        "governed_manifest": "Cambia lo que un agente puede hacer o iniciar por su cuenta",
+        "grant_change": "Cambia lo que un agente tiene permitido hacer",
+        "secret_found": "Contiene una contraseña o una clave",
+        "scan_incomplete": "Kortix no pudo terminar su comprobación de seguridad",
+        "steers_agent": "Cambia las instrucciones de un agente",
+        "runs_code": "Cambia código que se ejecuta",
+        "config": "Cambia la configuración",
+        "special_file": "Añade un enlace o un archivo ejecutable",
+        "deletes_files": "{count, plural, one {Elimina # archivo} other {Elimina # archivos}}",
+        "large": "Cambio grande: {count, plural, one {# archivo} other {# archivos}}",
+        "unknown_type": "Tiene un tipo de archivo que Kortix no evalúa"
+      },
+      "blocked": {
+        "conflict": "{count, plural, one {Edita el mismo archivo que un cambio más reciente} other {Edita los mismos # archivos que un cambio más reciente}}",
+        "nothing_to_merge": "Ya está en el espacio de trabajo"
+      },
+      "checking": "Comprobando el riesgo…",
+      "files": "{count, plural, one {# archivo} other {# archivos}}",
+      "guidance": {
+        "low": "Se puede fusionar sin leerlo",
+        "medium": "Lee lo que cambió",
+        "high": "Pregunta a alguien que conozca esta área o abre la sesión"
+      },
+      "notRated": "Aún sin evaluar"
+    },
     "approvalWaiting": {
       "byManager": "Esperando a que alguien que gestione este espacio de trabajo apruebe o rechace la llamada.",
       "byName": "Esperando a que {name} o alguien que gestione este espacio de trabajo apruebe o rechace la llamada.",
@@ -22132,6 +22185,288 @@
       "cancel": "Cancelar",
       "reviews": "Revisiones",
       "questions": "Preguntas"
+    },
+    "mergeFailure": {
+      "nothingMerged": "No se fusionó nada.",
+      "nothingUndone": "No se deshizo nada.",
+      "stillMerging": "Aún fusionando…",
+      "stillUndoing": "Aún deshaciendo…",
+      "stillHint": "Kortix vuelve a comprobar el cambio en un momento.",
+      "notFinished": "La fusión no terminó.",
+      "notFinishedHint": "Abre el cambio e inténtalo de nuevo.",
+      "conflict": "{count, plural, =0 {Este cambio y uno más reciente editan los mismos archivos.} one {Este cambio y uno más reciente editan el mismo archivo.} other {Este cambio y uno más reciente editan los mismos # archivos.}}",
+      "headMoved": "El agente actualizó este cambio después de que lo abrieras.",
+      "alreadyInWorkspace": "Este cambio ya está en el espacio de trabajo.",
+      "alreadyMerged": "Alguien ya fusionó este cambio.",
+      "alreadyDismissed": "Alguien ya descartó este cambio.",
+      "headGone": "Se eliminó el trabajo de este cambio.",
+      "secret": "{count, plural, =0 {Este cambio contiene una contraseña o una clave.} one {Este cambio contiene una contraseña o una clave en # lugar.} other {Este cambio contiene una contraseña o una clave en # lugares.}}",
+      "secretHint": "Kortix no lo fusiona.",
+      "scanIncomplete": "Kortix no pudo terminar su comprobación de seguridad.",
+      "manifest": "{count, plural, =0 {La configuración del espacio de trabajo de este cambio tiene errores.} one {La configuración del espacio de trabajo de este cambio tiene # error.} other {La configuración del espacio de trabajo de este cambio tiene # errores.}}",
+      "governanceUnverified": "Kortix no pudo comprobar lo que este cambio permite hacer a los agentes.",
+      "disconnected": "Kortix perdió la conexión con tu repositorio.",
+      "pushRejected": "Tu repositorio rechazó el cambio por una regla definida allí.",
+      "unavailable": "El repositorio no respondió.",
+      "riskNotLow": "Sin fusionar: este cambio ya no es de bajo riesgo.",
+      "selfMerge": "Un agente no puede fusionar un cambio que abrió él mismo.",
+      "forbidden": "No tienes permiso para fusionar aquí.",
+      "undoForbidden": "No tienes permiso para deshacer esta fusión.",
+      "forbiddenHint": "Puede hacerlo cualquiera que administre este espacio de trabajo.",
+      "generic": "No se pudo fusionar este cambio.",
+      "undoGeneric": "No se pudo deshacer la fusión.",
+      "notMerged": "Este cambio no está fusionado.",
+      "alreadyUndone": "Alguien ya deshizo esta fusión.",
+      "undoConflict": "{count, plural, =0 {Cambios posteriores editan los mismos archivos.} one {Un cambio posterior edita el mismo archivo.} other {Cambios posteriores editan los mismos # archivos.}}",
+      "undoNotAttributable": "Este cambio se fusionó como parte de otro.",
+      "undoNotAttributableHint": "Deshaz la fusión de ese otro cambio.",
+      "undoEmpty": "Los archivos ya están como antes de esta fusión.",
+      "personOnly": "Solo una persona puede deshacer una fusión.",
+      "action": {
+        "solveWithAgent": "Resolver con el agente",
+        "fixWithAgent": "Corregir con el agente",
+        "askAgent": "Pedir al agente que lo quite",
+        "reconnect": "Reconectar",
+        "repositorySettings": "Abrir ajustes del repositorio",
+        "tryAgain": "Intentar de nuevo",
+        "dismiss": "Descartar",
+        "open": "Abrir"
+      }
+    },
+    "reviewUndo": {
+      "undoMerge": "Deshacer fusión",
+      "confirmTitle": "¿Deshacer la fusión de #{number}?",
+      "confirmTitleUnnumbered": "¿Deshacer esta fusión?",
+      "confirmDescription": "Deshacer restaura los archivos. No revierte un disparador que ya se ejecutó.",
+      "undoneToast": "Fusión de #{number} deshecha",
+      "undoneToastUnnumbered": "Fusión deshecha",
+      "mergedToastUnnumbered": "Cambio fusionado"
+    },
+    "reviewV2": {
+      "composer": {
+        "label": "Responder al agente",
+        "placeholder": "¿Qué debe hacer el agente ahora?",
+        "ask": "Preguntar",
+        "changes": "Pedir cambios",
+        "sent": "Enviado a la sesión",
+        "openSession": "Abrir sesión",
+        "noSession": "Este cambio no tiene una sesión a la que responder.",
+        "notOpen": "Este cambio ya no está abierto.",
+        "failed": "No se pudo enviar la respuesta. Inténtalo de nuevo.",
+        "placeholderChanges": "Describe los cambios que quieres…",
+        "modeLabel": "Responder como",
+        "textOnly": "Una respuesta en Revisión solo envía texto. Los archivos no se enviaron.",
+        "askHint": "Una pregunta. No se registra nada.",
+        "changesHint": "El agente revisa este cambio."
+      },
+      "choices": {
+        "title": "Elegir",
+        "recommended": "Recomendado",
+        "cannotMerge": "No puedes fusionar este cambio.",
+        "sentFallback": "Se envió tu elección al agente."
+      },
+      "risk": {
+        "label": "Nivel de riesgo",
+        "setBy": "Establecido por {name}",
+        "setByPerson": "Establecido por una persona",
+        "computed": "Kortix lo calificó como {level}."
+      },
+      "riskRefused": {
+        "notRated": "Kortix aún no ha calificado este cambio. Inténtalo de nuevo en un momento.",
+        "highReason": "Este cambio afecta a secretos, permisos o configuración. Su riesgo no se puede bajar.",
+        "notContent": "Solo se puede bajar el riesgo de un cambio en documentos, tablas o imágenes.",
+        "headMoved": "El agente actualizó este cambio. Ábrelo de nuevo.",
+        "generic": "No se pudo cambiar el nivel de riesgo."
+      },
+      "dismiss": {
+        "title": "¿Por qué no te necesitaba?",
+        "reason": {
+          "agent_could_merge": "El agente podría haberlo fusionado",
+          "not_my_area": "No es mi área",
+          "duplicate": "Duplicado",
+          "not_wanted": "No deseado"
+        },
+        "note": "Añadir una nota (opcional)",
+        "confirm": "Descartar"
+      },
+      "comments": {
+        "title": "Comentarios",
+        "hint": "Haz clic en una página, diapositiva, celda o línea para añadir un comentario.",
+        "mode": "Comentar",
+        "remove": "Eliminar comentario",
+        "note": "Comentario {n}",
+        "notePlaceholder": "¿Qué debe cambiar aquí?",
+        "send": "{count, plural, one {Enviar # comentario como petición de cambios} other {Enviar # comentarios como petición de cambios}}",
+        "sent": "{count, plural, one {Se envió # comentario al agente} other {Se enviaron # comentarios al agente}}",
+        "requestText": "{count, plural, one {Atiende mi comentario sobre los resultados.} other {Atiende mis # comentarios sobre los resultados.}}",
+        "page": "Página {n}",
+        "slide": "Diapositiva {n}",
+        "sheetCell": "{sheet}, celda {cell}",
+        "cell": "Celda {cell}",
+        "line": "Línea {n}",
+        "file": "Archivo completo"
+      },
+      "help": {
+        "openChange": "En un cambio abierto",
+        "merge": "Fusionar",
+        "ask": "Preguntar",
+        "changes": "Pedir cambios",
+        "dismiss": "Descartar",
+        "choose": "Elegir una opción",
+        "close": "Cerrar"
+      },
+      "mergeConfirm": {
+        "title": "¿Fusionar #{number}?",
+        "titleNoNumber": "¿Fusionar este cambio?",
+        "high": "Tiene riesgo alto: {reason}.",
+        "highNoReason": "Tiene riesgo alto.",
+        "merge": "Fusionar",
+        "cancel": "Cancelar"
+      },
+      "asked": {
+        "page": "página {n}",
+        "slide": "diapositiva {n}",
+        "line": "línea {n}"
+      }
+    },
+    "reviewOutcome": {
+      "openPreview": "Abrir vista previa",
+      "whatChanged": "Qué cambió",
+      "checked": "Qué se comprobó",
+      "reportedByAgent": "Informado por el agente",
+      "review": "Revisar",
+      "moreActions": "Más acciones",
+      "openSession": "Abrir sesión",
+      "dismiss": "Descartar",
+      "dismissHint": "Cerrar sin fusionar. Puedes volver a abrirlo.",
+      "copyBranch": "Copiar nombre de la rama",
+      "branchCopied": "Nombre de la rama copiado",
+      "branchCopyFailed": "No se pudo copiar el nombre de la rama",
+      "status": {
+        "open": "Abierto",
+        "merged": "Fusionado",
+        "dismissed": "Descartado"
+      },
+      "changes": "Cambios",
+      "into": "en",
+      "moreFiles": "{count, plural, one {# archivo más} other {# archivos más}}",
+      "moreOutputs": "+{count} más",
+      "showChanges": "Mostrar los cambios en {name}",
+      "previewFile": "Vista previa de {name}",
+      "position": "{index} de {total}",
+      "copyLink": "Copiar enlace",
+      "linkCopied": "Enlace copiado",
+      "copyFailed": "No se pudo copiar"
+    },
+    "reviewPage": {
+      "review": "Revisar",
+      "breadcrumb": "Ruta de navegación",
+      "previous": "Elemento anterior",
+      "next": "Elemento siguiente",
+      "mergeIt": "Fusionar",
+      "fixConflicts": "Resolver conflictos",
+      "closeIt": "Cerrar",
+      "openSession": "Abrir sesión",
+      "reply": "Responder",
+      "collapseReply": "Cerrar respuesta",
+      "q": {
+        "ready": "Listo para ti. ¿Fusionarlo?",
+        "readFirst": "{count, plural, one {¿Leer # archivo primero y luego fusionar?} other {¿Leer # archivos primero y luego fusionar?}}",
+        "conflicts": "{count, plural, one {# archivo entra en conflicto con {base}. ¿Resolverlo primero?} other {# archivos entran en conflicto con {base}. ¿Resolverlos primero?}}",
+        "nothingToMerge": "Esto ya está en {base}. ¿Cerrarlo?",
+        "revising": "{agent} está haciendo tus cambios.",
+        "merged": "Fusionado en {base}.",
+        "reverted": "Esta fusión se deshizo.",
+        "dismissed": "Descartado. El trabajo se conserva."
+      },
+      "why": {
+        "conflicts": "Un cambio más reciente editó las mismas líneas en {base}. El agente puede resolverlo en su sesión y luego este cambio vuelve aquí.",
+        "nothingToMerge": "Cada línea de este cambio ya está en la rama base. Cerrarlo no cambia nada."
+      },
+      "youAsked": "Pediste cambios",
+      "round": "Ronda {count}",
+      "conflict": "Conflicto",
+      "deletes": "{count, plural, one {Elimina # archivo · Mostrar} other {Elimina # archivos · Mostrar}}",
+      "webPage": "Página web",
+      "more": "{count, plural, one {# más} other {# más}}",
+      "readFirst": "Leer primero",
+      "everythingElse": "Todo lo demás",
+      "rootFolder": "Nivel superior",
+      "files": "{count, plural, one {# archivo} other {# archivos}}",
+      "openFullDiff": "Abrir diff completo",
+      "hideFullDiff": "Ocultar diff completo",
+      "kind": {
+        "document": "Documentos",
+        "page": "Páginas web",
+        "image": "Imágenes",
+        "video": "Videos y audio",
+        "code": "Código y texto"
+      },
+      "browseAll": "Ver los {count}",
+      "browseTitle": "{count} archivos",
+      "search": "Buscar archivos",
+      "noMatch": "Ningún archivo coincide.",
+      "showing": "Mostrando {shown} de {total}. Busca para acotar.",
+      "view": {
+        "needs_you": "Te necesita",
+        "questions": "Preguntas",
+        "waiting": "En espera",
+        "done": "Listo"
+      },
+      "recent": "Recientes",
+      "loadMore": "Cargar más",
+      "empty": {
+        "needs_you": {
+          "title": "Nada te necesita",
+          "description": "El trabajo nuevo de tus agentes aparece aquí."
+        },
+        "waiting": {
+          "title": "Nada en espera",
+          "description": "Los cambios que devuelves a un agente aparecen aquí."
+        },
+        "done": {
+          "title": "Nada hecho todavía",
+          "description": "El trabajo fusionado y descartado aparece aquí."
+        }
+      },
+      "filter": {
+        "title": "Filtrar",
+        "active": "{count, plural, one {# filtro activo} other {# filtros activos}}",
+        "clear": "Borrar filtros",
+        "emptyTitle": "Sin resultados",
+        "emptyDescription": "Ningún elemento de esta vista coincide con estos filtros.",
+        "risk": {
+          "title": "Riesgo",
+          "high": "Riesgo alto",
+          "medium": "Riesgo medio",
+          "low": "Riesgo bajo"
+        },
+        "state": {
+          "title": "Estado",
+          "conflict": "Tiene conflictos",
+          "ready": "Listo para fusionar",
+          "nothing": "Nada que fusionar"
+        },
+        "output": {
+          "title": "Resultado",
+          "pdf": "PDF",
+          "doc": "Documento",
+          "sheet": "Hoja",
+          "slides": "Diapositivas",
+          "web": "Página web",
+          "image": "Imagen",
+          "video": "Vídeo",
+          "code": "Código",
+          "config": "Configuración",
+          "other": "Otros archivos"
+        }
+      },
+      "peek": {
+        "show": "Mostrar lista",
+        "hide": "Ocultar lista",
+        "title": "Lista de revisión",
+        "search": "Buscar cambios"
+      }
     }
   },
   "commandPalette": {
@@ -22534,7 +22869,8 @@
     "enabledToast": "Los admins ya pueden abrir sesiones, canales y carpetas privados",
     "disabledToast": "El trabajo privado vuelve a ser solo del propietario",
     "failedToast": "No se pudo actualizar este ajuste",
-    "shareDisclosure": "Los propietarios y administradores del espacio de trabajo pueden abrir cualquier sesión de este espacio de trabajo, elijas lo que elijas aquí."
+    "shareDisclosure": "Los propietarios y administradores del espacio de trabajo pueden abrir cualquier sesión de este espacio de trabajo, elijas lo que elijas aquí.",
+    "shareSaveUnconfirmed": "No se pudo confirmar el cambio de acceso. Recarga la página y comprueba quién tiene acceso antes de volver a guardar."
   },
   "dataBoundary": {
     "label": "Límite de datos de la UE",
@@ -24064,7 +24400,7 @@
       "session_cannot_share": "Una sesión no puede cambiar quién tiene acceso. Cámbialo aquí, en Archivos.",
       "key_scope_insufficient": "Tu clave de acceso no permite cambiar quién tiene acceso aquí.",
       "grantee_not_in_workspace": "Esa persona no está en este espacio de trabajo. Añádela primero al espacio de trabajo y luego comparte.",
-      "config_path_follows_agent": "El acceso a este archivo sigue la definición de su agente. Comparte el archivo del agente en /Agents.",
+      "config_path_follows_agent": "El acceso a este archivo sigue la definición de su agente. Comparte el archivo del agente en /Config/agents.",
       "project_folder_not_shareable": "/Project sigue el acceso al repositorio y no se puede compartir aquí.",
       "project_folder_follows_repository": "/Project sigue el acceso al repositorio. Compártelo con un agente o cambia el acceso al repositorio de la persona.",
       "agent_view_follows_release": "La vista de este agente sigue su versión publicada. Cambia el agente.",
@@ -24073,7 +24409,7 @@
       "config_tree_folder_needs_file": "Una carpeta de la configuración del espacio de trabajo aparece cuando contiene un archivo. Guarda un archivo en ella.",
       "config_tree_block_upload": "Un archivo de la configuración del espacio de trabajo se guarda completo. Ábrelo y guárdalo en lugar de subirlo.",
       "general_access_not_stored": "Este espacio de trabajo aún no guarda el acceso general. Pide a un propietario que desactive y vuelva a activar el acceso por ruta.",
-      "general_role_top_folder_only": "El acceso de un rol solo se define en /Agents, /Skills o /Config."
+      "general_role_top_folder_only": "El acceso de un rol solo se define en /Config o en un archivo o carpeta directamente en /Config."
     },
     "suggestion": {
       "sent": "Enviado como sugerencia",
@@ -26016,7 +26352,9 @@
       "noLimit": "Sin límite",
       "steps": "pasos",
       "jsonNotSet": "JSON · sin definir",
-      "jsonSet": "JSON · definido"
+      "jsonSet": "JSON · definido",
+      "tuning": "Ajuste",
+      "optionsNotApplied": "Las opciones del proveedor están en kortix.yaml. Este entorno de ejecución no las aplica."
     }
   },
   "agentSettings": {
@@ -26028,7 +26366,7 @@
         "work": "Trabajo",
         "boundary": "Límites",
         "build": "Construcción",
-        "bot": "Bot"
+        "access": "Acceso"
       },
       "rows": {
         "general": "General",
@@ -26050,8 +26388,7 @@
         "commands": "Comandos",
         "workspace": "Espacio de trabajo",
         "advanced": "Avanzado"
-      },
-      "botLabel": "Ajustes del bot"
+      }
     },
     "meta": {
       "default": "Predeterminado",
@@ -26088,10 +26425,7 @@
       "instructionsTitle": "Instrucciones",
       "noInstructions": "Aún no hay instrucciones",
       "instructionsUnavailable": "No se pudo leer el archivo de instrucciones. Inténtalo de nuevo más tarde.",
-      "usesTitle": "Qué puede usar",
-      "botPersonal": "Bot personal",
-      "botTeam": "Bot del equipo",
-      "botDefault": "Bot predeterminado"
+      "usesTitle": "Qué puede usar"
     },
     "people": {
       "manage": "Gestionar acceso",
@@ -26108,11 +26442,7 @@
       "ownedHint": "{name} es tuyo. Quien tenga acceso a {name} puede usarlo, cada uno en su propio chat.",
       "grantsTitle": "Quién puede usarlo",
       "grantsHint": "Las personas con acceso a {name} pueden usarlo, cada una en su propio chat.",
-      "grantsCount": "Acceso para {count, plural, =0 {nadie todavía} one {# persona o grupo} other {# personas o grupos}}. Cada uno tiene su propio chat con {name}.",
-      "botTeamTitle": "Bot del equipo",
-      "botShareDescription": "Todos en el espacio de trabajo pueden usar {name}, cada uno en su propio chat. Pasa a ser un bot del equipo.",
-      "botShared": "{name} ahora es un bot del equipo",
-      "botShareFailed": "No se pudo compartir el bot"
+      "grantsCount": "Acceso para {count, plural, =0 {nadie todavía} one {# persona o grupo} other {# personas o grupos}}. Cada uno tiene su propio chat con {name}."
     },
     "identity": {
       "failed": "No se pudo cambiar el ajuste",
@@ -29596,7 +29926,7 @@
       "members": "Miembros",
       "review": "Revisión",
       "setup": "Terminar la configuración",
-      "bots": "Bots"
+      "bots": "Agentes"
     },
     "sections": {
       "agents": "Agentes",
@@ -29876,7 +30206,6 @@
     },
     "columnKind": "Tipo",
     "filterBy": "Filtro: {scope}",
-    "library": "Biblioteca",
     "createMore": "Más opciones de creación",
     "folderMore": "+{count} más",
     "typeSection": "Tipo",
@@ -30109,16 +30438,16 @@
     "trigger": "Disparador"
   },
   "botPage": {
-    "title": "Bots",
-    "description": "Un bot trabaja en segundo plano y te trae el resultado.",
-    "newBot": "Nuevo bot",
+    "title": "Agentes",
+    "description": "Un agente trabaja en segundo plano y te trae el resultado.",
+    "newBot": "Nuevo agente",
     "pickDescription": "Tu chat privado con él se abre aquí.",
-    "loadFailed": "No se pudieron cargar los bots",
-    "botLoadFailed": "No se pudo cargar este bot",
-    "botLoadFailedDescription": "El bot sigue trabajando en segundo plano.",
-    "notFoundTitle": "Este bot ya no existe",
+    "loadFailed": "No se pudieron cargar los agentes",
+    "botLoadFailed": "No se pudo cargar este agente",
+    "botLoadFailedDescription": "El agente sigue trabajando en segundo plano.",
+    "notFoundTitle": "Este agente ya no existe",
     "notFoundDescription": "Se eliminó o no puedes usarlo.",
-    "backToBots": "Volver a los bots",
+    "backToBots": "Volver a los agentes",
     "tryAgain": "Intentar de nuevo",
     "archivedGroup": "Archivados",
     "status": {
@@ -30127,30 +30456,30 @@
       "archived": "Archivado"
     },
     "create": {
-      "title": "Nuevo bot",
-      "description": "Un bot trabaja en segundo plano y te trae el resultado.",
+      "title": "Nuevo agente",
+      "description": "Un agente trabaja en segundo plano y te trae el resultado.",
       "nameLabel": "Nombre",
       "namePlaceholder": "Notas de versión",
       "nameRequired": "El nombre es obligatorio",
       "instructionsLabel": "Instrucciones",
-      "instructionsPlaceholder": "Déjalo vacío y el bot deducirá su trabajo a partir de su nombre",
+      "instructionsPlaceholder": "Déjalo vacío y el agente deducirá su trabajo a partir de su nombre",
       "visibilityLabel": "Quién puede usarlo",
       "visibilityPrivate": "Solo yo",
       "visibilityWorkspace": "Todos en el espacio de trabajo",
-      "submit": "Crear bot",
+      "submit": "Crear agente",
       "cancel": "Cancelar",
-      "created": "Bot creado",
-      "failed": "No se pudo crear el bot. Inténtalo de nuevo.",
+      "created": "Agente creado",
+      "failed": "No se pudo crear el agente. Inténtalo de nuevo.",
       "descriptionLabel": "Descripción",
       "descriptionPlaceholder": "Una línea sobre lo que hace",
-      "pickTitle": "¿Qué debe hacer tu bot?",
+      "pickTitle": "¿Qué debe hacer tu agente?",
       "pickDescription": "Empieza con una plantilla o desde cero. Puedes editarlo todo en el siguiente paso.",
       "searchPlaceholder": "Buscar plantillas",
       "clearSearch": "Borrar búsqueda",
       "templatesLabel": "Plantillas",
       "scratchName": "Empezar desde cero",
       "scratchTagline": "Basta con un nombre para empezar",
-      "scratchDescription": "Un bot vacío. Ponle un nombre y añade instrucciones ahora o más tarde.",
+      "scratchDescription": "Un agente vacío. Ponle un nombre y añade instrucciones ahora o más tarde.",
       "previewInstructions": "Instrucciones",
       "noMatch": "Ninguna plantilla coincide con tu búsqueda",
       "continue": "Continuar",
@@ -30162,14 +30491,14 @@
         "operations": "Operaciones"
       },
       "showAll": "Mostrar todas las plantillas",
-      "customTitle": "Un bot propio"
+      "customTitle": "Un agente propio"
     },
     "chat": {
       "privateHint": "Chat privado. Solo tú lo ves.",
       "placeholder": "Mensaje para {name}",
       "openFailed": "No se pudo abrir el chat",
-      "openFailedDescription": "El bot conserva su trabajo y su memoria.",
-      "startFailed": "No se pudo iniciar el bot",
+      "openFailedDescription": "El agente conserva su trabajo y su memoria.",
+      "startFailed": "No se pudo iniciar el agente",
       "newMessages": "Mensajes nuevos",
       "earlier": "Mostrar mensajes anteriores",
       "today": "Hoy {time}",
@@ -30198,7 +30527,7 @@
       "notSent": "No enviado",
       "retry": "Reintentar",
       "reattachToRetry": "Vuelve a adjuntar el archivo para reintentar",
-      "noAccessLine": "Ya no puedes chatear con este bot.",
+      "noAccessLine": "Ya no puedes chatear con este agente.",
       "sendFailed": "No se pudo enviar el mensaje",
       "reply": "Responder",
       "replyingTo": "Respondiendo a {name}",
@@ -30207,6 +30536,8 @@
       "earlierFailed": "No se pudieron cargar los mensajes anteriores.",
       "dismissFailed": "No se pudo descartar la pregunta. Inténtalo de nuevo.",
       "waitsElsewhere": "{count, plural, one {# solicitud espera fuera de este chat} other {# solicitudes esperan fuera de este chat}}",
+      "threadNeedsInput": "{count, plural, one {Un hilo necesita tu respuesta} other {# hilos necesitan tu respuesta}}",
+      "answerInThread": "Responder",
       "openAsk": "Abrir",
       "votedWaiting": "{count, plural, one {Votaste en # pregunta · esperando a los demás} other {Votaste en # preguntas · esperando a los demás}}",
       "reminder": "Recordatorio",
@@ -30217,7 +30548,20 @@
       "remindTomorrow": "Mañana",
       "remindPrompt": "Recuérdame: {text}",
       "reminderSet": "Recordatorio para las {time}",
-      "reminderFailed": "El recordatorio no se creó"
+      "reminderFailed": "El recordatorio no se creó",
+      "threadReplies": "{count, plural, one {# respuesta} other {# respuestas}}",
+      "threadMoreReplies": "{count, plural, one {# respuesta más} other {# respuestas más}}",
+      "threadWorking": "Trabajando",
+      "openThread": "Abrir hilo",
+      "threadTitle": "Hilo",
+      "closeThread": "Cerrar hilo",
+      "threadPlaceholder": "Responder en el hilo",
+      "viewWork": "Ver trabajo",
+      "threadLimit": "{name} ya está trabajando en 5 hilos. Responde en uno o vuelve a intentarlo cuando termine alguno.",
+      "threadsHint": "Cada mensaje inicia un hilo.",
+      "driveFilesOnly": "Este archivo no se puede enviar aquí. Envía un archivo de tu dispositivo, de tu carpeta o de la carpeta del Agente.",
+      "uploadFailed": "El archivo no se subió. Inténtalo de nuevo.",
+      "threadLoadFailed": "No se pudo cargar este hilo"
     },
     "panel": {
       "label": "Detalles de {name}",
@@ -30346,27 +30690,27 @@
     },
     "startFromTemplate": "O empieza con una plantilla",
     "sidebar": {
-      "search": "Buscar bots",
-      "noMatch": "Ningún bot coincide",
-      "empty": "Aún no hay bots",
-      "loadFailed": "No se pudieron cargar los bots",
+      "search": "Buscar agentes",
+      "noMatch": "Ningún agente coincide",
+      "empty": "Aún no hay agentes",
+      "loadFailed": "No se pudieron cargar los agentes",
       "archived": "Archivados",
-      "allBots": "Todos los bots",
-      "showBots": "Mostrar bots",
-      "hideBots": "Ocultar bots",
+      "allBots": "Todos los agentes",
+      "showBots": "Mostrar agentes",
+      "hideBots": "Ocultar agentes",
       "showArchived": "Mostrar archivados"
     },
     "home": {
       "templates": "Empezar con una plantilla",
-      "loadFailed": "No se pudieron cargar los bots",
-      "loadFailedDescription": "Los bots siguen trabajando en segundo plano.",
+      "loadFailed": "No se pudieron cargar los agentes",
+      "loadFailedDescription": "Los agentes siguen trabajando en segundo plano.",
       "groups": {
         "needsYou": "Te necesita",
         "working": "Trabajando",
         "idle": "Inactivo",
         "archived": "Archivados"
       },
-      "search": "Buscar bots"
+      "search": "Buscar agentes"
     },
     "header": {
       "settings": "Ajustes",
@@ -30380,8 +30724,8 @@
       "empty": "No hay apps conectadas en este espacio de trabajo",
       "connect": "Conectar apps",
       "loadFailed": "Las apps no se cargaron",
-      "lockedNote": "Las apps que el bot {agent} no puede usar quedan desactivadas.",
-      "editAgent": "Editar bot"
+      "lockedNote": "Las apps que el agente {agent} no puede usar quedan desactivadas.",
+      "editAgent": "Editar agente"
     },
     "details": {
       "nameLabel": "Nombre",
@@ -30399,7 +30743,7 @@
       "navPeople": "Personas",
       "navChannels": "Canales",
       "groupBehavior": "Comportamiento",
-      "navAgent": "Bot",
+      "navAgent": "Agente",
       "navApps": "Apps",
       "navMemory": "Memoria",
       "instructions": "Instrucciones",
@@ -30438,14 +30782,14 @@
     },
     "viewTemplates": "Ver plantillas",
     "templates": {
-      "title": "Plantillas de bots",
-      "fact": "{count, plural, one {# plantilla} other {# plantillas}}. Cada una rellena el nombre, la descripción y las instrucciones de un bot nuevo.",
+      "title": "Plantillas de agentes",
+      "fact": "{count, plural, one {# plantilla} other {# plantillas}}. Cada una rellena el nombre, la descripción y las instrucciones de un agente nuevo.",
       "categories": "Categorías",
       "all": "Todas",
       "featured": "Destacadas",
       "allTemplates": "Todas las plantillas",
       "create": "Usar plantilla",
-      "createFrom": "Crear un bot a partir de {name}"
+      "createFrom": "Crear un agente a partir de {name}"
     },
     "tasks": {
       "app": "App en vivo",
@@ -30507,14 +30851,14 @@
     "add": {
       "label": "Añadir una tarea",
       "placeholder": "Añade una tarea y {bot} empieza con ella",
-      "yourBot": "tu bot",
-      "botPicker": "Elegir el bot",
-      "botPicked": "Bot: {bot}. Elegir otro",
-      "botSearch": "Buscar bots"
+      "yourBot": "tu agente",
+      "botPicker": "Elegir el agente",
+      "botPicked": "Agente: {bot}. Elegir otro",
+      "botSearch": "Buscar agentes"
     },
     "filter": {
-      "label": "Mostrar las tareas de un bot",
-      "all": "Todos los bots"
+      "label": "Mostrar las tareas de un agente",
+      "all": "Todos los agentes"
     },
     "empty": {
       "title": "Aún no hay tareas",
@@ -31017,17 +31361,17 @@
       "untitledTask": "Tarea sin título"
     },
     "home": {
-      "title": "Todos los bots",
-      "tabs": "Grupos de bots",
+      "title": "Todos los agentes",
+      "tabs": "Grupos de agentes",
       "personal": "Personales",
       "team": "Equipo",
-      "createBot": "Nuevo bot",
+      "createBot": "Nuevo agente",
       "needsYou": "Te necesita",
       "sessions": "Tareas",
-      "emptyPersonalTitle": "Aún no hay bots personales",
-      "emptyPersonalDescription": "Crea un bot que solo tú puedes usar.",
-      "emptyTeamTitle": "Aún no hay bots de equipo",
-      "emptyTeamDescription": "Aquí aparecen los bots compartidos con el workspace.",
+      "emptyPersonalTitle": "Aún no hay agentes personales",
+      "emptyPersonalDescription": "Crea un agente que solo tú puedes usar.",
+      "emptyTeamTitle": "Aún no hay agentes de equipo",
+      "emptyTeamDescription": "Aquí aparecen los agentes compartidos con el workspace.",
       "activityLoadFailed": "No se cargó la actividad de los agentes",
       "tasksNeedYou": "{count, plural, one {# tarea te necesita} other {# tareas te necesitan}}",
       "openTasks": "Abrir Tareas"
@@ -31040,7 +31384,7 @@
     "page": {
       "files": {
         "tab": "Carpeta",
-        "label": "Archivos del bot",
+        "label": "Archivos del agente",
         "off": "La carpeta de {name} está desactivada. Actívala en su configuración.",
         "loadFailed": "No se cargaron los archivos",
         "empty": "{name} aún no ha guardado ningún archivo.",
@@ -31185,6 +31529,37 @@
       "reason": "Motivo (opcional)",
       "sent": "Solicitado — decide una persona que puede concederlo",
       "failed": "La solicitud no se envió."
+    }
+  },
+  "board": {
+    "title": "Canales",
+    "description": "Canales por tema donde personas y agentes trabajan juntos.",
+    "loadFailed": "Este canal no se cargó.",
+    "listFailed": "Los canales no se cargaron.",
+    "tryAgain": "Reintentar",
+    "threadLimit": "Hay demasiados hilos trabajando en este canal. Inténtalo de nuevo cuando termine uno.",
+    "someone": "Alguien",
+    "people": "Personas",
+    "agents": "Agentes",
+    "placeholder": "Mensaje a {name}",
+    "intro": {
+      "title": "Este es el comienzo de {name}.",
+      "lead": "{name} responde a cada mensaje aquí. Menciona a otro agente con @ para preguntarle a él.",
+      "noAgents": "Añade un agente a este canal para ponerlo a trabajar."
+    },
+    "create": {
+      "title": "Nuevo canal",
+      "name": "Nombre",
+      "namePlaceholder": "plan-lanzamiento",
+      "nameTaken": "Ya existe un canal con este nombre.",
+      "topic": "Tema",
+      "topicPlaceholder": "Para qué es este canal",
+      "agents": "Agentes",
+      "agentsLoading": "Cargando agentes…",
+      "noAgents": "Aún no hay agentes que puedas usar.",
+      "cancel": "Cancelar",
+      "submit": "Crear",
+      "failed": "No se creó el canal."
     }
   }
 }

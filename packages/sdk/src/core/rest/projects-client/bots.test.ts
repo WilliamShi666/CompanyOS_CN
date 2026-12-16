@@ -31,6 +31,7 @@ import {
   requestBotSuggestions,
   updateBotTask,
   listBotMessages,
+  sendBotMessage,
   type Bot,
   type BotMessage,
   type BotMessagesResponse,
@@ -149,6 +150,28 @@ describe('bots client', () => {
     const chat = await openBotChat('p1', 'b1');
     expect([chat.session_id, chat.generation, chat.previous_session_ids, chat.member_count]).toEqual(['s1', 2, ['s0'], 2]);
     expect(calls).toEqual([{ key: 'POST /workspaces/p1/bots/b1/chat', body: {} }]);
+  });
+
+  test('chat with `threads: true` asks for the threaded chat (`?threads=1`); without it the route stays the legacy one', async () => {
+    routes['POST /workspaces/p1/bots/b1/chat?threads=1'] = { status: 200, body: CHAT };
+    routes['POST /workspaces/p1/bots/b1/chat'] = { status: 200, body: CHAT };
+    await openBotChat('p1', 'b1', { threads: true });
+    await openBotChat('p1', 'b1', { threads: false });
+    expect(calls.map((c) => c.key)).toEqual(['POST /workspaces/p1/bots/b1/chat?threads=1', 'POST /workspaces/p1/bots/b1/chat']);
+  });
+
+  test('a chat with threads carries its chat_id and its workers as the server sent them', async () => {
+    const threaded: BotChat = {
+      ...CHAT,
+      chat_id: '7a1c1b1e-2222-4222-8222-222222222222',
+      workers: [
+        { run_id: '7a1c1b1e-7777-4777-8777-777777777777', session_id: 's3', thread_root_id: '7a1c1b1e-5555-4555-8555-555555555555', status: 'running', created_at: BOT.created_at },
+      ],
+    };
+    routes['POST /workspaces/p1/bots/b1/chat'] = { status: 200, body: threaded };
+    const chat = await openBotChat('p1', 'b1');
+    expect(chat.chat_id).toBe(threaded.chat_id);
+    expect(chat.workers).toEqual(threaded.workers);
   });
 
   test('runs, inbox and channels unwrap their lists; the inbox sends its status filter', async () => {
@@ -400,6 +423,8 @@ describe('project(id).bots', () => {
     await bots.archive('b1');
     await bots.unarchive('b1');
     expect((await bots.chat('b1')).session_id).toBe('s1');
+    routes['POST /workspaces/P1/bots/b1/chat?threads=1'] = { status: 200, body: CHAT };
+    await bots.chat('b1', { threads: true });
     await bots.runs('b1');
     await bots.inbox.list('b1', { status: 'resolved' });
     await bots.inbox.resolve('b1', 'i1', { answer: 'no' });
@@ -422,6 +447,7 @@ describe('project(id).bots', () => {
       'POST /workspaces/P1/bots/b1/archive',
       'POST /workspaces/P1/bots/b1/unarchive',
       'POST /workspaces/P1/bots/b1/chat',
+      'POST /workspaces/P1/bots/b1/chat?threads=1',
       'GET /workspaces/P1/bots/b1/runs',
       'GET /workspaces/P1/bots/b1/inbox?status=resolved',
       'POST /workspaces/P1/bots/b1/inbox/i1/resolve',
@@ -649,4 +675,69 @@ describe('bot messages (the stored DM)', () => {
     expect(await kortix.project('P1').bots.messages('b1', { before: 41 })).toEqual(PAGE);
     expect(calls.map((c) => c.key)).toEqual(['GET /workspaces/P1/bots/b1/messages?before=41']);
   });
+  test('thread_root_id reads one thread: it goes out as a query value after the others', async () => {
+    const calls: Call[] = [];
+    const root = PERSON.message_id;
+    serve({ [`GET /workspaces/P1/bots/b1/messages?limit=50&thread_root_id=${root}`]: { status: 200, body: { messages: [PERSON], has_more: false } } }, calls);
+    expect((await listBotMessages('P1', 'b1', { limit: 50, thread_root_id: root })).messages).toEqual([PERSON]);
+    expect(calls.map((c) => c.key)).toEqual([`GET /workspaces/P1/bots/b1/messages?limit=50&thread_root_id=${root}`]);
+  });
 });
+
+describe('sendBotMessage (a person message to the chat)', () => {
+  const ROOT = '7a1c1b1e-5555-4555-8555-555555555555';
+  const SENT: BotMessage = {
+    message_id: '7a1c1b1e-6666-4666-8666-666666666666',
+    chat_id: '7a1c1b1e-2222-4222-8222-222222222222',
+    seq: 43,
+    author: 'person',
+    user_id: '7a1c1b1e-3333-4333-8333-333333333333',
+    session_id: null,
+    run_id: null,
+    task_id: null,
+    thread_root_id: ROOT,
+    text: 'And the slides?',
+    files: [{ path: '/workspace/deck.pdf', kind: 'file' }],
+    source: 'person',
+    created_at: '2026-12-11T10:02:00Z',
+  };
+
+  test('POSTs the body to /bots/:botId/messages and resolves the stored message (201, or 200 on a retried id)', async () => {
+    const calls: Call[] = [];
+    serve({ 'POST /workspaces/P1/bots/b1/messages': { status: 201, body: { message: SENT } } }, calls);
+    const input = { message_id: SENT.message_id, text: 'And the slides?', files: [{ path: '/workspace/deck.pdf' }], thread_root_id: ROOT };
+    expect(await sendBotMessage('P1', 'b1', input)).toEqual(SENT);
+    expect(calls).toEqual([{ key: 'POST /workspaces/P1/bots/b1/messages', body: input }]);
+    serve({ 'POST /workspaces/P1/bots/b1/messages': { status: 200, body: { message: SENT } } }, []);
+    expect(await sendBotMessage('P1', 'b1', input)).toEqual(SENT);
+  });
+
+  test('a refusal rejects with the ApiError and its code (429 bot_thread_limit, 409 message_id_conflict)', async () => {
+    for (const [status, code] of [
+      [429, 'bot_thread_limit'],
+      [409, 'message_id_conflict'],
+    ] as const) {
+      serve({ 'POST /workspaces/P1/bots/b1/messages': { status, body: { error: 'Refused', code } } }, []);
+      const error = await sendBotMessage('P1', 'b1', { message_id: SENT.message_id, text: 'Hi' }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ApiError);
+      expect((error as ApiError).status).toBe(status);
+      expect((error as ApiError).code).toBe(code);
+    }
+  });
+
+  test('a "." or ".." id is refused before any request', async () => {
+    const calls: Call[] = [];
+    serve({}, calls);
+    await expect(sendBotMessage('P1', '..', { message_id: SENT.message_id, text: 'Hi' })).rejects.toThrow('bot id');
+    expect(calls).toEqual([]);
+  });
+
+  test('the facade reaches the route as project(id).bots.send', async () => {
+    const calls: Call[] = [];
+    serve({ 'POST /workspaces/P1/bots/b1/messages': { status: 201, body: { message: SENT } } }, calls);
+    const kortix = createKortix({ backendUrl: 'http://test.local', getToken: async () => 'tok' });
+    expect(await kortix.project('P1').bots.send('b1', { message_id: SENT.message_id, text: 'Hi' })).toEqual(SENT);
+    expect(calls).toEqual([{ key: 'POST /workspaces/P1/bots/b1/messages', body: { message_id: SENT.message_id, text: 'Hi' } }]);
+  });
+});
+

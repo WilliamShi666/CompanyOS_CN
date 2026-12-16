@@ -70,9 +70,9 @@ const suggestion = (revision: number) => ({
       base: V(2),
       author: { kind: 'person', id: PERSON, label: 'writer@example.test' },
       reason: 'config_level_insufficient',
-      detail: 'Changing connectors needs manage on /Agents/scout.yaml.',
+      detail: 'Changing connectors needs manage on /Config/agents/scout.yaml.',
       revision,
-      requires: { paths: [{ tree: '/Agents/scout.yaml', need: 'manage' }], actions: [], agents: ['scout'], skills: [] },
+      requires: { paths: [{ tree: '/Config/agents/scout.yaml', need: 'manage' }], actions: [], agents: ['scout'], skills: [] },
     },
   },
 });
@@ -184,8 +184,8 @@ async function openSuggestion() {
   await mount();
   const row = document.querySelector('[data-testid="suggestion-7"]');
   expect(row).not.toBeNull();
-  expect(row!.textContent).toContain('Suggested by writer@example.test · Changing connectors needs manage on /Agents/scout.yaml.');
-  expect(row!.textContent).toContain('Accepting it needs manage on /Agents/scout.yaml');
+  expect(row!.textContent).toContain('Suggested by writer@example.test · Changing connectors needs manage on /Config/agents/scout.yaml.');
+  expect(row!.textContent).toContain('Accepting it needs manage on /Config/agents/scout.yaml');
   await click(row!);
   const modal = document.querySelector('[data-testid="suggestion-modal"]');
   expect(modal).not.toBeNull();

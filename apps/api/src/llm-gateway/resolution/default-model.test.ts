@@ -254,6 +254,9 @@ describe('resolveEffectiveModel — the /model-defaults GET + picker resolution 
 
     const own = await resolveEffectiveModel({ ...PRINCIPAL_BASE, freeModelsOnly: false });
     expect(own).toEqual({ model: 'codex/gpt-6-astra', source: 'account' });
+
+    expect(await resolveDefaultModelForPrincipal({ ...PRINCIPAL_BASE, personalUserId: null })).toBeUndefined();
+    expect(await resolveDefaultModelForPrincipal(PRINCIPAL_BASE)).toBe('codex/gpt-6-astra');
   });
 
   test('an explicit pin that is unservable degrades through the same chain (never throws)', async () => {

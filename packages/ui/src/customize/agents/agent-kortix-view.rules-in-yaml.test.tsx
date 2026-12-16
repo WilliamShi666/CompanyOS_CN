@@ -48,7 +48,7 @@ const HELD = {
   status: 'held' as const,
   held: true as const,
   change_request: { cr_id: 'cr-3', number: 3, url: 'https://kortix.example.test/review?id=cr:cr-3' },
-  reason: { code: 'config_level_insufficient', text: 'Saving this change needs manage on /Agents/worker.yaml.' },
+  reason: { code: 'config_level_insufficient', text: 'Saving this change needs manage on /Config/agents/worker.yaml.' },
   message: 'Nothing was saved yet: a person must merge change request #3 to apply this change.',
 };
 

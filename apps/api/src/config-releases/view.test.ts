@@ -81,8 +81,8 @@ describe('view mode: `path_access` on and the workspace seeded', () => {
 
 describe('the view key', () => {
   test('is stable: the order the grants were read in, and duplicates, change nothing', () => {
-    const a = facts({ grants: [grant('/Config/notes', 'read'), grant('/Skills', 'write')] });
-    const b = facts({ grants: [grant('/Skills', 'write'), grant('/Config/notes', 'read'), grant('/Config/notes', 'read')] });
+    const a = facts({ grants: [grant('/Config/notes', 'read'), grant('/Config/skills', 'write')] });
+    const b = facts({ grants: [grant('/Config/skills', 'write'), grant('/Config/notes', 'read'), grant('/Config/notes', 'read')] });
     expect(viewKey(a)).toMatch(/^[0-9a-f]{64}$/);
     expect(viewKey(b)).toBe(viewKey(a));
     expect(viewOf(b).key).toBe(viewKey(a));
@@ -115,15 +115,15 @@ describe('a seeded agent reads its grants alone (T10)', () => {
   test('no grant: no file of R, whatever its manifest allows (the seed wrote its live rule as grants)', () => {
     expect(readSet(facts())).toEqual([]);
     expect(readSet(facts({ grants: [grant('/Config/notes', 'read')] }))).toEqual(['notes/plan.md', 'notes/private.md']);
-    expect(readSet(facts({ grants: [grant('/Agents/alpha.yaml', 'manage'), grant('/Skills', 'read')] }))).toEqual([
+    expect(readSet(facts({ grants: [grant('/Config/agents/alpha.yaml', 'manage'), grant('/Config/skills', 'read')] }))).toEqual([
       'agents/alpha.yaml',
       'skills/research/SKILL.md',
     ]);
     expect(viewOf(facts()).closed).toBeNull();
   });
 
-  test("IAM refuses the agent `project.file.read`: no grant opens a /Skills or /Config file, as the raw read routes' gate refuses its session every file; /Agents stays (Q3)", () => {
-    const grants = [grant('/Agents', 'read'), grant('/Skills', 'read'), grant('/Config', 'write')];
+  test("IAM refuses the agent `project.file.read`: no grant opens a /Config/skills or /Config file, as the raw read routes' gate refuses its session every file; /Config/agents stays (Q3)", () => {
+    const grants = [grant('/Config/agents', 'read'), grant('/Config/skills', 'read'), grant('/Config', 'write')];
     expect(readSet(facts({ grants }))).toEqual(FILES);
     expect(AGENT_FILES_WITHOUT_FILE_READ).toBe(true);
     const refused = facts({ grants, agentFileRead: false });
@@ -141,51 +141,6 @@ describe('a seeded agent reads its grants alone (T10)', () => {
     expect(view.readable('notes/private.md')).toBe(false);
     expect(view.readable('notes/plan.md.bak')).toBe(false);
     expect(view.key).not.toBe(viewOf(facts()).key);
-  });
-});
-
-describe('a root in a folder (`config/kortix.yaml`) widens no view (#14151): the level tree path decides', () => {
-  const NESTED_FILES = [
-    'config/kortix.yaml',
-    'config/agents/alpha.yaml',
-    'config/agents/alpha.md',
-    'config/skills/research/SKILL.md',
-    'config/skills/research/notes.md',
-    'config/workflows/plan.md',
-    'skills/top/SKILL.md',
-  ];
-  const nested = (over: Partial<ConfigViewFacts> = {}) => facts({ root: 'config/kortix.yaml', ...over });
-  const readNested = (f: ConfigViewFacts) => NESTED_FILES.filter((path) => viewOf(f).readable(path));
-
-  test('an agent without read on /Skills gets no `config/skills/**` file: a skill beside the root is /Skills, never /Config', () => {
-    expect(readNested(nested({ grants: [grant('/Config', 'read')] }))).toEqual(['config/kortix.yaml', 'config/workflows/plan.md']);
-    // The same grant beside a root at the top: no skill file either.
-    expect(readSet(facts({ grants: [grant('/Config', 'read')] }))).toEqual(['kortix.yaml', 'AGENTS.md', 'notes/plan.md', 'notes/private.md']);
-    // `/Config/config/skills` names no path a skill takes its level from.
-    expect(readNested(nested({ grants: [grant('/Config/config/skills', 'read')] }))).toEqual([]);
-  });
-
-  test('read on /Skills opens the skills beside the root and the top `skills/`; a skill grant opens that skill alone', () => {
-    const both = [grant('/Config', 'read'), grant('/Skills', 'read')];
-    expect(readNested(nested({ grants: both }))).toEqual(NESTED_FILES.filter((path) => !path.startsWith('config/agents/')));
-    expect(readNested(nested({ grants: [grant('/Skills', 'read')] }))).toEqual(['config/skills/research/SKILL.md', 'config/skills/research/notes.md', 'skills/top/SKILL.md']);
-    expect(readNested(nested({ grants: [grant('/Config', 'read'), grant('/Skills/research', 'read')] }))).toEqual([
-      'config/kortix.yaml',
-      'config/skills/research/SKILL.md',
-      'config/skills/research/notes.md',
-      'config/workflows/plan.md',
-    ]);
-  });
-
-  test("an agent's prompt beside its file takes the agent file's level (PR6b); a file grant below the root's folder opens that file", () => {
-    expect(readNested(nested({ grants: [grant('/Agents/alpha.yaml', 'read')] }))).toEqual(['config/agents/alpha.yaml', 'config/agents/alpha.md']);
-    expect(readNested(nested({ grants: [grant('/Config/config/workflows/plan.md', 'read')] }))).toEqual(['config/workflows/plan.md']);
-  });
-
-  test("an owner's view reads by `project.file.read` at /Skills and /Config alike: the root moves nothing", () => {
-    const ownerNested = (fileRead: boolean) => facts({ root: 'config/kortix.yaml', principal: { kind: 'owner', userId: OWNER }, person: person({ fileRead }) });
-    expect(readNested(ownerNested(true))).toEqual(NESTED_FILES);
-    expect(readNested(ownerNested(false))).toEqual(['config/agents/alpha.yaml', 'config/agents/alpha.md']);
   });
 });
 
@@ -214,7 +169,7 @@ describe("the owner's view (`view:*`, a workspace with no agents): PR5's read ru
     expect(viewOf(owner()).principal).toBe(`owner:${OWNER}`);
   });
 
-  test('`project.file.read` reads /Skills and /Config; without it, neither (/Agents reads with no action)', () => {
+  test('`project.file.read` reads /Config/skills and /Config; without it, neither (/Config/agents reads with no action)', () => {
     expect(readSet(owner())).toEqual(FILES);
     expect(readSet(owner({ fileRead: false }))).toEqual(['agents/alpha.yaml', 'agents/beta.yaml']);
   });

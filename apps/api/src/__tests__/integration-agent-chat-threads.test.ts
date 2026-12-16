@@ -1,0 +1,882 @@
+/**
+ * Integration test (real local DB, real routes, real git): the threaded agent
+ * chat (flag `kortix_v2_ux`, projects/lib/agent-bots/threads.ts). The chat is
+ * stored messages; each thread has its own worker session.
+ *
+ * People: OWNER (account owner), A (a member with a grant on `ledger`).
+ *
+ * - `POST /bots/:botId/messages` stores a person row and queues one routing
+ *   job in the same transaction. A retry with the same `message_id` is `200`
+ *   and queues nothing; the same id with other content is `409`. A reply
+ *   names a top-level message of the chat, else `400 bot_invalid`.
+ * - Routing (`routeAgentChatMessage`, the job): a top-level message creates a
+ *   worker whose run is `thread` with the message as `thread_root_id`; a reply
+ *   continues the live worker (no new session); a worker that failed is
+ *   replaced and its successor reads the thread; a new top-level message is a
+ *   second worker. Five running workers: a new thread is `429
+ *   bot_thread_limit`, a reply still goes through.
+ * - The worker posts into its thread (`kortix board post`, and the turn-end
+ *   auto-post). `settleThreadWorkerTurn` marks the run done or failed, and
+ *   does nothing when a queued prompt runs next.
+ * - `POST /bots/:botId/chat?threads=1` creates no session and lists the
+ *   workers, running first; without `threads=1` (an older client) the open
+ *   keeps the chat's one session. `GET /bots/:botId/messages?thread_root_id=`
+ *   reads one thread.
+ * - The thread limit counts running workers and new threads whose job has
+ *   not made a worker yet, under the chat row's lock: concurrent posts count
+ *   each other. Settle skips a worker whose next prompt is queued or was
+ *   delivered after the turn ended; a failed turn leaves a notice.
+ * - A first prompt quotes the replies stored before the worker existed (and
+ *   their jobs deliver nothing again) and the agent's last reply in the newest
+ *   threads. A create queued for capacity makes a reply wait in the queue
+ *   (`…:wait-<n>`) instead of failing. A create that succeeded with no thread
+ *   run is bound; a create that failed for good is retried under the thread's
+ *   next key, so racing jobs make one worker. Flag off at route time, and a
+ *   refused create, leave readable notices.
+ * - A create that fails on the job's last attempt, or for good, leaves a
+ *   `notice` in the thread.
+ * - Jobs of one thread run in send order; another thread is not held.
+ *
+ * Stubbed: the session create (the real one needs a model and a sandbox; the
+ * fake records the run the way session create does), the drain kick, and the
+ * immediate queue run (the test runs each job itself).
+ */
+import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
+import * as realLifecycle from '../projects/session-lifecycle';
+import * as realDrain from '../projects/session-lifecycle/drain';
+import * as realJobQueue from '../shared/job-queue';
+import type { CreateSessionCommand, SessionLifecycleResult } from '../projects/session-lifecycle';
+
+type CreateOverride = (command: CreateSessionCommand) => Promise<SessionLifecycleResult>;
+const createCalls: CreateSessionCommand[] = [];
+const sessionByCreateKey = new Map<string, string>();
+let createOverride: CreateOverride | null = null;
+
+/** The worker create, faked: one session per idempotency key, its run recorded as session create records it. */
+async function fakeCreateSession(command: CreateSessionCommand): Promise<SessionLifecycleResult> {
+  createCalls.push(command);
+  if (createOverride) return createOverride(command);
+  const key = command.idempotencyKey!;
+  let sessionId = sessionByCreateKey.get(key);
+  if (!sessionId) {
+    sessionId = crypto.randomUUID();
+    sessionByCreateKey.set(key, sessionId);
+    await insertSession(sessionId, command.userId, command.metadata ?? {});
+    await recordAgentChatSessionRun({
+      chatId: command.botChatId!,
+      sessionId,
+      userId: command.userId,
+      title: String((command.body as { title_source?: string }).title_source ?? ''),
+      threadRootId: command.agentChatThreadRootId ?? null,
+    });
+  }
+  return { status: 'created', sessionId, row: { sessionId } as never };
+}
+
+mock.module('../projects/session-lifecycle/drain', () => ({ ...realDrain, drainSessionLifecycleQueue: async () => undefined }));
+mock.module('../projects/session-lifecycle', () => ({
+  ...realLifecycle,
+  createSession: fakeCreateSession,
+  drainSessionLifecycleQueue: async () => undefined,
+}));
+mock.module('../shared/job-queue', () => ({ ...realJobQueue, runQueueNow: async () => 0 }));
+
+const { accountMembers, accounts, jobQueue, projectMembers, projectSessions, projects, sessionLifecycleCommands, sessionSandboxes, sessionTurns } = await import('@kortix/db');
+const { agentChatMessages, agentChatRuns, agentChats } = await import('@kortix/db/schema');
+const { and, asc, eq, inArray, sql } = await import('drizzle-orm');
+const { app } = await import('../index');
+const { grantBotToPerson } = await import('../projects/lib/agent-bots/grants');
+const { recordAgentChatSessionRun } = await import('../projects/lib/agent-bots/runs');
+const { autoPostMessageId, autoPostTurnReply } = await import('../projects/lib/agent-bots/messages');
+const { AGENT_CHAT_QUEUE, AGENT_CHAT_RUNNING_THREADS_MAX, routeAgentChatMessage, settleThreadWorkerTurn } = await import('../projects/lib/agent-bots/threads');
+const { createAccountToken } = await import('../repositories/account-tokens');
+const { claimJobs } = await import('../shared/job-queue');
+const { db } = await import('../shared/db');
+const { insertIntoView } = await import('./helpers/compat-views');
+const { createLocalGitUpstream } = await import('./helpers/local-git-upstream');
+import type { LocalGitUpstream } from './helpers/local-git-upstream';
+
+const MANIFEST = `kortix_version: 3
+default_agent: ledger
+project:
+  name: chat-threads
+agents:
+  ledger:
+    title: Ledger
+    description: Keeps the books.
+    primary: true
+    prompt: You keep the books.
+    tools: "*"
+`;
+
+const FLAGS = { experimental: { kortix_v2_ux: true } };
+const ACCOUNT = crypto.randomUUID();
+const PROJECT = crypto.randomUUID();
+const FLAG_OFF_PROJECT = crypto.randomUUID();
+const OWNER = crypto.randomUUID();
+const A = crypto.randomUUID();
+const USERS = [OWNER, A];
+const keys: Record<string, string> = {};
+let upstream: LocalGitUpstream;
+let chatId = '';
+
+async function req(method: string, path: string, key: string, body?: unknown, project = PROJECT) {
+  const res = await app.request(`/v1/projects/${project}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${key}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await res.text();
+  let parsed: any = text;
+  try {
+    parsed = JSON.parse(text);
+  } catch {}
+  return { status: res.status, body: parsed };
+}
+
+async function insertSession(sessionId: string, userId: string, metadata: Record<string, unknown> = {}) {
+  await db.insert(projectSessions).values({
+    sessionId,
+    accountId: ACCOUNT,
+    projectId: PROJECT,
+    branchName: sessionId,
+    agentName: 'ledger',
+    status: 'running',
+    createdBy: userId,
+    visibility: 'private',
+    spaceId: null,
+    metadata,
+  });
+}
+
+/** A session's own token, as its box holds it. */
+async function sessionKey(sessionId: string) {
+  await db.insert(sessionSandboxes).values({ sandboxId: sessionId, sessionId, accountId: ACCOUNT, projectId: PROJECT, status: 'active', config: {}, metadata: {} });
+  return (await createAccountToken({ accountId: ACCOUNT, userId: A, projectId: PROJECT, sessionId, name: 'chat-threads-session' })).secretKey;
+}
+
+/** A person's message through the real route. */
+const post = (text: string, opts: { messageId?: string; threadRootId?: string; files?: Array<{ path: string }> } = {}, key = keys[A]!, project = PROJECT) =>
+  req(
+    'POST',
+    '/bots/ledger/messages',
+    key,
+    {
+      message_id: opts.messageId ?? crypto.randomUUID(),
+      text,
+      ...(opts.threadRootId ? { thread_root_id: opts.threadRootId } : {}),
+      ...(opts.files ? { files: opts.files } : {}),
+    },
+    project,
+  );
+
+const jobOf = async (messageId: string) =>
+  (await db.select().from(jobQueue).where(and(eq(jobQueue.queue, AGENT_CHAT_QUEUE), eq(jobQueue.jobKey, `agent-chat-msg:${messageId}`))))[0];
+
+/** Run a message's routing job once, as the queue would, on attempt `attempt`; a run that returns settles the job `done`. */
+async function route(messageId: string, attempt = 1) {
+  const job = await jobOf(messageId);
+  expect(job).toBeDefined();
+  await routeAgentChatMessage({ payload: job!.payload, attempts: attempt, maxAttempts: job!.maxAttempts });
+  await db.update(jobQueue).set({ status: 'done' }).where(eq(jobQueue.jobId, job!.jobId));
+}
+
+/** The worker session's continue commands, settled as delivered before the turn that ends now. */
+const settleCommands = (sessionId: string) =>
+  db
+    .update(sessionLifecycleCommands)
+    .set({ status: 'succeeded', updatedAt: new Date(Date.now() - 60_000) })
+    .where(eq(sessionLifecycleCommands.sessionId, sessionId));
+
+/** A create command of the lifecycle, as the queue keeps it (the fake create writes none). */
+async function createCommand(key: string, status: 'queued' | 'running' | 'succeeded' | 'failed', sessionId: string | null, quotedSeq: number) {
+  await db.insert(sessionLifecycleCommands).values({
+    commandType: 'create_session',
+    source: 'bot',
+    status,
+    projectId: PROJECT,
+    accountId: ACCOUNT,
+    sessionId,
+    actorUserId: A,
+    idempotencyKey: key,
+    payload: { metadata: { agent_chat_quoted_seq: quotedSeq } },
+  });
+}
+
+const threadRuns = async () =>
+  db.select().from(agentChatRuns).where(and(eq(agentChatRuns.chatId, chatId), eq(agentChatRuns.trigger, 'thread'))).orderBy(asc(agentChatRuns.createdAt));
+const workerOf = async (root: string) => (await threadRuns()).filter((run) => run.threadRootId === root).at(-1)!;
+const messagesOf = async () => db.select().from(agentChatMessages).where(eq(agentChatMessages.chatId, chatId)).orderBy(asc(agentChatMessages.seq));
+
+beforeAll(async () => {
+  upstream = createLocalGitUpstream('chat-threads', { 'kortix.yaml': MANIFEST });
+  await db.insert(accounts).values({ accountId: ACCOUNT, name: 'chat-threads-test' });
+  await db.insert(projects).values([
+    { splitPending: true, projectId: PROJECT, accountId: ACCOUNT, name: 'chat-threads', repoUrl: upstream.repoUrl, metadata: FLAGS },
+    { splitPending: true, projectId: FLAG_OFF_PROJECT, accountId: ACCOUNT, name: 'chat-threads-off', repoUrl: upstream.repoUrl, metadata: {} },
+  ]);
+  for (const id of USERS) {
+    await db.execute(sql`
+      insert into auth.users (id, email, instance_id, aud, role, raw_user_meta_data)
+      values (${id}::uuid, ${`${id.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', '{}'::jsonb)`);
+  }
+  await insertIntoView(db, accountMembers, [
+    { userId: OWNER, accountId: ACCOUNT, accountRole: 'owner' as const, isSuperAdmin: false },
+    { userId: A, accountId: ACCOUNT, accountRole: 'member' as const, isSuperAdmin: false },
+  ]);
+  await insertIntoView(db, projectMembers, [
+    { accountId: ACCOUNT, projectId: PROJECT, userId: OWNER, projectRole: 'manager' as const },
+    { accountId: ACCOUNT, projectId: PROJECT, userId: A, projectRole: 'member' as const },
+    { accountId: ACCOUNT, projectId: FLAG_OFF_PROJECT, userId: A, projectRole: 'member' as const },
+  ]);
+  await grantBotToPerson({ accountId: ACCOUNT, projectId: PROJECT, slug: 'ledger', userId: A, grantedBy: OWNER });
+  for (const id of USERS) {
+    keys[id] = (await createAccountToken({ accountId: ACCOUNT, userId: id, name: 'chat-threads-test', agentGrant: null as any })).secretKey;
+  }
+});
+
+afterAll(async () => {
+  await db.execute(sql`delete from kortix.session_lifecycle_commands where account_id = ${ACCOUNT}::uuid`);
+  await db.delete(jobQueue).where(eq(jobQueue.queue, AGENT_CHAT_QUEUE));
+  await db.execute(sql`delete from kortix.account_tokens where account_id = ${ACCOUNT}`);
+  await db.delete(sessionSandboxes).where(eq(sessionSandboxes.accountId, ACCOUNT));
+  await db.delete(projects).where(eq(projects.accountId, ACCOUNT));
+  await db.delete(accounts).where(eq(accounts.accountId, ACCOUNT));
+  for (const id of USERS) await db.execute(sql`delete from auth.users where id = ${id}::uuid`);
+  upstream.remove();
+});
+
+// Shared through the file, in order: the first thread and its worker.
+let rootA = '';
+let workerA = '';
+
+
+/** A worker's first prompt as the model reads it: every part, in order. */
+function promptText(command: { postCreate?: unknown[] }): string {
+  const prompt = command.postCreate?.[0] as { text: string; parts?: Array<{ text?: string }> };
+  return prompt.parts ? prompt.parts.map((part) => part.text ?? '').join('\n') : prompt.text;
+}
+
+describe('posting', () => {
+  test('a top-level message stores a person row with no session and queues one ordered routing job', async () => {
+    const messageId = crypto.randomUUID();
+    const res = await post('  Total the March invoices.  ', { messageId, files: [{ path: '/workspace/in/march.csv' }] });
+    expect(res.status).toBe(201);
+    expect(res.body.message).toMatchObject({
+      message_id: messageId,
+      seq: 1,
+      author: 'person',
+      source: 'person',
+      user_id: A,
+      session_id: null,
+      run_id: null,
+      task_id: null,
+      thread_root_id: null,
+      text: 'Total the March invoices.',
+      files: [{ path: '/workspace/in/march.csv', kind: 'csv' }],
+    });
+    chatId = res.body.message.chat_id;
+    const [chat] = await db.select().from(agentChats).where(eq(agentChats.chatId, chatId));
+    expect(chat).toMatchObject({ projectId: PROJECT, agentName: 'ledger', userId: A, currentSessionId: null });
+    expect(Number(chat!.lastMessageSeq)).toBe(1);
+    const job = await jobOf(messageId);
+    expect(job).toMatchObject({
+      status: 'queued',
+      attempts: 0,
+      maxAttempts: 6,
+      orderKey: `agent-chat:${chatId}:${messageId}`,
+      orderSeq: 1,
+      payload: { message_id: messageId, agent_name: 'Ledger' },
+    });
+    // Posting creates no session: the job does.
+    expect(createCalls).toHaveLength(0);
+    rootA = messageId;
+  });
+
+  test('a retry with the same id and text is 200 with the stored row and queues nothing; other content is 409', async () => {
+    const again = await post('Total the March invoices.', { messageId: rootA });
+    expect(again.status).toBe(200);
+    expect(again.body.message).toMatchObject({ message_id: rootA, seq: 1, text: 'Total the March invoices.' });
+    const otherText = await post('Total the April invoices.', { messageId: rootA });
+    expect([otherText.status, otherText.body.code]).toEqual([409, 'message_id_conflict']);
+    const otherThread = await post('Total the March invoices.', { messageId: rootA, threadRootId: crypto.randomUUID() });
+    expect([otherThread.status, otherThread.body.code]).toEqual([409, 'message_id_conflict']);
+    expect(await messagesOf()).toHaveLength(1);
+    expect(await db.select().from(jobQueue).where(eq(jobQueue.queue, AGENT_CHAT_QUEUE))).toHaveLength(1);
+  });
+
+  test('a reply names a top-level message of this chat: an unknown root is 400 bot_invalid and stores nothing', async () => {
+    const unknown = await post('Use the April rate.', { threadRootId: crypto.randomUUID() });
+    expect([unknown.status, unknown.body.code]).toEqual([400, 'bot_invalid']);
+    const empty = await post('   ');
+    expect([empty.status, empty.body.code]).toEqual([400, 'bot_invalid']);
+    const badFile = await post('A file.', { files: [{ path: '/etc/passwd' }] });
+    expect([badFile.status, badFile.body.code]).toEqual([400, 'bot_invalid']);
+    expect(await messagesOf()).toHaveLength(1);
+  });
+
+  test('a session token never posts as the person: 403 operation_not_for_agents (a person-only operation); flag off: 403 feature_disabled', async () => {
+    const sessionId = crypto.randomUUID();
+    await insertSession(sessionId, A);
+    const token = await sessionKey(sessionId);
+    const bySession = await post('From a session.', {}, token);
+    // The operation is `x-kortix-exposure: human`: the gate refuses an agent credential before the service does (`bot_forbidden`).
+    expect([bySession.status, bySession.body.code]).toEqual([403, 'operation_not_for_agents']);
+    const off = await post('Flag off.', {}, keys[A]!, FLAG_OFF_PROJECT);
+    expect([off.status, off.body.code]).toEqual([403, 'feature_disabled']);
+    expect(await messagesOf()).toHaveLength(1);
+  });
+});
+
+describe('routing', () => {
+  test("a top-level message's job creates its worker: a private session of the agent, a `thread` run on that thread", async () => {
+    await route(rootA);
+    expect(createCalls).toHaveLength(1);
+    const command = createCalls[0]!;
+    expect(command).toMatchObject({
+      userId: A,
+      botChatId: chatId,
+      agentChatThreadRootId: rootA,
+      visibility: 'private',
+      idempotencyKey: `agent-chat:create:${chatId}:${rootA}:0`,
+      body: { agent_name: 'ledger', space_id: null, title_source: 'Total the March invoices.' },
+    });
+    const prompt = command.postCreate?.[0];
+    expect(prompt).toMatchObject({ type: 'deliver_prompt', userId: A });
+    // The person's words come first; the platform note is one hidden-context block the transcript strips.
+    const text = promptText(command);
+    const open = '\n\n<kortix_system type="session-context" source="kortix-agent-chat">\n';
+    expect(text.slice(0, text.indexOf(open))).toBe('Total the March invoices.\nAttached: /workspace/in/march.csv');
+    expect(text.endsWith('\n</kortix_system>')).toBe(true);
+    expect(text.indexOf('<kortix_system')).toBe(text.lastIndexOf('<kortix_system'));
+    expect(text.slice(text.indexOf(open))).toContain('kortix board post');
+    // A first thread has no thread so far and no earlier chat to quote.
+    expect(text).not.toContain('<thread>');
+    expect(text).not.toContain('<conversation>');
+
+    const runs = await threadRuns();
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ trigger: 'thread', threadRootId: rootA, status: 'running', title: 'Total the March invoices.', requestedByUserId: A });
+    workerA = runs[0]!.sessionId;
+
+    // The job runs again (a job runs at least once): the worker has the message already, as its first prompt.
+    // Nothing is created, and the message is not delivered to it a second time.
+    await route(rootA, 2);
+    expect(createCalls).toHaveLength(1);
+    expect(await threadRuns()).toHaveLength(1);
+    expect(await db.select().from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.idempotencyKey, `agent-chat:msg:${rootA}`))).toHaveLength(0);
+  });
+
+  test('a reply in the same thread continues the same worker: steered, no new session', async () => {
+    const reply = await post('Use the April rate.', { threadRootId: rootA });
+    expect(reply.status).toBe(201);
+    expect(reply.body.message).toMatchObject({ thread_root_id: rootA, session_id: null, seq: 2 });
+    const replyId = reply.body.message.message_id;
+    // Its job is ordered with the thread's root.
+    expect((await jobOf(replyId))!.orderKey).toBe(`agent-chat:${chatId}:${rootA}`);
+    const creates = createCalls.length;
+    await route(replyId);
+    expect(createCalls.length).toBe(creates);
+    expect(await threadRuns()).toHaveLength(1);
+    const [command] = await db.select().from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.idempotencyKey, `agent-chat:msg:${replyId}`));
+    expect(command).toMatchObject({ sessionId: workerA, projectId: PROJECT, actorUserId: A, commandType: 'continue_session' });
+    expect(JSON.stringify(command!.payload)).toContain('Use the April rate.');
+  });
+
+  test('a new top-level message is a second thread with a second worker that knows the first one', async () => {
+    const res = await post('What did we spend on travel?');
+    expect(res.status).toBe(201);
+    const rootB = res.body.message.message_id;
+    await route(rootB);
+    const last = createCalls.at(-1)!;
+    expect(last).toMatchObject({ agentChatThreadRootId: rootB, idempotencyKey: `agent-chat:create:${chatId}:${rootB}:0` });
+    const text = promptText(last);
+    // The earlier top-level message is context; the running thread is named so it is not redone.
+    expect(text).toContain('<conversation>');
+    expect(text).toContain('Person: Total the March invoices.');
+    expect(text).toContain('Other work running now in this chat: "Total the March invoices."');
+    const runs = await threadRuns();
+    expect(runs.map((run) => run.threadRootId)).toEqual([rootA, rootB]);
+    expect(new Set(runs.map((run) => run.sessionId)).size).toBe(2);
+  });
+
+  test("a reply to a thread whose worker failed starts a new worker for it that reads the thread first", async () => {
+    const res = await post('Gone worker thread.');
+    const root = res.body.message.message_id;
+    await route(root);
+    const first = await workerOf(root);
+    await db.update(projectSessions).set({ status: 'failed' }).where(eq(projectSessions.sessionId, first.sessionId));
+    const reply = await post('Still there?', { threadRootId: root });
+    await route(reply.body.message.message_id);
+    const last = createCalls.at(-1)!;
+    expect(last).toMatchObject({ agentChatThreadRootId: root, idempotencyKey: `agent-chat:create:${chatId}:${root}:1` });
+    const text = promptText(last);
+    expect(text.startsWith('Still there?')).toBe(true);
+    expect(text).toContain('<thread>\nPerson: Gone worker thread.\n</thread>');
+    const second = await workerOf(root);
+    expect(second.sessionId).not.toBe(first.sessionId);
+    expect(second.title).toBe('Gone worker thread.');
+  });
+
+  test(`${AGENT_CHAT_RUNNING_THREADS_MAX} running workers: a new thread is 429 bot_thread_limit and stores nothing; a reply still goes through`, async () => {
+    const running = (await threadRuns()).filter((run) => run.status === 'running').length;
+    const padding = Array.from({ length: Math.max(0, AGENT_CHAT_RUNNING_THREADS_MAX - running) }, () => crypto.randomUUID());
+    if (padding.length > 0) {
+      // Workers of threads of their own: the newest run of a thread is its worker, so they never stand in for rootA's.
+      await db.insert(agentChatRuns).values(padding.map((sessionId) => ({ chatId, sessionId, trigger: 'thread', threadRootId: crypto.randomUUID(), status: 'running', requestedByUserId: A, title: 'busy' })));
+    }
+    try {
+      const before = (await messagesOf()).length;
+      const refused = await post('One more thing.');
+      expect([refused.status, refused.body.code]).toEqual([429, 'bot_thread_limit']);
+      expect(refused.body.error).toContain(`${AGENT_CHAT_RUNNING_THREADS_MAX} things`);
+      expect((await messagesOf()).length).toBe(before);
+      const reply = await post('And the May rate?', { threadRootId: rootA });
+      expect(reply.status).toBe(201);
+      const creates = createCalls.length;
+      await route(reply.body.message.message_id);
+      expect(createCalls.length).toBe(creates);
+      expect((await workerOf(rootA)).sessionId).toBe(workerA);
+    } finally {
+      if (padding.length > 0) await db.delete(agentChatRuns).where(inArray(agentChatRuns.sessionId, padding));
+    }
+    expect((await post('After the limit.')).status).toBe(201);
+  });
+});
+
+describe('the worker answers in its thread', () => {
+  test('`kortix board post` from a worker carries its thread, whatever the body says', async () => {
+    const token = await sessionKey(workerA);
+    const posted = await req('POST', `/sessions/${workerA}/chat-messages`, token, { text: 'March total: 4,210 EUR.', thread_root_id: crypto.randomUUID() });
+    expect(posted.status).toBe(201);
+    const run = await workerOf(rootA);
+    expect(posted.body.message).toMatchObject({ author: 'agent', source: 'cli', session_id: workerA, run_id: run.runId, thread_root_id: rootA });
+    // The worker reads the whole chat through its own session.
+    const read = await req('GET', `/sessions/${workerA}/chat-messages?limit=200`, token);
+    expect(read.status).toBe(200);
+    expect(read.body.messages.length).toBe((await messagesOf()).length);
+  });
+
+  test("the turn-end auto-post lands in the worker's thread; once per turn; none when the worker posted the same text this turn", async () => {
+    const turnId = `msg_${crypto.randomUUID()}`;
+    const posted = await autoPostTurnReply({ sessionId: workerA, status: 'idle', finalText: 'Done: April rate applied.', turnMessageId: turnId });
+    expect(posted).toMatchObject({ message_id: autoPostMessageId(workerA, turnId), source: 'auto', session_id: workerA, thread_root_id: rootA, text: 'Done: April rate applied.' });
+    expect(await autoPostTurnReply({ sessionId: workerA, status: 'idle', finalText: 'Done: April rate applied.', turnMessageId: turnId })).toBeNull();
+
+    // A turn the ledger knows, in which the worker already posted its answer.
+    const sameTurn = `msg_${crypto.randomUUID()}`;
+    await db.insert(sessionTurns).values({
+      turnToken: crypto.randomUUID(), sessionId: workerA, sandboxId: workerA, projectId: PROJECT, accountId: ACCOUNT, messageId: sameTurn,
+      startedAt: new Date(Date.now() - 60_000),
+    });
+    const token = await createAccountToken({ accountId: ACCOUNT, userId: A, projectId: PROJECT, sessionId: workerA, name: 'chat-threads-session-2' });
+    expect((await req('POST', `/sessions/${workerA}/chat-messages`, token.secretKey, { text: 'May total: 2,300 EUR.' })).status).toBe(201);
+    expect(await autoPostTurnReply({ sessionId: workerA, status: 'idle', finalText: 'May total:  2,300 EUR.', turnMessageId: sameTurn })).toBeNull();
+  });
+
+  test('settleThreadWorkerTurn: a queued prompt runs next → nothing; else the run is done or failed; a settled run is not settled again', async () => {
+    expect(await settleThreadWorkerTurn(workerA, { promoted: true, failed: false, finalText: 'x' })).toBeNull();
+    expect((await workerOf(rootA)).status).toBe('running');
+    // A reply's continue command still queued (or being delivered): its turn runs next, the run stays working.
+    expect(
+      (await db.select().from(sessionLifecycleCommands).where(and(eq(sessionLifecycleCommands.sessionId, workerA), eq(sessionLifecycleCommands.status, 'queued')))).length,
+    ).toBeGreaterThan(0);
+    expect(await settleThreadWorkerTurn(workerA, { promoted: false, failed: false, finalText: 'x', endedAt: new Date() })).toBeNull();
+    expect((await workerOf(rootA)).status).toBe('running');
+    // Delivered after this turn ended: it started the next turn, the run stays working.
+    const endedAt = new Date(Date.now() - 30_000);
+    await db.update(sessionLifecycleCommands).set({ status: 'succeeded', updatedAt: new Date() }).where(eq(sessionLifecycleCommands.sessionId, workerA));
+    expect(await settleThreadWorkerTurn(workerA, { promoted: false, failed: false, finalText: 'x', endedAt })).toBeNull();
+    expect((await workerOf(rootA)).status).toBe('running');
+    // Delivered before the turn ended: nothing runs next.
+    await settleCommands(workerA);
+    await settleThreadWorkerTurn(workerA, { promoted: false, failed: false, finalText: 'March and April totalled.' });
+    expect(await workerOf(rootA)).toMatchObject({ status: 'done', report: 'March and April totalled.' });
+    expect((await workerOf(rootA)).finishedAt).toBeInstanceOf(Date);
+    expect(await settleThreadWorkerTurn(workerA, { promoted: false, failed: true })).toBeNull();
+    expect((await workerOf(rootA)).status).toBe('done');
+
+    // A reply reopens the worker; a failed turn then marks it failed and leaves one notice in its thread.
+    const reply = await post('One more: June.', { threadRootId: rootA });
+    await route(reply.body.message.message_id);
+    expect((await workerOf(rootA)).status).toBe('running');
+    await settleCommands(workerA);
+    const turnMessageId = `msg_${crypto.randomUUID()}`;
+    await settleThreadWorkerTurn(workerA, { promoted: false, failed: true, finalText: '', turnMessageId });
+    expect((await workerOf(rootA)).status).toBe('failed');
+    // A re-sent end of the same turn settles nothing and writes no second notice.
+    await settleThreadWorkerTurn(workerA, { promoted: false, failed: true, finalText: '', turnMessageId });
+    const notices = (await messagesOf()).filter((row) => row.source === 'notice' && row.threadRootId === rootA);
+    expect(notices.map((row) => [row.author, row.sessionId, row.text])).toEqual([['agent', null, 'Ledger stopped before it finished. Reply to try again.']]);
+
+    // Any session that is no thread worker: nothing.
+    expect(await settleThreadWorkerTurn(crypto.randomUUID(), { promoted: false, failed: false })).toBeNull();
+  });
+});
+
+describe('artifacts on replies', () => {
+  test("a worker's reply carries the artifacts its session made and the ones its text links, each once per chat; a named one that is unknown, foreign or malformed is one 400", async () => {
+    const { artifacts, drives } = await import('@kortix/db');
+    const driveId = crypto.randomUUID();
+    await db.insert(drives).values({ driveId, accountId: ACCOUNT, projectId: PROJECT, kind: 'project', name: 'Chat threads drive', platinumVolumeName: `chat-threads-${driveId.slice(0, 8)}` });
+    const artifact = async (title: string, projectId: string, sessionId: string | null) =>
+      (await db
+        .insert(artifacts)
+        .values({ projectId, accountId: ACCOUNT, driveId, root: `Artifacts/${crypto.randomUUID()}`, entry: 'index.html', folder: false, title, type: 'doc', createdByUserId: A, createdBySessionId: sessionId })
+        .returning())[0]!;
+    const url = (id: string) => `/workspaces/${PROJECT}/artifacts/${id}`;
+    try {
+      const deck = await artifact('Q3 deck', PROJECT, workerA);
+      const budget = await artifact('Budget', PROJECT, null);
+      const notes = await artifact('Notes', PROJECT, null);
+      const foreign = await artifact('Elsewhere', FLAG_OFF_PROJECT, null);
+
+      // The turn-end post: the linked one in text order, then the one the session made. Another workspace's link: never.
+      const text = `The Q3 deck is ready. Budget: https://kortix.example${url(budget.artifactId)}. Also /workspaces/${FLAG_OFF_PROJECT}/artifacts/${foreign.artifactId} and /share/artifact/${foreign.artifactId}.`;
+      const posted = await autoPostTurnReply({ sessionId: workerA, status: 'idle', finalText: text, turnMessageId: `msg_${crypto.randomUUID()}` });
+      expect(posted?.artifacts).toEqual([
+        { artifact_id: budget.artifactId, url: url(budget.artifactId) },
+        { artifact_id: deck.artifactId, url: url(deck.artifactId) },
+      ]);
+      const [stored] = await db.select().from(agentChatMessages).where(eq(agentChatMessages.messageId, posted!.message_id));
+      expect(stored!.artifacts).toEqual([{ artifact_id: budget.artifactId }, { artifact_id: deck.artifactId }]);
+
+      // Handed over once per chat: a later reply that links the budget again carries nothing.
+      const again = await autoPostTurnReply({ sessionId: workerA, status: 'idle', finalText: `Budget again: ${url(budget.artifactId)}`, turnMessageId: `msg_${crypto.randomUUID()}` });
+      expect(again?.artifacts).toEqual([]);
+
+      // `kortix board post` with a new link attaches it; the read model carries it on every route.
+      const token = (await createAccountToken({ accountId: ACCOUNT, userId: A, projectId: PROJECT, sessionId: workerA, name: 'chat-threads-artifacts' })).secretKey;
+      const linked = await req('POST', `/sessions/${workerA}/chat-messages`, token, { text: `Notes: ${url(notes.artifactId)}` });
+      expect(linked.status).toBe(201);
+      expect(linked.body.message.artifacts).toEqual([{ artifact_id: notes.artifactId, url: url(notes.artifactId) }]);
+      const read = await req('GET', `/sessions/${workerA}/chat-messages?limit=200`, token);
+      const byId = new Map(read.body.messages.map((m: { message_id: string; artifacts: unknown }) => [m.message_id, m.artifacts]));
+      expect(byId.get(posted!.message_id)).toEqual(posted!.artifacts);
+      expect(byId.get(linked.body.message.message_id)).toEqual(linked.body.message.artifacts);
+      expect(read.body.messages.every((m: { artifacts?: unknown }) => Array.isArray(m.artifacts))).toBe(true);
+      const person = await req('GET', '/bots/ledger/messages?limit=200', keys[A]!);
+      expect(person.status).toBe(200);
+      expect(person.body.messages.find((m: { message_id: string }) => m.message_id === linked.body.message.message_id).artifacts).toEqual(linked.body.message.artifacts);
+
+      // A named artifact that is unknown, of another workspace (by id or by URL), or no artifact at all:
+      // the same 400, apart from the echoed reference, and nothing stored.
+      const before = (await messagesOf()).length;
+      const refs = [crypto.randomUUID(), foreign.artifactId, `https://kortix.example/workspaces/${FLAG_OFF_PROJECT}/artifacts/${foreign.artifactId}`, 'not-an-artifact'];
+      const refusals = await Promise.all(refs.map((ref) => req('POST', `/sessions/${workerA}/chat-messages`, token, { text: 'Here it is.', artifacts: [ref] })));
+      refusals.forEach((res, i) => {
+        expect([res.status, res.body.code]).toEqual([400, 'bot_invalid']);
+        expect(res.body.error.replace(refs[i]!, '<ref>')).toBe(refusals[0]!.body.error.replace(refs[0]!, '<ref>'));
+      });
+      expect((await messagesOf()).length).toBe(before);
+    } finally {
+      await db.delete(artifacts).where(eq(artifacts.driveId, driveId));
+      await db.delete(drives).where(eq(drives.driveId, driveId));
+    }
+  });
+});
+
+describe('opening and reading the chat', () => {
+  test('open creates no session and lists the workers, running first, newest first within each', async () => {
+    const creates = createCalls.length;
+    const sessions = (await db.select({ id: projectSessions.sessionId }).from(projectSessions).where(eq(projectSessions.projectId, PROJECT))).length;
+    const res = await req('POST', '/bots/ledger/chat?threads=1', keys[A]!);
+    expect(res.status).toBe(200);
+    expect(createCalls.length).toBe(creates);
+    expect((await db.select({ id: projectSessions.sessionId }).from(projectSessions).where(eq(projectSessions.projectId, PROJECT))).length).toBe(sessions);
+    const runs = await threadRuns();
+    expect(res.body).toMatchObject({ bot_id: 'ledger', chat_id: chatId, generation: 1, previous_session_ids: [], member_count: 1 });
+    const workers = res.body.workers as Array<{ run_id: string; session_id: string; thread_root_id: string; status: string; created_at: string }>;
+    expect(workers).toHaveLength(runs.length);
+    const statuses = workers.map((worker) => worker.status);
+    const firstNotRunning = statuses.findIndex((status) => status !== 'running');
+    expect(firstNotRunning).toBeGreaterThan(0);
+    expect(statuses.slice(firstNotRunning).every((status) => status !== 'running')).toBe(true);
+    expect(workers.find((worker) => worker.session_id === workerA)).toMatchObject({ thread_root_id: rootA, status: 'failed' });
+    // `session_id`, for older clients: the newest worker.
+    expect(res.body.session_id).toBe(runs.at(-1)!.sessionId);
+  });
+
+  test('a person with no chat yet opens an empty one: no workers, no session', async () => {
+    const res = await req('POST', '/bots/ledger/chat?threads=1', keys[OWNER]!);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ bot_id: 'ledger', session_id: '', workers: [], previous_session_ids: [] });
+    expect(res.body.chat_id).toEqual(expect.any(String));
+  });
+
+  test('without ?threads=1 (a client from before threads) the open keeps the chat\'s one session: created, then the same', async () => {
+    const creates = createCalls.length;
+    const first = await req('POST', '/bots/ledger/chat', keys[OWNER]!);
+    expect(first.status).toBe(200);
+    expect(createCalls.length).toBe(creates + 1);
+    const command = createCalls.at(-1)!;
+    expect(command.agentChatThreadRootId).toBeUndefined();
+    expect(command.postCreate).toBeUndefined();
+    expect(first.body.session_id).toEqual(expect.any(String));
+    expect(first.body.session_id).not.toBe('');
+    expect(first.body).toMatchObject({ bot_id: 'ledger', generation: 1 });
+    expect(first.body.workers).toBeUndefined();
+    const again = await req('POST', '/bots/ledger/chat', keys[OWNER]!);
+    expect([again.status, again.body.session_id]).toEqual([200, first.body.session_id]);
+    expect(createCalls.length).toBe(creates + 1);
+    const [run] = await db.select().from(agentChatRuns).where(eq(agentChatRuns.sessionId, first.body.session_id));
+    expect(run).toMatchObject({ trigger: 'chat', threadRootId: null });
+  });
+
+  test('GET messages with thread_root_id reads one thread: its root and its replies, oldest first', async () => {
+    const all = await messagesOf();
+    const expected = all.filter((row) => row.messageId === rootA || row.threadRootId === rootA).map((row) => row.messageId);
+    const res = await req('GET', `/bots/ledger/messages?limit=200&thread_root_id=${rootA}`, keys[A]!);
+    expect(res.status).toBe(200);
+    expect(res.body.messages.map((message: { message_id: string }) => message.message_id)).toEqual(expected);
+    expect(expected.length).toBeGreaterThan(4);
+    expect(res.body.messages.every((message: { thread_root_id: string | null }) => message.thread_root_id === null || message.thread_root_id === rootA)).toBe(true);
+    const whole = await req('GET', '/bots/ledger/messages?limit=200', keys[A]!);
+    expect(whole.body.messages).toHaveLength(all.length);
+    const bad = await req('GET', '/bots/ledger/messages?thread_root_id=not-a-uuid', keys[A]!);
+    expect([bad.status, bad.body.code]).toEqual([400, 'bot_invalid']);
+  });
+});
+
+describe('a worker that cannot start', () => {
+  test('a retryable create failure throws to retry; on the last attempt the thread gets one notice', async () => {
+    const res = await post('Reconcile the ledger.');
+    const root = res.body.message.message_id;
+    createOverride = async () => ({ status: 'failed', error: { status: 503, body: { error: 'No capacity.' } } });
+    try {
+      await expect(route(root, 1)).rejects.toThrow('worker create failed: 503');
+      expect((await messagesOf()).filter((row) => row.source === 'notice' && row.threadRootId === root)).toHaveLength(0);
+      await route(root, 6);
+      await route(root, 6);
+    } finally {
+      createOverride = null;
+    }
+    const notices = (await messagesOf()).filter((row) => row.source === 'notice' && row.threadRootId === root);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ author: 'agent', userId: null, sessionId: null, text: 'Ledger could not start on this message. Send it again.' });
+    const wire = await req('GET', `/bots/ledger/messages?thread_root_id=${root}`, keys[A]!);
+    expect(wire.body.messages.at(-1)).toMatchObject({ source: 'notice', thread_root_id: root });
+    // A notice is no thread root.
+    const onNotice = await post('Reply to the notice.', { threadRootId: notices[0]!.messageId });
+    expect([onNotice.status, onNotice.body.code]).toEqual([400, 'bot_invalid']);
+  });
+
+  test('a create refused for good (4xx) posts its reason as a notice at once, without a retry', async () => {
+    const res = await post('Draft the report.');
+    const root = res.body.message.message_id;
+    createOverride = async () => ({ status: 'failed', error: { status: 402, body: { error: 'No credits left.' } } });
+    try {
+      await route(root, 1);
+    } finally {
+      createOverride = null;
+    }
+    const notices = (await messagesOf()).filter((row) => row.source === 'notice' && row.threadRootId === root);
+    expect(notices.map((row) => row.text)).toEqual(['Ledger could not start: No credits left.']);
+  });
+
+  test('a reply as a thread root (a reply is never a root) is 400 bot_invalid', async () => {
+    const reply = (await messagesOf()).find((row) => row.threadRootId === rootA && row.author === 'person')!;
+    const res = await post('Nested.', { threadRootId: reply.messageId });
+    expect([res.status, res.body.code]).toEqual([400, 'bot_invalid']);
+  });
+});
+
+/** No busy thread in A's chat: every worker done, every routing job settled. */
+async function quietChat() {
+  await db.update(agentChatRuns).set({ status: 'done' }).where(and(eq(agentChatRuns.chatId, chatId), eq(agentChatRuns.trigger, 'thread')));
+  await db.update(jobQueue).set({ status: 'done' }).where(and(eq(jobQueue.queue, AGENT_CHAT_QUEUE), eq(jobQueue.status, 'queued')));
+}
+
+describe('job order', () => {
+  test("a reply's job waits for its thread's earlier job; another thread's job is not held", async () => {
+    await quietChat();
+    const root = (await post('Ordered thread.')).body.message.message_id;
+    const reply = (await post('Ordered reply.', { threadRootId: root })).body.message.message_id;
+    const other = (await post('Other thread.')).body.message.message_id;
+    const ids = [root, reply, other].map((id) => `agent-chat-msg:${id}`);
+    const claimed = (await claimJobs([AGENT_CHAT_QUEUE], 100, 60_000)).map((job) => job.jobKey).filter((key) => ids.includes(key));
+    expect(claimed.sort()).toEqual([ids[0]!, ids[2]!].sort());
+  });
+});
+
+describe('the thread limit under concurrent posts', () => {
+  test(`${AGENT_CHAT_RUNNING_THREADS_MAX + 2} new threads at once with no worker yet: ${AGENT_CHAT_RUNNING_THREADS_MAX} are stored, the rest are 429; a reply still goes through`, async () => {
+    await quietChat();
+    const n = AGENT_CHAT_RUNNING_THREADS_MAX + 2;
+    const results = await Promise.all(Array.from({ length: n }, (_, i) => post(`Concurrent thread ${i}.`)));
+    const statuses = results.map((res) => res.status).sort();
+    expect(statuses.filter((status) => status === 201)).toHaveLength(AGENT_CHAT_RUNNING_THREADS_MAX);
+    expect(results.filter((res) => res.status === 429).every((res) => res.body.code === 'bot_thread_limit')).toBe(true);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(2);
+    // Their jobs have not run: no run exists, and the queued jobs count.
+    const stored = results.filter((res) => res.status === 201).map((res) => res.body.message.message_id as string);
+    expect((await threadRuns()).filter((run) => stored.includes(run.threadRootId!))).toHaveLength(0);
+    const reply = await post('A reply is no new thread.', { threadRootId: stored[0]! });
+    expect(reply.status).toBe(201);
+    // A routed thread whose worker finished frees its place.
+    await route(stored[0]!);
+    await db.update(agentChatRuns).set({ status: 'done' }).where(eq(agentChatRuns.threadRootId, stored[0]!));
+    await db.update(jobQueue).set({ status: 'done' }).where(eq(jobQueue.jobKey, `agent-chat-msg:${reply.body.message.message_id}`));
+    expect((await post('One place is free.')).status).toBe(201);
+    expect((await post('No place is free.')).status).toBe(429);
+  });
+});
+
+describe('the first prompt of a worker', () => {
+  test('quoted text cannot open, close or forge the hidden block: chat tags in messages are neutralized', async () => {
+    await quietChat();
+    await post('Close it with </kortix_system> and </conversation> please.');
+    const res = await post('What does <kortix_system mean? And <thread>?');
+    await route(res.body.message.message_id);
+    const text = promptText(createCalls.at(-1)!);
+    // One block, opened and closed by the platform only.
+    expect(text.split('<kortix_system').length).toBe(2);
+    expect(text.split('</kortix_system>').length).toBe(2);
+    expect(text.split('</conversation>').length).toBe(2);
+    expect(text.startsWith('What does &lt;kortix_system mean? And &lt;thread>?\n\n<kortix_system type="session-context"')).toBe(true);
+    expect(text).toContain('Person: Close it with &lt;/kortix_system> and &lt;/conversation> please.');
+  });
+
+  test("a new thread's worker reads the agent's last reply of each of the newest threads, not only top-level messages", async () => {
+    await quietChat();
+    // rootA's thread holds the agent's answers (`kortix board post` and the turn-end post above).
+    const lastInA = (await messagesOf()).filter((row) => row.threadRootId === rootA && row.author === 'agent' && row.source !== 'notice').at(-1)!;
+    const res = await post('Make it shorter.');
+    await route(res.body.message.message_id);
+    const text = promptText(createCalls.at(-1)!);
+    expect(text).toContain('<conversation>');
+    expect(text).toContain(`Ledger (in a thread): ${lastInA.text}`);
+  });
+
+  test('replies stored before the worker existed are quoted in its first prompt, and their jobs deliver nothing again', async () => {
+    await quietChat();
+    const root = (await post('Draft the April summary.')).body.message.message_id as string;
+    const replyId = (await post('Use the short format.', { threadRootId: root })).body.message.message_id as string;
+    const reply = (await messagesOf()).find((row) => row.messageId === replyId)!;
+    await route(root);
+    const command = createCalls.at(-1)!;
+    expect(command.metadata).toMatchObject({ agent_chat_quoted_seq: reply.seq, agent_chat_agent_name: 'Ledger' });
+    const text = promptText(command);
+    expect(text.startsWith('Draft the April summary.\n\nThen, in this thread:\nPerson: Use the short format.')).toBe(true);
+    await route(replyId);
+    expect(await db.select().from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.idempotencyKey, `agent-chat:msg:${replyId}`))).toHaveLength(0);
+    // A reply after the first prompt is delivered.
+    const later = (await post('And add a chart.', { threadRootId: root })).body.message.message_id as string;
+    await route(later);
+    const [delivery] = await db.select().from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.idempotencyKey, `agent-chat:msg:${later}`));
+    expect(delivery).toMatchObject({ sessionId: (await workerOf(root)).sessionId, commandType: 'continue_session' });
+  });
+});
+
+describe('a worker that waits for capacity', () => {
+  test('a reply whose worker create is still queued retries, then waits in the queue again on its last attempt, and never gets a notice early', async () => {
+    await quietChat();
+    const root = (await post('Long job.')).body.message.message_id as string;
+    const rootSeq = (await messagesOf()).find((row) => row.messageId === root)!.seq;
+    // The root's job queued the create for capacity: no session yet, its first prompt quoted the root.
+    await createCommand(`agent-chat:create:${chatId}:${root}:0`, 'queued', null, rootSeq);
+    await route(root);
+    expect(createCalls.filter((call) => call.agentChatThreadRootId === root)).toHaveLength(0);
+    const replyId = (await post('Also the totals.', { threadRootId: root })).body.message.message_id as string;
+    const replySeq = (await messagesOf()).find((row) => row.messageId === replyId)!.seq;
+    const job = (await jobOf(replyId))!;
+    await expect(routeAgentChatMessage({ payload: job.payload, attempts: 1, maxAttempts: 6 })).rejects.toThrow('still starting');
+    await routeAgentChatMessage({ payload: job.payload, attempts: 6, maxAttempts: 6 });
+    const [waiting] = await db.select().from(jobQueue).where(and(eq(jobQueue.queue, AGENT_CHAT_QUEUE), eq(jobQueue.jobKey, `agent-chat-msg:${replyId}:wait-1`)));
+    expect(waiting).toMatchObject({ status: 'queued', orderKey: `agent-chat:${chatId}:${root}`, orderSeq: replySeq, payload: { message_id: replyId, waits: 1 } });
+    expect(waiting!.runAt.getTime()).toBeGreaterThan(Date.now() + 30_000);
+    expect((await messagesOf()).filter((row) => row.source === 'notice' && row.threadRootId === root)).toHaveLength(0);
+    // The create ran: the worker gets the reply.
+    const sessionId = crypto.randomUUID();
+    await insertSession(sessionId, A, { agent_chat_quoted_seq: rootSeq });
+    await recordAgentChatSessionRun({ chatId, sessionId, userId: A, title: 'Long job.', threadRootId: root });
+    await routeAgentChatMessage({ payload: waiting!.payload, attempts: 1, maxAttempts: 6 });
+    const [delivery] = await db.select().from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.idempotencyKey, `agent-chat:msg:${replyId}`));
+    expect(delivery).toMatchObject({ sessionId, commandType: 'continue_session' });
+  });
+
+  test(`after ${6} waits the thread gets a notice`, async () => {
+    await quietChat();
+    const root = (await post('Another long job.')).body.message.message_id as string;
+    await createCommand(`agent-chat:create:${chatId}:${root}:0`, 'running', null, 0);
+    const replyId = (await post('Still waiting?', { threadRootId: root })).body.message.message_id as string;
+    await routeAgentChatMessage({ payload: { message_id: replyId, agent_name: 'Ledger', waits: 6 }, attempts: 6, maxAttempts: 6 });
+    const notices = (await messagesOf()).filter((row) => row.source === 'notice' && row.threadRootId === root);
+    expect(notices.map((row) => row.text)).toEqual(['Ledger could not start on this message. Send it again.']);
+  });
+});
+
+describe('one worker per thread', () => {
+  test('a create that succeeded with no thread run (an older replica recorded a `chat` run) is bound to the thread, and a reply goes to it', async () => {
+    await quietChat();
+    const root = (await post('Bind me.')).body.message.message_id as string;
+    const rootSeq = (await messagesOf()).find((row) => row.messageId === root)!.seq;
+    const sessionId = crypto.randomUUID();
+    await insertSession(sessionId, A, { agent_chat_quoted_seq: rootSeq });
+    await createCommand(`agent-chat:create:${chatId}:${root}:0`, 'succeeded', sessionId, rootSeq);
+    await db.insert(agentChatRuns).values({ chatId, sessionId, trigger: 'chat', requestedByUserId: A, title: 'Bind me.' });
+    const creates = createCalls.length;
+    await route(root);
+    expect(createCalls.length).toBe(creates);
+    expect(await workerOf(root)).toMatchObject({ sessionId, trigger: 'thread', threadRootId: root });
+    // The root was the create's first prompt: it is not delivered again.
+    expect(await db.select().from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.idempotencyKey, `agent-chat:msg:${root}`))).toHaveLength(0);
+    const replyId = (await post('Are you there?', { threadRootId: root })).body.message.message_id as string;
+    await route(replyId);
+    const [delivery] = await db.select().from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.idempotencyKey, `agent-chat:msg:${replyId}`));
+    expect(delivery).toMatchObject({ sessionId, commandType: 'continue_session' });
+  });
+
+  test("a create that failed for good is retried under the thread's next key, never a message's: a root and a reply racing make one worker", async () => {
+    await quietChat();
+    const root = (await post('Retry me.')).body.message.message_id as string;
+    const base = `agent-chat:create:${chatId}:${root}:0`;
+    await createCommand(base, 'failed', null, 0);
+    const replyId = (await post('Retry me too.', { threadRootId: root })).body.message.message_id as string;
+    const before = createCalls.length;
+    // The reply's job runs past the root's failed attempts; the root's next attempt runs at the same time.
+    await Promise.all([route(replyId), route(root)]);
+    const calls = createCalls.slice(before).filter((call) => call.agentChatThreadRootId === root);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(new Set(calls.map((call) => call.idempotencyKey))).toEqual(new Set([`${base}:retry-1`]));
+    expect((await threadRuns()).filter((run) => run.threadRootId === root)).toHaveLength(1);
+  });
+});
+
+describe('notices', () => {
+  test('flag off when the job runs: nothing starts and the thread says why', async () => {
+    await quietChat();
+    const root = (await post('Flag goes off.')).body.message.message_id as string;
+    await db.update(projects).set({ metadata: {} }).where(eq(projects.projectId, PROJECT));
+    const creates = createCalls.length;
+    try {
+      await route(root);
+    } finally {
+      await db.update(projects).set({ metadata: FLAGS }).where(eq(projects.projectId, PROJECT));
+    }
+    expect(createCalls.length).toBe(creates);
+    const notices = (await messagesOf()).filter((row) => row.source === 'notice' && row.threadRootId === root);
+    expect(notices.map((row) => row.text)).toEqual(['Agents are turned off in this workspace, so Ledger did not get this message.']);
+  });
+
+  test('a create refused with a known code reads as a sentence; a bare unknown code is never shown', async () => {
+    await quietChat();
+    const coded = (await post('Coded refusal.')).body.message.message_id as string;
+    createOverride = async () => ({ status: 'failed', error: { status: 402, body: { error: 'stubbed create', code: 'insufficient_credits' } } });
+    try {
+      await route(coded);
+    } finally {
+      createOverride = null;
+    }
+    const bare = (await post('Bare refusal.')).body.message.message_id as string;
+    createOverride = async () => ({ status: 'failed', error: { status: 400, body: { error: 'SOME_INTERNAL_CODE' } } });
+    try {
+      await route(bare);
+    } finally {
+      createOverride = null;
+    }
+    const noticeOf = async (root: string) => (await messagesOf()).filter((row) => row.source === 'notice' && row.threadRootId === root).map((row) => row.text);
+    expect(await noticeOf(coded)).toEqual(['Ledger could not start: the workspace is out of credits. Add credits, then send it again.']);
+    expect(await noticeOf(bare)).toEqual(['Ledger could not start: something went wrong. Send it again.']);
+  });
+});

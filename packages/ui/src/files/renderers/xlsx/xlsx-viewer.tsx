@@ -1230,7 +1230,13 @@ export function XlsxWorkbookSurface({
           workbookIdentity={workbookIdentity}
         />
       ) : null}
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        className="flex min-h-0 flex-1 flex-col"
+        // The selected cell, for a host that anchors a note to it (Review's
+        // comments on a previewed sheet read these after a click).
+        data-xlsx-active-sheet={controller.activeSheet?.name}
+        data-xlsx-active-cell={controller.activeCell ? cellAddressToA1(controller.activeCell) : undefined}
+      >
         {/* An editable grid is Extend's DOM grid, which has its own right-click menu (edit, rows, pivots). */}
         {editable ? grid : <ViewerCopyMenu onCopy={copySelection}>{grid}</ViewerCopyMenu>}
         <WorkbookSheetTabs workbookIdentity={workbookIdentity} />

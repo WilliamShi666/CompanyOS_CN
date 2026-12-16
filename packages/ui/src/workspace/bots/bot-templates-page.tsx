@@ -36,7 +36,7 @@ import { CreateBotDialog } from './create-bot-dialog';
 type Filter = 'all' | BotTemplateGroup;
 
 /**
- * `/workspaces/<id>/bot-templates` (flag `kortix_bot`): every Bot template.
+ * `/workspaces/<id>/bot-templates` (flag `kortix_v2_ux`): every Bot template.
  *
  * One header row (Bots › Bot templates), then one content column: the fact
  * line with the search field at its right, the category filter (All plus
@@ -47,7 +47,7 @@ type Filter = 'all' | BotTemplateGroup;
  */
 export function BotTemplatesPage({ projectId }: { projectId: string }) {
   const t = useTranslations('botPage');
-  const flag = useFeatureFlag(projectId, 'kortix_bot');
+  const flag = useFeatureFlag(projectId, 'kortix_v2_ux');
   const router = useUiRouter();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -63,7 +63,7 @@ export function BotTemplatesPage({ projectId }: { projectId: string }) {
   );
 
   if (!flag.isLoading && !flag.enabled) {
-    return <FeatureGateScreen featureKey="kortix_bot" featureName={t('title')} description={t('description')} />;
+    return <FeatureGateScreen featureKey="kortix_v2_ux" featureName={t('title')} description={t('description')} />;
   }
 
   const botsHref = uiRoutes().bots?.(projectId) ?? null;

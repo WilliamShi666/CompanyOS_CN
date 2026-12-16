@@ -46,6 +46,17 @@ describe('renderHistory', () => {
     expect(plain(renderHistory(PAGE, { kind: 'person', agent: 'ledger' }))).toContain('kortix board history ledger --before 12');
   });
 
+  test('a reply names its thread; a thread read names none, and its older-page command keeps --thread', () => {
+    const reply = { ...message(14, 'agent', 'Done.'), thread_root_id: '3f1c8a52-9b7e-4c1d-8f2a-6e5d4c3b2a19' };
+    const page: ChatMessagesPage = { messages: [message(12, 'person', 'Start.'), reply], has_more: true };
+    const whole = plain(renderHistory(page, { kind: 'session' }));
+    expect(whole).toContain('#14  you · 2026-12-11 14:04 UTC · in thread 3f1c8a52-9b7e-4c1d-8f2a-6e5d4c3b2a19');
+    expect(whole).not.toContain('#12  person · 2026-12-11 14:02 UTC · in thread');
+    const one = plain(renderHistory(page, { kind: 'session' }, { thread: '3f1c8a52-9b7e-4c1d-8f2a-6e5d4c3b2a19' }));
+    expect(one).not.toContain('in thread');
+    expect(one).toContain('Older messages: kortix board history --before 12 --thread 3f1c8a52-9b7e-4c1d-8f2a-6e5d4c3b2a19');
+  });
+
   test('an empty page says so; a search names its text; escape sequences never reach the terminal', () => {
     expect(plain(renderHistory({ messages: [], has_more: false }, { kind: 'session' }))).toContain('No messages yet.');
     expect(plain(renderHistory({ messages: [], has_more: false }, { kind: 'session' }, { search: 'deck' }))).toContain('No messages contain "deck".');
@@ -86,7 +97,9 @@ beforeAll(() => {
       const post = /^\/v1\/workspaces\/p1\/sessions\/(sess-1|sess-9)\/chat-messages$/.exec(url.pathname);
       if (post && req.method === 'POST') {
         const files = ((body.files as Array<{ path: string }> | undefined) ?? []).map((file) => ({ path: file.path, kind: 'file' }));
-        return Response.json({ message: { ...message(14, 'agent', String(body.text), files), message_id: body.message_id, session_id: post[1] } }, { status: 201 });
+        // The API answers each named artifact as `{ artifact_id, url }` (a bare id here; it also parses a link).
+        const artifacts = ((body.artifacts as string[] | undefined) ?? []).map((id) => ({ artifact_id: id, url: `/workspaces/p1/artifacts/${id}` }));
+        return Response.json({ message: { ...message(14, 'agent', String(body.text), files), artifacts, message_id: body.message_id, session_id: post[1] } }, { status: 201 });
       }
       if (post && req.method === 'GET') return Response.json(PAGE);
       if (url.pathname === '/v1/workspaces/p1/bots/ledger/messages') return Response.json({ ...PAGE, has_more: false });
@@ -121,7 +134,7 @@ async function cli(args: string[], run: Run = {}) {
       KORTIX_TOKEN: run.token ?? 'agent-token',
       KORTIX_PROJECT_ID: 'p1',
       KORTIX_SESSION_ID: run.session ?? 'sess-1',
-      KORTIX_FEATURE_FLAGS: run.flags ?? 'kortix_bot,reminders',
+      KORTIX_FEATURE_FLAGS: run.flags ?? 'kortix_v2_ux,reminders',
       NO_COLOR: '1',
     },
     stdin: run.stdin === undefined ? 'ignore' : new Blob([run.stdin]),
@@ -161,6 +174,21 @@ describe('kortix board post (inside a session)', () => {
     expect(answer.message.files.map((file) => file.path)).toEqual([join(home, 'out', 'deck.pdf'), join(home, 'notes.md')]);
   });
 
+  test('--artifact hands over artifacts by id or link, deduplicated; the answer names them', async () => {
+    const deck = '3f1c8a52-9b7e-4c1d-8f2a-6e5d4c3b2a19';
+    const sheet = `https://kortix.example/workspaces/p1/artifacts/${'9'.repeat(8)}-9b7e-4c1d-8f2a-6e5d4c3b2a19`;
+    const posted = await cli(['post', 'The Q3 deck: 12 slides.', '--artifact', deck, '--artifact', sheet, '--artifact', deck]);
+    expect(posted.code).toBe(0);
+    expect(last()).toMatchObject({ method: 'POST', path: '/v1/workspaces/p1/sessions/sess-1/chat-messages', body: { text: 'The Q3 deck: 12 slides.', artifacts: [deck, sheet] } });
+    expect(last().body.files).toBeUndefined();
+    expect(posted.stdout).toContain('Posted to the chat with 2 artifacts (#14).');
+
+    const both = await cli(['post', 'Deck and notes.', '--artifact', deck, '--file', join(home, 'notes.md'), '--json']);
+    expect(both.code).toBe(0);
+    const answer = JSON.parse(both.stdout) as { message: ChatMessage };
+    expect(answer.message.artifacts).toEqual([{ artifact_id: deck, url: `/workspaces/p1/artifacts/${deck}` }]);
+  });
+
   test('the text comes from stdin with -, and text that starts with a dash is text', async () => {
     expect((await cli(['post', '-'], { stdin: '## Summary\n\n- 3 of 4 checks pass\n' })).code).toBe(0);
     expect(last().body.text).toBe('## Summary\n\n- 3 of 4 checks pass');
@@ -194,6 +222,10 @@ describe('kortix board history', () => {
     expect(read.stdout).toContain('#12  person · 2026-12-11 14:02 UTC');
     expect(read.stdout).toContain('#13  you · 2026-12-11 14:03 UTC');
     expect(read.stdout).toContain('Older messages: kortix board history --before 12 --limit 20 --search "invoice"');
+
+    const thread = await cli(['history', '--thread', '3f1c8a52-9b7e-4c1d-8f2a-6e5d4c3b2a19']);
+    expect(thread.code).toBe(0);
+    expect(last().search).toBe('?thread_root_id=3f1c8a52-9b7e-4c1d-8f2a-6e5d4c3b2a19');
 
     const json = await cli(['history', '--json']);
     expect(json.code).toBe(0);
@@ -244,8 +276,13 @@ describe('kortix board post|history input', () => {
       [['post', 'Hi', '--file', 'a-dir'], '--file a-dir: not a file.'],
       [['post', 'Hi', ...Array.from({ length: 11 }, () => ['--file', 'notes.md']).flat()], 'At most 10 --file'],
       [['post', 'Hi', '--limit', '5'], 'are for kortix board history'],
+      [['post', 'Hi', '--thread', '3f1c8a52-9b7e-4c1d-8f2a-6e5d4c3b2a19'], 'are for kortix board history'],
+      [['history', '--thread', 'nope'], '--thread must be the id of a thread'],
       [['post', 'Hi', '--bogus'], 'Unknown option --bogus'],
       [['history', '--file', 'notes.md'], '--file is for kortix board post.'],
+      [['history', '--artifact', '3f1c8a52-9b7e-4c1d-8f2a-6e5d4c3b2a19'], '--artifact is for kortix board post.'],
+      [['post', 'Hi', '--artifact', '  '], '--artifact takes an artifact id or link'],
+      [['post', 'Hi', ...Array.from({ length: 11 }, (_, i) => ['--artifact', `a${i}`]).flat()], 'At most 10 --artifact'],
       [['history', 'a', 'b'], 'Pass at most one agent'],
       [['history', '--limit', '0'], '--limit must be a whole number from 1 to 200'],
       [['history', '--limit', '201'], '--limit must be a whole number from 1 to 200'],
@@ -274,11 +311,11 @@ describe('kortix board post|history input', () => {
     expect(requests.length).toBe(before);
   });
 
-  test('a workspace without the kortix_bot flag exits 1 without a request', async () => {
+  test('a workspace without the kortix_v2_ux flag exits 1 without a request', async () => {
     const before = requests.length;
     const off = await cli(['post', 'Hello'], { flags: 'reminders' });
     expect(off.code).toBe(1);
-    expect(off.out).toContain('`kortix board post` is behind the `kortix_bot` feature flag');
+    expect(off.out).toContain('`kortix board post` is behind the `kortix_v2_ux` feature flag');
     expect((await cli(['history', 'ledger'], { ...OUTSIDE, flags: 'reminders' })).code).toBe(1);
     expect(requests.length).toBe(before);
   });

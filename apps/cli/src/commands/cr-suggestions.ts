@@ -57,7 +57,7 @@ export async function listSuggestions(
   });
 }
 
-/** A Files tree path as `--path` takes it: `Agents/x.yaml` and `/Agents/x.yaml` are one path. */
+/** A Files tree path as `--path` takes it: `Config/agents/x.yaml` and `/Config/agents/x.yaml` are one path. */
 export function suggestionPath(path: string): string {
   const trimmed = path.trim().replace(/\/+$/, '');
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;

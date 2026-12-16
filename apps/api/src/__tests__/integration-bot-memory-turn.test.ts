@@ -2,7 +2,7 @@
  * Integration test (real local DB, fake Drive volume): a Bot session (its chat
  * and the children it starts) mounts the Bot's folder `/Bots/<id>` read-write
  * at /drives/bot (`planSessionDrives`); its turn lists the Bot's memory at the
- * mounted path (flag `kortix_bot`, spec D8), the personal layer only in a
+ * mounted path (flag `kortix_v2_ux`, spec D8), the personal layer only in a
  * one-person Bot chat (D5); a session that is no Bot session mounts and lists
  * nothing new.
  */
@@ -58,7 +58,7 @@ beforeAll(async () => {
   ]);
   // Channels off: a Bot's memory does not depend on them.
   await db.insert(projects).values([
-    { projectId: PROJECT, accountId: ACCOUNT, name: 'bot-memory', repoUrl: 'https://example.test/b.git', metadata: { experimental: { kortix_bot: true, drives: true } } },
+    { projectId: PROJECT, accountId: ACCOUNT, name: 'bot-memory', repoUrl: 'https://example.test/b.git', metadata: { experimental: { kortix_v2_ux: true, drives: true } } },
     { projectId: OFF_PROJECT, accountId: OFF_ACCOUNT, name: 'bot-memory-off', repoUrl: 'https://example.test/c.git', metadata: { experimental: { drives: true } } },
   ]);
   await db.insert(bots).values([
@@ -116,7 +116,7 @@ describe('a Bot session mounts the Bot’s folder', () => {
     expect((await planned(PROJECT, ACCOUNT, FORGED_CHILD)).some((m) => m.startsWith('/Bots/'))).toBe(false);
   });
 
-  test('a session that is no Bot session, and a Bot session with `kortix_bot` off, mount no Bot folder', async () => {
+  test('a session that is no Bot session, and a Bot session with `kortix_v2_ux` off, mount no Bot folder', async () => {
     expect((await planned(PROJECT, ACCOUNT, PLAIN)).some((m) => m.startsWith('/Bots/'))).toBe(false);
     expect((await planned(OFF_PROJECT, OFF_ACCOUNT, OFF_CHAT)).some((m) => m.startsWith('/Bots/'))).toBe(false);
   });
@@ -240,7 +240,7 @@ describe('other sessions are unchanged', () => {
     expect(await memoryTurnContext(PROJECT, PLAIN, OWNER)).toBeNull();
   });
 
-  test('a Bot session in a project with `kortix_bot` off gets no memory list', async () => {
+  test('a Bot session in a project with `kortix_v2_ux` off gets no memory list', async () => {
     expect(await memoryTurnContext(OFF_PROJECT, OFF_CHAT, OWNER)).toBeNull();
   });
 });

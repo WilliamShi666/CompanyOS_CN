@@ -1,6 +1,6 @@
 /**
  * Integration test (real local PostgreSQL): what a Bot task's turn end does
- * (`projects/subagent-notice.ts` with flag `kortix_bot`), and the push line of
+ * (`projects/subagent-notice.ts` with flag `kortix_v2_ux`), and the push line of
  * a Bot chat turn a reminder fired (`reminderReportLine`).
  *
  * Real: the session, chat, run and task rows, the settle write and the
@@ -35,7 +35,7 @@ const { recordAgentChatChildRun } = await import('../projects/lib/agent-bots/run
 const { reminderReportLine } = await import('../projects/lib/notification-recipients');
 const { insertSessionReminder, newReminderId, reminderSpec } = await import('../projects/lib/session-reminders');
 
-const FLAGS = { experimental: { kortix_bot: true } };
+const FLAGS = { experimental: { kortix_v2_ux: true } };
 const ACCOUNT = crypto.randomUUID();
 const PROJECT = crypto.randomUUID();
 const PERSON = crypto.randomUUID();

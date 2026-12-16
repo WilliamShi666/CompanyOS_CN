@@ -1,11 +1,7 @@
 /**
- * The glue between a Bot and the existing thread screen (ProjectScreen):
+ * The glue between an Agent and the project screens (`AgentChatPage`, and an
+ * older server's chat session in ProjectScreen):
  *
- * - `BotChatOpener` reads the viewer's chat with a Bot (`useBotChat`, a POST
- *   that gets or creates it) and hands its session id to the session open
- *   path. Mounted once per tap (a `key`), so each tap asks the server again:
- *   a chat the server rotated to a new session opens that new session, never
- *   a cached old one (`isFetchedAfterMount`).
  * - `useMarkBotReadWhileVisible` marks the chat read while it is on screen
  *   and the app is in front (`useMarkBotRead`), once per reply.
  * - `BotThreadMark` is the Bot's pixel mark beside its name in the header.
@@ -13,41 +9,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { useBotChat, useMarkBotRead } from '@kortix/sdk/react';
+import { useMarkBotRead } from '@kortix/sdk/react';
 import type { Bot } from '@kortix/sdk';
 
 import { AgentPixelMark } from '@/components/session/tool/shared/agent-pixel-mark';
 import { botMarkSlug, shouldMarkBotRead } from '@/lib/bots/bot-rows';
-
-export function BotChatOpener({
-  projectId,
-  botId,
-  onOpen,
-  onError,
-}: {
-  projectId: string;
-  botId: string;
-  /** The chat's current session id, once this mount's read confirmed it. */
-  onOpen: (sessionId: string) => void;
-  onError: () => void;
-}) {
-  const chat = useBotChat(projectId, botId);
-  const sessionId = chat.data?.session_id ?? null;
-  const confirmed = chat.isFetchedAfterMount && !chat.isFetching;
-  const failed = chat.isError && !chat.isFetching;
-  const doneRef = useRef(false);
-  useEffect(() => {
-    if (doneRef.current) return;
-    if (failed) {
-      doneRef.current = true;
-      onError();
-    } else if (confirmed && sessionId) {
-      doneRef.current = true;
-      onOpen(sessionId);
-    }
-  }, [confirmed, failed, sessionId, onOpen, onError]);
-  return null;
-}
 
 function useAppActive(): boolean {
   const [active, setActive] = useState(AppState.currentState === 'active');

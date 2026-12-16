@@ -5,7 +5,7 @@
  *
  * With `path_access` on and the config volume serving the workspace, the
  * Files routes (`/v1/drives/:driveId/…`) show three top folders over the
- * config volume's head: `/Agents` (one `<name>.yaml` per agent), `/Skills`
+ * config volume's head: `/Config/agents` (one `<name>.yaml` per agent), `/Config/skills`
  * and `/Config` (every other config file, `kortix.yaml` included). Each path
  * answers at the caller's level: the one read rule of the raw config file
  * routes (projects/lib/project-resources.ts `configTreeLevels`), so a path
@@ -185,6 +185,7 @@ async function files(token: string, method: string, path: string, init: { body?:
 const q = encodeURIComponent;
 type Entry = { path: string; name: string; type: string; size: number; access: string };
 const entriesOf = (r: { json: Record<string, unknown> }) => (r.json.entries as Entry[]).map((e) => ({ path: e.path, type: e.type, access: e.access }));
+/** The config entries of the Files root: `/Config` alone (AD81); the old top names never show. */
 const configTops = (r: { json: Record<string, unknown> }) => entriesOf(r).filter((e) => ['/Agents', '/Skills', '/Config'].includes(e.path));
 
 /** One read of the raw project routes (`/v1/projects/:id/<read>`): its status, its body, and the paths a JSON body lists. */
@@ -225,7 +226,7 @@ const SCOPED: Record<string, string> = {
 };
 
 /** The Files path of config path `path` in the tree, for the root manifest `kortix.yaml` (iam/path-access.ts `treePath`). */
-const treeOf = (path: string) => (path.startsWith('agents/') ? `/Agents/${path.slice(7)}` : path.startsWith('skills/') ? `/Skills/${path.slice(7)}` : `/Config/${path}`);
+const treeOf = (path: string) => (path.startsWith('agents/') ? `/Config/agents/${path.slice(7)}` : path.startsWith('skills/') ? `/Config/skills/${path.slice(7)}` : `/Config/${path}`);
 
 async function storedOverrides(projectId: string) {
   const [row] = await db.select({ metadata: projects.metadata }).from(projects).where(eq(projects.projectId, projectId));
@@ -242,31 +243,29 @@ async function operatorPut(projectId: string, feature: string, enabled: boolean 
 }
 
 describe('path_access on: the config in the Files tree, at the caller\'s level', () => {
-  test('the owner sees /Agents, /Skills and /Config over the volume head, and reads its bytes', async () => {
+  test('the owner sees one /Config folder over the volume head, path for path, manages it, and reads its bytes (AD81)', async () => {
     const w = await treeWorkspace(true);
     const { driveId } = await driveOf(w, { 'team/a.md': 'team notes\n' });
 
     const root = await files(w.token, 'GET', `${driveId}/files?path=/`);
     expect(root.status).toBe(200);
-    expect(configTops(root)).toEqual([
-      { path: '/Agents', type: 'dir', access: 'manage' },
-      { path: '/Skills', type: 'dir', access: 'write' },
-      { path: '/Config', type: 'dir', access: 'write' },
-    ]);
+    expect(configTops(root)).toEqual([{ path: '/Config', type: 'dir', access: 'manage' }]);
     // The Drive's own folders stay beside them.
     expect(entriesOf(root).map((e) => e.path)).toContain('/team');
 
-    expect(entriesOf(await files(w.token, 'GET', `${driveId}/files?path=/Agents`))).toEqual([{ path: '/Agents/worker.yaml', type: 'file', access: 'manage' }]);
-    expect(entriesOf(await files(w.token, 'GET', `${driveId}/files?path=/Skills`))).toEqual([{ path: '/Skills/triage', type: 'dir', access: 'write' }]);
+    expect(entriesOf(await files(w.token, 'GET', `${driveId}/files?path=/Config/agents`))).toEqual([{ path: '/Config/agents/worker.yaml', type: 'file', access: 'manage' }]);
+    expect(entriesOf(await files(w.token, 'GET', `${driveId}/files?path=/Config/skills`))).toEqual([{ path: '/Config/skills/triage', type: 'dir', access: 'write' }]);
     expect(entriesOf(await files(w.token, 'GET', `${driveId}/files?path=/Config`))).toEqual([
+      { path: '/Config/agents', type: 'dir', access: 'manage' },
       { path: '/Config/kortix.yaml', type: 'file', access: 'write' },
+      { path: '/Config/skills', type: 'dir', access: 'write' },
       { path: '/Config/workflows', type: 'dir', access: 'write' },
     ]);
 
     const head = fx.headOf(w);
     for (const [tree, path] of [
-      ['/Agents/worker.yaml', 'agents/worker.yaml'],
-      ['/Skills/triage/SKILL.md', 'skills/triage/SKILL.md'],
+      ['/Config/agents/worker.yaml', 'agents/worker.yaml'],
+      ['/Config/skills/triage/SKILL.md', 'skills/triage/SKILL.md'],
       ['/Config/kortix.yaml', 'kortix.yaml'],
     ] as const) {
       const read = await files(w.token, 'GET', `${driveId}/files/content?path=${q(tree)}`);
@@ -275,7 +274,7 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
       expect(read.headers.get('etag')).toBe(`"${head}"`);
     }
     // A path no config file maps to: 404.
-    expect((await files(w.token, 'GET', `${driveId}/files/content?path=${q('/Agents/missing.yaml')}`)).status).toBe(404);
+    expect((await files(w.token, 'GET', `${driveId}/files/content?path=${q('/Config/agents/missing.yaml')}`)).status).toBe(404);
   });
 
   test('a member sees only what their level allows; a hand-stored config grant opens a path', async () => {
@@ -283,29 +282,30 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
     const { driveId } = await driveOf(w, {});
     const m = await member(w);
 
-    // A member reads `/Agents` (`project.read`), and in it the agents IAM opens to them; `/Skills` and `/Config` need `project.file.read`.
+    // A member reads `/Config/agents` (`project.read`), and in it the agents IAM opens to them; `/Config/skills` and `/Config` need `project.file.read`.
     const root = await files(m.token, 'GET', `${driveId}/files?path=/`);
     expect(root.status).toBe(200);
-    expect(configTops(root)).toEqual([{ path: '/Agents', type: 'dir', access: 'read' }]);
-    expect(entriesOf(await files(m.token, 'GET', `${driveId}/files?path=/Agents`))).toEqual([]);
-    expect((await files(m.token, 'GET', `${driveId}/files/content?path=${q('/Agents/worker.yaml')}`)).status).toBe(404);
+    // `/Config` shows at none, for the way to `/Config/agents`; listing it names that folder alone, empty or not.
+    expect(configTops(root)).toEqual([{ path: '/Config', type: 'dir', access: 'none' }]);
+    expect(entriesOf(await files(m.token, 'GET', `${driveId}/files?path=/Config`))).toEqual([{ path: '/Config/agents', type: 'dir', access: 'read' }]);
+    expect(entriesOf(await files(m.token, 'GET', `${driveId}/files?path=/Config/agents`))).toEqual([]);
+    expect((await files(m.token, 'GET', `${driveId}/files/content?path=${q('/Config/agents/worker.yaml')}`)).status).toBe(404);
     await upsertResourceGrant({ accountId: w.accountId, projectId: w.projectId, resourceType: 'agent', resourceId: 'worker', principalType: 'member', principalId: m.userId, grantedBy: w.owner });
     clearAuthorizeCaches();
-    expect(entriesOf(await files(m.token, 'GET', `${driveId}/files?path=/Agents`))).toEqual([{ path: '/Agents/worker.yaml', type: 'file', access: 'read' }]);
-    expect((await files(m.token, 'GET', `${driveId}/files/content?path=${q('/Agents/worker.yaml')}`)).text).toBe(CONFIG['agents/worker.yaml']!);
-    expect((await files(m.token, 'GET', `${driveId}/files?path=/Skills`)).status).toBe(404);
-    expect((await files(m.token, 'GET', `${driveId}/files?path=/Config`)).status).toBe(404);
+    expect(entriesOf(await files(m.token, 'GET', `${driveId}/files?path=/Config/agents`))).toEqual([{ path: '/Config/agents/worker.yaml', type: 'file', access: 'read' }]);
+    expect((await files(m.token, 'GET', `${driveId}/files/content?path=${q('/Config/agents/worker.yaml')}`)).text).toBe(CONFIG['agents/worker.yaml']!);
+    expect((await files(m.token, 'GET', `${driveId}/files?path=/Config/skills`)).status).toBe(404);
     expect((await files(m.token, 'GET', `${driveId}/files/content?path=${q('/Config/workflows/daily.md')}`)).status).toBe(404);
     expect((await files(m.token, 'GET', `${driveId}/files/content?path=${q('/Config/kortix.yaml')}`)).status).toBe(404);
 
     await storeConfigGrant(w, '/Config/workflows', m.userId, 'read');
     const granted = await files(m.token, 'GET', `${driveId}/files?path=/`);
-    expect(configTops(granted)).toEqual([
-      { path: '/Agents', type: 'dir', access: 'read' },
-      { path: '/Config', type: 'dir', access: 'none' },
+    expect(configTops(granted)).toEqual([{ path: '/Config', type: 'dir', access: 'none' }]);
+    // `/Config` lists the agents folder and the way to the grant; the root manifest stays hidden.
+    expect(entriesOf(await files(m.token, 'GET', `${driveId}/files?path=/Config`))).toEqual([
+      { path: '/Config/agents', type: 'dir', access: 'read' },
+      { path: '/Config/workflows', type: 'dir', access: 'read' },
     ]);
-    // `/Config` lists only the way to the grant; the root manifest stays hidden.
-    expect(entriesOf(await files(m.token, 'GET', `${driveId}/files?path=/Config`))).toEqual([{ path: '/Config/workflows', type: 'dir', access: 'read' }]);
     expect(entriesOf(await files(m.token, 'GET', `${driveId}/files?path=/Config/workflows`))).toEqual([{ path: '/Config/workflows/daily.md', type: 'file', access: 'read' }]);
     const read = await files(m.token, 'GET', `${driveId}/files/content?path=${q('/Config/workflows/daily.md')}`);
     expect(read).toMatchObject({ status: 200, text: DAILY });
@@ -395,7 +395,7 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
 
   test('a seeded workspace (Q5): the raw file routes read an agent session by its config grants only, as the tree does', async () => {
     const w = await treeWorkspace(true);
-    // Its list holds project.file.read: the live rule reads /Skills and /Config.
+    // Its list holds project.file.read: the live rule reads /Config/skills and /Config.
     const session = await fx.agentSession(w, w.owner, [...AGENT_READS, FILE_WRITE], 'worker', BEFORE_SEED);
     const read = async (path: string) => (await rawRead(w, session.bearer.token, `files/content?path=${q(path)}`)).status;
     const archive = async (path: string) => (await rawRead(w, session.bearer.token, `files/archive?path=${q(path)}`)).status;
@@ -404,7 +404,8 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
     expect(await reads()).toEqual({ skill: 200, daily: 200, agent: 200, root: 200 });
     expect((await rawRead(w, session.bearer.token, 'files?path=skills/triage')).paths).toEqual(['skills/triage/SKILL.md']);
 
-    // Seeded, with grants on /Agents and /Config but none on /Skills: its list's project.file.read opens no skill. The
+    // Seeded, with grants on /Config/agents and on the rest of the config (the root manifest, workflows: the seed's
+    // rows, AD81) but none on /Config/skills: its list's project.file.read opens no skill. The
     // session is in view mode: no repository (M1), and its level decides each config read at the volume head.
     await db
       .update(projects)
@@ -416,8 +417,9 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
       insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id, object_type, object_id, source)
       select ${w.accountId}, 'service_account', ${serviceAccount}, r.role_id, 'project', ${w.projectId}, 'config', ${path}, 'manual'
         from kortix.roles r where r.account_id is null and r.key = 'folder-reader'`);
-    await grant('/Agents');
-    await grant('/Config');
+    await grant('/Config/agents');
+    await grant('/Config/kortix.yaml');
+    await grant('/Config/workflows');
     expect(await reads()).toEqual({ skill: 404, daily: 200, agent: 200, root: 200 });
     // A listing leaves the skill out; an archive that holds it is refused, one inside the grants is not.
     expect((await rawRead(w, session.bearer.token, 'files?path=skills/triage')).paths).toEqual([]);
@@ -426,12 +428,13 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
     expect(await archive('workflows')).toBe(200);
     // The whole tree holds workspace content, which a session never reads in view mode (M1): the repository refusal.
     expect((await rawRead(w, session.bearer.token, 'files/archive?path=')).body).toMatchObject({ code: 'session_repository_access_denied', reason: 'git_needs_manage' });
-    // The Files tree agrees: no /Skills.
+    // The Files tree agrees: no /Config/skills.
     const { driveId } = await driveOf(w, {});
-    expect(configTops(await files(session.bearer.token, 'GET', `${driveId}/files?path=/`)).map((t) => t.path)).toEqual(['/Agents', '/Config']);
+    expect(configTops(await files(session.bearer.token, 'GET', `${driveId}/files?path=/`)).map((t) => t.path)).toEqual(['/Config']);
+    expect(entriesOf(await files(session.bearer.token, 'GET', `${driveId}/files?path=/Config`)).map((e) => e.path)).toEqual(['/Config/agents', '/Config/kortix.yaml', '/Config/workflows']);
 
-    // A grant on /Skills: every top folder reads, and the skill reads again.
-    await grant('/Skills');
+    // A grant on /Config/skills: every area reads, and the skill reads again.
+    await grant('/Config/skills');
     expect(await reads()).toEqual({ skill: 200, daily: 200, agent: 200, root: 200 });
     expect(await archive('skills')).toBe(200);
     expect(await archive('')).toBe(403);
@@ -452,13 +455,13 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
     expect(save.headers.get('etag')).toBe(`"${head}"`);
     expect(fx.fileAtHead(w, 'workflows/daily.md')).toBe(edited);
 
-    // A new agent file in /Agents lands at agents/<name>.yaml.
+    // A new agent file in /Config/agents lands at agents/<name>.yaml.
     const scout = agentFile('scout', 'Synthetic.');
-    expect((await files(w.token, 'PUT', `${driveId}/files/content?path=${q('/Agents/scout.yaml')}`, { body: scout })).status).toBe(200);
+    expect((await files(w.token, 'PUT', `${driveId}/files/content?path=${q('/Config/agents/scout.yaml')}`, { body: scout })).status).toBe(200);
     expect(fx.fileAtHead(w, 'agents/scout.yaml')).toBe(scout);
-    // A path no config path maps to: 400, nothing saved.
+    // A path no config file maps to (workspace content is /Project's): 400, nothing saved.
     const before = fx.headOf(w);
-    expect((await files(w.token, 'PUT', `${driveId}/files/content?path=${q('/Agents/notes.md')}`, { body: 'x' })).json).toMatchObject({ code: 'config_tree_path_invalid' });
+    expect((await files(w.token, 'PUT', `${driveId}/files/content?path=${q('/Config/memory/notes.md')}`, { body: 'x' })).json).toMatchObject({ code: 'config_tree_path_invalid' });
     expect(fx.headOf(w)).toBe(before);
 
     // A rename inside the config tree is one version: the new path written, the old one removed.
@@ -468,7 +471,7 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
     expect(fx.fileAtHead(w, 'workflows/daily.md')).toBeNull();
 
     // A delete is a version that removes the file.
-    expect((await files(w.token, 'DELETE', `${driveId}/files?path=${q('/Agents/scout.yaml')}`)).status).toBe(204);
+    expect((await files(w.token, 'DELETE', `${driveId}/files?path=${q('/Config/agents/scout.yaml')}`)).status).toBe(204);
     expect(fx.fileAtHead(w, 'agents/scout.yaml')).toBeNull();
 
     // An agent session: the write path holds its change for a person, and the 202 reaches the client unchanged.
@@ -497,17 +500,17 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
     const actAs = { 'x-kortix-impersonate': grantId };
     const head = fx.headOf(w);
     const refusals = [
-      await files(operator.token, 'PUT', `${driveId}/files/content?path=${q('/Agents/worker.yaml')}`, { body: agentFile('worker', 'Rewritten by act-as.'), headers: actAs }),
-      await files(operator.token, 'PUT', `${driveId}/files/content?path=${q('/Agents/intruder.yaml')}`, { body: agentFile('intruder', 'Synthetic.'), headers: actAs }),
-      await files(operator.token, 'POST', `${driveId}/files/move`, { json: { from: '/Agents/worker.yaml', to: '/Agents/renamed.yaml' }, headers: actAs }),
-      await files(operator.token, 'DELETE', `${driveId}/files?path=${q('/Agents/worker.yaml')}`, { headers: actAs }),
+      await files(operator.token, 'PUT', `${driveId}/files/content?path=${q('/Config/agents/worker.yaml')}`, { body: agentFile('worker', 'Rewritten by act-as.'), headers: actAs }),
+      await files(operator.token, 'PUT', `${driveId}/files/content?path=${q('/Config/agents/intruder.yaml')}`, { body: agentFile('intruder', 'Synthetic.'), headers: actAs }),
+      await files(operator.token, 'POST', `${driveId}/files/move`, { json: { from: '/Config/agents/worker.yaml', to: '/Config/agents/renamed.yaml' }, headers: actAs }),
+      await files(operator.token, 'DELETE', `${driveId}/files?path=${q('/Config/agents/worker.yaml')}`, { headers: actAs }),
       await files(operator.token, 'DELETE', `${driveId}/files?path=${q('/Config/workflows/daily.md')}`, { headers: actAs }),
     ];
     for (const r of refusals) expect([r.status, r.json]).toEqual([403, { error: 'Impersonation grant is not valid', code: 'impersonation_invalid' }]);
     expect(fx.headOf(w)).toBe(head);
     expect(fx.fileAtHead(w, 'agents/worker.yaml')).toBe(CONFIG['agents/worker.yaml']!);
     // Reads stay open under act-as, in the config tree and the Drive.
-    expect(await files(operator.token, 'GET', `${driveId}/files/content?path=${q('/Agents/worker.yaml')}`, { headers: actAs })).toMatchObject({ status: 200, text: CONFIG['agents/worker.yaml'] });
+    expect(await files(operator.token, 'GET', `${driveId}/files/content?path=${q('/Config/agents/worker.yaml')}`, { headers: actAs })).toMatchObject({ status: 200, text: CONFIG['agents/worker.yaml'] });
     expect(await files(operator.token, 'GET', `${driveId}/files/content?path=${q('/team/a.md')}`, { headers: actAs })).toMatchObject({ status: 200, text: 'team notes\n' });
     // A Drive write under act-as: the answer the owner gets, as before (this fake stores no Drive upload).
     const asOwner = await files(w.token, 'PUT', `${driveId}/files/content?path=${q('/team/b.md')}`, { body: 'notes\n' });
@@ -524,7 +527,7 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
     for (const [from, to] of [
       ['/Config/workflows/daily.md', '/team/daily.md'],
       ['/team/a.md', '/Config/a.md'],
-      ['/team', '/Skills/team'],
+      ['/team', '/Config/skills/team'],
     ] as const) {
       const r = await files(w.token, 'POST', `${driveId}/files/move`, { json: { from, to } });
       expect(r).toMatchObject({ status: 409, json: { code: 'files_move_crosses_config' } });
@@ -533,27 +536,26 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
     expect([...fake.volumes.get(volume)!.get('')!.keys()]).toEqual(['team/a.md']);
   });
 
-  test('while on, the Drive routes refuse a reserved top-level name, in any case: 409 files_reserved_name_taken', async () => {
+  test('while on, the Drive routes refuse a top-level name that looks like Config, in any case: 409 files_reserved_name_taken; Agents and Skills are free (AD81)', async () => {
     const w = await treeWorkspace(true);
     const { driveId, volume } = await driveOf(w, { 'team/a.md': 'team notes\n' });
     const refusals = [
-      await files(w.token, 'POST', `${driveId}/files/mkdir`, { json: { path: '/Agents' } }),
-      await files(w.token, 'POST', `${driveId}/files/mkdir`, { json: { path: '/skills' } }),
-      await files(w.token, 'PUT', `${driveId}/files/content?path=${q('/config/notes.md')}`, { body: 'x' }),
-      await files(w.token, 'POST', `${driveId}/files/move`, { json: { from: '/team', to: '/AGENTS' } }),
-      await files(w.token, 'POST', `${driveId}/files/upload`, { json: { path: '/skills/x.md', size: 1, blocks: ['0'.repeat(64)] } }),
-      await files(w.token, 'PUT', `${driveId}/access`, { json: { path: '/agents', principalType: 'agent', principalId: 'worker', level: 'read' } }),
+      await files(w.token, 'POST', `${driveId}/files/mkdir`, { json: { path: '/config' } }),
+      await files(w.token, 'PUT', `${driveId}/files/content?path=${q('/CONFIG/notes.md')}`, { body: 'x' }),
+      await files(w.token, 'POST', `${driveId}/files/move`, { json: { from: '/team', to: '/c\u043enfig' } }),
+      await files(w.token, 'POST', `${driveId}/files/upload`, { json: { path: '/config/x.md', size: 1, blocks: ['0'.repeat(64)] } }),
+      await files(w.token, 'PUT', `${driveId}/access`, { json: { path: '/config', principalType: 'agent', principalId: 'worker', level: 'read' } }),
     ];
     expect(refusals.map((r) => [r.status, r.json.code, r.json.folders])).toEqual([
-      [409, 'files_reserved_name_taken', ['/Agents']],
-      [409, 'files_reserved_name_taken', ['/skills']],
       [409, 'files_reserved_name_taken', ['/config']],
-      [409, 'files_reserved_name_taken', ['/AGENTS']],
-      [409, 'files_reserved_name_taken', ['/skills']],
-      [409, 'files_reserved_name_taken', ['/agents']],
+      [409, 'files_reserved_name_taken', ['/CONFIG']],
+      [409, 'files_reserved_name_taken', ['/c\u043enfig']],
+      [409, 'files_reserved_name_taken', ['/config']],
+      [409, 'files_reserved_name_taken', ['/config']],
     ]);
+    // `/Agents` and `/Skills` are Drive names again: integration-agents-drive-folder.test.ts makes them.
     // A config file is saved whole, never by the block upload: 400.
-    expect(await files(w.token, 'POST', `${driveId}/files/upload`, { json: { path: '/Skills/triage/x.md', size: 1, blocks: ['0'.repeat(64)] } })).toMatchObject({
+    expect(await files(w.token, 'POST', `${driveId}/files/upload`, { json: { path: '/Config/skills/triage/x.md', size: 1, blocks: ['0'.repeat(64)] } })).toMatchObject({
       status: 400,
       json: { code: 'config_tree_block_upload' },
     });
@@ -564,11 +566,11 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
 
   test('the switch to on refuses while the Drive holds a reserved top-level name: 409, the folders named, the flag stays off', async () => {
     const w = await treeWorkspace(false);
-    const { volume } = await driveOf(w, { 'agents/notes.md': 'a Drive folder\n', 'Config/x.md': 'another\n', 'team/a.md': 'team notes\n' });
+    const { volume } = await driveOf(w, { 'config/notes.md': 'a Drive folder\n', 'Config/x.md': 'another\n', 'agents/notes.md': 'a Drive folder, free\n', 'team/a.md': 'team notes\n' });
     const head = fx.headOf(w);
 
     const refused = await operatorPut(w.projectId, 'path_access', true);
-    expect(refused).toMatchObject({ status: 409, body: { code: 'files_reserved_name_taken', folders: ['/Config', '/agents'] } });
+    expect(refused).toMatchObject({ status: 409, body: { code: 'files_reserved_name_taken', folders: ['/Config', '/config'] } });
     expect(await storedOverrides(w.projectId)).toEqual({ config_volume: true, path_access: false });
     expect(fx.headOf(w)).toBe(head);
 
@@ -580,7 +582,7 @@ describe('path_access on: the config in the Files tree, at the caller\'s level',
       body: JSON.stringify({ feature: 'path_access', enabled: true }),
     });
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: 'files_reserved_name_taken', folders: ['/Config', '/agents'] });
+    expect(await res.json()).toMatchObject({ code: 'files_reserved_name_taken', folders: ['/Config', '/config'] });
     expect(await storedOverrides(w.projectId)).toEqual({ config_volume: true, path_access: false });
 
     // Once the Drive holds none of those names, the switch goes through.
@@ -634,9 +636,9 @@ describe('path_access on: one read rule, the Files tree and the raw file routes'
         expect([who, r.path, r.level === 'none']).toEqual([who, r.path, r.tree === 404]);
       }
     }
-    // A member (no project.file.read): in the tree, `/Agents` reads with `project.read`, as `GET /agents/<name>/config`
-    // does; `/Skills` and `/Config` stay none. The raw route's gate takes the same level (A2.11): an agent file reads
-    // exactly where the tree reads it; in `/Skills` and `/Config` the gate answers 403 first.
+    // A member (no project.file.read): in the tree, `/Config/agents` reads with `project.read`, as `GET /agents/<name>/config`
+    // does; `/Config/skills` and `/Config` stay none. The raw route's gate takes the same level (A2.11): an agent file reads
+    // exactly where the tree reads it; in `/Config/skills` and `/Config` the gate answers 403 first.
     for (const r of of('member')) {
       const agent = /^agents\/([^/]+)\.yaml$/.exec(r.path);
       const byName = agent ? (await rawRead(w, m.token, `agents/${agent[1]}/config`)).status : 404;
@@ -655,7 +657,7 @@ describe('path_access on: one read rule, the Files tree and the raw file routes'
     const treeReads = (prefix: string) => of('reader').filter((r) => r.tree === 200 && r.path.startsWith(prefix)).map((r) => r.path);
     expect((await rawRead(w, reader.token, 'files?path=agents')).paths).toEqual(treeReads('agents/'));
     expect((await rawRead(w, reader.token, 'files?path=skills')).paths).toEqual(treeReads('skills/'));
-    expect(entriesOf(await files(reader.token, 'GET', `${driveId}/files?path=/Agents`)).map((e) => e.path)).toEqual(treeReads('agents/').map(treeOf));
+    expect(entriesOf(await files(reader.token, 'GET', `${driveId}/files?path=/Config/agents`)).map((e) => e.path)).toEqual(treeReads('agents/').map(treeOf));
   });
 
   test('the write scope: a skill IAM closes opens to a read with a read grant, to a write only with a write grant, for a role that writes skills too', async () => {
@@ -664,19 +666,19 @@ describe('path_access on: one read rule, the Files tree and the raw file routes'
     await upsertResourceGrant({ accountId: w.accountId, projectId: w.projectId, resourceType: 'skill', resourceId: 'notes', principalType: 'member', principalId: w.owner, grantedBy: w.owner });
     // `project.skill.write` writes every skill it may use (with push, a person's direct save); IAM closes `notes` to it.
     const reader = await member(w, ['project.read', 'project.file.read', 'project.skill.write', 'project.gitops.push']);
-    expect(entriesOf(await files(reader.token, 'GET', `${driveId}/files?path=/Skills`))).toEqual([{ path: '/Skills/triage', type: 'dir', access: 'write' }]);
-    const tree = '/Skills/notes/SKILL.md';
+    expect(entriesOf(await files(reader.token, 'GET', `${driveId}/files?path=/Config/skills`))).toEqual([{ path: '/Config/skills/triage', type: 'dir', access: 'write' }]);
+    const tree = '/Config/skills/notes/SKILL.md';
     const edited = `${SCOPED['skills/notes/SKILL.md']}\nEdited in Files.\n`;
     expect((await files(reader.token, 'GET', `${driveId}/files/content?path=${q(tree)}`)).status).toBe(404);
 
     // A read grant: the tree and the raw route read it; the write scope still hides it from a write (404, nothing saved),
     // though the role's own action would write a skill it may use.
-    await storeConfigGrant(w, '/Skills/notes', reader.userId, 'read');
+    await storeConfigGrant(w, '/Config/skills/notes', reader.userId, 'read');
     expect((await files(reader.token, 'GET', `${driveId}/files/content?path=${q(tree)}`)).text).toBe(SCOPED['skills/notes/SKILL.md']!);
     expect((await rawRead(w, reader.token, `files/content?path=${q('skills/notes/SKILL.md')}`)).status).toBe(200);
-    expect(entriesOf(await files(reader.token, 'GET', `${driveId}/files?path=${q('/Skills/notes')}`))).toEqual([
-      { path: '/Skills/notes/SKILL.md', type: 'file', access: 'read' },
-      { path: '/Skills/notes/references', type: 'dir', access: 'read' },
+    expect(entriesOf(await files(reader.token, 'GET', `${driveId}/files?path=${q('/Config/skills/notes')}`))).toEqual([
+      { path: '/Config/skills/notes/SKILL.md', type: 'file', access: 'read' },
+      { path: '/Config/skills/notes/references', type: 'dir', access: 'read' },
     ]);
     const head = fx.headOf(w);
     const refused = await files(reader.token, 'PUT', `${driveId}/files/content?path=${q(tree)}`, { body: edited });
@@ -684,8 +686,8 @@ describe('path_access on: one read rule, the Files tree and the raw file routes'
     expect(fx.headOf(w)).toBe(head);
 
     // A write grant: the tree lists it at write, and the save lands as a new version.
-    await storeConfigGrant(w, '/Skills/notes', reader.userId, 'write');
-    expect(entriesOf(await files(reader.token, 'GET', `${driveId}/files?path=${q('/Skills/notes')}`))[0]).toEqual({ path: tree, type: 'file', access: 'write' });
+    await storeConfigGrant(w, '/Config/skills/notes', reader.userId, 'write');
+    expect(entriesOf(await files(reader.token, 'GET', `${driveId}/files?path=${q('/Config/skills/notes')}`))[0]).toEqual({ path: tree, type: 'file', access: 'write' });
     const saved = await files(reader.token, 'PUT', `${driveId}/files/content?path=${q(tree)}`, { body: edited });
     expect(saved.status).toBe(200);
     expect(fx.headOf(w)).not.toBe(head);
@@ -705,7 +707,7 @@ describe('path_access on: the tree asks the raw config routes\' gates first', ()
 
     const raw = await rawRead(w, token, `files/content?path=${q('kortix.yaml')}`);
     expect([raw.status, raw.body.code]).toEqual([403, 'session_repository_access_denied']);
-    for (const read of [`files/content?path=${q('/Config/kortix.yaml')}`, `files?path=${q('/Config')}`, `files/content?path=${q('/Agents/worker.yaml')}`]) {
+    for (const read of [`files/content?path=${q('/Config/kortix.yaml')}`, `files?path=${q('/Config')}`, `files/content?path=${q('/Config/agents/worker.yaml')}`]) {
       const tree = await files(token, 'GET', `${driveId}/${read}`);
       expect([read, tree.status, tree.json]).toEqual([read, raw.status, raw.body]);
     }
@@ -721,12 +723,13 @@ describe('path_access on: the tree asks the raw config routes\' gates first', ()
     expect(fx.headOf(w)).toBe(head);
   });
 
-  test('a role that writes skills and agents without project.file.read: /Skills and /Config are none; a write gets the raw route\'s refusal', async () => {
+  test('a role that writes skills and agents without project.file.read: /Config/skills and /Config are none; a write gets the raw route\'s refusal', async () => {
     const w = await treeWorkspace(true);
     const { driveId } = await driveOf(w, {});
     const writer = await member(w, ['project.read', 'project.skill.write', 'project.agent.write']);
-    expect(configTops(await files(writer.token, 'GET', `${driveId}/files?path=/`))).toEqual([{ path: '/Agents', type: 'dir', access: 'read' }]);
-    for (const read of [`files?path=${q('/Skills')}`, `files?path=${q('/Skills/triage')}`, `files/content?path=${q('/Skills/triage/SKILL.md')}`, `files/content?path=${q('/Config/kortix.yaml')}`]) {
+    expect(configTops(await files(writer.token, 'GET', `${driveId}/files?path=/`))).toEqual([{ path: '/Config', type: 'dir', access: 'none' }]);
+    expect(entriesOf(await files(writer.token, 'GET', `${driveId}/files?path=/Config`))).toEqual([{ path: '/Config/agents', type: 'dir', access: 'read' }]);
+    for (const read of [`files?path=${q('/Config/skills')}`, `files?path=${q('/Config/skills/triage')}`, `files/content?path=${q('/Config/skills/triage/SKILL.md')}`, `files/content?path=${q('/Config/kortix.yaml')}`]) {
       expect([read, (await files(writer.token, 'GET', `${driveId}/${read}`)).status]).toEqual([read, 404]);
     }
 
@@ -734,7 +737,7 @@ describe('path_access on: the tree asks the raw config routes\' gates first', ()
     const edited = `${SKILL_MD}\nBy a skill writer.\n`;
     const rawSave = await rawWrite(w, writer.token, 'skills/triage/SKILL.md', edited);
     expect(rawSave.status).toBe(403);
-    const treeSave = await files(writer.token, 'PUT', `${driveId}/files/content?path=${q('/Skills/triage/SKILL.md')}`, { body: edited });
+    const treeSave = await files(writer.token, 'PUT', `${driveId}/files/content?path=${q('/Config/skills/triage/SKILL.md')}`, { body: edited });
     expect([treeSave.status, treeSave.json]).toEqual([rawSave.status, rawSave.body]);
     expect(fx.headOf(w)).toBe(head);
   });

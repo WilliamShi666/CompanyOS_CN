@@ -282,6 +282,21 @@ describe('pi session-log export', () => {
     expect(four.find((m) => m.message_id === 'msg_h')).toMatchObject({ in_context: false, hidden_reason: 'failed_attempt' })
   })
 
+  test('a scoped read keeps every thread header and derives only the selected child', () => {
+    const snapshot = fixture()
+    const whole = piSessionLog(snapshot, { hashes: false }).log
+    for (const threadId of [ROOT, CHILD, 'ses_unknown']) {
+      const scoped = piSessionLog(snapshot, { hashes: false, threadId }).log
+      expect(scoped.threads.map(({ messages: _messages, ...head }) => head)).toEqual(whole.threads.map(({ messages: _messages, ...head }) => head))
+      expect(scoped.threads[0]!.messages).toEqual(whole.threads[0]!.messages)
+      expect(scoped.threads[1]!.messages).toEqual(threadId === CHILD ? whole.threads[1]!.messages : [])
+    }
+    // Unrequested child content must not even be traversed during conversion.
+    Object.defineProperty(snapshot.children[0]!, 'agentMessages', { get() { throw new Error('unselected child messages read') } })
+    Object.defineProperty(snapshot.children[0]!, 'transcript', { get() { throw new Error('unselected child transcript read') } })
+    expect(piSessionLog(snapshot, { hashes: false, threadId: ROOT }).log.threads[1]!.messages).toEqual([])
+  })
+
   test('a sub-agent child is a thread spawned by the task call', () => {
     const child = piSessionLog(fixture()).log.threads[1]!
     expect(child).toMatchObject({ thread_id: CHILD, parent_thread_id: ROOT, spawned_by: { message_id: 'msg_k', call_id: 'call_task' }, agent: 'general' })

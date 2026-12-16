@@ -80,25 +80,24 @@ describe('a new agent file (AD19, AD27)', () => {
     const w = await workspaceAt('seeded', FILES);
     await save(w, [{ path: 'agents/scout.yaml', content: agentFile('scout', LISTS.writer!) }]);
     const rows = await configRows(w);
-    expect(rowsAt(rows, '/Agents/scout.yaml')).toEqual([
+    expect(rowsAt(rows, '/Config/agents/scout.yaml')).toEqual([
       ['agent:scout', 'read', 'system'],
       [`user:${w.owner}`, 'manage', 'system'],
     ]);
     // Its list writes everywhere with automerge; the seed rule of a new agent is capped at read.
+    // AD81: every area at read nests into one `/Config` row; the agent's own file keeps its AD19 row.
     expect(rowsOf(rows, 'scout')).toEqual([
-      ['/Agents', 'read'],
-      ['/Agents/scout.yaml', 'read'],
       ['/Config', 'read'],
-      ['/Skills', 'read'],
+      ['/Config/agents/scout.yaml', 'read'],
     ]);
-    expect(rows.filter((r) => r.who === 'agent:scout' && r.path !== '/Agents/scout.yaml').every((r) => r.source === 'seed')).toBe(true);
+    expect(rows.filter((r) => r.who === 'agent:scout' && r.path !== '/Config/agents/scout.yaml').every((r) => r.source === 'seed')).toBe(true);
   });
 
   test("seeded: an agent's session that saves one manages it as the agent", async () => {
     const w = await workspaceAt('seeded', FILES);
     const { bearer } = await fx.agentSession(w, w.owner, LISTS.writer!, 'writer');
     await save(bearer, [{ path: 'agents/helper.yaml', content: agentFile('helper', []) }]);
-    expect(rowsAt(await configRows(w), '/Agents/helper.yaml')).toEqual([
+    expect(rowsAt(await configRows(w), '/Config/agents/helper.yaml')).toEqual([
       ['agent:helper', 'read', 'system'],
       ['agent:writer', 'manage', 'system'],
     ]);
@@ -108,8 +107,8 @@ describe('a new agent file (AD19, AD27)', () => {
     const live = await workspaceAt('unseeded', FILES);
     await save(live, [{ path: 'agents/scout.yaml', content: agentFile('scout', LISTS.writer!) }]);
     expect(await configRows(live)).toEqual([
-      { who: 'agent:scout', path: '/Agents/scout.yaml', level: 'read', source: 'system' },
-      { who: `user:${live.owner}`, path: '/Agents/scout.yaml', level: 'manage', source: 'system' },
+      { who: 'agent:scout', path: '/Config/agents/scout.yaml', level: 'read', source: 'system' },
+      { who: `user:${live.owner}`, path: '/Config/agents/scout.yaml', level: 'manage', source: 'system' },
     ]);
     const off = await workspaceAt('off', FILES);
     await save(off, [{ path: 'agents/scout.yaml', content: agentFile('scout', LISTS.writer!) }]);
@@ -121,29 +120,29 @@ describe('what a change removes takes its grants (T16)', () => {
   test('a removed agent file: the grants on it and every grant of its agent go; the others stay', async () => {
     const w = await workspaceAt('seeded', FILES);
     const someone = await person(w);
-    await share(w, '/Agents/drafter.yaml', someone, 'write');
+    await share(w, '/Config/agents/drafter.yaml', someone, 'write');
     const before = await configRows(w);
     await save(w, [], ['agents/drafter.yaml']);
     const after = await configRows(w);
-    expect(rowsAt(after, '/Agents/drafter.yaml')).toEqual([]);
+    expect(rowsAt(after, '/Config/agents/drafter.yaml')).toEqual([]);
     expect(rowsOf(after, 'drafter')).toEqual([]);
-    expect(after).toEqual(before.filter((r) => r.who !== 'agent:drafter' && r.path !== '/Agents/drafter.yaml'));
+    expect(after).toEqual(before.filter((r) => r.who !== 'agent:drafter' && r.path !== '/Config/agents/drafter.yaml'));
   });
 
   test('a removed file takes its grants; the folder keeps its own until its last file goes', async () => {
     const w = await workspaceAt('seeded', FILES);
     const someone = await person(w);
-    await share(w, '/Skills/extra', someone, 'write');
-    await share(w, '/Skills/extra/notes.md', someone, 'read');
+    await share(w, '/Config/skills/extra', someone, 'write');
+    await share(w, '/Config/skills/extra/notes.md', someone, 'read');
     await save(w, [], ['skills/extra/notes.md']);
     let rows = await configRows(w);
-    expect(rowsAt(rows, '/Skills/extra/notes.md')).toEqual([]);
-    expect(rowsAt(rows, '/Skills/extra')).toEqual([[`user:${someone}`, 'write', 'manual']]);
+    expect(rowsAt(rows, '/Config/skills/extra/notes.md')).toEqual([]);
+    expect(rowsAt(rows, '/Config/skills/extra')).toEqual([[`user:${someone}`, 'write', 'manual']]);
     await save(w, [], ['skills/extra/SKILL.md']);
     rows = await configRows(w);
-    expect(rowsAt(rows, '/Skills/extra')).toEqual([]);
+    expect(rowsAt(rows, '/Config/skills/extra')).toEqual([]);
     // The top folder is never cleared.
-    expect(rowsAt(rows, '/Skills').length).toBeGreaterThan(0);
+    expect(rowsAt(rows, '/Config/skills').length).toBeGreaterThan(0);
   });
 });
 
@@ -165,22 +164,22 @@ describe('removing what another principal holds a grant on needs manage (AD37)',
     const writer = await bearerOf(w);
     const other = await person(w);
     // Removing a skill also asks write on the agent folder (`configWriteTargets`): the writer and the manager hold it.
-    await share(w, '/Skills', writer.userId, 'write');
-    await share(w, '/Agents', writer.userId, 'write');
-    await share(w, '/Skills/extra', other, 'read');
+    await share(w, '/Config/skills', writer.userId, 'write');
+    await share(w, '/Config/agents', writer.userId, 'write');
+    await share(w, '/Config/skills/extra', other, 'read');
 
     const held = await change(writer.as, w, [], EXTRA);
     // AD37 has its own reason code: the change removes what another principal holds a grant on.
     expect(held).toMatchObject({ status: 202, body: { held: true, status: 'held', reason: { code: 'removal_needs_manage' } } });
-    expect(String((held.body.reason as { text: string }).text)).toContain('needs manage on /Skills/extra. Its author has write there. The change removes what another person, team or agent holds a grant on');
-    expect(rowsAt(await configRows(w), '/Skills/extra')).toEqual([[`user:${other}`, 'read', 'manual']]);
+    expect(String((held.body.reason as { text: string }).text)).toContain('needs manage on /Config/skills/extra. Its author has write there. The change removes what another person, team or agent holds a grant on');
+    expect(rowsAt(await configRows(w), '/Config/skills/extra')).toEqual([[`user:${other}`, 'read', 'manual']]);
     expect(fx.fileAtHead(w, 'skills/extra/notes.md')).toBe('# notes\n');
 
     const manager = await bearerOf(w);
-    await share(w, '/Skills/extra', manager.userId, 'manage');
-    await share(w, '/Agents', manager.userId, 'write');
+    await share(w, '/Config/skills/extra', manager.userId, 'manage');
+    await share(w, '/Config/agents', manager.userId, 'write');
     expect(await change(manager.as, w, [], EXTRA)).toMatchObject({ status: 200, body: { status: 'applied' } });
-    expect(rowsAt(await configRows(w), '/Skills/extra')).toEqual([]);
+    expect(rowsAt(await configRows(w), '/Config/skills/extra')).toEqual([]);
 
     const solo = [{ path: 'skills/solo/SKILL.md', content: '---\nname: solo\ndescription: synthetic\n---\n\n# solo\n' }];
     expect(await change(writer.as, w, solo, [])).toMatchObject({ status: 200, body: { status: 'applied' } });
@@ -194,19 +193,19 @@ describe('AD37 asks manage at every path the removal clears (G1)', () => {
     const fileManager = await bearerOf(w);
     const folderManager = await bearerOf(w);
     const reader = await person(w);
-    await share(w, '/Skills/single/SKILL.md', fileManager.userId, 'manage');
-    await share(w, '/Skills/single', folderManager.userId, 'manage');
-    await share(w, '/Skills/single', reader, 'read');
+    await share(w, '/Config/skills/single/SKILL.md', fileManager.userId, 'manage');
+    await share(w, '/Config/skills/single', folderManager.userId, 'manage');
+    await share(w, '/Config/skills/single', reader, 'read');
     // Removing a skill also asks write on the agent folder (`configWriteTargets`).
-    await share(w, '/Agents', fileManager.userId, 'write');
-    await share(w, '/Agents', folderManager.userId, 'write');
-    const folderRows = async () => rowsAt(await configRows(w), '/Skills/single').sort((a, b) => a[0]!.localeCompare(b[0]!));
+    await share(w, '/Config/agents', fileManager.userId, 'write');
+    await share(w, '/Config/agents', folderManager.userId, 'write');
+    const folderRows = async () => rowsAt(await configRows(w), '/Config/skills/single').sort((a, b) => a[0]!.localeCompare(b[0]!));
     const before = await folderRows();
     expect(before.length).toBe(2);
 
     const held = await change(fileManager.as, w, [], ['skills/single/SKILL.md']);
     expect(held).toMatchObject({ status: 202, body: { held: true, reason: { code: 'removal_needs_manage' } } });
-    expect(String((held.body.reason as { text: string }).text)).toContain('needs manage on /Skills/single. Its author has');
+    expect(String((held.body.reason as { text: string }).text)).toContain('needs manage on /Config/skills/single. Its author has');
     expect(await folderRows()).toEqual(before);
     expect(fx.fileAtHead(w, 'skills/single/SKILL.md')).toContain('# single');
 
@@ -219,37 +218,12 @@ describe('with the flag off, a removal takes no grant of anyone else (G2)', () =
   test('a seeded workspace, flag off: the owner removes a file another person holds a grant on: 200, the grant stays; the switch to on, the file still absent: it goes', async () => {
     const w = await workspaceAt('seeded', FILES);
     const other = await person(w);
-    await share(w, '/Skills/extra/notes.md', other, 'read');
+    await share(w, '/Config/skills/extra/notes.md', other, 'read');
     expect(await operatorPut(w.projectId, 'path_access', false)).toMatchObject({ status: 200 });
     await save(w, [], ['skills/extra/notes.md']);
-    expect(rowsAt(await configRows(w), '/Skills/extra/notes.md')).toEqual([[`user:${other}`, 'read', 'manual']]);
+    expect(rowsAt(await configRows(w), '/Config/skills/extra/notes.md')).toEqual([[`user:${other}`, 'read', 'manual']]);
     expect(await operatorPut(w.projectId, 'path_access', true)).toMatchObject({ status: 200, body: { enabled: true } });
-    expect(rowsAt(await configRows(w), '/Skills/extra/notes.md')).toEqual([]);
-  });
-});
-
-describe('beside a root in a folder, a removal clears the level tree path its grants stand on (Strix 5)', () => {
-  test("the repository root's skills/<s> is /Skills/<s>: removing its last file takes its grants; removing config/skills/<s> while skills/<s> stays takes none, and the switch keeps them", async () => {
-    const SKILL = (name: string) => `---\nname: ${name}\ndescription: synthetic\n---\n\n# ${name}\n`;
-    // The root imports paths from the repository root.
-    const root = CONFIG['kortix.yaml']!.replace('  - agents/', '  - config/agents/').replace('triage: skills/triage', 'triage: config/skills/triage');
-    const nested: Record<string, string> = Object.fromEntries(Object.entries({ ...CONFIG, 'kortix.yaml': root }).map(([path, text]) => [`config/${path}`, text]));
-    Object.assign(nested, { 'skills/top/SKILL.md': SKILL('top'), 'skills/both/SKILL.md': SKILL('both'), 'config/skills/both/SKILL.md': SKILL('both') });
-    const w = await workspaceAt('off', nested);
-    await db.update(projects).set({ manifestPath: 'config/kortix.yaml' }).where(eq(projects.projectId, w.projectId));
-    expect(await operatorPut(w.projectId, 'path_access', true)).toMatchObject({ status: 200, body: { enabled: true } });
-    const someone = await person(w);
-    await share(w, '/Skills/top', someone, 'read');
-    await share(w, '/Skills/both', someone, 'read');
-
-    await save(w, [], ['skills/top/SKILL.md']);
-    expect(rowsAt(await configRows(w), '/Skills/top')).toEqual([]);
-
-    await save(w, [], ['config/skills/both/SKILL.md']);
-    expect(rowsAt(await configRows(w), '/Skills/both')).toEqual([[`user:${someone}`, 'read', 'manual']]);
-    expect(await operatorPut(w.projectId, 'path_access', false)).toMatchObject({ status: 200 });
-    expect(await operatorPut(w.projectId, 'path_access', true)).toMatchObject({ status: 200, body: { enabled: true } });
-    expect(rowsAt(await configRows(w), '/Skills/both')).toEqual([[`user:${someone}`, 'read', 'manual']]);
+    expect(rowsAt(await configRows(w), '/Config/skills/extra/notes.md')).toEqual([]);
   });
 });
 
@@ -257,12 +231,12 @@ describe('a renamed agent (T16)', () => {
   test('the grants on its file move to the new file, and its own grants move to the new agent; AD19 for it, as for a new agent', async () => {
     const w = await workspaceAt('seeded', FILES);
     const someone = await person(w);
-    await share(w, '/Agents/reader.yaml', someone, 'write');
+    await share(w, '/Config/agents/reader.yaml', someone, 'write');
     await save(w, [{ path: 'agents/scribe.yaml', content: agentFile('scribe', LISTS.reader!) }], ['agents/reader.yaml']);
     const rows = await configRows(w);
-    expect(rowsAt(rows, '/Agents/reader.yaml')).toEqual([]);
+    expect(rowsAt(rows, '/Config/agents/reader.yaml')).toEqual([]);
     expect(rowsOf(rows, 'reader')).toEqual([]);
-    expect(rowsAt(rows, '/Agents/scribe.yaml').sort((a, b) => a[0]!.localeCompare(b[0]!))).toEqual(
+    expect(rowsAt(rows, '/Config/agents/scribe.yaml').sort((a, b) => a[0]!.localeCompare(b[0]!))).toEqual(
       [
         ['agent:scribe', 'read', 'seed'],
         [`user:${someone}`, 'write', 'manual'],
@@ -270,13 +244,13 @@ describe('a renamed agent (T16)', () => {
       ].sort((a, b) => a[0]!.localeCompare(b[0]!)),
     );
     expect(rowsOf(rows, 'scribe')).toEqual([
-      ['/Agents/scribe.yaml', 'read'],
+      ['/Config/agents/scribe.yaml', 'read'],
     ]);
   });
 });
 
 describe('a rename moves only the grants its writer may share (AD18)', () => {
-  /** A seeded workspace whose `reader` holds write on /Config and /Skills, and a share of its file with someone. */
+  /** A seeded workspace whose `reader` holds write on /Config and /Config/skills, and a share of its file with someone. */
   async function renameWorld() {
     const w = await workspaceAt('seeded', FILES);
     const reader = await ensureAgentServiceAccount({ accountId: w.accountId, projectId: w.projectId, agentName: 'reader' });
@@ -285,9 +259,9 @@ describe('a rename moves only the grants its writer may share (AD18)', () => {
         setConfigGrant({ accountId: w.accountId, projectId: w.projectId, path, principal: { type: 'agent', id: reader }, level: 'write', source: 'manual', grantedBy: w.owner }),
       );
     await agentGrant('/Config');
-    await agentGrant('/Skills');
+    await agentGrant('/Config/skills');
     const someone = await person(w);
-    await share(w, '/Agents/reader.yaml', someone, 'write');
+    await share(w, '/Config/agents/reader.yaml', someone, 'write');
     return { w, someone };
   }
   const rename = (as: Workspace, w: Workspace) =>
@@ -298,19 +272,19 @@ describe('a rename moves only the grants its writer may share (AD18)', () => {
       removes: ['agents/reader.yaml'],
     });
 
-  test("a person who manages /Agents only: the new agent holds none of the old one's /Config and /Skills grants; the file's share moves; AD19", async () => {
+  test("a person who manages /Config/agents only: the new agent holds none of the old one's /Config and /Config/skills grants; the file's share moves; AD19", async () => {
     const { w, someone } = await renameWorld();
-    // A new agent file asks manage on it (its permission lines), so the least writer that saves this manages /Agents.
+    // A new agent file asks manage on it (its permission lines), so the least writer that saves this manages /Config/agents.
     const userId = await person(w);
-    await share(w, '/Agents', userId, 'manage');
+    await share(w, '/Config/agents', userId, 'manage');
     const as = { ...w, token: (await createAccountToken({ accountId: w.accountId, userId, name: 'synthetic-rename' })).secretKey };
     expect(await rename(as, w)).toMatchObject({ status: 200, body: { status: 'applied' } });
     const rows = await configRows(w);
     expect(rowsOf(rows, 'scribe')).toEqual([
-      ['/Agents/scribe.yaml', 'read'],
+      ['/Config/agents/scribe.yaml', 'read'],
     ]);
     expect(rowsOf(rows, 'reader')).toEqual([]);
-    expect(rowsAt(rows, '/Agents/scribe.yaml').filter(([who]) => who !== 'agent:scribe').sort((a, b) => a[0]!.localeCompare(b[0]!))).toEqual(
+    expect(rowsAt(rows, '/Config/agents/scribe.yaml').filter(([who]) => who !== 'agent:scribe').sort((a, b) => a[0]!.localeCompare(b[0]!))).toEqual(
       [
         [`user:${someone}`, 'write', 'manual'],
         [`user:${userId}`, 'manage', 'system'],
@@ -318,13 +292,13 @@ describe('a rename moves only the grants its writer may share (AD18)', () => {
     );
   });
 
-  test("the owner: the new agent holds the old one's /Config and /Skills grants (the rename kept)", async () => {
+  test("the owner: the new agent holds the old one's /Config and /Config/skills grants (the rename kept)", async () => {
     const { w } = await renameWorld();
     expect(await rename(w, w)).toMatchObject({ status: 200, body: { status: 'applied' } });
     expect(rowsOf(await configRows(w), 'scribe')).toEqual([
-      ['/Agents/scribe.yaml', 'read'],
       ['/Config', 'write'],
-      ['/Skills', 'write'],
+      ['/Config/agents/scribe.yaml', 'read'],
+      ['/Config/skills', 'write'],
     ]);
   });
 });
@@ -337,12 +311,12 @@ describe('a renamed agent onto a name whose service account still holds grants (
       withConfigGrantLock(w.projectId, () =>
         setConfigGrant({ accountId: w.accountId, projectId: w.projectId, path, principal: { type: 'agent', id: scribe }, level, source, grantedBy: null }),
       );
-    await left('/Skills', 'write', 'manual');
+    await left('/Config/skills', 'write', 'manual');
     await left('/Config', 'manage', 'seed');
-    await left('/Skills/triage', 'manage', 'system');
+    await left('/Config/skills/triage', 'manage', 'system');
     await save(w, [{ path: 'agents/scribe.yaml', content: agentFile('scribe', LISTS.reader!) }], ['agents/reader.yaml']);
     expect(rowsOf(await configRows(w), 'scribe')).toEqual([
-      ['/Agents/scribe.yaml', 'read'],
+      ['/Config/agents/scribe.yaml', 'read'],
     ]);
     expect(rowsOf(await configRows(w), 'reader')).toEqual([]);
   });
@@ -352,26 +326,24 @@ describe('the grants of a name used again (T16)', () => {
   test("seeded, the flag turned off: a removed agent still takes its own grants, another person's share stays (G2); created again, it starts with AD19 and the read-only seed rule only", async () => {
     const w = await workspaceAt('seeded', FILES);
     const someone = await person(w);
-    await share(w, '/Agents/drafter.yaml', someone, 'write');
+    await share(w, '/Config/agents/drafter.yaml', someone, 'write');
     expect(await operatorPut(w.projectId, 'path_access', false)).toMatchObject({ status: 200 });
     expect((await metadataOf(w)).path_access_seed).toBeDefined();
 
     await save(w, [], ['agents/drafter.yaml']);
     let rows = await configRows(w);
     expect(rowsOf(rows, 'drafter')).toEqual([]);
-    expect(rowsAt(rows, '/Agents/drafter.yaml')).toEqual([[`user:${someone}`, 'write', 'manual']]);
+    expect(rowsAt(rows, '/Config/agents/drafter.yaml')).toEqual([[`user:${someone}`, 'write', 'manual']]);
 
     await save(w, [{ path: 'agents/drafter.yaml', content: agentFile('drafter', LISTS.writer!) }]);
     rows = await configRows(w);
-    expect(rowsAt(rows, '/Agents/drafter.yaml')).toEqual([
+    expect(rowsAt(rows, '/Config/agents/drafter.yaml')).toEqual([
       ['agent:drafter', 'read', 'system'],
       [`user:${w.owner}`, 'manage', 'system'],
     ]);
     expect(rowsOf(rows, 'drafter')).toEqual([
-      ['/Agents', 'read'],
-      ['/Agents/drafter.yaml', 'read'],
       ['/Config', 'read'],
-      ['/Skills', 'read'],
+      ['/Config/agents/drafter.yaml', 'read'],
     ]);
   });
 
@@ -382,16 +354,14 @@ describe('the grants of a name used again (T16)', () => {
       withConfigGrantLock(w.projectId, () =>
         setConfigGrant({ accountId: w.accountId, projectId: w.projectId, path, principal: { type: 'agent', id: scout }, level, source, grantedBy: null }),
       );
-    await old('/Skills', 'write', 'manual');
+    await old('/Config/skills', 'write', 'manual');
     await old('/Config', 'write', 'seed');
-    await old('/Agents', 'manage', 'seed');
-    await old('/Skills/triage', 'manage', 'system');
+    await old('/Config/agents', 'manage', 'seed');
+    await old('/Config/skills/triage', 'manage', 'system');
     await save(w, [{ path: 'agents/scout.yaml', content: agentFile('scout', LISTS.writer!) }]);
     expect(rowsOf(await configRows(w), 'scout')).toEqual([
-      ['/Agents', 'read'],
-      ['/Agents/scout.yaml', 'read'],
       ['/Config', 'read'],
-      ['/Skills', 'read'],
+      ['/Config/agents/scout.yaml', 'read'],
     ]);
   });
 });
@@ -443,7 +413,7 @@ describe('the Files folders shared with an agent follow its name (T16, A8.3)', (
   test('renamed by a person who manages the agents only: neither name holds them', async () => {
     const { w, held } = await filesWorld('reader');
     const manager = await bearerOf(w);
-    await share(w, '/Agents', manager.userId, 'manage');
+    await share(w, '/Config/agents', manager.userId, 'manage');
     expect(await change(manager.as, w, NEW_SCRIBE, ['agents/reader.yaml'])).toMatchObject({ status: 200, body: { status: 'applied' } });
     expect(await held('scribe')).toEqual([]);
     expect(await held('reader')).toEqual([]);
@@ -479,7 +449,7 @@ describe('an upkeep that fails leaves a mark, and the next save reconciles (T16)
     await save(w, [{ path: 'workflows/reconcile.md', content: '# reconcile\n' }]);
     const rows = await configRows(w);
     expect(rowsOf(rows, 'drafter')).toEqual([]);
-    expect(rowsAt(rows, '/Agents/drafter.yaml')).toEqual([]);
+    expect(rowsAt(rows, '/Config/agents/drafter.yaml')).toEqual([]);
     expect((await metadataOf(w)).path_access_reconcile_pending).toBeUndefined();
     // The other agents keep their seed rows.
     expect(rowsOf(rows, 'writer').length).toBeGreaterThan(0);

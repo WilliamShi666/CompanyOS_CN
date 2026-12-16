@@ -1,5 +1,5 @@
 /**
- * A person's one-to-one chat with a Bot (v1, flag `kortix_bot`): one
+ * A person's one-to-one chat with a Bot (v1, flag `kortix_v2_ux`): one
  * `agent_chats` row per (workspace, agent, person) and the one session it
  * continues (`current_session_id`, `generation`). The v0 mechanics
  * (`lib/bots/service.ts` `ensureBotChat`), keyed on the agent and the person:
@@ -43,7 +43,13 @@ import { agentChatPointerNote } from './chat-note';
 import { AGENT_CHAT_VERSION_CONTEXT_KEY } from './session-hooks';
 import { AgentBotPassthroughError, loggedError } from './types';
 
-type ChatRow = typeof agentChats.$inferSelect;
+/** A 1:1 chat row: this module serves 1:1 chats only (a channel has no agent or person of its own). */
+type ChatRow = typeof agentChats.$inferSelect & { agentName: string; userId: string };
+
+/** `row` is a 1:1 chat row. */
+function isDmRow(row: typeof agentChats.$inferSelect | null | undefined): row is ChatRow {
+  return !!row && row.agentName !== null && row.userId !== null;
+}
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Executor = typeof db | Tx;
 
@@ -91,17 +97,17 @@ export async function upsertAgentChat(projectId: string, agentName: string, user
     .from(agentChats)
     .where(and(eq(agentChats.projectId, projectId), eq(agentChats.agentName, agentName), eq(agentChats.userId, userId)))
     .limit(1);
-  if (!row) throw new Error('agent chat row missing after upsert');
+  if (!isDmRow(row)) throw new Error('agent chat row missing after upsert');
   return row;
 }
 
 async function loadChat(chatId: string): Promise<ChatRow | null> {
   const [row] = await db.select().from(agentChats).where(eq(agentChats.chatId, chatId)).limit(1);
-  return row ?? null;
+  return isDmRow(row) ? row : null;
 }
 
 /** Whether the chat's session can take another message: it exists in the project, is not failed and not deleted. */
-async function sessionContinues(projectId: string, sessionId: string | null): Promise<'continues' | 'failed' | 'gone'> {
+export async function sessionContinues(projectId: string, sessionId: string | null): Promise<'continues' | 'failed' | 'gone'> {
   if (!sessionId) return 'gone';
   const [row] = await db
     .select({ status: projectSessions.status, metadata: projectSessions.metadata })
@@ -113,16 +119,67 @@ async function sessionContinues(projectId: string, sessionId: string | null): Pr
 }
 
 /** The chat as the API answers it. `previous_session_ids`: the chat's older sessions, newest first (`earlierChatSessions`). */
-export async function serializeAgentChat(chat: ChatRow): Promise<BotChat> {
+export async function serializeAgentChat(chat: typeof agentChats.$inferSelect): Promise<BotChat> {
   const current = chat.currentSessionId ?? '';
   return {
-    bot_id: chat.agentName,
+    // A 1:1 always names its agent.
+    bot_id: chat.agentName ?? '',
     session_id: current,
     generation: Math.max(1, chat.generation),
     previous_session_ids: await earlierChatSessions(db, chat.chatId, current),
     member_count: 1,
   };
 }
+
+/** The most finished workers a chat open lists, after every running one. */
+const RECENT_WORKERS_MAX = 10;
+
+/**
+ * The caller's chat with an agent, created on first use, as the threaded chat
+ * answers it: no session is created or replaced. `workers`: the sessions on
+ * the chat's threads, every running one, then the newest finished ones.
+ * `session_id`: the newest worker, else the chat's session from before
+ * threads, else `''` (kept for older clients).
+ */
+export async function openThreadedAgentChat(projectId: string, userId: string, agentName: string): Promise<BotChat> {
+  const chat = await upsertAgentChat(projectId, agentName, userId);
+  const rows = await db
+    .select({
+      runId: agentChatRuns.runId,
+      sessionId: agentChatRuns.sessionId,
+      threadRootId: agentChatRuns.threadRootId,
+      status: agentChatRuns.status,
+      createdAt: agentChatRuns.createdAt,
+    })
+    .from(agentChatRuns)
+    .where(and(eq(agentChatRuns.chatId, chat.chatId), eq(agentChatRuns.trigger, 'thread')))
+    .orderBy(sql`(${agentChatRuns.status} = 'running') desc`, desc(agentChatRuns.createdAt))
+    .limit(RECENT_WORKERS_MAX + AGENT_CHAT_WORKERS_LISTED_RUNNING_MAX);
+  const running = rows.filter((row) => row.status === 'running');
+  const finished = rows.filter((row) => row.status !== 'running').slice(0, RECENT_WORKERS_MAX);
+  const workers = [...running, ...finished].map((row) => ({
+    run_id: row.runId,
+    session_id: row.sessionId,
+    thread_root_id: row.threadRootId ?? '',
+    status: (row.status === 'running' ? 'running' : row.status === 'failed' ? 'failed' : 'done') as 'running' | 'done' | 'failed',
+    created_at: row.createdAt.toISOString(),
+  }));
+  const newest = [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+  const legacy = chat.currentSessionId ?? '';
+  return {
+    bot_id: chat.agentName,
+    session_id: newest?.sessionId ?? legacy,
+    generation: 1,
+    // `session_id` names the legacy session itself when no worker exists: it is not repeated as an older one.
+    previous_session_ids: legacy ? [...(newest ? [legacy] : []), ...(await earlierChatSessions(db, chat.chatId, legacy))] : [],
+    chat_id: chat.chatId,
+    workers,
+    member_count: 1,
+  };
+}
+
+/** Running workers a chat open lists at most (the router caps them lower: `AGENT_CHAT_RUNNING_THREADS_MAX`). */
+const AGENT_CHAT_WORKERS_LISTED_RUNNING_MAX = 20;
 
 /** An open ask younger than this holds the chat's session; an older one no longer delays a rotation. */
 const OPEN_ASK_HOLD_MS = 24 * 60 * 60_000;
@@ -294,7 +351,7 @@ async function rotateAgentChat(
   // The switch failed after the create: the session is left as it is. A concurrent open with the same create key
   // can adopt it, and the next open reuses that key (the generation did not move), so it adopts it then.
   const moved = await switched;
-  const latest = moved?.row ?? (await loadChat(chat.chatId)) ?? chat;
+  const latest = (isDmRow(moved?.row) ? moved.row : null) ?? (await loadChat(chat.chatId)) ?? chat;
   // Lost the compare-and-set with a session of its own (a different create key): that session is not the chat.
   if (!moved && latest.currentSessionId !== sessionId) {
     await settleLostAgentChatCreate({ project, chatId: chat.chatId, sessionId, userId }, deps);

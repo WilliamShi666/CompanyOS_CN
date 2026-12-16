@@ -1,6 +1,6 @@
 /**
  * Integration test (real local DB, real routes, real git): Bot tasks v1 (flag
- * `kortix_bot`, projects/lib/agent-bots/tasks.ts).
+ * `kortix_v2_ux`, projects/lib/agent-bots/tasks.ts).
  *
  * People: OWNER (account owner), A and B (members with a grant on `ledger`).
  *
@@ -51,7 +51,7 @@ agents:
     tools: "*"
 `;
 
-const FLAGS = { experimental: { kortix_bot: true } };
+const FLAGS = { experimental: { kortix_v2_ux: true } };
 const ACCOUNT = crypto.randomUUID();
 const PROJECT = crypto.randomUUID();
 const FLAG_OFF_PROJECT = crypto.randomUUID();
@@ -445,5 +445,29 @@ describe('a chat reminder that fired', () => {
     });
     // The other person sees none of it.
     expect((await req('GET', '/bot-tasks?view=done', B)).body.tasks.filter((task: { kind: string }) => task.kind === 'reminder')).toEqual([]);
+  });
+});
+
+describe("a thread worker's reminder", () => {
+  test('lists under Scheduled for the chat owner only', async () => {
+    const [chat] = await db.select().from(agentChats).where(eq(agentChats.currentSessionId, chatSession));
+    const worker = crypto.randomUUID();
+    await insertSession(worker, A, null);
+    await db.insert(agentChatRuns).values({ chatId: chat!.chatId, sessionId: worker, trigger: 'thread', threadRootId: crypto.randomUUID(), title: 'Check the totals' });
+    const now = new Date();
+    const firstFireAt = new Date(now.getTime() + 60 * 60_000);
+    const spec = reminderSpec({
+      id: newReminderId(),
+      sessionId: worker,
+      agent: 'ledger',
+      draft: { prompt: 'Remind me about: the totals.', name: null, everySeconds: null, cron: null, timezone: 'UTC', firstFireAt },
+      now,
+    });
+    await insertSessionReminder({ projectId: PROJECT, spec, createdBy: A, firstFireAt, now });
+    const scheduled = await req('GET', '/bot-tasks?view=scheduled', A);
+    const reminders = scheduled.body.tasks.filter((task: { kind: string; session_id: string }) => task.kind === 'reminder' && task.session_id === worker);
+    expect(reminders).toHaveLength(1);
+    expect(reminders[0]).toMatchObject({ bot_id: 'ledger', status: 'scheduled', session_id: worker });
+    expect((await req('GET', '/bot-tasks?view=scheduled', B)).body.tasks.filter((task: { session_id: string }) => task.session_id === worker)).toEqual([]);
   });
 });

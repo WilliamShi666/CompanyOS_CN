@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { BotsPage } from '@kortix/ui/workspace/bots/bots-page';
 
 /**
- * /workspaces/[id]/bot — Kortix Bot (flag `kortix_bot`): the workspace's Bots.
+ * /workspaces/[id]/bot — Kortix Bot (flag `kortix_v2_ux`): the workspace's Bots.
  * The page renders the feature gate while the flag is off. One Bot is
  * /workspaces/[id]/bot/[botId].
  */

@@ -31,12 +31,14 @@ import Reanimated, {
 import { scheduleOnRN } from 'react-native-worklets';
 import { useColorScheme } from 'nativewind';
 import type { ReviewItem, ReviewVerdict } from '@kortix/sdk';
+import { useTranslation } from 'react-i18next';
 
 import { GlassButtons, LIQUID_GLASS_AVAILABLE } from '@/components/kortix/liquid-glass';
 import { SurfaceContext } from '@/components/kortix/surface-context';
 import { useToast } from '@/components/kortix/toast-provider';
 import { DetailRows } from '@/components/review/ReviewDetailSheet';
 import { ReviewBody } from '@/components/review/ReviewItemBody';
+import { RiskSignal } from '@/components/review/RiskSignal';
 import { REVIEW_KIND_ICONS } from '@/components/review/review-icons';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -53,7 +55,8 @@ import {
 import { useChangeRequestDiff, useChangeRequestMergePreview } from '@/lib/projects/hooks';
 import { reviewDetailRows } from '@/lib/review/review-detail';
 import { formatReviewAge, reviewItemTone, reviewKindLabel, reviewVerdictLabel } from '@/lib/review/review-meta';
-import { reviewSwipeVerdicts } from '@/lib/review/review-swipe';
+import { reviewSwipeVerdicts, swipeRightConfirms } from '@/lib/review/review-swipe';
+import { riskLevelKey, riskReasonLine } from '@/lib/review/review-risk';
 import type { ReviewedAccept } from '@/lib/review/review-verdict';
 import { useReviewedAccept } from '@/lib/review/use-review';
 import { THEME, withAlpha } from '@/lib/utils/theme';
@@ -111,6 +114,8 @@ interface ReviewSwipeDeckProps {
   ) => Promise<unknown> | void;
   /** Opens one item's detail sheet. */
   onOpen: (item: ReviewItem) => void;
+  /** A right swipe that asks first (`swipeRightConfirms`): the sheet's Merge confirm, without the sheet. */
+  onConfirmMerge: (item: ReviewItem) => void;
   /** A left swipe on a change or an output: the sheet asks what should change. */
   onSendBack: (item: ReviewItem) => void;
   /** Bottom inset: the pinned segment bar covers this much of the page. */
@@ -129,6 +134,7 @@ export function ReviewSwipeDeck({
   allows,
   onDecide,
   onOpen,
+  onConfirmMerge,
   onSendBack,
   bottomInset,
   onShowDone,
@@ -240,10 +246,15 @@ export function ReviewSwipeDeck({
       const sides = reviewSwipeVerdicts(item.kind);
       const verdict = dir === 'right' ? sides.right : sides.left;
       if (!verdict) return false;
+      // A high-risk or unrated merge asks first: the card stays, and the Merge confirm opens.
+      if (dir === 'right' && swipeRightConfirms(item)) {
+        onConfirmMerge(item);
+        return false;
+      }
       flyingRef.current = { item, verdict, reviewed: capture(item.id, verdict) };
       return true;
     },
-    [capture],
+    [capture, onConfirmMerge],
   );
 
   /**
@@ -308,6 +319,9 @@ export function ReviewSwipeDeck({
           yesLabel={yes ? reviewVerdictLabel(top.kind, yes) : null}
           noLabel={no ? reviewVerdictLabel(top.kind, no) : null}
           sendsBack={no === 'changes'}
+          // A high-risk or unrated merge asks first: a right swipe returns the card and opens the Merge confirm.
+          confirmsRight={yes === 'approve' && swipeRightConfirms(top)}
+          onConfirmRight={() => onConfirmMerge(top)}
           onSendBack={() => onSendBack(top)}
           canAnswer={allows(top, 'answer')}
           progress={progress}
@@ -446,13 +460,16 @@ const SwipeCard = React.forwardRef<
     onAccepted: (dir: Direction) => void;
     /** Left means "send it back": the card returns and the sheet asks what should change. */
     sendsBack: boolean;
+    /** Right asks first (a high-risk or unrated merge): the card returns and `onConfirmRight` runs. */
+    confirmsRight: boolean;
+    onConfirmRight: () => void;
     onSendBack: () => void;
     onSwiped: (dir: Direction) => void;
     onAnswer: (text: string | undefined) => void;
     onOpen: () => void;
   }
 >(function SwipeCard(
-  { projectId, item, yesLabel, noLabel, sendsBack, onSendBack, canAnswer, progress, onAccepted, onSwiped, onAnswer, onOpen },
+  { projectId, item, yesLabel, noLabel, sendsBack, confirmsRight, onConfirmRight, onSendBack, canAnswer, progress, onAccepted, onSwiped, onAnswer, onOpen },
   ref,
 ) {
   const { width } = useWindowDimensions();
@@ -522,6 +539,12 @@ const SwipeCard = React.forwardRef<
         scheduleOnRN(onSendBack);
         return;
       }
+      if (right && confirmsRight) {
+        tx.value = withSpring(0, { ...RETURN_SPRING, velocity: e.velocityX });
+        progress.value = withTiming(0, { duration: 160 });
+        scheduleOnRN(onConfirmRight);
+        return;
+      }
       if (right || left) {
         const dir: Direction = right ? 'right' : 'left';
         flying.value = true;
@@ -576,7 +599,9 @@ const SwipeCard = React.forwardRef<
           ...(canLeft ? [{ name: 'no', label: noLabel ?? '' }] : []),
         ]}
         onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === 'yes') {
+          if (event.nativeEvent.actionName === 'yes' && confirmsRight) {
+            onConfirmRight();
+          } else if (event.nativeEvent.actionName === 'yes') {
             onAccepted('right');
             fling('right', () => onSwiped('right'));
           } else if (event.nativeEvent.actionName === 'no' && sendsBack) {
@@ -662,8 +687,11 @@ function CardContent({
   onAnswer: (text: string | undefined) => void;
   onOpen: () => void;
 }) {
+  const { t } = useTranslation();
   const accent = THEME.accent[isDark ? 'dark' : 'light'];
   const tone = reviewItemTone(item.kind, item.status);
+  // A change reads its risk as the list does: signal bars, level, reason.
+  const riskReason = item.kind === 'change' ? riskReasonLine(item) : null;
   const tint = tone === 'muted' ? THEME[isDark ? 'dark' : 'light'].mutedForeground : accent[tone];
   // A change's diff and merge preview, as the detail sheet reads them (cached).
   const crId = item.kind === 'change' ? (item.detail.crId ?? null) : null;
@@ -701,7 +729,14 @@ function CardContent({
             {item.title}
           </Text>
           {item.summary ? <Text className="text-base leading-6 text-muted-foreground">{item.summary}</Text> : null}
-          {item.risk === 'high' ? (
+          {item.kind === 'change' ? (
+            <View className="flex-row items-center gap-1.5 pt-1">
+              <RiskSignal risk={item.risk} pending={item.status === 'needs_you'} />
+              <Text variant="muted" className="flex-1 text-[13px]">
+                {t(riskLevelKey(item.risk)) + (riskReason ? ` · ${t(riskReason.key, riskReason.values)}` : '')}
+              </Text>
+            </View>
+          ) : item.risk === 'high' ? (
             <View className="flex-row items-center gap-1.5 pt-1">
               <Icon as={WarningIcon} size={16} color={accent.orange} />
               <Text variant="muted" className="text-[13px]">

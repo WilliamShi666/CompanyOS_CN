@@ -38,7 +38,7 @@ export function AppCreate({
   className,
 }: {
   projectId: string;
-  /** The template tabs offered. With the `library` flag off, Apps only: one kind, no tab row. */
+  /** The template tabs offered. One kind shows no tab row. */
   kinds?: readonly AppCreateKind[];
   /** The template tab it opens on (`/apps/new?kind=slides` from an empty Slides tab). */
   initialKind?: AppCreateKind;

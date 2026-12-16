@@ -12,7 +12,7 @@ import {
   ModalHeader,
   ModalTitle,
 } from '../../../primitives/modal';
-import { errorToast, successToast } from '../../../primitives/toast';
+import { successToast } from '../../../primitives/toast';
 import {
   SharingPicker,
   intentToSelection,
@@ -24,7 +24,7 @@ import {
 import type { UiTranslator } from '../../../i18n';
 import { useTranslations } from '../../../i18n';
 import { useUiHostConfig } from '../../../providers/ui-provider';
-import { getSessionOversight, setProjectSessionSharing, type ProjectSession } from '@kortix/sdk';
+import { ApiError, getSessionOversight, setProjectSessionSharing, type ProjectSession } from '@kortix/sdk';
 import { sessionOversightQueryKey } from '../../../access/iam/session-oversight-card';
 import { ShieldCheckIcon } from '@phosphor-icons/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -103,6 +103,11 @@ export function ShareSessionModal({
 
   const queryClient = useQueryClient();
   const save = useMutation({
+    // Never queue an access change for reconnect or replay an unconfirmed write.
+    networkMode: 'always',
+    retry: false,
+    // The dialog renders the error beside Save instead of the host's default toast.
+    onError: () => {},
     mutationFn: () => {
       if (!isSharingComplete(sharing)) {
         throw new Error('Pick at least one member, or choose another option.');
@@ -116,9 +121,16 @@ export function ShareSessionModal({
       onSaved?.();
       onOpenChange(false);
     },
-    onError: (err: Error) =>
-      errorToast(err.message || tI18nHardcoded.raw('i18nComplete.text68d66e06fd0f')),
   });
+  const { reset: resetSave } = save;
+  useEffect(() => {
+    if (!open) resetSave();
+  }, [open, resetSave]);
+
+  // A lost response or a gateway timeout doesn't tell us if the write landed.
+  const unconfirmed =
+    save.error instanceof ApiError &&
+    (save.error.code === 'TIMEOUT' || save.error.status === undefined || save.error.status >= 500);
 
   const view = session
     ? sessionAccessView(session)
@@ -158,20 +170,22 @@ export function ShareSessionModal({
         </ModalHeader>
         <ModalBody className="max-h-[60vh] space-y-5 overflow-y-auto">
           {view.canEdit ? (
-            <SharingPicker
-              projectId={projectId}
-              value={sharing}
-              onChange={setSharing}
-              copy={
-                view.role === 'owner'
-                  ? SESSION_SHARING_COPY
-                  : delegateCopy(view.ownerLabel, tI18nComplete)
-              }
-              disabledModes={view.disabledModes}
-              renderMembers={(selection, change) => (
-                <SessionPeoplePicker projectId={projectId} session={session} value={selection} onChange={change} />
-              )}
-            />
+            <fieldset disabled={save.isPending || unconfirmed} className="min-w-0">
+              <SharingPicker
+                projectId={projectId}
+                value={sharing}
+                onChange={setSharing}
+                copy={
+                  view.role === 'owner'
+                    ? SESSION_SHARING_COPY
+                    : delegateCopy(view.ownerLabel, tI18nComplete)
+                }
+                disabledModes={view.disabledModes}
+                renderMembers={(selection, change) => (
+                  <SessionPeoplePicker projectId={projectId} session={session} value={selection} onChange={change} />
+                )}
+              />
+            </fieldset>
           ) : (
             // Read-only, not hidden: a person a session was shared with should
             // still be able to see who else is in it. Withholding that is what
@@ -185,8 +199,17 @@ export function ShareSessionModal({
               {tOversight.raw('shareDisclosure')}
             </BannerAlertDescription></BannerAlert>
           ) : null}
+          {save.error && (
+            <BannerAlert variant="destructive">
+              <BannerAlertDescription>
+                {unconfirmed
+                  ? tOversight.raw('shareSaveUnconfirmed')
+                  : save.error.message || tI18nHardcoded.raw('i18nComplete.text68d66e06fd0f')}
+              </BannerAlertDescription>
+            </BannerAlert>
+          )}
         </ModalBody>
-        <ModalFooter className="sm:justify-between">
+        <ModalFooter>
           <Button
             variant="outline"
             className="w-full sm:w-auto"
@@ -198,11 +221,11 @@ export function ShareSessionModal({
           {view.canEdit && (
             <Button
               onClick={() => save.mutate()}
-              disabled={save.isPending || !isSharingComplete(sharing) || blockedSelection}
+              disabled={!session || save.isPending || unconfirmed || !isSharingComplete(sharing) || blockedSelection}
               className="w-full sm:w-auto"
             >
               {save.isPending && <Loading />}
-              {tI18nHardcoded.raw('i18nComplete.text1509f561f241')}
+              {tI18nHardcoded.raw(save.isPending ? 'i18nComplete.text23e39291d613' : 'i18nComplete.text1509f561f241')}
             </Button>
           )}
         </ModalFooter>

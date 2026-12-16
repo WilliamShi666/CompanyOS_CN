@@ -65,7 +65,7 @@ const NOTHING_WITHHELD: ReadonlySet<FeatureFlagKey> = new Set();
 
 /**
  * The enabled flags, sorted. `withheld`: capability flags the session's agent
- * may not use (Bots, `kortix_bot`: connectors/kortix-agent/agent-capabilities.ts
+ * may not use (Bots, `kortix_v2_ux`: connectors/kortix-agent/agent-capabilities.ts
  * `withheldCapabilityFlags`); they are left out with everything they add.
  */
 export function featureFlagsEnvValue(metadata: unknown, withheld: ReadonlySet<FeatureFlagKey> = NOTHING_WITHHELD): string {
@@ -115,7 +115,7 @@ export function sessionBrowserSandboxEnv(metadata: unknown, withheld: ReadonlySe
 }
 
 /**
- * The box's flag env. `agentName`: the session's agent. With `kortix_bot` on
+ * The box's flag env. `agentName`: the session's agent. With `kortix_v2_ux` on
  * and a capability list on that agent (`agent_profiles.capabilities`), the
  * capability flags it does not hold are withheld; with the flag off no
  * profile is read and the env is the project's alone.

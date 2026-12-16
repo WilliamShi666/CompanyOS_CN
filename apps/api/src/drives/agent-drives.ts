@@ -31,7 +31,7 @@ export async function projectDriveAgents(projectId: string): Promise<string[]> {
 
 /**
  * The project's enabled primary agents (`primary: true`, "Show in sidebar"):
- * the agents that have their own folder (Bots, `kortix_bot`). The roster is
+ * the agents that have their own folder (Bots, `kortix_v2_ux`). The roster is
  * kept per manifest commit (`memoByCommit`): a mount plan reads it on every
  * boot and every mount pass. An unreadable manifest lists none (fails closed:
  * no agent folder mounts or reaches anyone).

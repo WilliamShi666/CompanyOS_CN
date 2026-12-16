@@ -104,4 +104,4 @@ async function exercise(cell: AuthorizationMatrixCell) {
 
 registerAuthorizationMatrix('sessions-chat-suggestions', {
   [OPERATION]: exercise,
-}, { metadata: { experimental: { kortix_bot: true } } });
+}, { metadata: { experimental: { kortix_v2_ux: true } } });

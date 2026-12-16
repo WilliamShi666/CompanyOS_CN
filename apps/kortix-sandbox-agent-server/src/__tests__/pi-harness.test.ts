@@ -32,6 +32,7 @@ import { Hono } from 'hono'
 import type { Config } from '@/lib/config/config'
 import type { PiConfigReleases } from '@/harness/pi/config-release'
 import { createPiControlService } from '@/harness/pi/control'
+import { createPiTurnService } from '@/harness/pi/turns'
 import { createProjectEnvStore } from '@/services/sandbox-env/project-env'
 import { createEnvRouter } from '@/routes/kortix/env'
 import { expandCommandTemplate, type PiRuntimeHooks } from '@/harness/pi/runtime'
@@ -7146,6 +7147,142 @@ describe('session-log actions (runtime.actions.v1)', () => {
     expect((await call(r, '/log?thread=ses_missing', undefined, 'GET')).status).toBe(404)
     expect((await call(r, `/log/blobs/${'0'.repeat(64)}`, undefined, 'GET')).status).toBe(404)
     expect((await call(r, '/log/blobs/not-a-digest', undefined, 'GET')).status).toBe(400)
+  })
+
+  test('a root log page never materializes retained children and a failed tail proof takes one snapshot', async () => {
+    const r = await boot({ script: [
+      { tool: 'task', args: { description: 'helper', prompt: 'answer', subagent_type: 'general' } },
+      { text: 'child answer' }, { text: 'parent answer' },
+      { text: 'later answer' }, { text: 'latest answer' },
+    ] })
+    await promptAndSettle(r, 'start')
+    await promptAndSettle(r, 'later')
+    await promptAndSettle(r, 'latest')
+    const rt = r.service.runtime()!
+    const child = rt.childSession((await children(r))[0]!.id)!
+    const snapshot = rt.sessionLogSnapshot()!
+    const full = piSessionLog(snapshot, { hashes: false }).log
+    const traversed = spyOn(snapshot.children[0]!.agentMessages, 'map')
+    const materialized = spyOn(child.transcript, 'all')
+    const snapshots = spyOn(rt, 'sessionLogSnapshot')
+    try {
+      const page = await call(r, '/log?limit=1', undefined, 'GET').then((res) => res.json()) as LogPage & { threads: unknown[] }
+      expect(page.messages).toEqual(full.threads[0]!.messages.filter((m) => m.kind !== 'context').slice(-1))
+      expect(page.threads).toEqual(full.threads.map(({ messages: _messages, ...head }) => head))
+      expect(page.has_more).toBe(true)
+      expect(materialized).not.toHaveBeenCalled()
+      expect(traversed).not.toHaveBeenCalled()
+      expect(snapshots).toHaveBeenCalledTimes(1)
+    } finally {
+      materialized.mockRestore()
+      traversed.mockRestore()
+      snapshots.mockRestore()
+    }
+  })
+
+  test('ordinary child-free pages retain the tail fast path', async () => {
+    const r = await boot({ script: [{ text: 'one' }, { text: 'two' }, { text: 'three' }] })
+    for (const text of ['first', 'second', 'third']) await promptAndSettle(r, text)
+    const rt = r.service.runtime()!
+    const full = piSessionLog(rt.sessionLogSnapshot()!, { hashes: false }).log
+    const manager: import('@earendil-works/pi-coding-agent').SessionManager = Reflect.get(rt, 'pi').session.sessionManager
+    const old = manager.getEntries().find((e) => e.type === 'message' && e.message.role === 'user')!
+    if (old.type !== 'message' || old.message.role !== 'user') throw new Error('missing native user message')
+    const content = old.message.content
+    let reads = 0
+    Object.defineProperty(old.message, 'content', { configurable: true, get() { reads++; return content } })
+    const snapshots = spyOn(rt, 'sessionLogSnapshot')
+    try {
+      const page = await call(r, '/log?limit=1', undefined, 'GET').then((res) => res.json()) as LogPage
+      expect(page.messages).toEqual(full.threads[0]!.messages.slice(-1))
+      expect(page.has_more).toBe(true)
+      expect(reads).toBe(0)
+      expect(snapshots).toHaveBeenCalledTimes(1)
+    } finally {
+      Object.defineProperty(old.message, 'content', { configurable: true, value: content, writable: true })
+      snapshots.mockRestore()
+    }
+  })
+
+  test('each request sees a live child and fresh root entries without changing full exports', async () => {
+    const r = await boot({ script: [
+      { tool: 'task', args: { description: 'live helper', prompt: 'answer', subagent_type: 'general' } },
+      { tool: 'bash', args: { command: 'echo child step' } }, { hold: 'child still running' },
+    ] })
+    const rt = r.service.runtime()!
+    expect((await prompt(r, rt.rootId, { parts: [{ type: 'text', text: 'start helper' }] })).status).toBe(204)
+    await waitFor(() => rt.childSessions().some((c) => {
+      const child = rt.childSession(String(c.id))!
+      return child.transcript.all().some((m) => m.parts.some((p) => p.type === 'text' && p.text.includes('child still running')))
+    }))
+    const id = String(rt.childSessions()[0]!.id)
+    const child = rt.childSession(id)!
+    const check = async () => {
+      const before = piSessionLog(rt.sessionLogSnapshot()!)
+      const materialized = spyOn(child.transcript, 'all')
+      try {
+        const root = await call(r, '/log?limit=40', undefined, 'GET').then((res) => res.json()) as LogPage
+        expect(root.messages).toEqual(before.log.threads[0]!.messages.filter((m) => m.kind !== 'context'))
+        expect(materialized).not.toHaveBeenCalled()
+      } finally { materialized.mockRestore() }
+      const page = await call(r, `/log?thread=${id}&include=context`, undefined, 'GET').then((res) => res.json()) as LogPage
+      expect(page.messages).toEqual(before.log.threads[1]!.messages)
+      const after = piSessionLog(rt.sessionLogSnapshot()!)
+      expect(after).toEqual(before)
+      for (const m of page.messages.filter((m) => m.kind !== 'context')) expect(rt.sessionLogLive(id, m.message_id)?.seq).toBe(m.seq)
+      return before.log
+    }
+    const before = await check()
+    const manager: import('@earendil-works/pi-coding-agent').SessionManager = Reflect.get(rt, 'pi').session.sessionManager
+    manager.appendMessage({ role: 'user', content: 'fresh native root entry', timestamp: Date.now() })
+    const after = await check()
+    expect(after.threads[0]!.messages.length).toBe(before.threads[0]!.messages.length + 1)
+    expect(after.threads[1]!.messages).toEqual(before.threads[1]!.messages)
+  })
+
+  test('scoped native pages equal full exports through compaction, branching, missing spawns and fresh edits', async () => {
+    const log = JSON.parse(readFileSync(join(import.meta.dir, '../../../../packages/api-contract/src/__tests__/fixtures/session-log/pi.v2.json'), 'utf8')) as import('@kortix/api-contract/session-log').SessionLog
+    const workspace = mkdtempSync(join(tmpdir(), 'pi-harness-'))
+    await restorePiSessionLog(log, { stateDir: join(workspace, '.state'), sessionId: log.session_id, cwd: workspace })
+    const r = await boot({ workspace, script: [{ text: 'fresh root reply' }], env: { KORTIX_SESSION_ID: log.session_id } })
+    const rt = r.service.runtime()!
+    const turns = createPiTurnService(() => rt)
+    const check = async () => {
+      const full = piSessionLog(rt.sessionLogSnapshot()!, { hashes: false }).log
+      const { threads, ...session } = full
+      for (const id of [...threads.map((t) => t.thread_id), 'ses_missing']) {
+        for (const limit of [0, 1, 40]) for (const includeContext of [false, true]) {
+          for (const cursor of [{ afterSeq: null, beforeSeq: null }, { afterSeq: 3, beforeSeq: null }, { afterSeq: null, beforeSeq: 8 }]) {
+            const actual = await turns.readLog({ threadId: id, limit, includeContext, ...cursor })
+            const thread = threads.find((t) => t.thread_id === id)
+            if (!thread) {
+              expect(actual).toEqual({ status: 404, body: { error: 'unknown thread' } })
+              continue
+            }
+            const shown = thread.messages.filter((m) => includeContext || m.kind !== 'context').sort((a, b) => a.seq - b.seq)
+            const window = shown.filter((m) => cursor.afterSeq !== null ? m.seq > cursor.afterSeq : cursor.beforeSeq === null || m.seq < cursor.beforeSeq)
+            const messages = cursor.afterSeq !== null ? window.slice(0, limit) : window.slice(-limit)
+            expect(actual).toEqual({ status: 200, body: {
+              session, generation: 0, threads: threads.map(({ messages: _messages, ...head }) => head),
+              thread_id: id, messages, has_more: window.length > limit,
+            } })
+          }
+        }
+      }
+      return full
+    }
+    const before = await check()
+    await promptAndSettle(r, 'fresh root edit')
+    const after = await check()
+    expect(after.threads[0]!.messages.length).toBeGreaterThan(before.threads[0]!.messages.length)
+    const manager: import('@earendil-works/pi-coding-agent').SessionManager = Reflect.get(rt, 'pi').session.sessionManager
+    const entries = manager.getEntries()
+    const first = entries.find((e) => e.type === 'message')!
+    manager.branch(first.id)
+    manager.appendMessage({ role: 'user', content: 'new branch without child spawn', timestamp: Date.now() })
+    const branched = await check()
+    expect(branched.threads[1]!.spawned_by).toBeNull()
+    expect(branched.threads[1]!.messages).toEqual(after.threads[1]!.messages)
   })
 
   test('GET /log answers a whole page; a prompt queued behind a running turn is in the log from admission, then at its real seq', async () => {

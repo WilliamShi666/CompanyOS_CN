@@ -5,6 +5,7 @@ import {
   botIdForAgentChat,
   botRowSignal,
   chatSidebarLayout,
+  sidebarShowsSessionList,
   tasksNavCount,
   botRowPreview,
   botsInTab,
@@ -173,12 +174,20 @@ describe('ownBotCount', () => {
   });
 });
 
-describe('sidebar layout by kortix_bot', () => {
-  test('chat layout: only with chat on and kortix_bot off', () => {
+describe('sidebar layout by kortix_v2_ux', () => {
+  test('chat layout: only with chat on and kortix_v2_ux off', () => {
     expect(chatSidebarLayout({ chat: true, kortixBot: false })).toBe(true);
     expect(chatSidebarLayout({ chat: true, kortixBot: true })).toBe(false);
     expect(chatSidebarLayout({ chat: false, kortixBot: false })).toBe(false);
     expect(chatSidebarLayout({ chat: false, kortixBot: true })).toBe(false);
+  });
+});
+
+describe('sidebarShowsSessionList', () => {
+  test('flag off lists sessions; flag on or still loading does not', () => {
+    expect(sidebarShowsSessionList({ kortixBot: false, kortixBotLoading: false })).toBe(true);
+    expect(sidebarShowsSessionList({ kortixBot: true, kortixBotLoading: false })).toBe(false);
+    expect(sidebarShowsSessionList({ kortixBot: false, kortixBotLoading: true })).toBe(false);
   });
 });
 

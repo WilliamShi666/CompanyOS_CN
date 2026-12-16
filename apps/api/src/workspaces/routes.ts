@@ -250,7 +250,7 @@ export function registerWorkspaceRootRoutes(): void {
                 icon: z.string().optional().openapi({ description: 'Icon name. null clears it.' }),
                 icon_glyph: z.string().optional().openapi({ description: 'Icon glyph. null clears it.' }),
                 default_branch: z.string().optional().openapi({ description: 'New default branch: a branch name. A session branch or a commit id answers 400 DEFAULT_BRANCH_INVALID.' }),
-                manifest_path: z.string().optional().openapi({ description: 'New manifest path. A path that starts with "/", holds "\\", a control character or "..", ends with "/", has an empty or "." segment, or is inside a config folder (agents/, skills/, …) answers 400 manifest_path_invalid. Changing it needs every manifest write permission: the first one missing answers 403 with that action.' }),
+                manifest_path: z.string().optional().openapi({ description: 'New manifest path. A path that starts with "/", holds "\\", a control character or "..", ends with "/", has an empty or "." segment, or is inside a config folder (agents/, skills/, …) answers 400 manifest_path_invalid. With path_access on, a path in any folder (one with "/") answers the same 400: the root manifest stays at the top of the repository, where Files shows it at /Config/<file>. Changing it needs every manifest write permission: the first one missing answers 403 with that action.' }),
                 secret_default_strategy: z.enum(['runtime', 'egress', 'broker', 'denied']).optional().openapi({
                   description: 'How a secret with no strategy of its own reaches a session.',
                 }),

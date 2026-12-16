@@ -1,6 +1,6 @@
 /**
  * Integration test (real local DB): a Bot chat's session reads the chat's
- * earlier sessions (Bots v1, flag `kortix_bot`).
+ * earlier sessions (Bots v1, flag `kortix_v2_ux`).
  *
  * A chat rotates onto a new session and tells it to read the sessions it
  * replaced (`kortix sessions log <id>`, agent-bots/chat-note.ts). Those
@@ -62,7 +62,7 @@ beforeAll(async () => {
   await db.insert(accounts).values({ accountId: ACCOUNT, name: 'bot-chat-history-read-test' });
   [projectRow] = (await db
     .insert(projects)
-    .values({ projectId: PROJECT, accountId: ACCOUNT, name: 'p', repoUrl: 'https://example.com/p.git', metadata: { experimental: { kortix_bot: true } } })
+    .values({ projectId: PROJECT, accountId: ACCOUNT, name: 'p', repoUrl: 'https://example.com/p.git', metadata: { experimental: { kortix_v2_ux: true } } })
     .returning()) as ProjectRow[];
   for (const name of ['gen1', 'gen2', 'gen3', 'child', 'other']) {
     await db.insert(projectSessions).values({

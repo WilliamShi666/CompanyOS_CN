@@ -131,6 +131,24 @@ const accessResult = (summary: AgentSplitAccessSummary | undefined, hash: string
 });
 
 /**
+ * Decision AD81: with `path_access` on, Files shows the config at `/Config`
+ * path for path, with its agents at `/Config/agents` and its skills at
+ * `/Config/skills`. A root manifest in a folder (`config/kortix.yaml`) keeps
+ * its agents and skills beside it, where those paths would name other
+ * folders, so the switch refuses it (409 `path_access_root_in_folder`) before
+ * anything is written. Move the manifest, its agents and its skills to the
+ * top of the repository first.
+ */
+function refuseRootInFolder(rootPath: string): void {
+  if (!rootPath.includes('/')) return;
+  throw new AgentSplitRefusedError(
+    'path_access_root_in_folder',
+    409,
+    `The root manifest of this workspace is ${rootPath}, in a folder. With path_access on, Files shows the config at /Config path for path, so the manifest, agents/ and skills/ must be at the top of the repository. Move them there, then turn path_access on.`,
+  );
+}
+
+/**
  * Move every agent of `project` into its own file. `project` is the row as it
  * reads after the flag write (its `metadata`): the switch that turns
  * `config_volume` on in the same breath serves the volume only then.
@@ -148,6 +166,7 @@ export async function splitAgentsForPathAccess(project: ProjectRow): Promise<Age
     const reader = await configReaderAt(project, head, { gitAuth: 'none' });
     await refuseContentDeclarations(reader);
     const input = { ...(await readSplitInput(reader)), access: await loadSplitAccess(project.projectId) };
+    refuseRootInFolder(input.rootPath);
     refuseMisfiledAgents(input);
     const plan = planAgentSplit(input);
     if (plan.status === 'refused') throw new AgentSplitRefusedError(plan.code, plan.httpStatus, plan.error, plan.detail);

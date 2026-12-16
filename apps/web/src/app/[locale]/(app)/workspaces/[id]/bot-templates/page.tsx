@@ -6,7 +6,7 @@ import { BotTemplatesPage } from '@kortix/ui/workspace/bots/bots-page';
 
 /**
  * /workspaces/[id]/bot-templates — the Bot template library (flag
- * `kortix_bot`). Its own segment, so no template path reads as a Bot id under
+ * `kortix_v2_ux`). Its own segment, so no template path reads as a Bot id under
  * /workspaces/[id]/bot/[botId]. The page renders the feature gate while the
  * flag is off.
  */

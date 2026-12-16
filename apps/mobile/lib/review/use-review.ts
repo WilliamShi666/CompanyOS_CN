@@ -258,7 +258,7 @@ export function runReviewVerdictCall(projectId: string, plan: ReviewVerdictCall)
       // which a read inside the confirm or Undo window may have moved.
       return mergeChangeRequest(projectId, plan.changeRequestId, { expectedRevision: plan.expectedRevision });
     case 'close':
-      return closeChangeRequest(projectId, plan.changeRequestId);
+      return closeChangeRequest(projectId, plan.changeRequestId, plan.input);
     case 'request_changes':
       return requestChangesOnChangeRequest(projectId, plan.changeRequestId, plan.feedback);
     case 'resolve_approval':
@@ -273,7 +273,11 @@ export function runReviewVerdictCall(projectId: string, plan: ReviewVerdictCall)
  */
 export function useReviewVerdict(
   projectId: string,
-  options: { onSuccess?: (input: ReviewVerdictInput) => void; onError?: (error: unknown) => void } = {},
+  options: {
+    onSuccess?: (input: ReviewVerdictInput) => void;
+    /** `input.plan.call` names the call that failed: a merge maps its code (`merge-error.ts`). */
+    onError?: (error: unknown, input: ReviewVerdictInput) => void;
+  } = {},
 ) {
   const queryClient = useQueryClient();
   const { onSuccess, onError } = options;
@@ -292,7 +296,7 @@ export function useReviewVerdict(
         withReviewItemStatus(old, itemId, status),
       );
     },
-    onError: (error) => onError?.(error),
+    onError: (error, input) => onError?.(error, input),
     onSettled: (_data, error, { plan }) => {
       invalidateReviewItems(queryClient, projectId);
       if (plan.call === 'merge' || plan.call === 'close' || plan.call === 'request_changes') {

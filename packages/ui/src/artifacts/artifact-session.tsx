@@ -9,6 +9,7 @@ import { useLocalizedUiCatalog } from '../i18n/ui-catalog/use-localized-ui-catal
 import { Button } from '../primitives/button';
 import Hint from '../primitives/hint';
 import { KIND_GLYPH, artifactKindOf } from '../primitives/kind-glyphs';
+import { cn } from '../lib/utils';
 import { Skeleton } from '../primitives/skeleton';
 import { useUiComponents, useUiRouter } from '../providers/ui-provider';
 import { ArtifactFileThumbnail, ArtifactFileView } from './artifact-file-view';
@@ -101,21 +102,61 @@ export function ShowArtifactCard({ url, fallback }: { url: string; fallback: Rea
       data-testid="show-artifact-card"
       className="bg-muted relative block aspect-[16/9] w-full overflow-hidden"
     >
-      {artifact?.type === 'file' && artifact.entry ? (
-        <ArtifactFileThumbnail viewUrl={artifact.src} entry={artifact.entry} revision={artifact.revision} className="absolute inset-0" />
-      ) : artifact ? (
-        <ArtifactFrame
-          preview
-          // Its own frame: the chat card keeps its preview while the panel shows the artifact.
-          frameKey={`${artifact.frameKey}:chat`}
-          src={artifact.src}
-          title={artifact.title}
-          stage={artifact.kind === 'slides' ? SLIDE_STAGE : undefined}
-          className="pointer-events-none absolute top-0 left-0 h-[400%] w-[400%] origin-top-left scale-25 border-0"
-        />
-      ) : (
-        <Skeleton className="absolute inset-0 rounded-none" />
+      <ArtifactThumb artifact={artifact} />
+    </a>
+  );
+}
+
+/** The artifact's live first page at card size, inert; a skeleton while it loads. */
+function ArtifactThumb({ artifact }: { artifact: ShownArtifact | null }) {
+  if (artifact?.type === 'file' && artifact.entry)
+    return <ArtifactFileThumbnail viewUrl={artifact.src} entry={artifact.entry} revision={artifact.revision} className="absolute inset-0" />;
+  if (!artifact) return <Skeleton className="absolute inset-0 rounded-none" />;
+  return (
+    <ArtifactFrame
+      preview
+      // Its own frame: the chat card keeps its preview while the panel shows the artifact.
+      frameKey={`${artifact.frameKey}:chat`}
+      src={artifact.src}
+      title={artifact.title}
+      stage={artifact.kind === 'slides' ? SLIDE_STAGE : undefined}
+      className="pointer-events-none absolute top-0 left-0 h-[400%] w-[400%] origin-top-left scale-25 border-0"
+    />
+  );
+}
+
+/**
+ * An artifact a chat message hands over or links to, under its text: the
+ * live first page (16:9), then the kind glyph and the title. It is a link to
+ * the artifact, as the session's show card is: the web app's link
+ * interceptor opens it in a session's panel, and anywhere else it opens the
+ * Artifacts viewer in a new tab. An artifact the viewer cannot open draws
+ * nothing: the message's text keeps its link.
+ */
+export function ArtifactChatCard({ url, className }: { url: string; className?: string }) {
+  const { artifact, failed } = useShownArtifact(url);
+  if (failed) return null;
+  const Glyph = KIND_GLYPH[artifact ? artifactKindOf(artifact) : 'doc'];
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={artifact?.title}
+      data-testid="chat-artifact-card"
+      className={cn(
+        'bg-background hover:bg-hover focus-visible:ring-ring flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border outline-none focus-visible:ring-2', // audit:allow a chat card, the radius of the file card beside it (BotFileCard)
+        'transition-colors duration-(--duration-fast) ease-out',
+        className,
       )}
+    >
+      <span className="bg-muted relative block aspect-[16/9] w-full overflow-hidden">
+        <ArtifactThumb artifact={artifact} />
+      </span>
+      <span className="flex min-w-0 items-center gap-2 border-t px-3 py-2.5">
+        {artifact ? <Glyph className="size-4 shrink-0" /> : <Skeleton className="size-4 shrink-0" />}
+        {artifact ? <span className="text-foreground min-w-0 truncate text-sm">{artifact.title}</span> : <Skeleton className="h-3.5 w-32" />}
+      </span>
     </a>
   );
 }

@@ -42,6 +42,8 @@ const messages = {
 function render(props?: {
   noAccessibleAgents?: boolean;
   agents?: Agent[];
+  /** A host that takes no device files (`hideUpload`): no attach handler. */
+  noUpload?: boolean;
 }): string {
   return renderToStaticMarkup(
     <IntlTestProvider messages={messages} onError={noop}>
@@ -54,7 +56,7 @@ function render(props?: {
       >
         <TooltipProvider>
           <ComposerUnderbar
-            onAttachClick={noop}
+            onAttachClick={props?.noUpload ? undefined : noop}
             agents={props?.agents ?? []}
             selectedAgent={props?.agents?.[0]?.name ?? null}
             noAccessibleAgents={props?.noAccessibleAgents}
@@ -132,6 +134,11 @@ describe('ComposerUnderbar — the attach control lives here, not in the card', 
     // `handleAttachClick` in composer.tsx opens the hidden <input type=file>;
     // this button is now its ONLY trigger outside drag-and-drop and paste.
     expect(render()).toContain('aria-label="Attach files"');
+  });
+
+  test('a host that takes no device files gets no attach button', () => {
+    // An Agent chat sends Drive files only: an upload control there could only fail on Send.
+    expect(render({ noUpload: true })).not.toContain('aria-label="Attach files"');
   });
 
   test('the row splits its two ends — brought-to-the-message left, cost right', () => {

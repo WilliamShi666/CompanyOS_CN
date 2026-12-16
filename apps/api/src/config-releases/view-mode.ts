@@ -6,8 +6,8 @@
  * config rule into config grants, then writes the project marker
  * `path_access_seed = { version, at }` (`pathAccessSeedOf`). Before it, an
  * agent has no grant that says what it reads, and a view built from the live
- * rule's floor would be the whole tree (trap T12: `KORTIX_PATH_ACCESS=on`
- * seeds nothing). So an unseeded workspace runs as with the flag off: today's
+ * rule's floor would be the whole tree (trap T12: a flag that resolves on
+ * without the switch seeds nothing). So an unseeded workspace runs as with the flag off: today's
  * variants, today's repository access, no agent switch refusal.
  *
  * Pure: both terms come from the project row's metadata, with no query. The

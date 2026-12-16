@@ -1,5 +1,5 @@
 /**
- * Agents' own folders (Bots v1, flag `kortix_bot`): the database side of
+ * Agents' own folders (Bots v1, flag `kortix_v2_ux`): the database side of
  * `/Agents/<agent>`, mounted read-write at /drives/agent. The decisions are
  * pure and live in ./folders.ts (`agentFolderOwner`, `agentFolderGrants`).
  *
@@ -13,7 +13,7 @@
  * - A person reads the folder of each primary agent they may run, and writes
  *   it when they own the agent (Personal Bot) or may write agents.
  *
- * Every function here runs only with `kortix_bot` on; the callers check it, so
+ * Every function here runs only with `kortix_v2_ux` on; the callers check it, so
  * with the flag off none of these queries runs.
  */
 import { schema } from '@kortix/db';
@@ -60,7 +60,8 @@ async function sessionChain(projectId: string, sessionId: string): Promise<Chain
     )
     SELECT c.depth, c.agent_name, c.account_id, c.created_by,
            COALESCE(
-             (SELECT ch.agent_name FROM kortix.agent_chat_runs r JOIN kortix.agent_chats ch ON ch.chat_id = r.chat_id
+             -- A channel's run names its own agent; a 1:1 runs the chat's.
+             (SELECT COALESCE(ch.agent_name, r.agent_name) FROM kortix.agent_chat_runs r JOIN kortix.agent_chats ch ON ch.chat_id = r.chat_id
                WHERE r.session_id = c.session_id AND ch.project_id = c.project_id LIMIT 1),
              (SELECT ch.agent_name FROM kortix.agent_chats ch
                WHERE ch.current_session_id = c.session_id AND ch.project_id = c.project_id LIMIT 1)
@@ -88,7 +89,7 @@ async function agentsWithDriveOff(projectId: string, agentNames: readonly string
 
 /**
  * The agent folder a session mounts at /drives/agent (`agentFolderOwner`), or
- * null. The caller checks `kortix_bot`. An unknown session mounts none. The
+ * null. The caller checks `kortix_v2_ux`. An unknown session mounts none. The
  * session's person (`created_by`) must still be able to run the agent now:
  * both the mount plan and a session token's Drive grant read this answer.
  */
@@ -115,7 +116,7 @@ async function personMayRunAgent(projectId: string, accountId: string, userId: s
 
 /**
  * The folder a new root session of `agentName` mounts at /drives/agent (the
- * agent page's mount plan), or null. The caller checks `kortix_bot`.
+ * agent page's mount plan), or null. The caller checks `kortix_v2_ux`.
  */
 export async function agentOwnFolder(projectId: string, agentName: string): Promise<string | null> {
   const primary = await projectPrimaryAgents(projectId);
@@ -126,7 +127,7 @@ export async function agentOwnFolder(projectId: string, agentName: string): Prom
 
 /**
  * A person's computed grants on agents' own folders (`agentFolderGrants`).
- * The caller checks `kortix_bot` and leaves admins out (they manage every
+ * The caller checks `kortix_v2_ux` and leaves admins out (they manage every
  * folder). `usable` and `mayWriteAgents` are asked only when the project has
  * a primary agent.
  */
@@ -199,7 +200,7 @@ export async function onAgentDriveSwitch(projectId: string, agentName: string): 
 
 /**
  * Follow a change of the grants on agent `agentName` (the agent share dialog,
- * the Access dialog, a Bot's visibility): with `kortix_bot` on and a primary
+ * the Access dialog, a Bot's visibility): with `kortix_v2_ux` on and a primary
  * agent, running sessions attach or detach /drives/agent now
  * (`onAgentDriveSwitch`), so a person whose grant was taken away loses the
  * folder in the boxes already running. Never throws: a grant write never fails
@@ -209,7 +210,7 @@ export async function onAgentGrantChange(projectId: string | null | undefined, a
   if (!projectId || !agentName) return 0;
   try {
     const [row] = await db.select({ metadata: projectsView.metadata }).from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
-    if (!row || !resolveFeatureFlag(row.metadata, 'kortix_bot')) return 0;
+    if (!row || !resolveFeatureFlag(row.metadata, 'kortix_v2_ux')) return 0;
     if (!agentFolderEligible(agentName, await projectPrimaryAgents(projectId))) return 0;
     return await onAgentDriveSwitch(projectId, agentName);
   } catch (err) {

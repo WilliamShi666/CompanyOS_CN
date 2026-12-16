@@ -1,5 +1,5 @@
 /**
- * Names the Bot service (flag `kortix_bot`) shares with the session create
+ * Names the Bot service (flag `kortix_v2_ux`) shares with the session create
  * path. Kept apart from the service so `session-create.ts` imports no
  * session-lifecycle code through it (the same split as `space-watch/keys.ts`).
  */

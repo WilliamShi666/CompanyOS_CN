@@ -662,6 +662,7 @@ export async function setWorkspaceSessionSharing(
     await backendApi.put<ProjectSession>(
       `/workspaces/${projectId}/sessions/${sessionId}/sharing`,
       intent,
+      { deadlineCoversBody: true, showErrors: false },
     ),
   );
 }

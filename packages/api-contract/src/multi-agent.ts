@@ -266,7 +266,7 @@ export type WorkflowControlBody = z.infer<typeof WorkflowControlBodySchema>;
 /** Agents in one run above which the card warns "Large workflow". */
 export const WORKFLOW_LARGE_AGENT_COUNT = 25;
 
-// ── A Kortix Bot task's plan (`update_plan`, flag `kortix_bot`) ─────────────
+// ── A Kortix Bot task's plan (`update_plan`, flag `kortix_v2_ux`) ─────────────
 
 /** One step of a Bot task's plan. `in_progress` marks the step the task works on now. */
 export const BotRunStepStatusSchema = z.enum(['pending', 'in_progress', 'completed']);

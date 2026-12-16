@@ -40,9 +40,9 @@ export const RAIL_HINT_OFFSET = 10;
  * window's left edge beside the sidebar panel, on screen whether the panel is
  * open or not.
  *
- * Top: Home (the panel's sessions), Tasks (`kortix_bot`: an orange corner dot
+ * Top: Home (the panel's sessions), Tasks (`kortix_v2_ux`: an orange corner dot
  * while a task needs the viewer or is ready for review, the count in its
- * hint), Bots (`kortix_bot`, no dot; on a Bot's page that Bot's mark sits
+ * hint), Bots (`kortix_v2_ux`, no dot; on a Bot's page that Bot's mark sits
  * right under it), Search (the command palette), Spaces
  * (`session_groups`), the pages pinned from More (each More row has a pin;
  * kept per workspace in this browser; right-click or double-click one to hide
@@ -99,8 +99,8 @@ export function ProjectRail({
   const groupsOn = useFeatureFlag(projectId, 'session_groups').enabled;
   const spacesHref = groupsOn ? (uiRoutes().sessionSpaces?.(projectId) ?? null) : null;
   const onSpaces = !!spacesHref && !!pathname && (pathname === spacesHref || pathname.startsWith(`${spacesHref}/`));
-  // Kortix Bot (`kortix_bot`): bots work in the background and bring back a result. One page, under Home.
-  const botOn = useFeatureFlag(projectId, 'kortix_bot').enabled;
+  // Kortix Bot (`kortix_v2_ux`): bots work in the background and bring back a result. One page, under Home.
+  const botOn = useFeatureFlag(projectId, 'kortix_v2_ux').enabled;
   const botHref = botOn ? (uiRoutes().bots?.(projectId) ?? null) : null;
   // The template library is part of Bots: the rail keeps Bots current there.
   const botTemplatesHref = botOn ? (uiRoutes().botTemplates?.(projectId) ?? null) : null;
@@ -178,9 +178,7 @@ export function ProjectRail({
       >
         <Home />
       </RailButton>
-      {/* Bots on: Tasks above Bots. Tasks carries the dot while a task waits on the person;
-          Bots carries none (a Bot row shows only unread or working, in the panel). */}
-      <RailTasksButton projectId={projectId} />
+      {/* Bots on: the Bots row carries no dot (a Bot row shows only unread or working, in the panel). */}
       {botHref ? (
         <RailButton label={tRail('bot')} href={botHref} current={onBot} {...hoverShows('bots')}>
           <RobotIcon />
@@ -362,7 +360,7 @@ export function RailButton({
 }
 
 /**
- * The rail's Tasks button (`kortix_bot`): the caller's Bot tasks, with a 6px
+ * The rail's Tasks button (`kortix_v2_ux`): the caller's Bot tasks, with a 6px
  * corner dot while any of them needs the person or is ready for review
  * (`tasksNavCount`); the count is in its name. Shared by the icon rail and
  * the agent rail. Nothing while the flag is off.

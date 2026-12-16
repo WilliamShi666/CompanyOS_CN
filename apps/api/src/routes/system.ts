@@ -124,7 +124,9 @@ app.openapi(
 //      that read stays out, and the ALB replaces it after 3 failed checks.
 //   3. After that, every check also runs SELECT 1 through the request pool
 //      (replica/pool-probe.ts): a task whose pool cannot get a connection
-//      answers 503 and the ALB stops routing to it.
+//      answers 503 and the ALB stops routing to it. A pool that is busy but
+//      still completes statements stays in: replacing busy tasks under load
+//      only removes capacity (prod, 2026-12-15).
 //   4. On SIGTERM/SIGINT → draining flag is set → returns 503 (ALB deregisters
 //      the old task, giving in-flight requests time to complete within the
 //      deregistration_delay window).
@@ -145,7 +147,7 @@ const readinessHandler = async (c: any) => {
     return c.json({ status: 'starting', reason: 'no logged-in read has gone through yet' }, 503);
   }
   // Every check: a task that lost its database connections and cannot open
-  // new ones must leave the load balancer (replica/pool-probe.ts).
+  // new ones must leave the load balancer; a busy one stays (replica/pool-probe.ts).
   if (config.DATABASE_URL && !(await poolAnswers())) {
     return c.json({ status: 'unavailable', reason: 'the database pool did not answer' }, 503);
   }

@@ -261,3 +261,39 @@
 .kortix-composer-editor .kortix-chip-tip::after {
   display: none;
 }
+
+/* One shimmer for a whole loading view (Review): a single highlight anchored
+   to the viewport crosses every placeholder at the same speed, so a wide bar
+   and a short label shimmer as one band. Put .kx-skeleton-group on one
+   ancestor of every .kx-skeleton. Reduced motion: solid and still. */
+@property --kx-shimmer-x {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
+.kx-skeleton {
+  --kx-sk: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --kx-sk-hi: color-mix(in oklab, var(--foreground) 13%, transparent);
+  background: var(--kx-sk);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kx-skeleton-group {
+    animation: kx-shimmer 1.6s linear infinite;
+  }
+
+  .kx-skeleton-group .kx-skeleton {
+    background: linear-gradient(100deg, var(--kx-sk) 44%, var(--kx-sk-hi) 50%, var(--kx-sk) 56%)
+      var(--kx-shimmer-x) 0 / 100vw 100% fixed;
+  }
+}
+
+@keyframes kx-shimmer {
+  from {
+    --kx-shimmer-x: 0px;
+  }
+  to {
+    --kx-shimmer-x: 100vw;
+  }
+}

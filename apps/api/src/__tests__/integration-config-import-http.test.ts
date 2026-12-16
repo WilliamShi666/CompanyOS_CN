@@ -20,6 +20,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'b
 const { eq, sql } = await import('drizzle-orm');
 const { accountMembers, platformUserRoles } = await import('@kortix/db');
 const { db } = await import('../shared/db');
+const { config } = await import('../config');
 const { app } = await import('../index');
 const { createAccountToken } = await import('../repositories/account-tokens');
 const { insertIntoView } = await import('./helpers/compat-views');
@@ -33,8 +34,13 @@ const minted: string[] = [];
 
 let operatorBrowser: Awaited<ReturnType<typeof browserSession>>;
 
+// The kill switch of Drive-style access: config_volume on would switch it too (the fold, A8.5) and move every
+// agent into its own file, saved as the account owner, whom this suite's account lacks.
+// integration-path-access-fold.test.ts runs that switch.
+const savedPathAccess = config.KORTIX_PATH_ACCESS;
 beforeAll(async () => {
   if (!process.env.TEST_DATABASE_URL) throw new Error('Run through pnpm test -- --db-only config-import-http');
+  config.KORTIX_PATH_ACCESS = 'off';
   await db.execute(sql`alter table kortix.account_tokens add column if not exists agent_grant jsonb`);
   await db.execute(sql`alter table kortix.account_tokens add column if not exists session_id text`);
   await db.execute(sql`alter table kortix.account_tokens add column if not exists service_account_id uuid`);
@@ -43,6 +49,7 @@ beforeAll(async () => {
   installFakePlatinum();
 });
 afterAll(async () => {
+  config.KORTIX_PATH_ACCESS = savedPathAccess;
   await operatorBrowser?.dispose();
   removeFakePlatinum();
   for (const tokenId of minted) await db.execute(sql`delete from kortix.account_tokens where token_id = ${tokenId}`);

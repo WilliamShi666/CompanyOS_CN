@@ -42,6 +42,7 @@ interface AgentDecl {
   apps?: Grant;
   secrets?: Grant;
   subagents?: Grant;
+  skills?: Grant;
 }
 
 /** A kortix.yaml. `kortix` stays declared with no grant (deny by default). */
@@ -2096,8 +2097,8 @@ flow(
         const own = await ctx.client.as(asker).get('/v1/workspaces/:projectId/grant-requests', { params });
         if (!own.text().includes(requestId)) throw new Error(`the asker does not see their own request: ${own.text()}`);
       });
-      await ctx.step("with Needs you on (kortix_bot), the owner's list holds the request no session carries, linked to Settings › Access", async () => {
-        await world.setFeature('kortix_bot', true);
+      await ctx.step("with Needs you on (kortix_v2_ux), the owner's list holds the request no session carries, linked to Settings › Access", async () => {
+        await world.setFeature('kortix_v2_ux', true);
         const needs = await world.owner.get('/v1/workspaces/:projectId/needs-you', { params });
         needs.status(200);
         const item = needs.json<{ items: Array<{ id: string; kind: string; href: string; session_id: string | null }> }>().items.find((i) => i.id === `ask:grant:${requestId}`);
@@ -2110,7 +2111,7 @@ flow(
           .status(200).body().has('$.outcome', 'granted');
         const access = await world.owner.get('/v1/workspaces/:projectId/apps/:appId/access', { params: { ...params, appId } });
         access.status(200);
-        if (!access.json<{ member_ids: string[] }>().member_ids.includes(asker.userId)) throw new Error(`access ${access.text()}`);
+        if (!access.json<{ member_ids: string[] }>().member_ids.includes(asker.userId!)) throw new Error(`access ${access.text()}`);
       });
       await ctx.step('a member asks for the manager role; the owner allows it; the member is a manager', async () => {
         (await ctx.client.as(asker).post('/v1/workspaces/:projectId/grant-requests', { resource_type: 'role', resource_id: 'owner' }, { params }))

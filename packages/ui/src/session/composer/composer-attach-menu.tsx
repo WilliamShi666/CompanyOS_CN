@@ -34,7 +34,8 @@ export function ComposerAttachMenu({
   onPickCategory,
 }: {
   categories: readonly MentionCategoryId[];
-  onAttachClick: () => void;
+  /** Unset: the host takes no device files, so the menu offers no Upload row. */
+  onAttachClick?: () => void;
   onPickCategory: (id: MentionCategoryId) => void;
 }) {
   const t = useTranslations('sessionUi.composerMenus');
@@ -55,13 +56,17 @@ export function ComposerAttachMenu({
         </DropdownMenuTrigger>
       </Hint>
       <DropdownMenuContent side="bottom" align="start" className="min-w-[12rem]">
-        <DropdownMenuItem onSelect={onAttachClick}>
-          <PaperclipIcon />
-          {t('uploadFiles')}
-          {/* The shortcut works anywhere in the composer: `use-upload-shortcut.ts`. */}
-          <Kbd className="ml-auto">{UPLOAD_KEYS}</Kbd>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
+        {onAttachClick ? (
+          <>
+            <DropdownMenuItem onSelect={onAttachClick}>
+              <PaperclipIcon />
+              {t('uploadFiles')}
+              {/* The shortcut works anywhere in the composer: `use-upload-shortcut.ts`. */}
+              <Kbd className="ml-auto">{UPLOAD_KEYS}</Kbd>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
         {categories.map((id) => (
           <DropdownMenuItem key={id} onSelect={() => window.setTimeout(() => onPickCategory(id), 0)}>
             <MentionCategoryIcon id={id} className="size-4" />

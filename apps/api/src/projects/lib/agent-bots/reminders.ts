@@ -1,5 +1,5 @@
 /**
- * A Bot's own reminders (flag `kortix_bot`, with `reminders` on).
+ * A Bot's own reminders (flag `kortix_v2_ux`, with `reminders` on).
  *
  * A Bot chat session, or a task session of that chat, sets a reminder on its
  * own session with its own token: `kortix board remind`, and the task's

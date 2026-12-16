@@ -135,6 +135,45 @@ describe('agentChatNote', () => {
     }
   });
 
+  test('a thread worker posts its files: `show` draws only in its hidden session', () => {
+    const root = '00000000-0000-4000-8000-000000000001';
+    const note = agentChatNote({ name: 'Ledger', driveEnabled: true, driveAvailable: true, threadRootId: root });
+    expect(note).toContain('as `kortix board post "<one line>" --artifact <id>` (a live preview), a file with `--file <path>`');
+    expect(note).not.toContain('`show`');
+    expect(note).toContain(`--thread ${root}`);
+    // The whole note fits: its last line is never cut off.
+    expect(note.endsWith('`kortix sessions log <session_id> -n 50 --json`.')).toBe(true);
+    expect(note.length).toBeLessThanOrEqual(AGENT_CHAT_NOTE_MAX);
+  });
+
+  test('every note hands over the deliverable itself: an artifact with --artifact, never a report file', () => {
+    const root = '00000000-0000-4000-8000-000000000001';
+    const notes = [
+      agentChatNote({ name: 'Ledger', driveEnabled: true, driveAvailable: true }),
+      agentChatNote({ name: 'Ledger', driveEnabled: true, driveAvailable: true, threadRootId: root }),
+      agentChatNote({
+        name: 'Ledger',
+        driveEnabled: true,
+        driveAvailable: true,
+        threadRootId: root,
+        channel: { name: 'launch', topic: 't'.repeat(250), askedBy: 'A person' },
+      }),
+    ];
+    for (const note of notes) {
+      expect(note).toContain('Your reply is the result; its first line says what you made.');
+      expect(note).toContain('Hand over the deliverable, never a report about it');
+      expect(note).toContain('a Kortix artifact (slides, doc, sheet, page) as `kortix board post "<one line>" --artifact <id>` (a live preview)');
+      expect(note).toContain('Never write review, handoff or summary files.');
+      expect(note).toContain('anything longer goes in an artifact or a file you hand over');
+      expect(note).not.toContain('Anything longer goes in a file.');
+      // Room left under the cap kortixd cuts at, so a longer agent name keeps the last line.
+      expect(note.length).toBeLessThan(AGENT_CHAT_NOTE_MAX - 80);
+    }
+    // Neither the thread nor the channel note is cut off: each keeps its last line.
+    expect(notes[1]!.endsWith('`kortix sessions log <session_id> -n 50 --json`.')).toBe(true);
+    expect(notes[2]!.endsWith(`add \`--thread ${root}\` for your thread only. Never guess what was said.`)).toBe(true);
+  });
+
   test('a very long name keeps the note within the limit', () => {
     expect(agentChatNote({ name: 'n'.repeat(10_000), driveEnabled: true }).length).toBeLessThanOrEqual(AGENT_CHAT_NOTE_MAX);
   });
@@ -327,7 +366,7 @@ describe('runs', () => {
   test('a run on the wire: bot_id is the slug, no channel', () => {
     const now = new Date('2026-01-01T00:00:00Z');
     const run = serializeAgentChatRun(
-      { runId: 'r', chatId: 'c', sessionId: 's', parentSessionId: 'p', trigger: 'child', requestedByUserId: 'u', title: 't', status: 'running', steps: [], createdAt: now, finishedAt: null, report: null, outputs: [], updatedAt: now },
+      { runId: 'r', chatId: 'c', sessionId: 's', parentSessionId: 'p', trigger: 'child', threadRootId: null, requestedByUserId: 'u', agentName: null, title: 't', status: 'running', steps: [], createdAt: now, finishedAt: null, report: null, outputs: [], updatedAt: now },
       'ledger',
     );
     expect(run).toEqual({

@@ -885,7 +885,7 @@ export const REVIEW_FEEDBACK_INPUT = 'reviewFeedback';
 
 /** The primary button per review kind, as Slack words it (review-cards.ts). */
 function reviewPrimaryLabel(kind: string | undefined): string {
-  if (kind === 'change') return 'Ship it';
+  if (kind === 'change') return 'Merge';
   if (kind === 'decision') return 'Answer';
   return 'Approve';
 }

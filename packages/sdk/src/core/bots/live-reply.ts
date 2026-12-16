@@ -1,18 +1,20 @@
 /**
- * A Bot chat is a stored DM (`listBotMessages`) beside the session that does
- * the work. While the chat session runs a turn, the reply it writes lives only
+ * A Bot chat is a stored DM (`listBotMessages`) beside the sessions that do
+ * the work: in a chat with threads, one worker session per thread
+ * (`BotChat.workers`); before threads, the chat's one session. While the chat session runs a turn, the reply it writes lives only
  * in that session's log; at the turn's end the platform posts the turn's last
  * visible text to the DM (`source: 'auto'`), unless the Bot already posted the
  * same text since the turn's prompt (`kortix board post`, `source: 'cli'`).
  *
  * `botLiveReply` is the bridge a host draws between the two: the reply the
  * turn writes now (or wrote, until its post lands), what the turn does, and
- * the stored message that carries the reply once one does. Pure, framework-free.
+ * the stored message that carries the reply once one does. `botThreadLiveReplies`
+ * draws it once per thread, from the chat's workers. Pure, framework-free.
  */
 import { sessionLogMessageDelivery } from '../session-log/prompts-view';
 import { sessionLogActivityText } from '../session-log/turns/blocks';
 import type { SessionLogMessage } from '../session-log/types';
-import type { BotMessage } from '../rest/projects-client/bots';
+import type { BotChat, BotMessage } from '../rest/projects-client/bots';
 
 /** The live reply of a Bot chat session's turn. */
 export interface BotLiveReply {
@@ -153,6 +155,55 @@ function earlierReply(messages: readonly BotMessage[], before: readonly SessionL
   const text = replyText(reply);
   if (postOf(messages, sessionId, reply, text, promptAt >= 0 ? before[promptAt] : undefined, () => true)) return null;
   return { messageId: reply.message_id, text, streaming: false, at: reply.completed_at || reply.created_at, activity: '', postedAs: null };
+}
+
+/** The live reply of one thread of a Bot chat (`botThreadLiveReplies`). */
+export interface BotThreadLiveReply extends BotLiveReply {
+  /** The thread: the `message_id` of its root. Null for the chat session of a chat without threads. */
+  threadRootId: string | null;
+  /** The session that writes the reply: the thread's worker, or the chat session. */
+  sessionId: string;
+}
+
+/**
+ * The live reply of every thread of a Bot chat that works now, in the order
+ * of `chat.workers` (running first). `threadOf(sessionId)`: the root thread of
+ * a session's log the host holds (oldest first), or nothing while it holds
+ * none.
+ *
+ * - A `running` worker always counts, busy unless `options.busy` says
+ *   otherwise: before its log arrives it is a working thread with no text.
+ * - A `done` or `failed` worker counts only while the host holds its log, and
+ *   idle: its reply stays until the post that carries it lands (`postedAs`).
+ * - Without `workers` (a server from before threads) the chat's `session_id`
+ *   is the one session, with no thread, idle unless `options.busy` says so:
+ *   the same reply `botLiveReply` gives.
+ *
+ * A thread with nothing to draw (`botLiveReply` null) is left out. Pure.
+ */
+export function botThreadLiveReplies(
+  chat: Pick<BotChat, 'session_id' | 'workers'> | null | undefined,
+  messages: readonly BotMessage[],
+  threadOf: (sessionId: string) => readonly SessionLogMessage[] | null | undefined,
+  options?: { busy?: (sessionId: string) => boolean },
+): BotThreadLiveReply[] {
+  if (!chat) return [];
+  const sessions: { sessionId: string; threadRootId: string | null; busy: boolean }[] = [];
+  if (chat.workers) {
+    for (const worker of chat.workers) {
+      const running = worker.status === 'running';
+      if (!running && !threadOf(worker.session_id)) continue;
+      sessions.push({ sessionId: worker.session_id, threadRootId: worker.thread_root_id, busy: options?.busy?.(worker.session_id) ?? running });
+    }
+  } else if (chat.session_id) {
+    sessions.push({ sessionId: chat.session_id, threadRootId: null, busy: options?.busy?.(chat.session_id) ?? false });
+  }
+  const replies: BotThreadLiveReply[] = [];
+  for (const { sessionId, threadRootId, busy } of sessions) {
+    const reply = botLiveReply(messages, threadOf(sessionId) ?? [], { sessionId, busy });
+    if (reply) replies.push({ threadRootId, sessionId, ...reply });
+  }
+  return replies;
 }
 
 /**

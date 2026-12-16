@@ -133,7 +133,7 @@ export const TIERS: readonly CommandTier[] = [
             name: 'board',
             args: 'post | history | remind | suggest',
             blurb: "An agent's chat with a person: post to it from the agent's session, read it, set a reminder on it, suggest a task",
-            featureFlag: 'kortix_bot',
+            featureFlag: 'kortix_v2_ux',
           },
           {
             name: 'tasks',
@@ -296,7 +296,7 @@ export const TIERS: readonly CommandTier[] = [
             name: 'bots',
             args: 'tasks <subcommand>',
             blurb: 'Your tasks with your agents: tasks ls, add, done, archive',
-            featureFlag: 'kortix_bot',
+            featureFlag: 'kortix_v2_ux',
           },
           {
             name: 'evals',

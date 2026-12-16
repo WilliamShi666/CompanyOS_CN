@@ -11,6 +11,7 @@ import {
   isConfigAccess,
   isConfigTreePath,
   isDerivedGrant,
+  isGeneralRoleTree,
   agentOfDefinitionPath,
   generalAudienceAt,
   generalRoleId,
@@ -147,7 +148,7 @@ describe('who opens a folder that a derived grant covers: never "admins only"', 
 // ─── `path_access` on (Drive-style Access Plan A6.2) ────────────────────────
 
 const general = (g: Partial<FolderGeneralAccessRow> & Pick<FolderGeneralAccessRow, 'grantId' | 'principalType' | 'level'>): FolderGeneralAccessRow => ({
-  path: '/Skills',
+  path: '/Config/skills',
   inherited: false,
   principalId: null,
   label: g.principalType === 'workspace' ? 'Everyone in the workspace' : 'Role',
@@ -157,13 +158,13 @@ const general = (g: Partial<FolderGeneralAccessRow> & Pick<FolderGeneralAccessRo
 
 describe('whom a path is shared with', () => {
   test('path_access off: agents only, wherever the path is', () => {
-    for (const path of ['/Sales', '/Project', '/Agents/foo.yaml']) {
+    for (const path of ['/Sales', '/Project', '/Config/agents/foo.yaml']) {
       expect(sharePrincipalKinds({ pathAccess: false, sharedDrives: true, config: false, path })).toEqual(['agent']);
     }
   });
 
   test('path_access on: a config path takes people, teams and agents, shared_drives or not', () => {
-    expect(sharePrincipalKinds({ pathAccess: true, sharedDrives: false, config: true, path: '/Skills' })).toEqual(['member', 'group', 'agent']);
+    expect(sharePrincipalKinds({ pathAccess: true, sharedDrives: false, config: true, path: '/Config/skills' })).toEqual(['member', 'group', 'agent']);
   });
 
   test('path_access on: a Files folder takes people and teams, plus agents while shared_drives is on', () => {
@@ -178,15 +179,22 @@ describe('whom a path is shared with', () => {
 });
 
 describe('the config tree in Files', () => {
-  test('/Agents and an agent definition are config; a Bot folder in /Agents is Files', () => {
-    expect(isConfigTreePath('/Agents')).toBe(true);
-    expect(isConfigTreePath('/Agents/foo.yaml')).toBe(true);
-    expect(isConfigTreePath('/Agents/helper-bot')).toBe(false);
-    expect(isConfigTreePath('/Agents/helper-bot/notes.md')).toBe(false);
-    expect(isConfigTreePath('/Skills/research/SKILL.md')).toBe(true);
-    expect(isConfigTreePath('/Config')).toBe(true);
-    expect(isConfigTreePath('/Sales')).toBe(false);
-    expect(isConfigTreePath('/SkillsArchive')).toBe(false);
+  test('/Config and everything in it is config (AD81); /Agents, /Skills and a sibling of /Config are Files', () => {
+    for (const path of ['/Config', '/Config/kortix.yaml', '/Config/agents', '/Config/agents/foo.yaml', '/Config/agents/foo/prompt.md', '/Config/skills/research/SKILL.md', '/Config/workflows/daily.yaml']) {
+      expect(isConfigTreePath(path)).toBe(true);
+    }
+    for (const path of ['/Agents', '/Agents/foo.yaml', '/Agents/helper-bot/notes.md', '/Skills', '/Skills/research/SKILL.md', '/ConfigArchive', '/config', '/Sales']) {
+      expect(isConfigTreePath(path)).toBe(false);
+    }
+  });
+
+  test("a role's general access row: an area folder or an entry directly in /Config; never deeper", () => {
+    for (const path of ['/Config', '/Config/agents', '/Config/skills', '/Config/workflows', '/Config/kortix.yaml']) {
+      expect(isGeneralRoleTree(path)).toBe(true);
+    }
+    for (const path of ['/Config/agents/foo.yaml', '/Config/skills/triage', '/Config/workflows/daily.yaml', '/Config/', '/Agents', '/Skills', '/Sales']) {
+      expect(isGeneralRoleTree(path)).toBe(false);
+    }
   });
 
   test('only the server answer for a config path carries general access', () => {
@@ -195,17 +203,23 @@ describe('the config tree in Files', () => {
     expect(isConfigAccess({ general: [] })).toBe(true);
   });
 
-  test('the AD20 warning: a person, team, role or everyone at edit or share on an agent definition; never an agent, never view', () => {
+  test('the AD20 warning: a person, team, role or everyone at edit or share on an agent definition or a folder above one; never an agent, never view', () => {
     const put = (principalType: 'user' | 'group' | 'agent' | 'workspace' | 'role', level: 'read' | 'write' | 'manage') => ({ put: [{ principalType, level }] });
-    expect(isAgentDefinitionPath('/Agents/foo.yaml')).toBe(true);
-    expect(isAgentDefinitionPath('/Agents/helper-bot')).toBe(false);
+    expect(isAgentDefinitionPath('/Config/agents/foo.yaml')).toBe(true);
+    expect(isAgentDefinitionPath('/Config/agents')).toBe(true);
+    expect(isAgentDefinitionPath('/Agents/foo.yaml')).toBe(false);
+    expect(isAgentDefinitionPath('/Config/agents/foo/prompt.md')).toBe(false);
     for (const t of ['user', 'group', 'workspace', 'role'] as const) {
-      expect(warnsAgentEdit('/Agents/foo.yaml', put(t, 'write'))).toBe(true);
-      expect(warnsAgentEdit('/Agents', put(t, 'manage'))).toBe(true);
-      expect(warnsAgentEdit('/Agents/foo.yaml', put(t, 'read'))).toBe(false);
+      expect(warnsAgentEdit('/Config/agents/foo.yaml', put(t, 'write'))).toBe(true);
+      expect(warnsAgentEdit('/Config/agents', put(t, 'manage'))).toBe(true);
+      // `/Config` holds `/Config/agents`: access flows down (AD81).
+      expect(warnsAgentEdit('/Config', put(t, 'write'))).toBe(true);
+      expect(warnsAgentEdit('/Config/agents/foo.yaml', put(t, 'read'))).toBe(false);
     }
-    expect(warnsAgentEdit('/Agents/foo.yaml', put('agent', 'write'))).toBe(false);
-    expect(warnsAgentEdit('/Skills', put('user', 'write'))).toBe(false);
+    expect(warnsAgentEdit('/Config/agents/foo.yaml', put('agent', 'write'))).toBe(false);
+    expect(warnsAgentEdit('/Config/skills', put('user', 'write'))).toBe(false);
+    expect(warnsAgentEdit('/Config/workflows', put('user', 'write'))).toBe(false);
+    expect(warnsAgentEdit('/Agents/helper-bot', put('user', 'write'))).toBe(false);
   });
 
   test('a role general access may name: the Manager role or a custom role of the account', () => {
@@ -223,20 +237,20 @@ describe('a config path’s access, and what Save writes', () => {
     grants,
     general: rows.map((r) => ({ ...r, inherited: r.path !== path })),
   });
-  const everyoneTop = general({ grantId: 'w-agents', path: '/Agents', principalType: 'workspace', level: 'read' });
-  const managerTop = general({ grantId: 'r-manager', path: '/Agents', principalType: 'role', principalId: 'role-manager', label: 'Manager', level: 'manage' });
+  const everyoneTop = general({ grantId: 'w-agents', path: '/Config/agents', principalType: 'workspace', level: 'read' });
+  const managerTop = general({ grantId: 'r-manager', path: '/Config/agents', principalType: 'role', principalId: 'role-manager', label: 'Manager', level: 'manage' });
 
   test('own grants are edited; Kortix’s (system) and inherited ones only show', () => {
-    const own = grant({ grantId: 'g-foo', path: '/Agents/foo.yaml', principalType: 'agent', principalId: 'sa-foo', label: 'foo', level: 'read' });
-    const kept = grant({ grantId: 'g-sys', path: '/Agents/foo.yaml', principalType: 'agent', principalId: 'sa-x', label: 'x', level: 'read', system: true });
-    const above = grant({ grantId: 'g-above', path: '/Agents', inherited: true, principalType: 'agent', principalId: 'sa-w', label: 'worker', level: 'read' });
-    const a = configAudience(view('/Agents/foo.yaml', [everyoneTop, managerTop], [own, kept, above]));
+    const own = grant({ grantId: 'g-foo', path: '/Config/agents/foo.yaml', principalType: 'agent', principalId: 'sa-foo', label: 'foo', level: 'read' });
+    const kept = grant({ grantId: 'g-sys', path: '/Config/agents/foo.yaml', principalType: 'agent', principalId: 'sa-x', label: 'x', level: 'read', system: true });
+    const above = grant({ grantId: 'g-above', path: '/Config/agents', inherited: true, principalType: 'agent', principalId: 'sa-w', label: 'worker', level: 'read' });
+    const a = configAudience(view('/Config/agents/foo.yaml', [everyoneTop, managerTop], [own, kept, above]));
     expect(a.named).toEqual([{ type: 'agent', id: 'foo', label: 'foo', level: 'read', grantId: 'g-foo' }]);
     expect(a.fixed.map((g) => g.grantId)).toEqual(['g-sys']);
     expect(a.inherited.map((g) => g.grantId)).toEqual(['g-above']);
-    // Below /Agents: everyone's level comes from above, and no role row is this path's own.
+    // Below /Config/agents: everyone's level comes from above, and no role row is this path's own.
     expect(a.workspace).toBe('none');
-    expect(a.workspaceInherited).toEqual({ level: 'read', path: '/Agents' });
+    expect(a.workspaceInherited).toEqual({ level: 'read', path: '/Config/agents' });
     expect(workspaceLevel(a)).toBe('read');
     expect(a.roles).toEqual([]);
     expect(a.rolesInherited.map((r) => r.grantId)).toEqual(['r-manager']);
@@ -250,15 +264,15 @@ describe('a config path’s access, and what Save writes', () => {
   });
 
   test('sharing with a person, then removing an agent: one share, one removal', () => {
-    const own = grant({ grantId: 'g-foo', path: '/Agents/foo.yaml', principalType: 'agent', principalId: 'sa-foo', label: 'foo', level: 'read' });
-    const a = configAudience(view('/Agents/foo.yaml', [everyoneTop], [own]));
+    const own = grant({ grantId: 'g-foo', path: '/Config/agents/foo.yaml', principalType: 'agent', principalId: 'sa-foo', label: 'foo', level: 'read' });
+    const a = configAudience(view('/Config/agents/foo.yaml', [everyoneTop], [own]));
     const plan = planConfigAccess(a, { ...a, named: [{ type: 'user', id: 'user-2', label: 'mate@example.test', level: 'read' }] });
     expect(plan).toEqual({ put: [{ principalType: 'user', principalId: 'user-2', level: 'read' }], remove: ['g-foo'] });
   });
 
-  test('a role on a top folder: added, changed and removed', () => {
+  test('a role on an area folder: added, changed and removed', () => {
     const editors = general({ grantId: 'r-editors', principalType: 'role', principalId: 'role-editors', label: 'Skill editors', level: 'read' });
-    const a = configAudience(view('/Skills', [editors]));
+    const a = configAudience(view('/Config/skills', [editors]));
     expect(a.roles).toEqual([{ roleId: 'role-editors', label: 'Skill editors', level: 'read', grantId: 'r-editors' }]);
     expect(planConfigAccess(a, { ...a, roles: [{ ...a.roles[0]!, level: 'write' }] })).toEqual({
       put: [{ principalType: 'role', principalId: 'role-editors', level: 'write' }],
@@ -270,10 +284,10 @@ describe('a config path’s access, and what Save writes', () => {
   });
 
   test('everyone in the workspace: a level above the folder above writes a row; the level above removes this row', () => {
-    const own = general({ grantId: 'w-foo', path: '/Agents/foo.yaml', principalType: 'workspace', level: 'write' });
-    const a = configAudience(view('/Agents/foo.yaml', [everyoneTop, own]));
+    const own = general({ grantId: 'w-foo', path: '/Config/agents/foo.yaml', principalType: 'workspace', level: 'write' });
+    const a = configAudience(view('/Config/agents/foo.yaml', [everyoneTop, own]));
     expect(workspaceLevel(a)).toBe('write');
-    // Back to Can view, which /Agents gives already: this path's row goes.
+    // Back to Can view, which /Config/agents gives already: this path's row goes.
     expect(workspaceRowFor(a, 'read')).toBe('none');
     expect(planConfigAccess(a, { ...a, workspace: workspaceRowFor(a, 'read') })).toEqual({ put: [], remove: ['w-foo'] });
     // Up to Can share: this path's row changes level.
@@ -283,8 +297,8 @@ describe('a config path’s access, and what Save writes', () => {
     });
   });
 
-  test('everyone in the workspace on a top folder with no row: No access writes nothing, Can view writes one', () => {
-    const a = configAudience(view('/Skills', []));
+  test('everyone in the workspace on an area folder with no row: No access writes nothing, Can view writes one', () => {
+    const a = configAudience(view('/Config/skills', []));
     expect(workspaceLevel(a)).toBe('none');
     expect(planConfigAccess(a, { ...a, workspace: workspaceRowFor(a, 'none') })).toEqual({ put: [], remove: [] });
     expect(planConfigAccess(a, { ...a, workspace: workspaceRowFor(a, 'read') })).toEqual({ put: [{ principalType: 'workspace', level: 'read' }], remove: [] });
@@ -309,16 +323,21 @@ describe('a listed role in general access', () => {
 });
 
 describe('whom general access reaches (AD45)', () => {
-  test('/Agents: the agents each person may use; an agent file: the people who may use that agent; elsewhere everyone', () => {
-    expect(generalAudienceAt('/Agents')).toEqual({ kind: 'agents' });
-    expect(generalAudienceAt('/Agents/foo.yaml')).toEqual({ kind: 'agentUsers', agent: 'foo' });
-    expect(generalAudienceAt('/Agents/foo.yml')).toEqual({ kind: 'agentUsers', agent: 'foo' });
-    expect(generalAudienceAt('/Skills')).toEqual({ kind: 'workspace' });
+  test('/Config/agents: the agents each person may use; an agent file: the people who may use that agent; elsewhere everyone', () => {
+    expect(generalAudienceAt('/Config/agents')).toEqual({ kind: 'agents' });
+    expect(generalAudienceAt('/Config/agents/foo.yaml')).toEqual({ kind: 'agentUsers', agent: 'foo' });
+    expect(generalAudienceAt('/Config/agents/foo.yml')).toEqual({ kind: 'agentUsers', agent: 'foo' });
+    expect(generalAudienceAt('/Config')).toEqual({ kind: 'workspace' });
+    expect(generalAudienceAt('/Config/skills')).toEqual({ kind: 'workspace' });
     expect(generalAudienceAt('/Config/models.yaml')).toEqual({ kind: 'workspace' });
+    // `/Agents` is each agent's own Files folder: no config, so no AD45 audience.
+    expect(generalAudienceAt('/Agents')).toEqual({ kind: 'workspace' });
   });
 
-  test('a Bot folder under /Agents is no agent definition', () => {
-    expect(agentOfDefinitionPath('/Agents/support-bot/notes.yaml')).toBeNull();
-    expect(agentOfDefinitionPath('/Agents')).toBeNull();
+  test('only a file directly in /Config/agents is an agent definition', () => {
+    expect(agentOfDefinitionPath('/Config/agents/foo/prompt.md')).toBeNull();
+    expect(agentOfDefinitionPath('/Config/agents/foo.md')).toBeNull();
+    expect(agentOfDefinitionPath('/Config/agents')).toBeNull();
+    expect(agentOfDefinitionPath('/Agents/foo.yaml')).toBeNull();
   });
 });
