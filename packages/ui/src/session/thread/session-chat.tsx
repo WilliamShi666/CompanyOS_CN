@@ -194,7 +194,7 @@ import { sessionTurnSpan } from './session-turn-meta-rows';
 import { Button } from '../../primitives/button';
 import Loading from '../../primitives/loading';
 import { dismissToast, errorToast, infoToast, undoToast } from '../../primitives/toast';
-// billingApi / invalidateAccountState / useQueryClient removed — billing is handled server-side by the router
+// useQueryClient is used only to invalidate the stored asks after a live permission reply
 import { ChatMinimap } from './chat-minimap';
 import type { DraftScope } from '../composer/draft/composer-draft';
 import { usePlanInChat } from './plan-surface';
