@@ -105,6 +105,7 @@ import {
   type ReviewStatus,
 } from './types';
 import { mergeNote } from '../../files/project/undo-copy';
+import { parseOutcomeLine, type OutcomeFileLine } from '@kortix/shared/outcome-line';
 
 export interface ReviewActions {
   /** `reviewed`: a change's Merge, the revision captured when the person decided. */
@@ -162,34 +163,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 /** A diff file, as the pane reads it: the live diff's list, else the item's own. */
 type DiffFile = { path: string; status: string };
 
-/** The file an outcome line names, and what the agent says about it. */
-export interface OutcomeFileLine {
-  path: string;
-  description?: string;
-}
-
-// A path is one token with a folder or an extension, optionally in backticks:
-// `reports/q3.pdf`, `index.html`. A short lead-in may come first ("New page
-// community/board.md: …"). A sentence with a word and a colon ("Note: …")
-// names no file.
-const OUTCOME_FILE_LINE =
-  /^(?:[-*•]\s*)?(?:([^:`]{1,40}?)\s+)?`?([^\s:`]*\/[^\s:`]+|[^\s:/`]+\.[A-Za-z][A-Za-z0-9]{0,7})`?\s*(?::\s+(.+))?$/;
-
-/**
- * Reads one "What changed" line as `path: description`. Null for a line that
- * names no file: it renders as plain text. A lead-in before the path stays
- * in the description.
- */
-export function parseOutcomeLine(line: string): OutcomeFileLine | null {
-  const match = OUTCOME_FILE_LINE.exec(line.trim());
-  if (!match) return null;
-  const [, lead, path, note] = match;
-  // "Format script in package.json": with no note, the whole line says what
-  // happened to the file.
-  if (lead && !note) return { path, description: line.trim().replace(/^[-*•]\s*/, '') };
-  const description = [lead?.trim(), note?.trim()].filter(Boolean).join(' · ');
-  return description ? { path, description } : { path };
-}
+export { parseOutcomeLine, type OutcomeFileLine };
 
 /** How many output paths a list row reads. */
 const ROW_OUTPUTS = 6;
