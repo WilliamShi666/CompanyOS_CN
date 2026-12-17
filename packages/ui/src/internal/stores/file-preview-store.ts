@@ -1,5 +1,7 @@
+import { openInChatSidePanel } from './chat-side-panel-store';
 import { getActivePanelSessionId, openFileInSessionPanel } from './session-browser-store';
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
+import { sessionDriveMountPath } from '../files/session-drive-files';
 import { useSessionIds } from '../../providers/session-ids';
 import { useKortixComputerStore } from './kortix-computer-store';
 import { create } from 'zustand';
@@ -80,6 +82,8 @@ export const useFilePreviewStore = create<FilePreviewState>((set) => ({
       openFileInSessionPanel(sessionId, filePath, lineNumber);
       return;
     }
+    // An Agent chat or a channel: the same file opens in that page's right panel.
+    if (openInChatSidePanel({ kind: 'file', path: filePath, ...(owner ? { owner } : {}) })) return;
     set({ isOpen: true, filePath, lineNumber, owner: owner ?? null });
   },
 
@@ -100,6 +104,18 @@ export function useFileCaption(filePath: string, scope?: string): FileCaption | 
 }
 
 /**
+ * The session that wrote the chat message around it. An Agent chat and a
+ * channel mount no session, and each message comes from its own one: a
+ * `/workspace` path in it names a file on that session's computer.
+ */
+export const PostedFileOwnerContext = createContext<FileOwner | undefined>(undefined);
+
+/** The session to read `path` from. A Drive file has none: the page's own folders serve it. Pure. */
+export function postedFileOwner(path: string, owner: FileOwner | undefined): FileOwner | undefined {
+  return sessionDriveMountPath(path) ? undefined : owner;
+}
+
+/**
  * The transcript owns its file paths, even when it is embedded beside another
  * session. `owner`: that session, only while it is embedded (stable per session).
  */
@@ -107,12 +123,14 @@ export function useFilePreview() {
   const open = useFilePreviewStore((s) => s.openPreview);
   const { projectId, sessionId } = useSessionIds();
   const active = useKortixComputerStore((s) => s._activeProjectSessionId);
-  const owner = useMemo<FileOwner | undefined>(
+  const posted = useContext(PostedFileOwnerContext);
+  const embedded = useMemo<FileOwner | undefined>(
     () => (projectId && sessionId && active && sessionId !== active ? { projectId, sessionId } : undefined),
     [projectId, sessionId, active],
   );
+  const owner = embedded ?? posted;
   const openPreview = useCallback((path: string, line?: number, caption?: FileCaption) => {
-    open(path, line, caption, owner);
-  }, [open, owner]);
+    open(path, line, caption, embedded ?? postedFileOwner(path, posted));
+  }, [open, embedded, posted]);
   return { openPreview, embedded: !!owner, owner };
 }

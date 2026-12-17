@@ -63,12 +63,12 @@ import { cn } from '../../../internal/lib/utils';
 import {
   ArrowUpRightIcon,
   CheckIcon,
-  DownloadSimpleIcon,
   FileCodeIcon,
 } from '@phosphor-icons/react';
 import { m } from 'motion/react';
 import { UiLink as Link } from '../../../providers/ui-provider';
 import { useState, type ReactNode } from 'react';
+import { DownloadIcon } from '../../../icons';
 
 const AZURE_NEW_BOT_URL = 'https://portal.azure.com/#create/Microsoft.AzureBot';
 const TEAMS_ADMIN_APPS_URL = 'https://admin.teams.microsoft.com/policies/manage-apps';
@@ -520,7 +520,7 @@ function StepUpload({
           {loading ? (
             <Loading className="size-3.5 shrink-0" />
           ) : (
-            <DownloadSimpleIcon className="size-3.5 shrink-0" />
+            <DownloadIcon className="size-3.5 shrink-0" />
           )}
           {tI18nComplete.raw('textd6eafe823591')}
         </Button>

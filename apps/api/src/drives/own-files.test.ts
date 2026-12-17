@@ -19,6 +19,7 @@ import {
   withGoalFolder,
   withOwnMemory,
   withinScope,
+  withoutAgentViewScope,
   type RecordedDriveCopies,
 } from './own-files';
 
@@ -44,6 +45,17 @@ describe('the stored scope', () => {
     expect(sessionFileScope({ file_scope: fileScopeMetadata([], 'session') })).toEqual([]);
     expect(sessionFileScope({ file_scope: { paths: ['b.md', 'a.md', 7, '../x'], from: 'default' } })).toEqual(['a.md', 'b.md']);
     expect(sessionFileScope({ file_scope: 'all' })).toBeNull();
+  });
+
+  test("AD84: My Kortix drops only the rule's agent-view scope; a chosen scope stays", () => {
+    const rule: Record<string, unknown> = { file_scope: fileScopeMetadata([], 'agent_view'), other: 1 };
+    expect(sessionFileScope(rule)).toEqual([]);
+    expect(withoutAgentViewScope(rule)).toEqual({ other: 1 });
+    for (const from of ['session', 'default', 'parent'] as const) {
+      const chosen: Record<string, unknown> = { file_scope: fileScopeMetadata([], from) };
+      expect(withoutAgentViewScope(chosen)).toBe(chosen);
+    }
+    expect(withoutAgentViewScope(undefined)).toBeUndefined();
   });
 
   test('a session started from inside another sees no more than it', () => {

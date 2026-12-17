@@ -7,7 +7,7 @@ import {
   type SessionBoardState,
 } from '@kortix/sdk';
 import { qk, useProjectSessions, useVisibleAgents } from '@kortix/sdk/react';
-import { ArrowSquareOutIcon, MagnifyingGlassIcon, RobotIcon, SquareIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, MagnifyingGlassIcon, SquareIcon } from '@phosphor-icons/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 
@@ -50,6 +50,7 @@ import {
 } from './board-grouping';
 import { BoardPeek } from './board-peek';
 import { BoardStateMark } from './board-state-mark';
+import { AgentIcon } from '../../icons';
 
 /** The board polls while it is open: agents change state every few seconds. */
 const BOARD_POLL_MS = 5_000;
@@ -235,7 +236,7 @@ export function SessionsBoard({ projectId }: { projectId: string }) {
         >
           <InputGroupSearch>
             <InputGroupSearchIcon>
-              {dispatch.isPending ? <Loading className="size-4 shrink-0" /> : <RobotIcon />}
+              {dispatch.isPending ? <Loading className="size-4 shrink-0" /> : <AgentIcon />}
             </InputGroupSearchIcon>
             <InputGroupSearchInput
               value={input}
@@ -309,7 +310,7 @@ export function SessionsBoard({ projectId }: { projectId: string }) {
           }
         />
       ) : sessions.length === 0 ? (
-        <EmptyState size="sm" icon={RobotIcon} title={t('emptyTitle')} description={t('emptyDescription')} />
+        <EmptyState size="sm" icon={AgentIcon} title={t('emptyTitle')} description={t('emptyDescription')} />
       ) : groups.length === 0 ? (
         <EmptyState
           size="sm"

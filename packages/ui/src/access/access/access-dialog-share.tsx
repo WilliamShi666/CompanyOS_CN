@@ -44,7 +44,7 @@ import {
   type ConnectionSharePlan as SharePlan,
 } from '@kortix/sdk';
 import { invalidatePermissionProbes, qk } from '@kortix/sdk/react';
-import { LockIcon, RobotIcon, UsersIcon, UsersThreeIcon, XIcon } from '@phosphor-icons/react';
+import { LockIcon, UsersIcon, UsersThreeIcon, XIcon } from '@phosphor-icons/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
@@ -55,6 +55,7 @@ import {
   type PrincipalSelection,
 } from './principal-picker';
 import { applyShareSelection, shareSelectionView } from './share-selection';
+import { AgentIcon } from '../../icons';
 
 /** The object a `share` dialog narrows. Connections are the one kind today. */
 export interface ShareableObject {

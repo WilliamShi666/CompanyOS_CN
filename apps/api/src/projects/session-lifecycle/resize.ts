@@ -243,6 +243,7 @@ async function restartAtSize(job: RestartAtSize): Promise<void> {
       accountId: job.loaded.row.accountId,
       userId: job.loaded.userId,
       stoppedBy: job.caller.kind === 'person' ? job.loaded.userId : null,
+      resumes: true,
     });
     if (stopped.status >= 400 && stopped.status !== 409) {
       return failResize(job, `The computer did not stop: ${String(stopped.body.error ?? stopped.status)}`);

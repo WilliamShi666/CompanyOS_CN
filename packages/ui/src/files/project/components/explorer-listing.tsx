@@ -1,6 +1,7 @@
 'use client';
 
 import { Skeleton } from '../../../primitives/skeleton';
+import { DriveGridSkeleton } from './drive-grid-skeleton';
 import type { DroppedEntry } from '../drop-tree';
 import type { GitStatusType } from '../../tree/components/file-tree-item';
 import { useFilesStore, type ViewMode } from '../../../internal/stores/files-store';
@@ -57,38 +58,12 @@ export function useSortedListing(files: FileNode[] | undefined, partial: boolean
 /** The placeholder rows of a listing that is still loading. */
 export function ListingSkeleton({ viewMode }: { viewMode: ViewMode }) {
   return (
-    <div className="animate-in fade-in-0 p-4 duration-(--duration-moderate) motion-reduce:animate-none">
+    <div className="animate-in fade-in-0 duration-(--duration-moderate) motion-reduce:animate-none">
       {viewMode === 'grid' ? (
-        <div className="space-y-6">
-          <div>
-            <Skeleton className="mb-3 h-4 w-16" />
-            <div
-              className="grid gap-2"
-              style={{
-                gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
-              }}
-            >
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={`f${i}`} className="h-10 rounded-xl" />
-              ))}
-            </div>
-          </div>
-          <div>
-            <Skeleton className="mb-3 h-4 w-12" />
-            <div
-              className="grid gap-2.5"
-              style={{
-                gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
-              }}
-            >
-              {Array.from({ length: 8 }).map((_, i) => (
-                <Skeleton key={`fi${i}`} className="h-[138px] rounded-xl" />
-              ))}
-            </div>
-          </div>
-        </div>
+        // The grid's own shape, as the Drive page's loading state draws it.
+        <DriveGridSkeleton />
       ) : (
-        <div className="space-y-1">
+        <div className="space-y-1 p-4">
           {Array.from({ length: 10 }).map((_, i) => (
             <Skeleton key={i} className="h-10 w-full rounded-md" />
           ))}

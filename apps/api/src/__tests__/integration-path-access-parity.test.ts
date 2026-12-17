@@ -235,7 +235,8 @@ const ALL_CHANGES = ['new-agent', 'edit-agent', 'remove-agent', 'skill', 'workfl
  *   `POST /config/changes` (the level decides, design §4);
  * - an agent's held change: the reason is the level's (`config_level_insufficient`),
  *   automerge being part of the agent's level (T3);
- * - My Kortix: capped at read, always a suggestion (AD26);
+ * - My Kortix: not here; it acts at its person's own level (AD85, which
+ *   superseded AD26's cap at read), so the owner's saves with the flag on too;
  * - a service account below write: still 403, with the level's code;
  * - a member (no `project.file.read`): an agent file is a suggestion (202)
  *   instead of the read gate's 403, as the role rule reads `/Config/agents` (A2.11:
@@ -272,7 +273,6 @@ const PR4_CHANGES = [
   ...['new-agent', 'edit-agent', 'remove-agent', 'skill'].map((change) => ({ principal: 'agent-f-m', change, off: cell(202, 'held', null, null, 'agent_scope_insufficient'), on: HELD_BY_LEVEL })),
   { principal: 'agent-fa-m', change: 'skill', off: cell(202, 'held', null, null, 'agent_scope_insufficient'), on: HELD_BY_LEVEL },
   ...['new-agent', 'edit-agent', 'remove-agent'].map((change) => ({ principal: 'agent-fs-m', change, off: cell(202, 'held', null, null, 'agent_scope_insufficient'), on: HELD_BY_LEVEL })),
-  ...ALL_CHANGES.map((change) => ({ principal: 'borrowed', change, off: cell(200, 'applied', null, null, null), on: HELD_BY_LEVEL })),
   ...['new-agent', 'edit-agent', 'remove-agent'].map((change) => ({
     principal: 'sa',
     change,

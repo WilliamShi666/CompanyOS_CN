@@ -81,8 +81,8 @@ import { ConnectorBrowse } from './catalog/connector-browse';
 import { useCatalog } from './catalog/use-catalog';
 import { type AgentGrant, GrantModeTabs, withCatalog, type ResourceScope } from '../shared/agent-resource-scope';
 import { CapabilityPageShell, CapabilityShellEmbedProvider, useCapabilityShellEmbed } from '../shared/capability-page-shell';
+import { ListRowsSkeleton, useLoadReveal } from '../shared/capability-skeleton';
 import { type AccessItem, plainGrantSwitch } from '../shared/access-list';
-import { EditorList } from '../sections/view/agent-editor-primitives';
 import { ErrorState } from '../../primitives/error-state';
 import { EmptyArt } from '../../primitives/empty-art';
 import { catalogEmptyKind } from '../shared/catalog/catalog-empty';
@@ -451,6 +451,7 @@ export function ConnectorsPage({
   // the list has landed. The TAB STRIP does not wait: with a constant landing
   // tab and no per-tab count, nothing in it is derived from a query.
   const settled = !connectorsQuery.isLoading;
+  const reveal = useLoadReveal(!settled);
 
   // All, always — never derived from what the project already has.
   // `defaultConnectorScope` used to open a project with connectors on its own
@@ -698,14 +699,9 @@ export function ConnectorsPage({
   const listBody = (list: typeof connectors) => {
     if (!settled) {
       return (
-        <EditorList>
-          {[0, 1, 2].map((i) => (
-            <li key={i} className="flex min-h-12 items-center gap-3 px-4 py-2">
-              <Skeleton className="size-6 rounded-md" />
-              <Skeleton className="h-4 w-40 rounded-md" />
-            </li>
-          ))}
-        </EditorList>
+        <div aria-busy>
+          <ListRowsSkeleton />
+        </div>
       );
     }
     if (isError) {
@@ -721,7 +717,9 @@ export function ConnectorsPage({
         />
       );
     }
-    if (list.length > 0) return agentScoped ? ownConnectors(list) : <ConnectorTable projectId={projectId} connectors={list} />;
+    if (list.length > 0) {
+      return <div className={reveal}>{agentScoped ? ownConnectors(list) : <ConnectorTable projectId={projectId} connectors={list} />}</div>;
+    }
     if (query.trim()) return <CatalogNoMatch query={query} />;
     return (
       <EmptyState

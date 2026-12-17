@@ -363,6 +363,7 @@
     "./internal/stores/billing-account-context": "./src/internal/stores/billing-account-context.tsx",
     "./internal/stores/browser-recents-store": "./src/internal/stores/browser-recents-store.ts",
     "./internal/stores/chat-send-store": "./src/internal/stores/chat-send-store.ts",
+    "./internal/stores/chat-side-panel-store": "./src/internal/stores/chat-side-panel-store.ts",
     "./internal/stores/composer-prefill-store": "./src/internal/stores/composer-prefill-store.ts",
     "./internal/stores/connector-gate-store": "./src/internal/stores/connector-gate-store.ts",
     "./internal/stores/current-account-store": "./src/internal/stores/current-account-store.ts",
@@ -403,6 +404,7 @@
     "./lib/utils": "./src/lib/utils.ts",
     "./lib/z-stack": "./src/lib/z-stack.tsx",
     "./list": "./src/primitives/list.tsx",
+    "./load-reveal": "./src/primitives/load-reveal.ts",
     "./loading": "./src/primitives/loading.tsx",
     "./local-time": "./src/primitives/local-time.tsx",
     "./map": "./src/primitives/map.tsx",
@@ -542,7 +544,7 @@
     "./workspace": "./src/workspace/index.ts",
     "./workspace/admin/project-admin-dashboard": "./src/workspace/admin/project-admin-dashboard.tsx",
     "./workspace/admin/workspace-settings-rail": "./src/workspace/admin/workspace-settings-rail.tsx",
-    "./workspace/board/channel-view": "./src/workspace/board/channel-view.tsx",
+    "./workspace/bots/bots-home-skeleton": "./src/workspace/bots/bots-home-skeleton.tsx",
     "./workspace/bots/bots-page": "./src/workspace/bots/bots-page.tsx",
     "./workspace/home/access-requests-bell": "./src/workspace/home/access-requests-bell.tsx",
     "./workspace/home/first-chat": "./src/workspace/home/first-chat.tsx",
@@ -556,6 +558,7 @@
     "./workspace/home/welcome-body": "./src/workspace/home/welcome-body.tsx",
     "./workspace/home/workspace-onboarding-steps": "./src/workspace/home/workspace-onboarding-steps.ts",
     "./workspace/inbox/workspace-inbox": "./src/workspace/inbox/workspace-inbox.tsx",
+    "./workspace/layout/drive-skeleton": "./src/workspace/layout/drive-skeleton.tsx",
     "./workspace/layout/project-files-skeleton": "./src/workspace/layout/project-files-skeleton.tsx",
     "./workspace/layout/project-home": "./src/workspace/layout/project-home.tsx",
     "./workspace/layout/sidebar-cookie": "./src/workspace/layout/sidebar-cookie.ts",
@@ -576,6 +579,7 @@
     "./workspace/review/map": "./src/workspace/review/map.ts",
     "./workspace/review/mock-data": "./src/workspace/review/mock-data.ts",
     "./workspace/review/review-center": "./src/workspace/review/review-center.tsx",
+    "./workspace/review/review-skeleton": "./src/workspace/review/review-skeleton.tsx",
     "./workspace/review/types": "./src/workspace/review/types.ts",
     "./workspace/session-spaces/space-detail-page": "./src/workspace/session-spaces/space-detail-page.tsx",
     "./workspace/session-spaces/space-icon": "./src/workspace/session-spaces/space-icon.tsx",
@@ -1954,6 +1958,10 @@
         "types": "./dist/internal/stores/chat-send-store.d.ts",
         "import": "./dist/internal/stores/chat-send-store.js"
       },
+      "./internal/stores/chat-side-panel-store": {
+        "types": "./dist/internal/stores/chat-side-panel-store.d.ts",
+        "import": "./dist/internal/stores/chat-side-panel-store.js"
+      },
       "./internal/stores/composer-prefill-store": {
         "types": "./dist/internal/stores/composer-prefill-store.d.ts",
         "import": "./dist/internal/stores/composer-prefill-store.js"
@@ -2113,6 +2121,10 @@
       "./list": {
         "types": "./dist/primitives/list.d.ts",
         "import": "./dist/primitives/list.js"
+      },
+      "./load-reveal": {
+        "types": "./dist/primitives/load-reveal.d.ts",
+        "import": "./dist/primitives/load-reveal.js"
       },
       "./loading": {
         "types": "./dist/primitives/loading.d.ts",
@@ -2652,9 +2664,9 @@
         "types": "./dist/workspace/admin/workspace-settings-rail.d.ts",
         "import": "./dist/workspace/admin/workspace-settings-rail.js"
       },
-      "./workspace/board/channel-view": {
-        "types": "./dist/workspace/board/channel-view.d.ts",
-        "import": "./dist/workspace/board/channel-view.js"
+      "./workspace/bots/bots-home-skeleton": {
+        "types": "./dist/workspace/bots/bots-home-skeleton.d.ts",
+        "import": "./dist/workspace/bots/bots-home-skeleton.js"
       },
       "./workspace/bots/bots-page": {
         "types": "./dist/workspace/bots/bots-page.d.ts",
@@ -2707,6 +2719,10 @@
       "./workspace/inbox/workspace-inbox": {
         "types": "./dist/workspace/inbox/workspace-inbox.d.ts",
         "import": "./dist/workspace/inbox/workspace-inbox.js"
+      },
+      "./workspace/layout/drive-skeleton": {
+        "types": "./dist/workspace/layout/drive-skeleton.d.ts",
+        "import": "./dist/workspace/layout/drive-skeleton.js"
       },
       "./workspace/layout/project-files-skeleton": {
         "types": "./dist/workspace/layout/project-files-skeleton.d.ts",
@@ -2787,6 +2803,10 @@
       "./workspace/review/review-center": {
         "types": "./dist/workspace/review/review-center.d.ts",
         "import": "./dist/workspace/review/review-center.js"
+      },
+      "./workspace/review/review-skeleton": {
+        "types": "./dist/workspace/review/review-skeleton.d.ts",
+        "import": "./dist/workspace/review/review-skeleton.js"
       },
       "./workspace/review/types": {
         "types": "./dist/workspace/review/types.d.ts",

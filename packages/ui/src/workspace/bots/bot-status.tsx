@@ -4,8 +4,8 @@ import type { Bot } from '@kortix/sdk';
 
 import { useTranslations } from '../../i18n';
 import { cn } from '../../lib/utils';
-import { STATUS_DOT, StatusDot } from '../../primitives/status';
-import { botRowPreview, botRowSignal } from './bot-nav-model';
+import { StatusDot, type StatusTone } from '../../primitives/status';
+import { botRowPreview, botRowSignal, type BotRowSignal } from './bot-nav-model';
 
 /**
  * The second line of a Bot's sidebar row: the last message of the caller's
@@ -42,30 +42,49 @@ export function BotStatusDot({ status, className }: { status: Bot['status']; cla
 }
 
 /**
- * The trailing lane of a Bot row: an unread dot (filled) when the Bot wrote
- * since the viewer last read the chat, else the working ring (hollow) while
- * one of its tasks works, else nothing (`botRowSignal`). Dot and ring differ
- * in shape, not only in hue. Never a count: the sidebar's Tasks row counts
- * task work, and Review counts the workspace inbox.
+ * How each row signal draws. The three differ in shape, not only in hue:
+ * a dot inside a soft halo (the caller must act), a plain dot (a result is
+ * ready), a hollow ring (work goes on). A new signal is one entry here and one
+ * in `BOT_ROW_SIGNALS`.
+ */
+const SIGNAL_MARK: Record<BotRowSignal, { tone: StatusTone; shape: 'halo' | 'dot' | 'ring' }> = {
+  needs_you: { tone: 'warning', shape: 'halo' },
+  unread: { tone: 'info', shape: 'dot' },
+  working: { tone: 'success', shape: 'ring' },
+};
+
+/** The halo of the `halo` shape: the tone at low strength, outside the dot, so the row keeps its height. */
+const SIGNAL_HALO: Record<StatusTone, string> = {
+  success: 'ring-kortix-green/25',
+  warning: 'ring-kortix-orange/25',
+  destructive: 'ring-kortix-red/25',
+  info: 'ring-kortix-blue/25',
+  neutral: 'ring-border',
+};
+
+/** One row signal as a mark in a fixed 16px slot, so rows line up whatever they report. */
+export function BotSignalMark({ signal, label, className }: { signal: BotRowSignal; label: string; className?: string }) {
+  const { tone, shape } = SIGNAL_MARK[signal];
+  return (
+    <span role="img" aria-label={label} data-signal={signal} className={cn('flex size-4 shrink-0 items-center justify-center', className)}>
+      <StatusDot tone={tone} hollow={shape === 'ring'} className={cn(shape !== 'ring' && 'size-1.5', shape === 'halo' && cn('ring-[3px]', SIGNAL_HALO[tone]))} />
+    </span>
+  );
+}
+
+/**
+ * The trailing lane of a Bot row: the one signal `botRowSignal` picks (the
+ * caller must act, else a result is ready, else work goes on), else nothing.
+ * Never a count: the sidebar's Tasks row counts task work, and Review counts
+ * the workspace inbox.
  */
 export function BotRowState({ bot }: { projectId?: string; bot: Bot }) {
   const t = useTranslations('bots.nav');
+  const tPage = useTranslations('botPage');
   const signal = botRowSignal(bot);
-  if (signal === 'unread') {
-    return (
-      <span role="img" aria-label={t('unread')} className="flex items-center">
-        <span className={cn('size-1.5 rounded-full', STATUS_DOT.info)} />
-      </span>
-    );
-  }
-  if (signal === 'working') {
-    return (
-      <span role="img" aria-label={t('working')} className="flex items-center">
-        <StatusDot tone="success" hollow />
-      </span>
-    );
-  }
-  return null;
+  if (!signal) return null;
+  const label = signal === 'needs_you' ? tPage('status.waiting') : t(signal);
+  return <BotSignalMark signal={signal} label={label} />;
 }
 
 /** The status word for the header: null while idle. */

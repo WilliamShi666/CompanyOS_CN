@@ -2588,14 +2588,14 @@ function connectorAddLocal(
     if (f.spec) fields.spec = f.spec;
     if (f.credential) fields.credential = f.credential;
     if (f.authType) fields.auth = { type: f.authType };
-    appendArrayBlock('connectors', fields);
+    const written = appendArrayBlock('connectors', fields);
     // In a session the local file is the session branch: nothing goes live
     // until a change request merges. An agent almost always meant --apply.
     const sessionNote = process.env.KORTIX_SESSION_ID
       ? `  ${C.dim}This edited the session branch only, not the live workspace. To make it live now: ${C.reset}${C.cyan}kortix connectors add ${slug} --provider ${f.provider}${f.app ? ` --app ${f.app}` : ''} --apply${C.reset}${C.dim} (undo this edit first: git checkout kortix.yaml).${C.reset}\n`
       : '';
     process.stdout.write(
-      `${status.ok(`Added connector ${C.bold}${slug}${C.reset} to kortix.yaml`)}\n` +
+      `${status.ok(`Added connector ${C.bold}${slug}${C.reset} to ${written}`)}\n` +
         sessionNote +
         `  ${C.dim}Apply it with ${C.reset}${C.cyan}kortix ship${C.reset}${C.dim}; authentication will be detected from the source unless --auth-type overrides it.${C.reset}\n` +
         `  ${C.dim}Then ${f.provider === 'composio' ? 'connect it with' : 'set the credential with'} ${C.reset}${C.cyan}kortix connectors ${f.provider === 'composio' ? `connect ${slug}` : `credential ${slug}`}${C.reset}\n`,

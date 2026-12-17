@@ -1121,9 +1121,10 @@ export const FILE_SCOPE_MAX_PATHS = 100;
 export const FileScopeSchema = z.array(z.string().min(1).max(1024)).max(FILE_SCOPE_MAX_PATHS);
 
 /**
- * A person's saved file scope for one agent: what a new session of that agent
- * sees of their own folder when its create names no `file_scope`. `null`: no
- * default saved, the whole folder.
+ * What a new session of one agent sees of a person's own folder when its
+ * create names no `file_scope` (decision AD84): the person's saved default,
+ * else the default, which is none of their files (`[]`), or the whole folder
+ * (`null`) for My Kortix. `updated_at` null: none saved.
  */
 export const AgentFileScopeSchema = z.object({
   agent_name: z.string(),
@@ -1132,7 +1133,7 @@ export const AgentFileScopeSchema = z.object({
 });
 export type AgentFileScope = z.infer<typeof AgentFileScopeSchema>;
 
-/** `PUT …/agents/:agentName/file-scope`: a list saves it, `null` removes it. */
+/** `PUT …/agents/:agentName/file-scope`: a list saves those paths, `[]` none of the files, `null` the whole folder. */
 export const AgentFileScopeInputSchema = z.object({ file_scope: FileScopeSchema.nullable() }).strict();
 
 /** Authoritative public body for POST /v1/projects/:projectId/sessions. */
@@ -1188,8 +1189,9 @@ export const SessionCreateInputSchema = z
      * ({@link FileScopeSchema}). Read only while the workspace's
      * `path_access` flag is on; with it off, a list answers 400
      * `file_scope_unavailable` and `null` changes nothing. Absent: the person's saved default for the
-     * session's agent (`GET …/agents/:agentName/file-scope`), else the whole
-     * folder. `null`: the whole folder, whatever the default says. `[]`: none.
+     * session's agent (`GET …/agents/:agentName/file-scope`), else none of
+     * the person's files, or the whole folder for My Kortix (decision AD84).
+     * `null`: the whole folder, whatever the default says. `[]`: none.
      * It applies only while the session is the person's own private session.
      */
     file_scope: FileScopeSchema.nullable().optional(),

@@ -7,7 +7,6 @@ import {
   BuildingsIcon,
   CodeIcon,
   DesktopIcon,
-  DownloadSimpleIcon,
 } from '@phosphor-icons/react';
 import Link from 'next/link';
 import { Fragment, useMemo, useState } from 'react';
@@ -52,6 +51,7 @@ import { deviceStatus, type DeviceStatusKey } from './device-status';
 import { VersionBadge } from './device-details';
 import { DeviceActionsMenu, HealthNote, StatusLabel } from './device-status-ui';
 import { RolloutModal, WaitingComputers } from './rollout';
+import { DownloadIcon } from '@kortix/ui/icons';
 
 /** Kortix Capture's installers, one per OS (/download/capture/<os> → the newest vX.Y.Z Release). */
 const CAPTURE_DOWNLOADS = [
@@ -122,7 +122,7 @@ export function DevicesView({ accountId }: { accountId: string }) {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button className="gap-1.5">
-                <DownloadSimpleIcon className="size-3.5 shrink-0" />
+                <DownloadIcon className="size-3.5 shrink-0" />
                 {t('getCapture')}
               </Button>
             </DropdownMenuTrigger>

@@ -35,7 +35,8 @@ import { decryptProjectSecret, intersectSecretGrants } from '../projects/secrets
 import { ACTIVE_SESSION_STATUSES } from '../projects/lib/session-status';
 import { db } from '../shared/db';
 import { resolveSessionPersonalOwner } from '../projects/lib/personal-resources';
-import { filterSecretRowsByAudience, secretAudienceSubject } from '../projects/lib/secret-audience';
+import { filterSecretRowsByAudience, secretAudienceSubject, sessionReachedByOthers } from '../projects/lib/secret-audience';
+import { sessionGrantWithOwnSecrets } from '../projects/surface';
 import type { SessionHandleFacts } from './handle-substitution';
 import type { SecretBrokerError, SecretSubstitution } from './http-broker';
 import { networkBoundaryPolicyError } from './network-boundary';
@@ -277,8 +278,9 @@ export async function authorizeSecretRelay(
     .limit(1);
   // Whose personal override this session may spend (spec 2026-09-22 §2.3):
   // the caller (legacy), or under the agent-principal model the on-behalf-of
-  // human of a private session, else nobody.
-  const personalUserId = session
+  // human of a private session, else nobody. A session another person reaches
+  // spends none, as its env holds none (secret-audience.ts `sessionReachedByOthers`).
+  const owner = session
     ? await resolveSessionPersonalOwner({
         projectId: input.projectId,
         sessionId: input.sessionId,
@@ -286,6 +288,7 @@ export async function authorizeSecretRelay(
         legacyUserId: input.userId,
       })
     : null;
+  const personalUserId = owner && (await sessionReachedByOthers(input.sessionId)) ? null : owner;
   if (!session) {
     return {
       ok: false,
@@ -341,7 +344,17 @@ export async function authorizeSecretRelay(
     strategy: shared.strategy,
   };
 
-  const effectiveGrantEnv = intersectSecretGrants(input.agentGrantEnv, session.secretsAllowlist);
+  // AD97: the person's own secrets they named on top of the agent's (session-own-secrets.ts).
+  const effectiveGrantEnv = intersectSecretGrants(
+    await sessionGrantWithOwnSecrets({
+      projectId: input.projectId,
+      sessionId: input.sessionId,
+      accountId: input.accountId,
+      grantEnv: input.agentGrantEnv,
+      allowlist: session.secretsAllowlist,
+    }),
+    session.secretsAllowlist,
+  );
   // The same decision the session's env sync made when it minted the handle.
   const unscopedGrantDeliversHandles = myKortixDeliversHandles(session.agentName, input.agentName);
   const delivery = resolveSecretDelivery({

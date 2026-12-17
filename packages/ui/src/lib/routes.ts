@@ -81,9 +81,9 @@ export interface UiRoutes {
    */
   bots?: (projectId: string, botId?: string) => string | null;
   /**
-   * The Bot template library (flag `kortix_v2_ux`). Its own top-level segment,
-   * so no template path is read as a `/bot/<botId>`. An apps/web page: a host
-   * that maps any route links it only when it maps `botTemplates` too.
+   * @deprecated The Agent template library is gone (2026-12-16): no component
+   * links it, and the old address redirects to `bots`. Kept so a host that
+   * still passes it compiles.
    */
   botTemplates?: (projectId: string) => string | null;
   /**
@@ -92,12 +92,6 @@ export interface UiRoutes {
    * links it only when it maps `tasks` too.
    */
   tasks?: (projectId: string, taskId?: string) => string | null;
-  /**
-   * One topic channel on the Board (flag `kortix_v2_ux`), by its id. An
-   * apps/web page: a host that maps any route links it only when it maps
-   * `boardChannel` too.
-   */
-  boardChannel?: (projectId: string, channelId: string) => string | null;
 }
 
 const DEFAULT_ROUTES = {
@@ -123,9 +117,7 @@ const DEFAULT_ROUTES = {
   sessionSpaces: (p: string) => `/workspaces/${p}/spaces`,
   sessionSpace: (p: string, groupId: string) => `/workspaces/${p}/space/${encodeURIComponent(groupId)}`,
   bots: (p: string, botId?: string) => `/workspaces/${p}/bot${botId ? `/${encodeURIComponent(botId)}` : ''}`,
-  botTemplates: (p: string) => `/workspaces/${p}/bot-templates`,
   tasks: (p: string, taskId?: string) => `/workspaces/${p}/tasks${taskId ? `?task=${encodeURIComponent(taskId)}` : ''}`,
-  boardChannel: (p: string, channelId: string) => `/workspaces/${p}/channels/${encodeURIComponent(channelId)}`,
 };
 
 export const defaultUiRoutes: UiRoutes = DEFAULT_ROUTES;
@@ -148,9 +140,7 @@ export function setUiRoutes(overrides: Partial<UiRoutes>): void {
   const sessionSpaces = overrides.sessionSpaces ?? (ownsAll ? DEFAULT_ROUTES.sessionSpaces : undefined);
   const sessionSpace = overrides.sessionSpace ?? (ownsAll ? DEFAULT_ROUTES.sessionSpace : undefined);
   const bots = overrides.bots ?? (ownsAll ? DEFAULT_ROUTES.bots : undefined);
-  const botTemplates = overrides.botTemplates ?? (ownsAll ? DEFAULT_ROUTES.botTemplates : undefined);
   const tasks = overrides.tasks ?? (ownsAll ? DEFAULT_ROUTES.tasks : undefined);
-  const boardChannel = overrides.boardChannel ?? (ownsAll ? DEFAULT_ROUTES.boardChannel : undefined);
   routes = {
     ...DEFAULT_ROUTES,
     ...overrides,
@@ -160,9 +150,7 @@ export function setUiRoutes(overrides: Partial<UiRoutes>): void {
     sessionSpaces,
     sessionSpace,
     bots,
-    botTemplates,
     tasks,
-    boardChannel,
   };
 }
 

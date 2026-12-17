@@ -2,9 +2,10 @@
  * A Bot chat is a stored DM (`listBotMessages`) beside the sessions that do
  * the work: in a chat with threads, one worker session per thread
  * (`BotChat.workers`); before threads, the chat's one session. While the chat session runs a turn, the reply it writes lives only
- * in that session's log; at the turn's end the platform posts the turn's last
- * visible text to the DM (`source: 'auto'`), unless the Bot already posted the
- * same text since the turn's prompt (`kortix board post`, `source: 'cli'`).
+ * in that session's log. The Bot answers with a post (`kortix board post`,
+ * `source: 'cli'`); a turn that posted nothing gets its last text as one
+ * message (`source: 'auto'`). A host that shows only posts reads `activity`
+ * here, not `text`.
  *
  * `botLiveReply` is the bridge a host draws between the two: the reply the
  * turn writes now (or wrote, until its post lands), what the turn does, and

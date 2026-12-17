@@ -144,7 +144,7 @@ describe('every Linux job defaults to a free runner behind the runner switch', (
     (name) => name.endsWith('.yml'),
   );
   const tiered =
-    /^\$\{\{ vars\.CI_RUNNER_(S|M|L|L_ARM|M_2204) \|\| 'ubuntu-2(2|4)\.04(-arm)?' \}\}$/;
+    /^\$\{\{ vars\.CI_RUNNER_(S|M|L|XL|L_ARM|M_2204) \|\| 'ubuntu-2(2|4)\.04(-arm)?' \}\}$/;
   const githubHostedRunnerJobs = new Set([
     'deploy-prod.yml:publish-llm-catalog',
     'deploy-prod.yml:publish-sdk',

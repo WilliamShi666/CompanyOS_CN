@@ -41,6 +41,7 @@ import { sessionIsTombstoned } from '../session-visibility';
 import { agentChatCreateKey } from './chat-key';
 import { agentChatPointerNote } from './chat-note';
 import { AGENT_CHAT_VERSION_CONTEXT_KEY } from './session-hooks';
+import { waitingThreadRoots } from './thread-queue';
 import { AgentBotPassthroughError, loggedError } from './types';
 
 /** A 1:1 chat row: this module serves 1:1 chats only (a channel has no agent or person of its own). */
@@ -138,11 +139,14 @@ const RECENT_WORKERS_MAX = 10;
  * The caller's chat with an agent, created on first use, as the threaded chat
  * answers it: no session is created or replaced. `workers`: the sessions on
  * the chat's threads, every running one, then the newest finished ones.
+ * `waiting_thread_root_ids`: the threads whose worker has not started yet.
  * `session_id`: the newest worker, else the chat's session from before
  * threads, else `''` (kept for older clients).
  */
 export async function openThreadedAgentChat(projectId: string, userId: string, agentName: string): Promise<BotChat> {
   const chat = await upsertAgentChat(projectId, agentName, userId);
+  // The line first: a thread that starts between the two reads is in both, never in neither.
+  const waitingRoots = await waitingThreadRoots(chat.chatId);
   const rows = await db
     .select({
       runId: agentChatRuns.runId,
@@ -174,6 +178,7 @@ export async function openThreadedAgentChat(projectId: string, userId: string, a
     previous_session_ids: legacy ? [...(newest ? [legacy] : []), ...(await earlierChatSessions(db, chat.chatId, legacy))] : [],
     chat_id: chat.chatId,
     workers,
+    waiting_thread_root_ids: waitingRoots,
     member_count: 1,
   };
 }

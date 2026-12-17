@@ -24,14 +24,27 @@ import { Skeleton } from '@kortix/ui/skeleton';
 import { Textarea } from '@kortix/ui/textarea';
 import { errorToast } from '@kortix/ui/toast';
 import {
-  ArrowClockwiseIcon, CaretDownIcon, CaretLeftIcon, CheckCircleIcon, DownloadSimpleIcon, FileXlsIcon, FileCsvIcon, FlagIcon, MagicWandIcon,
-  PencilSimpleIcon, PlusIcon, StopIcon, TableIcon, TrashIcon, XIcon,
+  ArrowClockwiseIcon,
+  CaretDownIcon,
+  CaretLeftIcon,
+  CheckCircleIcon,
+  FileXlsIcon,
+  FileCsvIcon,
+  FlagIcon,
+  MagicWandIcon,
+  PencilSimpleIcon,
+  PlusIcon,
+  StopIcon,
+  TableIcon,
+  TrashIcon,
+  XIcon,
 } from '@phosphor-icons/react';
 import { useMutation, useQuery } from 'convex/react';
 import type { FunctionReturnType } from 'convex/server';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { DownloadIcon } from '@kortix/ui/icons';
 
 type View = NonNullable<FunctionReturnType<typeof api.reviews.get>>;
 type Cell = View['cells'][number];
@@ -453,7 +466,7 @@ export default function ReviewPage() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" disabled={!latest} data-testid="export">
-              <DownloadSimpleIcon className="size-4" /> Export <CaretDownIcon className="size-3" />
+              <DownloadIcon className="size-4" /> Export <CaretDownIcon className="size-3" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">

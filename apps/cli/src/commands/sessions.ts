@@ -165,7 +165,10 @@ Subcommands:
                                     --no-files               none of your
                                       own files reach the session.
                                     --all-files              your whole
-                                      folder, over a saved default. Your
+                                      folder, over a saved default. With
+                                      none of the three: your saved default
+                                      for the agent, else none of your
+                                      files (My Kortix: all of them). Your
                                       Memory folder reaches every session.
   chat [<session-id>]               Talk to a session's agent (REPL, or
                                     one-shot with --prompt). --new starts one.

@@ -88,6 +88,15 @@ describe('dmConversation: the chat drawn from its stored DM', () => {
     ]);
   });
 
+  test("a person's stored file keeps its path, name and type, so its card draws the picture", () => {
+    const ask = stored('person', '', 100, { files: [{ path: '/drives/me/Uploads/x/shot.png', kind: 'png' }] });
+    const [item] = dmConversation(input({ messages: [ask] })).items;
+    expect(item).toMatchObject({
+      kind: 'person',
+      blocks: [{ type: 'attachment', name: 'shot.png', mime: 'image/png', source_path: '/drives/me/Uploads/x/shot.png' }],
+    });
+  });
+
   test('legacy cut-over: log items older than the first stored message draw first, the log copy of a stored turn never draws', () => {
     const thread = [user('m1', 'Old question', 0), reply('m2', 'Old answer', 5), user('m3', 'Draft the weekly update', 100.5), reply('m4', 'Here is the draft.', 120)];
     const messages = [stored('person', 'Draft the weekly update', 100), stored('agent', 'Here is the draft.', 126)];

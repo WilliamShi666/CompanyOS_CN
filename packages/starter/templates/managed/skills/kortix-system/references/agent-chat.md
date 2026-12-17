@@ -3,13 +3,18 @@
 An agent "In sidebar" (`primary: true`) has one DM per person for their prompts and your posts. The DM has threads: each new message from the person starts a thread, and each thread has its own session. You work on ONE thread. Its sessions appear as work cards.
 
 ## What reaches the person
-- Your session posts its last message in your thread unless empty or already posted this turn. Keep your final answer last.
+- Only what you post with `kortix board post`. The text you write in your session stays there; nobody copies it to the chat.
+- End each turn with one post, then stop without more text. A turn that ends with no post is sent back to you once.
 - A task session's report goes back to the chat session. From a task, post only what the person must see sooner.
 
 ## `kortix board post "<text>"`
-- Posts in your thread. Use for a question, file, or result before the turn ends, not progress; the work card shows progress.
-- `--file <path>` attaches up to 10 files (repeat the option). Use `-` for stdin, or `--` before text starting with a dash.
-- Markdown, at most 20,000 characters. `kortix chat send` is an alias.
+- One message written for the person. Its first sentence is the outcome; then what you checked, what is missing, what still runs, one next step. Show the outcome with it:
+  - `--artifact <id|url>`: slides, a doc, a sheet or a page, as a live preview (at most 10).
+  - `--file <path>`: the finished file they asked for (at most 10). Never sources, zips, notes, or a report about the work.
+  - an ```openui block in the text, after the first sentence: figures, a comparison, a ranking or steps. Syntax: the `kortix-genui` skill. A block that does not render is refused with the reason: fix it and post again.
+- Long text or a block: `kortix board post - <<'EOF'`, the message, `EOF`. Use `--` before text starting with a dash.
+- It posts in your thread. Markdown, at most 20,000 characters. One post per result, not progress: the chat shows that you work.
+- `kortix chat send` is an alias.
 
 ## `kortix board suggest "<title>" --detail "<why it matters now and where>"`
 - Suggest a task the person can start later (Tasks → Suggested). Use a verb-first title and only suggest work you can do with connected apps. Never start it yourself.

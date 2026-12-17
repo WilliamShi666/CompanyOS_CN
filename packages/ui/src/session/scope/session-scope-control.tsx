@@ -37,11 +37,15 @@ export function toggleSessionSecret(
   if (catalog.secrets.status !== 'ready') return draft;
 
   if (draft.secrets === null) {
-    if (allowed) return draft;
+    // The default is the agent's grant: every granted secret, none of the
+    // viewer's own (AD97). Ticking an own secret lists the grant plus it.
+    const own = catalog.secrets.items.some((secret) => secret.identifier === identifier && secret.own);
+    if (allowed && !own) return draft;
     const secrets: string[] = [];
     for (const secret of catalog.secrets.items) {
-      if (secret.identifier !== identifier) secrets.push(secret.identifier);
+      if (!secret.own && secret.identifier !== identifier) secrets.push(secret.identifier);
     }
+    if (allowed) secrets.push(identifier);
     return {
       ...draft,
       secrets,
@@ -154,7 +158,9 @@ export function SessionSecretsEditor({
       {catalog.secrets.items.length > 0 ? (
         <div className="border-border mt-1 space-y-px border-t pt-1">
           {catalog.secrets.items.map((secret) => {
-            const checked = draft.secrets === null || selectedSecrets.has(secret.identifier);
+            // The default sends the agent's grant, never the viewer's own (AD97).
+            const checked =
+              draft.secrets === null ? !secret.own : selectedSecrets.has(secret.identifier);
             return (
               <Checkbox
                 key={secret.identifier}
@@ -162,12 +168,17 @@ export function SessionSecretsEditor({
                 disabled={disabled}
                 className={CHECKBOX_LIST_ROW}
                 label={
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-foreground truncate">{secret.name}</span>
-                    {secret.name !== secret.identifier ? (
-                      <code className="text-muted-foreground truncate text-xs">
-                        {secret.identifier}
-                      </code>
+                  <span className="flex min-w-0 items-center gap-3">
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="text-foreground truncate">{secret.name}</span>
+                      {secret.name !== secret.identifier ? (
+                        <code className="text-muted-foreground truncate text-xs">
+                          {secret.identifier}
+                        </code>
+                      ) : null}
+                    </span>
+                    {secret.own ? (
+                      <span className="text-muted-foreground shrink-0 text-xs">{t('secrets.yours')}</span>
                     ) : null}
                   </span>
                 }

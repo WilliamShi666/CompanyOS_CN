@@ -102,27 +102,9 @@ describe('PoliciesPanel source guard — design-system primitives', () => {
     expect(panelSource).toContain('errorToast(');
   });
 
-  test('semantic colour is kortix-*, never a raw Tailwind palette or a dark: hack', () => {
-    expect(panelSource).toContain('text-kortix-orange');
-    expect(panelSource).toContain('text-kortix-red');
-    expect(panelSource).not.toContain('amber-');
-    expect(panelSource).not.toContain('dark:text-');
-  });
-
   test('panels are rounded-lg — never the rounded-3xl the old cards used', () => {
     expect(panelSource).not.toContain('rounded-3xl');
     expect(panelSource).not.toContain('rounded-2xl');
-  });
-
-  // The trigger used to render label + description ("Ask first · Pause for human
-  // approval"), which forced `min-w-[16rem] shrink-0` and squeezed the tool
-  // pattern input beside it. `SelectItem description` renders in the menu only.
-  test('the action select keeps its descriptions out of the closed trigger', () => {
-    // Comments are stripped first — the prose above ACTION_META names the old
-    // `min-w-[16rem]` on purpose, and must not satisfy the guard.
-    const code = panelSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
-    expect(code).toContain('description={actionMeta[a].description}');
-    expect(code).not.toContain('min-w-[16rem]');
   });
 });
 

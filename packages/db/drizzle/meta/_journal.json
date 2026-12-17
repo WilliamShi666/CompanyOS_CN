@@ -2269,6 +2269,13 @@
       "when": 1797345706424,
       "tag": "20261215144146_agent_chat_message_artifacts",
       "breakpoints": true
+    },
+    {
+      "idx": 324,
+      "version": "7",
+      "when": 1797445177330,
+      "tag": "20261216181937_agent_file_defaults_all",
+      "breakpoints": true
     }
   ]
 }

@@ -112,7 +112,11 @@ function segment(value: string, what: string): string {
 const channelsPath = (projectId: string) => `/workspaces/${segment(projectId, 'workspace id')}/board/channels`;
 const channelPath = (projectId: string, channelId: string) => `${channelsPath(projectId)}/${segment(channelId, 'channel id')}`;
 
-/** The workspace's channels, newest activity first. */
+/**
+ * The workspace's channels, newest activity first.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
+ */
 export async function listBoardChannels(projectId: string): Promise<BoardChannel[]> {
   return unwrap(
     await backendApi.get<{ channels: BoardChannel[] }>(channelsPath(projectId), { showErrors: false }),
@@ -120,7 +124,11 @@ export async function listBoardChannels(projectId: string): Promise<BoardChannel
   ).channels;
 }
 
-/** Create a channel. Rejects with 409 `board_channel_name_taken`, 400 `board_invalid` (a bad name, an unknown agent, or one the caller may not use). */
+/**
+ * Create a channel. Rejects with 409 `board_channel_name_taken`, 400 `board_invalid` (a bad name, an unknown agent, or one the caller may not use).
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
+ */
 export async function createBoardChannel(projectId: string, input: BoardChannelCreateInput): Promise<BoardChannel> {
   return unwrap(
     await backendApi.post<{ channel: BoardChannel }>(channelsPath(projectId), input, { showErrors: false }),
@@ -128,7 +136,11 @@ export async function createBoardChannel(projectId: string, input: BoardChannelC
   ).channel;
 }
 
-/** One channel. Rejects with 404 `board_channel_not_found`. */
+/**
+ * One channel. Rejects with 404 `board_channel_not_found`.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
+ */
 export async function getBoardChannel(projectId: string, channelId: string): Promise<BoardChannel> {
   return unwrap(
     await backendApi.get<{ channel: BoardChannel }>(channelPath(projectId, channelId), { showErrors: false }),
@@ -136,7 +148,11 @@ export async function getBoardChannel(projectId: string, channelId: string): Pro
   ).channel;
 }
 
-/** Change a channel's topic or its agents. */
+/**
+ * Change a channel's topic or its agents.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
+ */
 export async function updateBoardChannel(projectId: string, channelId: string, input: BoardChannelUpdateInput): Promise<BoardChannel> {
   return unwrap(
     await backendApi.patch<{ channel: BoardChannel }>(channelPath(projectId, channelId), input, { showErrors: false }),
@@ -148,6 +164,8 @@ export async function updateBoardChannel(projectId: string, channelId: string, i
  * One page of a channel's messages: the newest ones, or the ones before
  * `options.before`, oldest first. `thread_root_id`: one thread, its root and
  * every reply.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
  */
 export async function listBoardChannelMessages(projectId: string, channelId: string, options?: BotMessageListOptions): Promise<BotMessagesResponse> {
   const params = new URLSearchParams();
@@ -166,6 +184,8 @@ export async function listBoardChannelMessages(projectId: string, channelId: str
  * Post a person's message to a channel. The message is stored first and comes
  * back at once; an agent it names starts after, in the message's thread. A
  * retry with the same `message_id` resolves the same message.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
  */
 export async function postBoardChannelMessage(projectId: string, channelId: string, body: BoardChannelMessageInput): Promise<BotMessage> {
   return unwrap(
@@ -174,7 +194,11 @@ export async function postBoardChannelMessage(projectId: string, channelId: stri
   ).message;
 }
 
-/** The sessions working on a channel's threads: every running one, then the newest finished ones. */
+/**
+ * The sessions working on a channel's threads: every running one, then the newest finished ones.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
+ */
 export async function listBoardChannelWorkers(projectId: string, channelId: string): Promise<BoardChannelWorker[]> {
   return unwrap(
     await backendApi.get<{ workers: BoardChannelWorker[] }>(`${channelPath(projectId, channelId)}/workers`, { showErrors: false }),

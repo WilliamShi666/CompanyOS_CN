@@ -30,6 +30,12 @@ export interface SessionOverridesComposerProps {
    * be created. Absent for existing sessions, whose environment is fixed.
    */
   sandboxSlot?: SessionOverrideSlot;
+
+  /**
+   * Pre-create only (flag `path_access`, decision AD84): which of the
+   * person's own files the session about to start sees.
+   */
+  filesSlot?: SessionOverrideSlot;
 }
 
 /**
@@ -43,7 +49,8 @@ export interface SessionOverridesComposerProps {
  * two surfaces showing the same value means two places to read, two places to
  * mistrust when they appear to disagree mid-render, and a panel whose top half
  * is a restatement of the row directly above it. The panel now carries only
- * what the composer cannot: secrets, connectors, and the sandbox.
+ * what the composer cannot: secrets, connectors, the sandbox, and (flag
+ * `path_access`) which of the person's own files the session sees.
  *
  * `SessionOverridesToolbar` carried all three as optional slots; with this, its
  * last caller, no longer passing them, the branches went too rather than
@@ -62,6 +69,7 @@ export function SessionOverridesComposer({
   onProviderSecretPoolsChange,
   selectedAgent,
   sandboxSlot,
+  filesSlot,
 }: SessionOverridesComposerProps) {
   const { sessionOverridesEnabled } = useUiHostConfig();
   const sessionRow = useProjectSession(projectId, sessionId, { enabled: Boolean(sessionId) && sessionOverridesEnabled });
@@ -90,6 +98,7 @@ export function SessionOverridesComposer({
         onProviderSecretPoolsChange={onProviderSecretPoolsChange}
         sandbox={sandbox}
         sandboxSlot={sandboxSlot}
+        filesSlot={filesSlot}
       />
     </ProviderPoolDraftBoundary>
   );

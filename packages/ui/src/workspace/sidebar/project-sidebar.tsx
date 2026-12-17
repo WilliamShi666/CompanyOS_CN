@@ -26,8 +26,7 @@ import { ProjectRepositoryDisconnectedAlert } from '../repository-disconnected';
 import { NewAgentModalProvider } from './new-agent-modal-provider';
 import { ProjectBotNavItems, ProjectNavItems } from './project-nav-items';
 import { ProjectBotsNavItem } from './footer/project-bots-nav';
-import { ProjectBoardChannelsNav } from '../board/board-channels-nav';
-import { botIdForAgentChat, chatSidebarLayout, sidebarShowsSessionList } from '../bots/bot-nav-model';
+import { botIdForAgentChat, chatSidebarLayout } from '../bots/bot-nav-model';
 import { CustomizeSidebarModal } from './customize-sidebar-modal';
 import { ProjectSessionList } from './project-session-list';
 import { ProjectSpacesNav } from './project-spaces-nav';
@@ -576,10 +575,10 @@ function StandardProjectSidebar({
           </SidebarGroup>
 
           {kortixBot ? (
-            <SidebarGroup className="py-0 pt-0.5">
+            // Many Agents scroll in their own block: the session list below keeps at least 40% of the column.
+            <SidebarGroup className="max-h-3/5 shrink-0 overflow-y-auto py-0 pt-0.5 [scrollbar-width:none]">
               <SidebarMenu className="gap-0.5">
                 <ProjectBotsNavItem projectId={projectId} />
-                <ProjectBoardChannelsNav projectId={projectId} />
               </SidebarMenu>
             </SidebarGroup>
           ) : null}
@@ -607,9 +606,10 @@ function StandardProjectSidebar({
                   }
                 />
               </>
-            ) : sidebarShowsSessionList({ kortixBot, kortixBotLoading: kortixBotFlag.isLoading }) ? (
+            ) : kortixBotFlag.isLoading ? null : (
+              // Always the last block: with `kortix_v2_ux` on it follows the Agents.
               <ProjectSessionList projectId={projectId} />
-            ) : null}
+            )}
           </SidebarGroup>
 
           <ProjectSidebarFooter
@@ -681,6 +681,7 @@ function RailedProjectSidebar({
 }: ProjectSidebarShellProps & { agentRail: boolean }) {
   const t = useTranslations('sidebar');
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tArtifacts = useTranslations('artifacts');
   const { state, peek } = useSidebar();
   const isExpanded = state === 'expanded';
   const pathname = useUiPathname();
@@ -708,6 +709,8 @@ function RailedProjectSidebar({
       ? t('iconRail.bot')
       : showingPage === 'apps'
         ? tI18nComplete.raw('text89dd748442c1')
+        : showingPage === 'artifacts'
+          ? tArtifacts('title')
         : showingPage === 'goals'
           ? t('goals')
           : '';
@@ -852,7 +855,8 @@ function RailedProjectSidebar({
               </Tabs>
             ) : (
               <span className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">
-                {showingSettings ? t('customize') : showingSpaces ? tGroups('heading') : showingPage ? pageLabel : t('sessions')}
+                {/* Customize: no title, its search field leads the panel. */}
+                {showingSettings ? null : showingSpaces ? tGroups('heading') : showingPage ? pageLabel : t('sessions')}
               </span>
             )}
             {agentRail || showingSettings ? null : showingPage ? (

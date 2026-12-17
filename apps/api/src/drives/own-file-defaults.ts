@@ -1,12 +1,16 @@
 // A person's saved file scope per agent (Drive-style Access Plan A5.5,
-// decision AD25): what a new session of the agent sees of the person's own
-// folder when its create names no `file_scope`. One row per (workspace,
+// decisions AD25, AD84): what a new session of the agent sees of the person's
+// own folder when its create names no `file_scope`. One row per (workspace,
 // person, agent) in `kortix.agent_file_defaults`; only the person reads and
-// writes it. A session copies the default when it is created
-// (`resolveSessionFileScope`), so a later edit never touches a running session.
-// A member who leaves or is removed loses their rows in the account's
-// workspaces (`deleteMemberFileDefaults`, called by offboarding).
+// writes it. A stored `paths` of NULL is the whole folder, `[]` none of it.
+// With no row the rule decides (`ruleFileScope`, AD84): none of the person's
+// files, except My Kortix, which acts as its person and sees all of them. A
+// session copies the default when it is created (`resolveSessionFileScope`),
+// so a later edit never touches a running session. A member who leaves or is
+// removed loses their rows in the account's workspaces
+// (`deleteMemberFileDefaults`, called by offboarding).
 
+import { isMyKortixAgentName } from '@kortix/shared';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { agentFileDefaults, projectSessions, workspaceEvents } from '@kortix/db';
 import { db } from '../shared/db';
@@ -14,11 +18,24 @@ import { projectsView } from '../workspaces/rows';
 import { type StoredFileScope, fileScopeMetadata, normalizeFileScope, sessionFileScope, sessionGoalFolder, withGoalFolder, withinScope } from './own-files';
 
 export interface AgentFileDefault {
-  paths: string[];
+  /** The saved scope: paths relative to the person's folder, `[]` none of it, null the whole folder. */
+  paths: string[] | null;
   updatedAt: Date;
 }
 
-/** The person's saved default for `agentName`, or null (none: the whole folder). */
+/**
+ * The scope a session of `agentName` gets when nothing chose one: no request
+ * choice, no saved default, no calling session (AD84). My Kortix acts as its
+ * person: the whole folder (null). Every other agent, and a create that names
+ * no agent yet: the agent's view only, none of the person's files.
+ * `projects/lib/session-create.ts` gives the whole folder back when an
+ * unnamed agent resolves to My Kortix (`dropAgentViewForMyKortix`).
+ */
+export function ruleFileScope(agentName: string | null): StoredFileScope | null {
+  return isMyKortixAgentName(agentName) ? null : fileScopeMetadata([], 'agent_view');
+}
+
+/** The person's saved default for `agentName`, or null when they saved none (the rule decides, `ruleFileScope`). */
 export async function readAgentFileDefault(projectId: string, userId: string, agentName: string): Promise<AgentFileDefault | null> {
   const [row] = await db
     .select({ paths: agentFileDefaults.paths, updatedAt: agentFileDefaults.updatedAt })
@@ -26,18 +43,15 @@ export async function readAgentFileDefault(projectId: string, userId: string, ag
     .where(and(eq(agentFileDefaults.projectId, projectId), eq(agentFileDefaults.userId, userId), eq(agentFileDefaults.agentName, agentName)))
     .limit(1);
   if (!row) return null;
+  // A stored null is the whole folder, as the person saved it.
+  if (row.paths === null) return { paths: null, updatedAt: row.updatedAt };
   // Stored normalized; read it the same way, so a row written by hand never widens a session.
   const normalized = normalizeFileScope(Array.isArray(row.paths) ? row.paths.filter((p): p is string => typeof p === 'string') : []);
   return { paths: 'paths' in normalized ? normalized.paths : [], updatedAt: row.updatedAt };
 }
 
-/** Save the person's default (`paths` normalized already), or remove it (`null`): the whole folder again. */
-export async function writeAgentFileDefault(projectId: string, userId: string, agentName: string, paths: string[] | null): Promise<AgentFileDefault | null> {
-  const where = and(eq(agentFileDefaults.projectId, projectId), eq(agentFileDefaults.userId, userId), eq(agentFileDefaults.agentName, agentName));
-  if (paths === null) {
-    await db.delete(agentFileDefaults).where(where);
-    return null;
-  }
+/** Save the person's default: `paths` normalized already, or null for the whole folder (AD84: a saved choice, not a removal). */
+export async function writeAgentFileDefault(projectId: string, userId: string, agentName: string, paths: string[] | null): Promise<AgentFileDefault> {
   const [row] = await db
     .insert(agentFileDefaults)
     .values({ projectId, userId, agentName, paths })
@@ -144,7 +158,9 @@ export type FileScopeRefusal = { status: 400; code: 'file_scope_unavailable' | '
  * - a list: those paths (normalized; a path with `..` → 400 `invalid_file_scope`).
  * - `null`: nothing stored, the whole folder.
  * - absent: the calling sessions' scope (a session started from inside
- *   another), else the person's saved default for the agent, else nothing.
+ *   another), else the person's saved default for the agent, else the rule
+ *   (`ruleFileScope`, AD84): none of the person's files (`agent_view`), the
+ *   whole folder for My Kortix.
  *
  * A session started from inside another never sees more of the person's
  * files than any of its `callers` (`FileScopeCallers`: the sessions its
@@ -153,7 +169,8 @@ export type FileScopeRefusal = { status: 400; code: 'file_scope_unavailable' | '
  * (`withinScope`); a named caller that no longer exists passes on none. Every
  * creator reaches this through `projects/session-lifecycle/file-scope.ts`.
  * `agentName` null (the create names no agent and none was picked yet): no
- * default applies.
+ * saved default applies; the rule stores `agent_view`, which the create drops
+ * when the agent it resolves is My Kortix.
  */
 export async function resolveSessionFileScope(input: {
   pathAccess: boolean;
@@ -183,9 +200,10 @@ export async function resolveSessionFileScope(input: {
     wanted = fileScopeMetadata(normalized.paths, 'session');
   }
   const cuts = await callerCuts(input.projectId, input.callers);
-  if (requested === undefined && !cuts.length && input.agentName) {
-    const saved = await readAgentFileDefault(input.projectId, input.userId, input.agentName);
-    if (saved) wanted = fileScopeMetadata(saved.paths, 'default');
+  if (requested === undefined && !cuts.length) {
+    const saved = input.agentName ? await readAgentFileDefault(input.projectId, input.userId, input.agentName) : null;
+    // AD84: a saved default as saved (null: the whole folder); none saved: the rule.
+    wanted = saved ? (saved.paths === null ? null : fileScopeMetadata(saved.paths, 'default')) : ruleFileScope(input.agentName);
   }
   if (!cuts.length) return { scope: wanted };
   let paths: string[] | null = wanted?.paths ?? null;

@@ -36,7 +36,7 @@ import {
   type SessionPromptOverrides,
 } from '@kortix/sdk';
 import type { AttachmentSubmission } from '../../session/composer/attachment-submission';
-import { contract, qk, useProjectConfig, useRuntimeAgents, type Command } from '@kortix/sdk/react';
+import { contract, qk, useAgentFileScope, useProjectConfig, useRuntimeAgents, type Command } from '@kortix/sdk/react';
 import { MY_KORTIX_SANDBOX_SLUG, isMyKortixAgentName } from '@kortix/shared';
 import { AccessRequestsBell } from '../home/access-requests-bell';
 import { NoAgentHome, type NoAgentReason } from '../home/no-agent-home';
@@ -56,9 +56,8 @@ import { ProjectHomeWallpaper, ProjectHomeWelcomeBody } from '../home/welcome-bo
 import { useProjectHomeCall } from './use-project-home-call';
 import { useProjectHomeSend } from './use-project-home-send';
 import { SpacePicker } from '../session-spaces/space-picker';
-import { YourFilesChip } from '../home/your-files-chip';
 import type { FileScope } from '../../files/drives/own-file-scope';
-import { useFileScopeAvailable } from '../../files/drives/file-scope-menu';
+import { FileScopeChoices, useFileScopeAvailable, useFileScopeText } from '../../files/drives/file-scope-menu';
 
 // This path is this view's public surface — the instant session shell and the
 // IAM tests already import from here, so the moved pieces keep their address.
@@ -172,12 +171,12 @@ function ProjectHomeView({
 
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
-  // Your files (flag `path_access`): undefined until the person chooses, so the
-  // create sends no `file_scope` and the API applies their saved default.
+  // Your files (flag `path_access`, decision AD84): undefined until the person
+  // chooses in the session settings menu, so the create sends no `file_scope`
+  // and the API applies their saved default for the agent, else none of
+  // their files.
   const [fileScope, setFileScope] = useState<FileScope | undefined>(undefined);
-  // A choice is sent only while the chip shows: with the flag off the create is today's.
   const fileScopeOn = useFileScopeAvailable(projectId);
-  const chosenScope = fileScopeOn ? fileScope : undefined;
   const [prefill, setPrefill] = useState<{
     text: string;
     id: number;
@@ -326,6 +325,11 @@ function ProjectHomeView({
     if (wizardFinished && firstChatRequested) setWizardFinished(false);
   }, [firstChatRequested, wizardFinished]);
   const firstChat = (firstChatPending && firstChatRequested) || wizardFinished;
+  // A choice is sent only while the Files row shows: with the flag off the
+  // create is today's. My Kortix acts as its person and sees all their files
+  // (AD84), so it has no row and sends no choice.
+  const filesRowShown = fileScopeOn && !onSend && !firstChat && !metaSelected;
+  const chosenScope = filesRowShown ? fileScope : undefined;
   // Resolved during render so the bell is an anchor and Next holds its payload
   // in the segment cache. `account_id` arrives on a different query than the
   // count, so the bell can paint before the destination exists.
@@ -456,6 +460,29 @@ function ProjectHomeView({
     [metaSelected, showSandboxPicker, selectedSlug, sandboxItems, activeSlug, resetSandbox],
   );
 
+  // The Files row of the session settings menu (AD84): untouched it shows the
+  // person's saved default for the agent (the API answers none of their files
+  // when nothing is saved), and the create sends nothing.
+  const tFileScope = useTranslations('fileScope');
+  const fileScopeText = useFileScopeText();
+  const savedFileScope = useAgentFileScope(projectId, selectedAgent, { enabled: filesRowShown && fileScope === undefined });
+  const shownFileScope =
+    fileScope !== undefined ? fileScope : savedFileScope.isSuccess ? savedFileScope.data.file_scope : undefined;
+  const resetFileScope = useCallback(() => setFileScope(undefined), []);
+  const filesSlot = useMemo(
+    () =>
+      filesRowShown
+        ? {
+            summary: shownFileScope === undefined ? tFileScope('label') : fileScopeText.value(shownFileScope),
+            overridden: fileScope !== undefined,
+            control: <FileScopeChoices projectId={projectId} value={shownFileScope} onChange={setFileScope} />,
+            onReset: resetFileScope,
+            resetLabel: tFileScope('resetDefault'),
+          }
+        : undefined,
+    [filesRowShown, shownFileScope, fileScope, fileScopeText, projectId, resetFileScope, tFileScope],
+  );
+
   const composer = (
     <ComposerChatInput
       onSend={handleSend}
@@ -491,14 +518,12 @@ function ProjectHomeView({
       prefill={prefill}
       onAgentSelectionChange={setSelectedAgent}
       sandboxSlot={sandboxSlot}
+      filesSlot={filesSlot}
       call={call}
       // A host's own `onSend` decides where a session goes; the first chat is the onboarding.
       toolbarSlot={
         onSend || firstChat ? undefined : (
-          <>
-            <SpacePicker projectId={projectId} value={selectedSpace} onChange={setSelectedSpace} />
-            <YourFilesChip projectId={projectId} agentName={selectedAgent} value={fileScope} onChange={setFileScope} />
-          </>
+          <SpacePicker projectId={projectId} value={selectedSpace} onChange={setSelectedSpace} />
         )
       }
     />

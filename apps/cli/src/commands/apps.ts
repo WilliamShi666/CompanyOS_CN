@@ -1,5 +1,5 @@
 import { appReleaseInputFromBlock, fixManifestText } from '@kortix/manifest-schema';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { APP_TEMPLATES, appTemplate, shellWord, type AppTemplateSecret } from '@kortix/shared/app-templates';
 import { parseDocument } from 'yaml';
@@ -15,6 +15,7 @@ import {
   takeFlagValue,
 } from '../command-helpers.ts';
 import { C, help, pad, status } from '../style.ts';
+import { insideFolder } from '../inside-folder.ts';
 import { terminalSafe } from '../token-denial.ts';
 import { accessCommand, accessLinkCommand } from './apps-access.ts';
 import { eventsCommand } from './apps-events.ts';
@@ -623,6 +624,12 @@ async function launchCommand(rest: string[], options: ContextOptions, json: bool
   // The files the Apps build from (a Dockerfile, a start script), each in an App folder that is checked first.
   const files = Object.entries(template.files?.(slug) ?? {}).map(([file, content]) => ({ file, content, at: sourceFolder(process.cwd(), posix.dirname(file), folder) }));
   const path = resolve(process.cwd(), 'kortix.yaml');
+  // AD91: a committed kortix.yaml link never leads the write out of the checkout (inside-folder.ts).
+  try {
+    insideFolder(process.cwd(), path);
+  } catch (error) {
+    return fail(terminalSafe((error as Error).message));
+  }
   const text = readManifestOrNew(path);
   const doc = parseDocument(text);
   const blocks = template.blocks(slug);
@@ -637,7 +644,13 @@ async function launchCommand(rest: string[], options: ContextOptions, json: bool
     // Through a link, the folder it leads to: the file is there.
     if (!json) process.stdout.write(`  ${status.ok(`wrote ${at.location === 'drive' ? join(usedFolder(at, folder!), name) : file}`)}\n`);
   }
-  writeFileSync(path, fixManifestText(addAppBlocks(text, blocks)).text);
+  // No link at the path, also one made since the check.
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o666);
+  try {
+    writeFileSync(fd, fixManifestText(addAppBlocks(text, blocks)).text);
+  } finally {
+    closeSync(fd);
+  }
   if (!json) process.stdout.write(`  ${status.ok(`added ${Object.keys(blocks).map((name) => `apps.${name}`).join(', ')} to kortix.yaml`)}\n`);
   if (!noDeploy) {
     const secrets = template.secrets?.(slug) ?? [];

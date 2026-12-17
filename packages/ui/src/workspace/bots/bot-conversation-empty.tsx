@@ -5,7 +5,9 @@ import { useEffect, useState } from 'react';
 
 import { useTranslations } from '../../i18n';
 import { cn } from '../../lib/utils';
+import { Bubble } from '../../primitives/bubble';
 import { MESSAGE_TEXT_CLASS } from '../../session/turn/message-row';
+import { bubbleCorners } from './bot-conversation-items';
 import { botTemplateOf } from './bot-templates';
 
 /** The screen fades in once, as one piece (no stagger); reduced motion shows it at once. */
@@ -15,12 +17,10 @@ const ENTERED = new Set<string>();
 
 /**
  * The top of a Bot's chat, before and after the first message: a short hello
- * in the Agent's own text, unboxed as its replies are. Its face and
- * name sit centred under the header (`BotHeader`). An empty threaded chat
- * adds one centred line on how it works: each message starts a thread.
- * Nothing else: the person writes in the message box.
+ * in the Agent's own words, in the bubbles its replies have. Nothing else: the
+ * person writes in the message box.
  */
-export function BotConversationEmpty({ bot, threaded = false }: { bot: Bot; threaded?: boolean }) {
+export function BotConversationEmpty({ bot }: { bot: Bot }) {
   const t = useTranslations('botPage');
   const template = botTemplateOf(bot);
   const about = bot.description.trim() || template?.description?.trim() || '';
@@ -31,16 +31,12 @@ export function BotConversationEmpty({ bot, threaded = false }: { bot: Bot; thre
   }, [bot.bot_id]);
 
   return (
-    <div className={cn('flex flex-col gap-8 pt-4 pb-6', enter && ENTER)}>
-      {/* The Agent's hello, unboxed like its replies. */}
-      <div className={cn(MESSAGE_TEXT_CLASS, 'flex max-w-[80%] min-w-0 flex-col gap-1')}>
-        {hello.map((line, index) => (
-          <p key={index} className="wrap-break-word whitespace-pre-wrap">
-            {line}
-          </p>
-        ))}
-      </div>
-      {threaded ? <p className="text-muted-foreground text-center text-xs text-pretty">{t('chat.threadsHint')}</p> : null}
+    <div className={cn('flex flex-col items-start gap-1', enter && ENTER)}>
+      {hello.map((line, index) => (
+        <Bubble key={index} variant="secondary" className={cn('mr-0 max-w-[80%] min-w-0', bubbleCorners(index, hello.length, 'start'))}>
+          <p className={cn(MESSAGE_TEXT_CLASS, 'wrap-break-word whitespace-pre-wrap')}>{line}</p>
+        </Bubble>
+      ))}
     </div>
   );
 }

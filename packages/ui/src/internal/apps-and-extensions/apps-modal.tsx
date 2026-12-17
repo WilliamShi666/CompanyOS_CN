@@ -19,7 +19,6 @@ import { useChromeConnections } from '@kortix/sdk/react';
 import {
   ArrowUpRightIcon,
   DeviceMobileIcon,
-  DownloadSimpleIcon,
   LaptopIcon,
   MonitorIcon,
   PlugsConnectedIcon,
@@ -59,6 +58,7 @@ import {
 import { useDeploymentCliInstallCommand } from '../lib/use-deployment-cli-install-command';
 import { useAppsModalStore } from '../stores/apps-modal-store';
 import { useSettingsPanelStore } from '../stores/settings-panel-store';
+import { DownloadIcon } from '../../icons';
 
 /** Opens the dialog from `?apps=1` and removes the parameter. */
 export function useAppsDeepLink() {
@@ -254,7 +254,7 @@ function DevicesSection({ onOpenComputer }: { onOpenComputer: () => void }) {
           inShell ? null : (
             <Button asChild variant="secondary" className="gap-1.5">
               <a href={download}>
-                <DownloadSimpleIcon className="size-3.5 shrink-0" />
+                <DownloadIcon className="size-3.5 shrink-0" />
                 {t('download')}
               </a>
             </Button>

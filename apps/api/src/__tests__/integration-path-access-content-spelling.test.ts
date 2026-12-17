@@ -74,8 +74,13 @@ function keysChange(root: string, spell: (path: string) => string, keys: readonl
   const has = new Set(keys);
   let text = root;
   if (has.has('skill')) text = text.replace('  triage: skills/triage\n', `  triage: skills/triage\n  vault: ${at('skill')}\n`);
-  if (has.has('spec')) text = text.replace('connectors:\n', `connectors:\n  - slug: synthetic-crm\n    provider: openapi\n    spec: ${at('spec')}\n`);
   const lines: string[] = [];
+  const crm = `  - slug: synthetic-crm\n    provider: openapi\n    spec: ${at('spec')}\n`;
+  // After the switch the root declares no connector (AD91): the path check answers before the file check.
+  if (has.has('spec')) {
+    if (text.includes('\nconnectors:\n')) text = text.replace('\nconnectors:\n', `\nconnectors:\n${crm}`);
+    else lines.push('connectors:', crm.trimEnd());
+  }
   if (has.has('command')) lines.push('commands:', '  ship:', '    description: Synthetic.', `    prompt_file: ${at('command')}`);
   if (has.has('tool')) lines.push('tools:', `  lookup: ${at('tool')}`);
   if (has.has('environment')) lines.push('environments:', '  base:', `    dockerfile: ${at('environment')}`);

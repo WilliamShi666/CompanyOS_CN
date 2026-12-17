@@ -1266,6 +1266,15 @@ const catalog = {
       "pinTab": "Show tab",
       "unpinTab": "Hide tab",
       "appsEmpty": "No artifacts yet",
+      "searchApps": "Search apps",
+      "noApps": "No apps yet",
+      "sortFilter": "Sort and filter",
+      "sortHeading": "Sort",
+      "sortUpdated": "Last updated",
+      "sortCreated": "Newest",
+      "sortName": "Name",
+      "kindHeading": "Type",
+      "kindAll": "All",
       "goalsEmpty": "No goals yet",
       "loadError": "Could not load this list",
       "searchGoals": "Search goals",
@@ -1726,9 +1735,10 @@ const catalog = {
     "secrets": {
       "unavailableTitle": "Secret access is unavailable",
       "unavailableDescription": "The current secret selection stays unchanged.",
-      "useProjectDefault": "Use the workspace default",
+      "useProjectDefault": "Use the agent default",
       "empty": "No secrets are available for this agent.",
-      "loading": "Loading secrets…"
+      "loading": "Loading secrets…",
+      "yours": "Yours"
     },
     "connectors": {
       "unavailableTitle": "Connector access is unavailable",
@@ -2594,6 +2604,17 @@ const catalog = {
       "trialDescription": "Teammates share this workspace's agents, skills and memory. Each one gets an email once your free trial starts.",
       "heldMeta": "Gets an email once your trial starts",
       "added": "Added"
+    },
+    "name": {
+      "title": "Name your workspace",
+      "description": "Your team sees this name. You can change it later in Settings.",
+      "label": "Workspace name",
+      "saveFailed": "Could not rename the workspace. {reason}",
+      "validation": {
+        "nameRequired": "Name is required",
+        "nameCharacters": "Use only letters, numbers, spaces, hyphens, underscores or dots",
+        "nameTooLong": "Name must be {max} characters or fewer"
+      }
     },
     "finish": {
       "cta": "Open workspace",
@@ -4503,6 +4524,7 @@ const catalog = {
       "text764d25f38250": "Workspace · Members",
       "text765b240c2900": "Deny — nothing granted.",
       "text765f388e2ce6": "Which tools this agent may call. Allow runs it straight away, Ask pauses for your approval, Deny blocks it.",
+      "textecb48af54c2d": "Which tools this agent may call. Allow runs it straight away, Ask pauses for your approval, Block stops it.",
       "text7673a45d3385": "Could not delete secret",
       "text7689a34422be": "Budget exceeded",
       "text768b4b146c74": "Read the Markdown representation of a Kortix public page.",
@@ -9192,6 +9214,7 @@ const catalog = {
       "working": "In progress. Next check {time}.",
       "workingNoWake": "In progress."
     },
+    "updated": "updated {time}",
     "blocked": {
       "credits": "It ran out of credits, so no wake can start.",
       "wake_cap": "It used all {max} wakes for today.",
@@ -9415,12 +9438,12 @@ const catalog = {
       "colorCustom": "Custom color",
       "ruleAllow": "Allow",
       "ruleAsk": "Ask",
-      "ruleDeny": "Deny",
+      "ruleDeny": "Block",
       "ruleCustom": "Rules",
-      "approvalTitle": "Approval rules",
-      "approvalAsk": "{count, plural, one {# tool asks} other {# tools ask}} before it runs.",
-      "approvalDenied": "{list} is denied.",
-      "approvalNone": "No approval rules. Every tool follows the runtime default.",
+      "approvalTitle": "Tool permissions",
+      "approvalAsk": "{count, plural, one {# tool asks before it runs.} other {# tools ask before they run.}}",
+      "approvalDenied": "Blocked: {list}.",
+      "approvalNone": "No rules. Every tool runs without asking.",
       "editRules": "Edit rules",
       "hideRules": "Hide rules",
       "addConnector": "Add connector",
@@ -11910,7 +11933,7 @@ const catalog = {
     "emptyProjectExtensions": "No workspace extensions. Register one under extensions in kortix.yaml.",
     "allBut": "All but {count}",
     "allExcept": "All except {list}",
-    "rulesTitle": "Approval rules",
+    "rulesTitle": "Rules",
     "builtinOn": "{on} of {total} on",
     "toolsAccess": "Tool access for this agent",
     "emptyProjectTools": "No workspace tools. Register one under tools in kortix.yaml.",
@@ -12296,6 +12319,10 @@ const catalog = {
     "cardLinearIssue": "Linear issue",
     "cardGithubUser": "GitHub account",
     "cardGithubRepo": "Repository"
+  },
+  "markdownSessionLinks": {
+    "working": "Working",
+    "untitled": "New session"
   },
   "subscriptionUsage": {
     "fiveHour": "5-hour",
@@ -13426,7 +13453,7 @@ const catalog = {
       "earlierFailed": "Could not load earlier messages.",
       "dismissFailed": "Could not dismiss the question. Try again.",
       "waitsElsewhere": "{count, plural, one {# ask waits outside this chat} other {# asks wait outside this chat}}",
-      "threadNeedsInput": "{count, plural, one {A thread needs your input} other {# threads need your input}}",
+      "threadNeedsInput": "{count, plural, one {Needs your input} other {# things need your input}}",
       "answerInThread": "Answer",
       "openAsk": "Open",
       "votedWaiting": "{count, plural, one {Voted on # question · waiting for others} other {Voted on # questions · waiting for others}}",
@@ -13439,19 +13466,32 @@ const catalog = {
       "remindPrompt": "Remind me about: {text}",
       "reminderSet": "Reminder set for {time}",
       "reminderFailed": "The reminder was not set",
-      "threadReplies": "{count, plural, one {# reply} other {# replies}}",
-      "threadMoreReplies": "{count, plural, one {# more reply} other {# more replies}}",
+      "answers": "In reply to: {text}",
       "threadWorking": "Working",
-      "openThread": "Open thread",
-      "threadTitle": "Thread",
-      "closeThread": "Close thread",
-      "threadPlaceholder": "Reply in thread",
+      "slowStart": "Taking longer than usual to start",
+      "doneCount": "{count, plural, other {# done}}",
+      "workingCount": "{count} working",
+      "waitingCount": "{count} waiting",
       "viewWork": "View work",
-      "threadLimit": "{name} is already working on 5 threads. Reply in one, or try again when one finishes.",
-      "threadsHint": "Each message starts its own thread.",
+      "modelSaveFailed": "Could not change the model.",
+      "threadLimit": "{name} is already working on 25 things. Try again when one finishes.",
       "driveFilesOnly": "This file can't be sent here. Send a file from your device, your folder, or the Agent's folder.",
-      "uploadFailed": "The file did not upload. Try again.",
-      "threadLoadFailed": "Could not load this thread"
+      "uploadFailed": "The file did not upload. Try again."
+    },
+    "add": {
+      "label": "Add",
+      "tabsLabel": "Agent tabs",
+      "chat": "Chat",
+      "new": "New {kind}",
+      "newGoal": "New goal",
+      "import": "Import",
+      "all": "View all",
+      "remove": "Remove {name}",
+      "drive": "Drive",
+      "review": "Review",
+      "skills": "Skills",
+      "triggers": "Triggers",
+      "connectors": "Connectors"
     },
     "panel": {
       "label": "{name} details",
@@ -13621,6 +13661,13 @@ const catalog = {
       "nameLabel": "Name",
       "descriptionLabel": "Description",
       "nameRequired": "Name is required"
+    },
+    "files": {
+      "open": "Open",
+      "openFile": "Open {name}",
+      "copyLink": "Copy link",
+      "copied": "Copied",
+      "download": "Download"
     },
     "media": {
       "empty": "{name} has not shared anything yet",
@@ -14238,11 +14285,6 @@ const catalog = {
       "tasksNeedYou": "{count, plural, one {# task needs you} other {# tasks need you}}",
       "openTasks": "Open Tasks"
     },
-    "create": {
-      "nameTaken": "Another agent already has this name. Pick another.",
-      "personal": "Only you",
-      "team": "Everyone in the workspace"
-    },
     "page": {
       "files": {
         "tab": "Folder",
@@ -14261,9 +14303,6 @@ const catalog = {
     "none": "None of your files",
     "choose": "Choose files…",
     "picked": "{count} picked",
-    "chipAll": "Your files: all",
-    "chipNone": "Your files: none",
-    "chipPicked": "Your files: {count} picked",
     "pickerTitle": "Choose your files",
     "pickerSessionDescription": "This session sees only what you pick. Memory always stays.",
     "pickerAgentDescription": "Sessions you start with {agent} see only what you pick. Memory always stays.",
@@ -14282,7 +14321,12 @@ const catalog = {
     "retry": "Try again",
     "sectionTitle": "Your sessions",
     "rowHelp": "Your own default for sessions you start. Memory always stays.",
-    "savedToast": "Default saved"
+    "savedToast": "Default saved",
+    "rowDescription": "Which of your own files this session sees. Fixed once the session starts. Memory always stays.",
+    "noneHint": "Only the agent's own view",
+    "allHint": "Everything in your folder",
+    "chooseHint": "Only the files and folders you pick",
+    "resetDefault": "Reset to agent default"
   },
   "grantRequests": {
     "title": "{count, plural, one {# access request} other {# access requests}}",
@@ -14320,37 +14364,6 @@ const catalog = {
       "reason": "Reason (optional)",
       "sent": "Requested — a person who may grant it decides",
       "failed": "The request did not go through."
-    }
-  },
-  "board": {
-    "title": "Channels",
-    "description": "Topic channels where people and agents work together.",
-    "loadFailed": "This channel did not load.",
-    "listFailed": "Channels did not load.",
-    "tryAgain": "Try again",
-    "threadLimit": "Too many threads are working in this channel. Try again when one finishes.",
-    "someone": "Someone",
-    "people": "People",
-    "agents": "Agents",
-    "placeholder": "Message {name}",
-    "intro": {
-      "title": "This is the start of {name}.",
-      "lead": "{name} answers every message here. @mention another agent to ask it instead.",
-      "noAgents": "Add an agent to this channel to put it to work."
-    },
-    "create": {
-      "title": "New channel",
-      "name": "Name",
-      "namePlaceholder": "launch-plan",
-      "nameTaken": "A channel with this name exists.",
-      "topic": "Topic",
-      "topicPlaceholder": "What this channel is for",
-      "agents": "Agents",
-      "agentsLoading": "Loading agents…",
-      "noAgents": "No agents you can use yet.",
-      "cancel": "Cancel",
-      "submit": "Create",
-      "failed": "The channel was not created."
     }
   }
 };

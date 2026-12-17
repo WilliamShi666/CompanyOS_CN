@@ -140,8 +140,8 @@ async function mountNav(nav: React.ReactNode = <ProjectNavItems projectId="p1" r
   return host;
 }
 
-/** The `sidebar_rail` panel of the Apps page (an artifact route opens it too): its row links. */
-async function mountRailPanel() {
+/** The `sidebar_rail` panel of the Apps or the Artifacts page: its row links. */
+async function mountRailPanel(page: 'apps' | 'artifacts' = 'apps') {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const mounted = createRoot(host);
@@ -151,7 +151,7 @@ async function mountRailPanel() {
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } })}>
         <IntlTestProvider>
           <SidebarProvider defaultOpen>
-            <RailPagePanel projectId="p1" page="apps" />
+            <RailPagePanel projectId="p1" page={page} />
           </SidebarProvider>
         </IntlTestProvider>
       </QueryClientProvider>,
@@ -179,7 +179,7 @@ test('an admins-only App is in the rail panel for an admin and absent for a memb
   if (admin) await act(async () => admin.unmount());
   document.body.replaceChildren();
   allowed = new Set([PROJECT_ACTIONS.PROJECT_APP_DEPLOY]);
-  expect(panelLinks(await mountRailPanel())).toEqual(['/workspaces/p1/apps?app=app-1', '/workspaces/p1/artifacts/art-1']);
+  expect(panelLinks(await mountRailPanel())).toEqual(['/workspaces/p1/apps?app=app-1']);
 });
 
 test('an Apps row and an Artifacts row, each to its own page', async () => {
@@ -215,9 +215,9 @@ test('no Artifacts, no App and no right to deploy: no row at all', async () => {
   expect(libraryRows(host)).toEqual([]);
 });
 
-test('the Artifacts gallery and an artifact are in the Apps library; other routes are not', () => {
-  expect(railPanelPageOf('p1', '/workspaces/p1/artifacts')).toBe('apps');
-  expect(railPanelPageOf('p1', '/workspaces/p1/artifacts/art-1')).toBe('apps');
+test('the Artifacts gallery and an artifact are the Artifacts page, the Apps page is Apps; other routes are not', () => {
+  expect(railPanelPageOf('p1', '/workspaces/p1/artifacts')).toBe('artifacts');
+  expect(railPanelPageOf('p1', '/workspaces/p1/artifacts/art-1')).toBe('artifacts');
   expect(railPanelPageOf('p1', '/workspaces/p1/apps')).toBe('apps');
   expect(railPanelPageOf('p1', '/workspaces/p1/goals')).toBe('goals');
   expect(railPanelPageOf('p1', '/workspaces/p1/artifactsx')).toBeNull();
@@ -248,7 +248,7 @@ test('a reader refused App read (403) still finds their artifacts in the rail pa
   apps = [app({})];
   artifacts = [doc];
   appRead = 'denied';
-  const panel = await mountRailPanel();
+  const panel = await mountRailPanel('artifacts');
   expect(panelLinks(panel)).toEqual(['/workspaces/p1/artifacts/art-1']);
   expect(panel.querySelector('.animate-pulse')).toBeNull();
   await act(async () => root?.unmount());
@@ -265,7 +265,7 @@ test('a reader refused artifact read (403) still finds the Apps in the rail pane
   expect(Array.from(panel.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'))).toEqual(['/workspaces/p1/apps?app=app-1']);
 });
 
-test('the rail panel shows loading rows while either list is still on its way, then both', async () => {
+test('the Apps panel shows loading rows while the list is on its way, then the Apps only', async () => {
   apps = [app({})];
   artifacts = [doc];
   appRead = 'loading';
@@ -277,10 +277,12 @@ test('the rail panel shows loading rows while either list is still on its way, t
   document.body.replaceChildren();
   appRead = 'ok';
   const loaded = await mountRailPanel();
-  expect(Array.from(loaded.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'))).toEqual([
-    '/workspaces/p1/apps?app=app-1',
-    '/workspaces/p1/artifacts/art-1',
-  ]);
+  expect(Array.from(loaded.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'))).toEqual(['/workspaces/p1/apps?app=app-1']);
+  await act(async () => root?.unmount());
+  root = undefined;
+  document.body.replaceChildren();
+  // The Artifacts panel lists the artifacts only.
+  expect(panelLinks(await mountRailPanel('artifacts'))).toEqual(['/workspaces/p1/artifacts/art-1']);
 });
 
 test('kortix_v2_ux on: the Bots block lists each live Bot under its heading, My Kortix first', async () => {
@@ -300,22 +302,28 @@ test('kortix_v2_ux on: the Bots block lists each live Bot under its heading, My 
   expect(host.querySelector('[aria-busy]')).toBeNull();
 });
 
-test('kortix_v2_ux on: a Bot row shows only an unread dot or nothing, never a needs-you count', async () => {
+test('kortix_v2_ux on: a Bot row shows one signal mark or nothing, never a needs-you count', async () => {
   botFlag = true;
   const access = { use: true, configure: true, share: true };
   bots = [
     { bot_id: 'scout', name: 'Scout', unread: true, needs_you_count: 4, access },
-    { bot_id: 'ledger', name: 'Ledger', needs_you_count: 2, access },
+    { bot_id: 'ledger', name: 'Ledger', unread: true, access },
+    { bot_id: 'quiet', name: 'Quiet', access },
   ];
   const host = await mountNav(<ProjectBotsNavItem projectId="p1" />);
   const scout = host.querySelector('a[href="/workspaces/p1/bot/scout"]')!;
   const ledger = host.querySelector('a[href="/workspaces/p1/bot/ledger"]')!;
-  expect(scout.querySelector('[role="img"][aria-label="Unread"]')).not.toBeNull();
-  expect(scout.textContent).not.toContain('4');
-  expect(ledger.textContent).toBe('Ledger');
+  const quiet = host.querySelector('a[href="/workspaces/p1/bot/quiet"]')!;
+  // Needs you wins over unread (#14647): one mark, never the count.
+  expect(scout.querySelectorAll('[role="img"]')).toHaveLength(1);
+  expect(scout.querySelector('[data-signal="needs_you"]')).not.toBeNull();
+  expect(scout.textContent).toBe('Scout');
+  expect(ledger.querySelector('[role="img"][aria-label="Unread"]')).not.toBeNull();
+  expect(quiet.querySelector('[role="img"]')).toBeNull();
+  expect(quiet.textContent).toBe('Quiet');
 });
 
-test('kortix_v2_ux on: the flag-off rows and their More menu, and no Tasks row even when tasks wait on the person', async () => {
+test('kortix_v2_ux on: every row shown, no More menu and no Customize sidebar, no Tasks row', async () => {
   botFlag = true;
   taskCounts = { needs_you: 2, ready: 1, working: 5, scheduled: 1 };
   artifacts = [doc];
@@ -323,15 +331,14 @@ test('kortix_v2_ux on: the flag-off rows and their More menu, and no Tasks row e
   const off = await mountNav();
   const hrefs = Array.from(host.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'));
   const offHrefs = Array.from(off.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'));
-  // Exactly the rows "Customize sidebar" draws with the flag off.
-  expect(hrefs).toEqual(offHrefs.filter((href) => !href?.startsWith('/workspaces/p1/bot')));
+  // Every row the flag-off sidebar draws is a visible row here.
+  for (const href of offHrefs.filter((h) => !h?.startsWith('/workspaces/p1/bot'))) expect(hrefs).toContain(href);
   // No Tasks row: an Agent's tasks open from its chat header.
   expect(host.querySelector('a[href^="/workspaces/p1/tasks"]')).toBeNull();
-  // More is the flag-off menu (rows moved under it, then "Customize sidebar"), not a fold.
+  // No More menu, so nothing hides behind it and "Customize sidebar" is gone.
   const mores = Array.from(host.querySelectorAll('button')).filter((button) => button.textContent?.includes('More'));
-  expect(mores).toHaveLength(1);
-  // A menu, or below 768px its drawer.
-  expect(mores[0]!.getAttribute('aria-haspopup')).toMatch(/^(menu|dialog)$/);
+  expect(mores).toHaveLength(0);
+  expect(host.textContent).not.toContain('Customize sidebar');
   // No Bots row among the nav rows: the Bots block has its own place after them.
   expect(host.querySelector('a[href^="/workspaces/p1/bot"]')).toBeNull();
 });

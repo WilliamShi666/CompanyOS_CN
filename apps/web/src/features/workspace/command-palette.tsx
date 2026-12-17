@@ -166,7 +166,6 @@ import { InlineCodeText } from '@kortix/ui/markdown';
 import {
   ArrowDownIcon as ArrowDown,
   ArrowUpIcon as ArrowUp,
-  RobotIcon as Bot,
   CheckIcon as Check,
   CaretLeftIcon as ChevronLeft,
   CaretRightIcon as ChevronRight,
@@ -197,11 +196,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import {
-  Copy,
-  SidebarGlyph as PanelLeftClose,
-  SidebarGlyph as PanelLeftIcon,
-} from '@kortix/ui/icons';
+import { Copy, SidebarGlyph as PanelLeftClose, SidebarGlyph as PanelLeftIcon, AgentIcon as Bot } from '@kortix/ui/icons';
 
 /**
  * The palette's pages. Every page except `root` is a **sub-command palette**:
@@ -1471,6 +1466,8 @@ export function CommandPalette({
       if (item.requiresFlag && !projectFlags[item.requiresFlag]) continue;
       // Channels replace New session: a thread starts from a channel's composer.
       if (item.id === 'new-session' && projectFlags.chat) continue;
+      // The v2 sidebar shows every row and has no layout to customize.
+      if (item.id === 'customize-sidebar' && projectFlags.kortix_v2_ux) continue;
       // Token substitution. An href that still holds an UNRESOLVED token after
       // this is dropped, not offered: navigating to a literal
       // `/accounts/{accountId}?tab=billing` is a 404, and offering a row that

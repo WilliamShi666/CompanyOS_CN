@@ -23,6 +23,7 @@
  * runtime.ts `followThroughExtension` for a top-level session with Loops on.
  */
 import type { InlineExtension } from '@earendil-works/pi-coding-agent'
+import { CHAT_POST_NOTE_TYPE } from './chat-post'
 import { REPLY_NOTE_TYPE } from './reply-guard'
 
 export const FOLLOW_THROUGH_NOTE_TYPE = 'kortix-follow-through'
@@ -170,8 +171,8 @@ export async function openWait(messages: readonly Message[], hasWakeUp: () => Pr
   return wait
 }
 
-/** The hidden note the model reads before it may end the turn. */
-export function followThroughNote(wait: OpenWait): string {
+/** The hidden note the model reads before it may end the turn. `chat`: the person sees only what the agent posts (`chat-post.ts`). */
+export function followThroughNote(wait: OpenWait, chat = false): string {
   const why =
     wait.kind === 'offer'
       ? `Your reply offers a later check instead of setting it: "${wait.offer}"`
@@ -181,13 +182,13 @@ export function followThroughNote(wait: OpenWait): string {
   return [
     `[follow-through] ${why}`,
     'Never ask the person whether to follow up. Own the wait: set it now with `kortix_schedules` (`wake_on` when an event can wake you, else `follow_up`), with a `text` for the turn that wakes up: what is pending, what to check, what to do for each outcome, when to stop.',
-    'Then tell the person in one line what you set: "⏳ I\'ll check the thread for her reply at 21:30 and tell you." Do not repeat the rest of your reply.',
+    `Then tell the person in one line what you set${chat ? ', with `kortix board post`' : ''}: "⏳ I'll check the thread for her reply at 21:30 and tell you." Do not repeat the rest of your reply.`,
     'Set nothing and reply with nothing when nothing really comes back: the work is complete and verified, or a running hand-off, workflow or team reports back by itself.',
   ].join('\n')
 }
 
-/** The hidden notes the runtime adds before a run may settle: this one, goal mode's (`goal-mode.ts`) and the reply guard's (`reply-guard.ts`). */
-const HIDDEN_NOTE_TYPES = new Set([FOLLOW_THROUGH_NOTE_TYPE, 'kortix-goal', REPLY_NOTE_TYPE])
+/** The hidden notes the runtime adds before a run may settle: this one, goal mode's (`goal-mode.ts`), the reply guard's (`reply-guard.ts`) and the chat post guard's (`chat-post.ts`). */
+const HIDDEN_NOTE_TYPES = new Set([FOLLOW_THROUGH_NOTE_TYPE, 'kortix-goal', REPLY_NOTE_TYPE, CHAT_POST_NOTE_TYPE])
 
 /** A session entry that is a hidden settle note: the session log writes no message for it. */
 export function isHiddenNote(entry: { type?: string; customType?: string }): boolean {
@@ -199,6 +200,8 @@ export interface FollowThroughOptions {
   hasWakeUp: () => Promise<boolean>
   /** False for a turn the guard leaves alone (a peer message, a trigger-started session). */
   applies: () => boolean
+  /** The session is a person's chat: the note says to post the line. */
+  chat?: boolean
   /** Called with each note sent, for the log. */
   onNudge?: (wait: OpenWait) => void
 }
@@ -221,7 +224,7 @@ export function followThrough(options: FollowThroughOptions): InlineExtension {
         options.onNudge?.(wait)
         // The model reads the note; the session log leaves it out (`isHiddenNote`), so the person never sees it.
         // pi replaces the entries with each hook's result: keep what an earlier hook (goal mode) added.
-        return { entries: [...event.entries, { type: 'custom_message' as const, customType: FOLLOW_THROUGH_NOTE_TYPE, content: followThroughNote(wait), display: false }], continue: true }
+        return { entries: [...event.entries, { type: 'custom_message' as const, customType: FOLLOW_THROUGH_NOTE_TYPE, content: followThroughNote(wait, options.chat), display: false }], continue: true }
       })
     },
   }

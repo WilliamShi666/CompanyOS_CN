@@ -1121,6 +1121,8 @@ function scanFile(file) {
           catalogRoot === 'FORMAT_OF') ||
         (file === path.join(uiSrcDir, 'internal/lib/attachment-mime.ts') &&
           catalogRoot === 'MIME_BY_EXTENSION') ||
+        // Agent action → stored connector-rule action (`ask: 'require_approval'`): codes, never shown.
+        (file === path.join(uiSrcDir, 'customize/shared/tool-rules.ts') && catalogRoot === 'CHOICE_OF') ||
         // File extension → icon family (`markdown: 'text'`): an internal kind, never shown.
         (file === path.join(uiSrcDir, 'icons/file-type-icon.tsx') &&
           catalogRoot === 'KIND_BY_EXTENSION') ||
@@ -1157,8 +1159,7 @@ function scanFile(file) {
           catalogRoot === 'STEPS') ||
         (file === path.join(uiSrcDir, 'session/tool/shared/patch-helpers.tsx') &&
           catalogRoot === 'PATCH_TYPE_STYLE') ||
-        (file ===
-          path.join(uiSrcDir, 'customize/connectors/tools/tool-policy-labels.ts') &&
+        (file === path.join(uiSrcDir, 'customize/shared/allow-ask-block-labels.ts') &&
           catalogRoot === 'POLICY_SEGMENTS') ||
         (file === path.join(srcDir, 'features/workspace/command-palette.tsx') &&
           catalogRoot === 'DENSITY_PAGE_OPTIONS') ||

@@ -1,8 +1,9 @@
-import { extractGatewayErrorDetails, parseNoticeBatch, parseSubagentNotice, toolKind, unwrapError, type BotRun, type GatewayErrorDetails, type SessionLogBlock, type SessionLogMessage, type ToolCallBlock } from '@kortix/sdk';
+import { extractGatewayErrorDetails, parseNoticeBatch, parseSubagentNotice, toolKind, unwrapError, type BotRun, type BotRunStep, type GatewayErrorDetails, type SessionLogBlock, type SessionLogMessage, type ToolCallBlock } from '@kortix/sdk';
 import type { KortixSendError } from '@kortix/sdk/react';
 import { fileTagBlocks, isBotHandoff, parseBotSender, parsePeerMessagePrompt, parseReminderPrompt, parseSessionAttachmentRef, removeSpans, reportFiles } from '@kortix/shared';
 
 import { stripKortixSystemTags } from '../../internal/lib/utils/kortix-system-tags';
+import { separateGenuiClosers, splitGenui } from '../../markdown/code/genui-fence';
 import { parseReplyContexts, serializeReplyContext, stripReplyContexts } from '../../session/thread/reply-context';
 
 /**
@@ -30,12 +31,16 @@ export type ConversationItem =
       at: string;
       sender: BotSender | null;
       blocks?: readonly SessionLogBlock[];
+      /** The session that works on this message's thread: the bubble's actions open it. Absent: none yet. */
+      workSessionId?: string;
       /** The message did not send: the typed send error, or null when the server gave up without one. */
       unsent?: KortixSendError | null;
       /** Why it did not send, in words, when the refusal has no typed error (the Agent's thread limit). */
       unsentNote?: string;
       /** The Kortix artifacts its text links to, as the URLs their cards open (`messageArtifactUrls`). */
       artifacts?: readonly string[];
+      /** A threaded 1:1: the message it answers, when that one is not right above (`chatTimeline`). */
+      answers?: AnswersMessage;
     }
   | {
       kind: 'bot';
@@ -49,10 +54,10 @@ export type ConversationItem =
       files?: readonly { path: string; kind: string }[];
       /** The session that wrote the post: "View work" opens it. Absent: no such session. */
       workSessionId?: string;
-      /** A channel: the agent that wrote the post (`BotMessage.agent_name`). Absent in a 1:1. */
-      agentName?: string;
       /** The Kortix artifacts the post shows under its text, as the URLs their cards open (`messageArtifactUrls`). */
       artifacts?: readonly string[];
+      /** A threaded 1:1: the message it answers, when that one is not right above (`chatTimeline`). */
+      answers?: AnswersMessage;
     }
   | { kind: 'result'; key: string; calls: ToolCallBlock[]; at: string }
   | {
@@ -74,39 +79,32 @@ export type ConversationItem =
    * Agent's side, behind the failure glyph.
    */
   | { kind: 'notice'; key: string; at: string; text: string; failure?: true }
-  /** A threaded chat: the link under a thread's first answer to the rest of the thread (`threadedTimeline`). */
-  | { kind: 'thread'; key: string; at: string; thread: ThreadSummary }
   /**
-   * A threaded chat: the Agent works on a thread with no answer yet. It stands where the answer will, and shows the
-   * worker's text as it streams in. `sessionId`: the thread's running worker; null before the chat lists it.
+   * A threaded 1:1: the ONE row of what the Agent works on now, however many
+   * things work (`chatTimeline` picks the one it describes). It shows what the
+   * worker does. `rootId`: the thread; null for a session the Agent started,
+   * which works on its own. `sessionId`: the thread's running worker; null
+   * before the chat lists it. `about`: the title of that session.
    */
-  | { kind: 'working'; key: string; at: string; rootId: string; sessionId: string | null };
+  | {
+      kind: 'working';
+      key: string;
+      at: string;
+      rootId: string | null;
+      sessionId: string | null;
+      about?: string;
+      /** The thread has no worker `START_GRACE_MS` after its last ask: the line says its start takes longer than usual. */
+      slowStart?: true;
+      /** The plan of the session the Agent started (`BotRun.steps`), drawn under the line. Absent: it wrote none. */
+      steps?: readonly BotRunStep[];
+    };
 
-/**
- * The rest of a thread in a threaded Agent chat, past what the main timeline
- * shows of it (the root and the Agent's first answer): how many replies, when
- * the newest landed, and whether its worker runs now. Every field is a
- * primitive: rows compare items one level deep.
- */
-export interface ThreadSummary {
-  /** The thread: its root's `message_id`. */
+/** The message another one answers: its thread, and one plain line of its text. */
+export interface AnswersMessage {
   rootId: string;
-  /** Replies the timeline does not show (a notice is not counted). */
-  replies: number;
-  /** `replies` follow an answer the timeline shows: the link says "N more replies". False under an Agent's own post. */
-  more: boolean;
-  /** The newest of those replies' time; null while there is none. */
-  lastAt: string | null;
-  /** The worker answers a follow-up now (or the follow-up waits, `threadWaits`); the first answer's wait is a `working` row. */
-  working: boolean;
-  /** The newest reply is a notice (the Agent could not start, or stopped) and nothing works: its text. Null otherwise. */
-  failed: string | null;
-  /** A reply of this view in the thread did not send. */
-  unsent: boolean;
-  /** A collapsed timeline (`collapsedSummary`): who replied, first first, `a:<agent>` / `p:<user_id>` joined with commas. */
-  repliers?: string;
-  /** A collapsed timeline: the agent that answers the thread, named while it works. */
-  agent?: string;
+  /** That message: a click on the line scrolls to it. */
+  messageId: string;
+  text: string;
 }
 
 /**
@@ -478,17 +476,6 @@ export function sideOf(item: ConversationItem, viewerId?: string | null, shared 
 
 const senderId = (item: ConversationItem | undefined) => (item?.kind === 'person' ? (item.sender?.id ?? null) : null);
 
-/** The agent that wrote a post in a channel; undefined for every other item, which joins any run of its side. */
-const agentOf = (item: ConversationItem | undefined) => (item?.kind === 'bot' ? item.agentName : undefined);
-
-/** `item` may join `items`: in a channel, one run holds one agent's posts. */
-function sameAgent(items: readonly ConversationItem[], item: ConversationItem): boolean {
-  const agent = agentOf(item);
-  if (agent === undefined) return true;
-  const run = items.map(agentOf).find((name) => name !== undefined);
-  return run === undefined || run === agent;
-}
-
 const dayOf = (iso: string) => new Date(messageTime(iso)).toDateString();
 
 /**
@@ -512,7 +499,7 @@ export function conversationRows(items: readonly ConversationItem[], viewerId?: 
     // A reminder that fired starts a run: the Bot's answer to it joins it, so the caption sits tight above that line.
     // A notice stands alone: nothing joins it, and it joins nothing.
     const joins = last?.type === 'group' && last.side === side && item.kind !== 'reminder' && item.kind !== 'notice' && lastItem?.kind !== 'notice';
-    if (joins && senderId(lastItem) === senderId(item) && sameAgent(last.items, item)) last.items.push(item);
+    if (joins && senderId(lastItem) === senderId(item)) last.items.push(item);
     else rows.push({ type: 'group', key: item.key, side, items: [item] });
     prev = item;
   }
@@ -689,6 +676,40 @@ export function learnSendIds(
 /** The longest quote a reply carries (characters); a longer message is cut and ends in "…". */
 export const REPLY_EXCERPT_MAX = 400;
 
+/** A piece of a post: its words, or one ```openui block as its whole fence. */
+export interface PostPart {
+  kind: 'words' | 'block';
+  text: string;
+}
+
+/**
+ * A post cut where its ```openui blocks stand, in order: a block is drawn on
+ * the page, between the bubbles that hold the words. A post without one is one
+ * part. Pure.
+ */
+export function postParts(text: string): PostPart[] {
+  if (!text.trim()) return [];
+  if (!/openui/i.test(text)) return [{ kind: 'words', text }];
+  const parts: PostPart[] = [];
+  for (const segment of splitGenui(separateGenuiClosers(text))) {
+    if (segment.kind === 'markdown') {
+      if (segment.text.trim()) parts.push({ kind: 'words', text: segment.text.trim() });
+      continue;
+    }
+    const fence = '`'.repeat([...segment.code.matchAll(/`+/g)].reduce((longest, run) => Math.max(longest, run[0].length + 1), 3));
+    parts.push({ kind: 'block', text: `${fence}openui${segment.version === 1 ? '' : `-v${segment.version}`}\n${segment.code}${segment.closed ? `\n${fence}` : ''}` });
+  }
+  return parts;
+}
+
+/** A post's words, without its ```openui blocks: a quote or a title of it never shows their source. Pure. */
+export function postWords(text: string): string {
+  return postParts(text)
+    .filter((part) => part.kind === 'words')
+    .map((part) => part.text)
+    .join('\n\n');
+}
+
 /**
  * The quote a reply carries for `text` (plain text, markdown already
  * stripped): trimmed, blank-line runs collapsed, and cut to `max` characters
@@ -729,37 +750,62 @@ export function parseReply(text: string): { quote: string | null; text: string }
 /**
  * The corners of one bubble in a run from the same side: the run's outer
  * corners are round (`rounded-2xl`), the joins between bubbles small
- * (`rounded-md`). A bubble on its own is round all over.
+ * (`rounded-md`). A bubble on its own is round all over. `edge`: a threaded
+ * 1:1 joins only the side the speaker is on (`start`: the Agent's left edge,
+ * `end`: the person's right edge), so bubbles of different widths keep their
+ * free side round. Pure.
  */
-export function bubbleCorners(index: number, count: number): string {
+export function bubbleCorners(index: number, count: number, edge: 'start' | 'end'): string {
   if (count <= 1) return 'rounded-2xl';
-  if (index === 0) return 'rounded-t-2xl rounded-b-md';
-  if (index === count - 1) return 'rounded-t-md rounded-b-2xl';
-  return 'rounded-md';
+  const first = index === 0;
+  const last = index === count - 1;
+  if (edge === 'start') return first ? 'rounded-2xl rounded-bl-md' : last ? 'rounded-2xl rounded-tl-md' : 'rounded-2xl rounded-l-md';
+  return first ? 'rounded-2xl rounded-br-md' : last ? 'rounded-2xl rounded-tr-md' : 'rounded-2xl rounded-r-md';
 }
 
 /** The kinds a Bot run draws as chips and captions, not bubbles or cards: they end a run of joined corners. */
-const UNJOINED_KINDS: ReadonlySet<ConversationItem['kind']> = new Set(['task', 'reminder', 'remind', 'notice', 'thread', 'working']);
+const UNJOINED_KINDS: ReadonlySet<ConversationItem['kind']> = new Set(['task', 'reminder', 'remind', 'notice', 'working']);
 
 /**
- * The corners of every item of one Bot run (`bubbleCorners`), counted per
- * stretch of touching bubbles and cards: a task chip, a reminder chip and a
- * reminder caption join nothing, so the bubble above one keeps its round
- * bottom and the bubble below its round top. Those items get ''. Pure.
+ * The parts an item stacks in a run, in order: a post's bubbles, each card
+ * under it (artifacts, then files), and the blocks between them. `false`: a
+ * block, drawn on the page, which no bubble joins.
  */
-export function runCorners(items: readonly ConversationItem[]): string[] {
-  const shapes: string[] = [];
-  let start = 0;
-  for (let i = 0; i <= items.length; i++) {
-    const item = items[i];
-    if (item && !UNJOINED_KINDS.has(item.kind)) continue;
-    for (let k = start; k < i; k++) shapes.push(bubbleCorners(k - start, i - start));
-    if (item) shapes.push('');
-    start = i + 1;
-  }
-  return shapes;
+function stackedParts(item: ConversationItem): boolean[] {
+  if (item.kind !== 'bot') return UNJOINED_KINDS.has(item.kind) ? [] : [true];
+  const cards = (item.artifacts?.length ?? 0) + new Set(item.files?.map((file) => file.path)).size;
+  return [...postParts(item.text).map((part) => part.kind === 'words'), ...Array.from({ length: cards }, () => true)];
 }
 
+/**
+ * The corners of every part of one run (`bubbleCorners` on
+ * `edge`): the text bubbles and the cards under them join as one stack. An
+ * item that names what it answers (a line above its bubble) starts a new
+ * stack, and so does what follows a chip, a caption or a drawn block (which
+ * has no corners: ''). One list per item. Pure.
+ */
+export function runPartCorners(items: readonly ConversationItem[], edge: 'start' | 'end'): string[][] {
+  const stacks: number[] = [];
+  let open = false;
+  const places = items.map((item) => {
+    const parts = stackedParts(item);
+    if (parts.length === 0 || ((item.kind === 'bot' || item.kind === 'person') && item.answers)) open = false;
+    const place = parts.map((joins) => {
+      if (!joins) {
+        open = false;
+        return null;
+      }
+      if (!open) stacks.push(0);
+      open = true;
+      const stack = stacks.length - 1;
+      return { stack, at: stacks[stack]!++ };
+    });
+    // A message that did not send carries a line under its bubble.
+    if (item.kind === 'person' && item.unsent !== undefined) open = false;
+    return place;
+  });
+  return places.map((place) => place.map((part) => (part ? bubbleCorners(part.at, stacks[part.stack]!, edge) : '')));
+}
 
 // ── Tasks ───────────────────────────────────────────────────────────────────
 //

@@ -8,6 +8,7 @@ import {
 } from '../secrets';
 import { sanitizeSandboxEnv } from './sandbox-env-names';
 import { loadSessionSecretContext, type SessionSecretContext } from './session-secret-context';
+import { sessionGrantWithOwnSecrets } from './session-own-secrets';
 import type { NetworkBoundarySecretBinding } from '../../secrets/network-boundary';
 
 /**
@@ -241,7 +242,11 @@ async function resolveOwnerRawEnv(
   // (buildSessionSandboxEnvVars). Without this, the first prompt's env sync (and
   // every secret-CRUD fan-out) would re-push the full agent-grant set into a
   // narrowed sandbox, silently widening it back. null allowlist → passthrough.
-  const grantEnvForSession = intersectSecretGrants(grantEnv, row.secretsAllowlist ?? null);
+  // AD97: the person's own secrets they named on top of the agent's (session-own-secrets.ts), as at boot.
+  const grantEnvForSession = intersectSecretGrants(
+    await sessionGrantWithOwnSecrets({ projectId, sessionId, grantEnv, allowlist: row.secretsAllowlist }),
+    row.secretsAllowlist ?? null,
+  );
   // Spec 2026-09-22 §2.3: the personal-override owner is the session's
   // on-behalf-of human in a private session under the agent-principal model
   // (null after a foreign prompt clears it); the creator otherwise (legacy).

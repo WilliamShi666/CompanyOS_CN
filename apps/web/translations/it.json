@@ -1800,6 +1800,15 @@
       "pinTab": "Mostra scheda",
       "unpinTab": "Nascondi scheda",
       "appsEmpty": "Ancora nessun artefatto",
+      "searchApps": "Cerca app",
+      "noApps": "Ancora nessuna app",
+      "sortFilter": "Ordina e filtra",
+      "sortHeading": "Ordina",
+      "sortUpdated": "Ultima modifica",
+      "sortCreated": "Più recenti",
+      "sortName": "Nome",
+      "kindHeading": "Tipo",
+      "kindAll": "Tutti",
       "goalsEmpty": "Ancora nessun obiettivo",
       "loadError": "Impossibile caricare questo elenco",
       "searchGoals": "Cerca obiettivi",
@@ -2308,9 +2317,10 @@
     "secrets": {
       "unavailableTitle": "Accesso ai segreti non disponibile",
       "unavailableDescription": "La selezione attuale dei segreti rimane invariata.",
-      "useProjectDefault": "Usa il predefinito del workspace",
+      "useProjectDefault": "Usa il predefinito dell’agente",
       "empty": "Nessun segreto disponibile per questo agente.",
-      "loading": "Caricamento dei segreti…"
+      "loading": "Caricamento dei segreti…",
+      "yours": "Tuo"
     },
     "connectors": {
       "unavailableTitle": "Accesso ai connettori non disponibile",
@@ -4329,6 +4339,17 @@
       "trialDescription": "I colleghi condividono agenti, skill e memoria di questo workspace. Ognuno riceve un'email quando inizia la tua prova gratuita.",
       "heldMeta": "Riceve un'email quando inizia la prova",
       "added": "Aggiunto"
+    },
+    "name": {
+      "title": "Dai un nome al tuo workspace",
+      "description": "Il tuo team vede questo nome. Puoi cambiarlo più tardi nelle impostazioni.",
+      "label": "Nome del workspace",
+      "saveFailed": "Impossibile rinominare il workspace. {reason}",
+      "validation": {
+        "nameRequired": "Il nome è obbligatorio",
+        "nameCharacters": "Usa solo lettere, numeri, spazi, trattini, trattini bassi o punti",
+        "nameTooLong": "Il nome deve contenere al massimo {max} caratteri"
+      }
     },
     "finish": {
       "cta": "Apri il workspace",
@@ -14933,6 +14954,7 @@
       "text765544af41fd": "Crea workspace e installa",
       "text765b240c2900": "Nega — non è stato concesso nulla.",
       "text765f388e2ce6": "Quali strumenti può chiamare questo agente. Consenti lo esegue subito, Chiedi mette in pausa per la tua approvazione, Nega lo blocca.",
+      "textecb48af54c2d": "Quali strumenti può chiamare questo agente. Consenti lo esegue subito, Chiedi mette in pausa per la tua approvazione, Blocca lo ferma.",
       "text7673a45d3385": "Impossibile eliminare il segreto",
       "text76768949196e": "Sezione SAML Certificates con l'App Federation Metadata Url",
       "text7689a34422be": "Budget superato",
@@ -26219,12 +26241,12 @@
       "colorCustom": "Colore personalizzato",
       "ruleAllow": "Consenti",
       "ruleAsk": "Chiedi",
-      "ruleDeny": "Nega",
+      "ruleDeny": "Blocca",
       "ruleCustom": "Regole",
-      "approvalTitle": "Regole di approvazione",
+      "approvalTitle": "Permessi degli strumenti",
       "approvalAsk": "{count, plural, one {# strumento chiede} other {# strumenti chiedono}} prima dell'esecuzione.",
-      "approvalDenied": "{list} è negato.",
-      "approvalNone": "Nessuna regola di approvazione. Ogni strumento segue l'impostazione predefinita dell'ambiente.",
+      "approvalDenied": "Bloccato: {list}.",
+      "approvalNone": "Nessuna regola. Ogni strumento viene eseguito senza chiedere conferma.",
       "editRules": "Modifica regole",
       "hideRules": "Nascondi regole",
       "addConnector": "Aggiungi connettore",
@@ -27802,7 +27824,7 @@
     "emptyProjectExtensions": "Nessuna estensione di workspace. Registrane una sotto extensions in kortix.yaml.",
     "allBut": "Tutti tranne {count}",
     "allExcept": "Tutti tranne {list}",
-    "rulesTitle": "Regole di approvazione",
+    "rulesTitle": "Regole",
     "builtinOn": "{on} of {total} on",
     "toolsAccess": "Accesso agli strumenti per questo agente",
     "emptyProjectTools": "Nessuno strumento del workspace. Registrane uno sotto tools in kortix.yaml.",
@@ -29204,6 +29226,10 @@
     "cardGithubUser": "Account GitHub",
     "cardGithubRepo": "Repository"
   },
+  "markdownSessionLinks": {
+    "working": "Al lavoro",
+    "untitled": "Nuova sessione"
+  },
   "subscriptionUsage": {
     "fiveHour": "5 ore",
     "weekly": "Settimanale",
@@ -30536,7 +30562,7 @@
       "earlierFailed": "Impossibile caricare i messaggi precedenti.",
       "dismissFailed": "Impossibile ignorare la domanda. Riprova.",
       "waitsElsewhere": "{count, plural, one {# richiesta attende fuori da questa chat} other {# richieste attendono fuori da questa chat}}",
-      "threadNeedsInput": "{count, plural, one {Un thread richiede il tuo input} other {# thread richiedono il tuo input}}",
+      "threadNeedsInput": "{count, plural, one {Richiede il tuo input} other {# attività richiedono il tuo input}}",
       "answerInThread": "Rispondi",
       "openAsk": "Apri",
       "votedWaiting": "{count, plural, one {Hai votato # domanda · in attesa degli altri} other {Hai votato # domande · in attesa degli altri}}",
@@ -30549,19 +30575,32 @@
       "remindPrompt": "Ricordami: {text}",
       "reminderSet": "Promemoria impostato per le {time}",
       "reminderFailed": "Il promemoria non è stato creato",
-      "threadReplies": "{count, plural, one {# risposta} other {# risposte}}",
-      "threadMoreReplies": "{count, plural, one {# altra risposta} other {# altre risposte}}",
+      "answers": "In risposta a: {text}",
       "threadWorking": "Al lavoro",
-      "openThread": "Apri thread",
-      "threadTitle": "Thread",
-      "closeThread": "Chiudi thread",
-      "threadPlaceholder": "Rispondi nel thread",
+      "slowStart": "L'avvio richiede più tempo del solito",
+      "doneCount": "{count, plural, one {# fatto} other {# fatti}}",
+      "workingCount": "{count} in corso",
+      "waitingCount": "{count} in attesa",
       "viewWork": "Vedi lavoro",
-      "threadLimit": "{name} sta già lavorando su 5 thread. Rispondi in uno, oppure riprova quando uno finisce.",
-      "threadsHint": "Ogni messaggio apre un thread.",
+      "modelSaveFailed": "Impossibile cambiare il modello.",
+      "threadLimit": "{name} sta già lavorando a 25 attività. Riprova quando una finisce.",
       "driveFilesOnly": "Questo file non si può inviare qui. Invia un file dal tuo dispositivo, dalla tua cartella o dalla cartella dell'Agente.",
-      "uploadFailed": "Il file non è stato caricato. Riprova.",
-      "threadLoadFailed": "Impossibile caricare questo thread"
+      "uploadFailed": "Il file non è stato caricato. Riprova."
+    },
+    "add": {
+      "label": "Add",
+      "tabsLabel": "Agent tabs",
+      "chat": "Chat",
+      "new": "New {kind}",
+      "newGoal": "New goal",
+      "import": "Import",
+      "all": "View all",
+      "remove": "Remove {name}",
+      "drive": "Drive",
+      "review": "Review",
+      "skills": "Skills",
+      "triggers": "Triggers",
+      "connectors": "Connectors"
     },
     "panel": {
       "label": "Dettagli di {name}",
@@ -30731,6 +30770,13 @@
       "nameLabel": "Nome",
       "descriptionLabel": "Descrizione",
       "nameRequired": "Il nome è obbligatorio"
+    },
+    "files": {
+      "open": "Apri",
+      "openFile": "Apri {name}",
+      "copyLink": "Copia link",
+      "copied": "Copiato",
+      "download": "Scarica"
     },
     "media": {
       "empty": "{name} non ha ancora condiviso nulla",
@@ -31470,9 +31516,6 @@
     "none": "Nessuno dei tuoi file",
     "choose": "Scegli file…",
     "picked": "{count} scelti",
-    "chipAll": "I tuoi file: tutti",
-    "chipNone": "I tuoi file: nessuno",
-    "chipPicked": "I tuoi file: {count} scelti",
     "pickerTitle": "Scegli i tuoi file",
     "pickerSessionDescription": "Questa sessione vede solo ciò che scegli. Memory resta sempre.",
     "pickerAgentDescription": "Le sessioni che avvii con {agent} vedono solo ciò che scegli. Memory resta sempre.",
@@ -31491,7 +31534,12 @@
     "retry": "Riprova",
     "sectionTitle": "Le tue sessioni",
     "rowHelp": "Il tuo predefinito per le sessioni che avvii. Memory resta sempre.",
-    "savedToast": "Predefinito salvato"
+    "savedToast": "Predefinito salvato",
+    "rowDescription": "Quali dei tuoi file vede questa sessione. Fisso quando la sessione parte. Memory resta sempre.",
+    "noneHint": "Solo la vista propria dell’agente",
+    "allHint": "Tutto nella tua cartella",
+    "chooseHint": "Solo i file e le cartelle che scegli",
+    "resetDefault": "Ripristina il predefinito dell’agente"
   },
   "grantRequests": {
     "title": "{count, plural, one {# richiesta di accesso} other {# richieste di accesso}}",
@@ -31529,37 +31577,6 @@
       "reason": "Motivo (facoltativo)",
       "sent": "Richiesto — decide una persona che può concederlo",
       "failed": "La richiesta non è andata a buon fine."
-    }
-  },
-  "board": {
-    "title": "Canali",
-    "description": "Canali per argomento dove persone e agenti lavorano insieme.",
-    "loadFailed": "Questo canale non è stato caricato.",
-    "listFailed": "I canali non sono stati caricati.",
-    "tryAgain": "Riprova",
-    "threadLimit": "Troppi thread sono al lavoro in questo canale. Riprova quando uno finisce.",
-    "someone": "Qualcuno",
-    "people": "Persone",
-    "agents": "Agenti",
-    "placeholder": "Messaggio a {name}",
-    "intro": {
-      "title": "Questo è l’inizio di {name}.",
-      "lead": "{name} risponde a ogni messaggio qui. Menziona un altro agente con @ per chiedere a lui.",
-      "noAgents": "Aggiungi un agente a questo canale per metterlo al lavoro."
-    },
-    "create": {
-      "title": "Nuovo canale",
-      "name": "Nome",
-      "namePlaceholder": "piano-lancio",
-      "nameTaken": "Esiste già un canale con questo nome.",
-      "topic": "Argomento",
-      "topicPlaceholder": "A cosa serve questo canale",
-      "agents": "Agenti",
-      "agentsLoading": "Caricamento agenti…",
-      "noAgents": "Ancora nessun agente che puoi usare.",
-      "cancel": "Annulla",
-      "submit": "Crea",
-      "failed": "Il canale non è stato creato."
     }
   }
 }

@@ -17,6 +17,7 @@
  * above 512 MiB compressed a running session stops picking up config changes.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { insideFolder } from '../inside-folder.ts';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { AGENT_FILES_DIR, DEPRECATED_KORTIX_PERMISSION_ALIASES, fixManifestText, GRANTABLE_KORTIX_PERMISSIONS, isEveryGrant } from '@kortix/manifest-schema';
 import { toLegacyAction, toWorkspaceAction } from '@kortix/shared/workspace-actions';
@@ -293,6 +294,8 @@ export function runValidate(argv: string[]): number {
       // A broken file or import: fix what can be read, and let validation report the rest.
     }
     for (const path of paths) {
+      // Never through a link out of the checkout: `kortix.yaml` itself or an imported file (AD91).
+      insideFolder(root, path);
       const healed = fixManifestText(readFileSync(path, 'utf8'), { canonical: true });
       const renamed = rewriteLegacyPermissionNames(healed.text);
       const fixed = [

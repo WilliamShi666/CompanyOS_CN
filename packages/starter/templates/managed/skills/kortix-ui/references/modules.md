@@ -29,7 +29,7 @@ import { Close } from '@kortix/ui/icons';
 
 File types: `FileTypeIcon` (`name`, any SVG prop) draws a file's type as a 16 × 16 colored page: the color names the family, the mark names the content. `fileTypeKind(name)` returns the `FileTypeKind` (`pdf`, `doc`, `sheet`, `slides`, `web`, `image`, `text`, `code`): no extension reads as `text`, an unknown one as `code`. `FILE_TYPE_TONE` maps each kind to its text color class.
 
-Names: `Close`, `Copy`, `SidebarGlyph`, `SolidRightArrow`, `FileTypeIcon`, `fileTypeKind`, `FILE_TYPE_TONE`, `FileTypeKind`
+Names: `AgentIcon`, `Close`, `Copy`, `DownloadIcon`, `SidebarGlyph`, `SolidRightArrow`, `FileTypeIcon`, `fileTypeKind`, `FILE_TYPE_TONE`, `FileTypeKind`
 
 ## `@kortix/ui/theme`
 

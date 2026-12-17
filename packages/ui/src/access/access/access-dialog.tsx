@@ -79,7 +79,6 @@ import { contract, invalidatePermissionProbes, qk } from '@kortix/sdk/react';
 import {
   CalendarBlankIcon,
   PlusIcon,
-  RobotIcon,
   UsersThreeIcon,
   XIcon,
 } from '@phosphor-icons/react';
@@ -103,6 +102,7 @@ import {
   roleValuesEqual,
   type RoleValue,
 } from './role-select';
+import { AgentIcon } from '../../icons';
 
 /** The system role an OBJECT assignment carries. It grants nothing on its own —
  *  it marks "this principal may reach this object", and the principal's real
@@ -1359,7 +1359,7 @@ function PrincipalAccessDialog({
             ) : null}
 
             {scope.kind === 'project' && showAgentCeilingNote ? (
-              <BannerAlert variant="default" ><BannerAlertMedia><RobotIcon /></BannerAlertMedia><BannerAlertTitle>{tAgents('ceilingNoteTitle')}</BannerAlertTitle><BannerAlertDescription>
+              <BannerAlert variant="default" ><BannerAlertMedia><AgentIcon /></BannerAlertMedia><BannerAlertTitle>{tAgents('ceilingNoteTitle')}</BannerAlertTitle><BannerAlertDescription>
                 <span data-testid="agent-ceiling-note">{tAgents('ceilingNote')}</span>
               </BannerAlertDescription></BannerAlert>
             ) : null}

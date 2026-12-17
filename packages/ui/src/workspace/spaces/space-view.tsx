@@ -23,7 +23,6 @@ import {
   ArrowUpIcon,
   BracketsCurlyIcon,
   CaretDownIcon,
-  CopyIcon,
   DotsThreeIcon,
   LinkSimpleIcon,
   MagnifyingGlassIcon,
@@ -103,6 +102,7 @@ import { CHAT_TAB, openTabId } from './space-tab-list';
 import { AddTabMenu, type SpaceFile, StoredTabPanel, StoredTabTrigger, useSpaceTabs } from './space-tabs';
 import { SpaceTimeline, useSpaceThreads, type SpaceThreads } from './space-timeline-view';
 import { SessionDriveFilesScope } from '../../internal/files/session-drive-files';
+import { Copy } from '../../icons';
 
 /** The search and filter keys of the Threads and Links tabs. */
 const TAB_FILTER_PARAMS = ['q', 'status', 'by', 'agent', 'active', 'pinned', 'added'] as const;
@@ -1150,7 +1150,7 @@ function ThreadMoreMenu({
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void copied(threadAsText(entries()))}>
-          <CopyIcon />
+          <Copy />
           {t('copyThreadText')}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void copied(threadAsMarkdown(entries(), title))}>

@@ -2,7 +2,7 @@
 
 import type { Artifact, ChangeRequest, ChangeRequestStatus, ProjectGoal } from '@kortix/sdk';
 import { useArtifact, useArtifacts, useFeatureFlag, useSessionGoal, useWorkspaceEvent } from '@kortix/sdk/react';
-import { ArrowsSplitIcon, BroadcastIcon, GitDiffIcon, RobotIcon, TargetIcon } from '@phosphor-icons/react';
+import { ArrowsSplitIcon, BroadcastIcon, GitDiffIcon, TargetIcon } from '@phosphor-icons/react';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { Slot } from '../../lib/base-ui-compat';
 import { useEffect, useLayoutEffect, useRef, type ReactElement, type ReactNode } from 'react';
@@ -34,6 +34,7 @@ import { SOURCE_ICONS } from './session-source-icons';
 import { workspaceEventHref } from '../../customize/triggers/events/events-href';
 import { isReviewOverdue, SessionStatusMark } from '../../session/list/session-status-mark';
 import { prefersReducedMotion } from '../../internal/hooks/use-reduced-motion';
+import { AgentIcon } from '../../icons';
 
 const DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
   year: 'numeric',
@@ -359,7 +360,7 @@ function SessionBriefContentInner({
 
         {subagentCount > 0 && (
           <div className="text-muted-foreground flex items-center gap-2 text-xs">
-            <RobotIcon aria-hidden className="size-4 shrink-0" />
+            <AgentIcon aria-hidden className="size-4 shrink-0" />
             <span>{t('subAgentCount', { count: subagentCount })}</span>
           </div>
         )}
@@ -677,7 +678,7 @@ export function SubagentHoverCard({
             {createdIso && <RelativeCreatedTime createdAt={createdIso} />}
           </div>
           <div className="text-muted-foreground flex items-center gap-2 text-xs">
-            <RobotIcon aria-hidden className="size-4 shrink-0" />
+            <AgentIcon aria-hidden className="size-4 shrink-0" />
             <span>{t('subAgent')}</span>
           </div>
           {createdIso && (

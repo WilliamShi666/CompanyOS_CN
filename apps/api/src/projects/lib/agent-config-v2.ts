@@ -548,7 +548,7 @@ const BEHAVIOR_KEYS_V3: readonly string[] = [
   'options',
   'color',
   'hidden',
-  'permission',
+  'tool_permissions',
 ];
 
 /** The governance keys the editor owns: a PUT replaces them. */
@@ -584,10 +584,10 @@ const GRANT_KEYS_V3: readonly string[] = [
 /** The key order of a written v3 agent block. Keys not listed (`space`) follow. */
 const BLOCK_ORDER_V3: readonly string[] = [
   'title',
-  ...BEHAVIOR_KEYS_V3.filter((key) => key !== 'permission'),
+  ...BEHAVIOR_KEYS_V3.filter((key) => key !== 'tool_permissions'),
   'prompt',
   'prompt_file',
-  'permission',
+  'tool_permissions',
   'enabled',
   'tools',
   'skills',
@@ -625,8 +625,12 @@ export function agentConfigViewV3(
   const behavior: Record<string, unknown> = {};
   const governance: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(block)) {
-    // The wire has one spelling per meaning: `permission` holds only allow/ask/deny, "every name" is `all`.
-    if (key === 'permission') behavior[key] = normalizePermissionConfig(value);
+    // The wire has one spelling per meaning: the rules hold only allow/ask/deny, "every name" is `all`.
+    // AD93: served as `tool_permissions`, and as the old name `permission` (same value) so a
+    // client built before the rename reads the rules and does not save them away.
+    if (key === 'tool_permissions') behavior.tool_permissions = behavior.permission = normalizePermissionConfig(value);
+    // Left beside `tool_permissions` only when the file holds both with different rules (an error): never served.
+    else if (key === 'permission') continue;
     else if (BEHAVIOR_KEYS_V3.includes(key) || key === 'prompt') behavior[key] = value;
     else if (key === 'prompt_file') governance.file = value;
     // Deprecated and inert (`agent-subagents`): never served, dropped on the next save.
@@ -643,6 +647,26 @@ export function agentConfigViewV3(
 /** `primary: true`, or the deprecated `mode: primary`. */
 function isPrimaryBlock(block: Record<string, unknown>): boolean {
   return block.primary === true || block.mode === 'primary';
+}
+
+/**
+ * The tool permissions a save sends (AD93). Writers save `tool_permissions`;
+ * an older client sends the old name `permission`, and one that spreads the
+ * view and changes one key sends both. Both with different rules: the key
+ * whose rules differ from the stored ones (`stored`) is the edit. Both differ
+ * from the stored rules: refused, as the editor cannot tell which one counts.
+ */
+function sentToolPermissions(
+  sent: unknown,
+  sentOld: unknown,
+  stored: unknown,
+): { ok: true; value: unknown } | { ok: false; error: string } {
+  if (sentOld === undefined) return { ok: true, value: sent };
+  if (sent === undefined) return { ok: true, value: sentOld };
+  const same = (a: unknown, b: unknown) => isDeepStrictEqual(normalizePermissionConfig(a), normalizePermissionConfig(b));
+  if (same(sent, sentOld) || same(sentOld, stored)) return { ok: true, value: sent };
+  if (same(sent, stored)) return { ok: true, value: sentOld };
+  return { ok: false, error: '`behavior.permission` and `behavior.tool_permissions` differ. Send the rules once, as `tool_permissions`; `permission` is its old name.' };
 }
 
 export type ApplyAgentConfigV3Result =
@@ -703,13 +727,18 @@ export function applyAgentConfigV3(
   let promptWrite: { path: string; content: string } | null = null;
   let promptRemove: string | null = null;
   if (input.behavior !== undefined) {
-    const { prompt, ...behavior } = input.behavior;
-    for (const key of BEHAVIOR_KEYS_V3) delete next[key];
+    const { prompt, tool_permissions: sentRules, permission: sentOldRules, ...behavior } = input.behavior;
+    const rules = sentToolPermissions(sentRules, sentOldRules, current.tool_permissions);
+    if (!rules.ok) return rules;
+    // `permission` too: a file that held both keys keeps only the one the editor saves.
+    for (const key of [...BEHAVIOR_KEYS_V3, 'permission']) delete next[key];
     for (const [key, value] of Object.entries(behavior)) {
       if (value === undefined) continue;
-      // The view served `permission: all` as `allow`: an unchanged rule keeps the file's spelling.
-      if (key === 'permission' && isDeepStrictEqual(normalizePermissionConfig(current.permission), normalizePermissionConfig(value))) next[key] = current.permission;
-      else next[key] = value;
+      next[key] = value;
+    }
+    if (rules.value !== undefined) {
+      // The view served `all` as `allow`: unchanged rules keep the file's spelling.
+      next.tool_permissions = isDeepStrictEqual(normalizePermissionConfig(current.tool_permissions), normalizePermissionConfig(rules.value)) ? current.tool_permissions : rules.value;
     }
     const text = typeof prompt === 'string' ? prompt : '';
     if (opts.inlinePrompt) {

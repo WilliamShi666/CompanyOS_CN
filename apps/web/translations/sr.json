@@ -1800,6 +1800,15 @@
       "pinTab": "Прикажи картицу",
       "unpinTab": "Сакриј картицу",
       "appsEmpty": "Još nema artefakata",
+      "searchApps": "Pretraži aplikacije",
+      "noApps": "Još nema aplikacija",
+      "sortFilter": "Sortiraj i filtriraj",
+      "sortHeading": "Sortiraj",
+      "sortUpdated": "Poslednja izmena",
+      "sortCreated": "Najnovije",
+      "sortName": "Naziv",
+      "kindHeading": "Tip",
+      "kindAll": "Sve",
       "goalsEmpty": "Još nema ciljeva",
       "loadError": "Ova lista nije mogla da se učita",
       "searchGoals": "Pretraži ciljeve",
@@ -2308,9 +2317,10 @@
     "secrets": {
       "unavailableTitle": "Приступ тајнама није доступан",
       "unavailableDescription": "Тренутни избор тајни остаје непромењен.",
-      "useProjectDefault": "Користи подразумеване тајне радног простора",
+      "useProjectDefault": "Користи подразумевано агента",
       "empty": "Нема доступних тајни за овог агента.",
-      "loading": "Учитавање тајни…"
+      "loading": "Учитавање тајни…",
+      "yours": "Твоје"
     },
     "connectors": {
       "unavailableTitle": "Приступ конекторима није доступан",
@@ -4329,6 +4339,17 @@
       "trialDescription": "Članovi tima dele agente, veštine i memoriju ovog workspace-a. Svako dobija e-poruku kada počne tvoj besplatni probni period.",
       "heldMeta": "Dobija e-poruku kada počne probni period",
       "added": "Dodato"
+    },
+    "name": {
+      "title": "Imenujte svoj workspace",
+      "description": "Vaš tim vidi ovaj naziv. Možete ga kasnije promeniti u podešavanjima.",
+      "label": "Naziv workspace-a",
+      "saveFailed": "Nije moguće preimenovati workspace. {reason}",
+      "validation": {
+        "nameRequired": "Naziv je obavezan",
+        "nameCharacters": "Koristite samo slova, brojeve, razmake, crtice, donje crte ili tačke",
+        "nameTooLong": "Naziv može imati najviše {max} znakova"
+      }
     },
     "finish": {
       "cta": "Отвори радни простор",
@@ -14933,6 +14954,7 @@
       "text765544af41fd": "Направи радни простор и инсталирај",
       "text765b240c2900": "Одбиј — ништа није додељено.",
       "text765f388e2ce6": "Које алате овај агент сме да позове. Allow га покреће одмах, Ask чека ваше одобрење, Deny га блокира.",
+      "textecb48af54c2d": "Које алате овај агент сме да позове. Дозволи га покреће одмах, Питај чека ваше одобрење, Блокирај га зауставља.",
       "text7673a45d3385": "Није могуће избрисати тајну",
       "text76768949196e": "Одељак SAML Certificates са App Federation Metadata Url",
       "text7689a34422be": "Буџет је прекорачен",
@@ -26219,12 +26241,12 @@
       "colorCustom": "Прилагођена боја",
       "ruleAllow": "Дозволи",
       "ruleAsk": "Питај",
-      "ruleDeny": "Одбиј",
+      "ruleDeny": "Блокирај",
       "ruleCustom": "Правила",
-      "approvalTitle": "Правила одобрења",
+      "approvalTitle": "Дозволе алата",
       "approvalAsk": "{count, plural, one {# алат пита} few {# алата питају} other {# алата питају}} пре покретања.",
-      "approvalDenied": "{list} је одбијено.",
-      "approvalNone": "Нема правила одобрења. Сваки алат прати подразумевано понашање окружења.",
+      "approvalDenied": "Блокирано: {list}.",
+      "approvalNone": "Нема правила. Сваки алат се извршава без питања.",
       "editRules": "Уреди правила",
       "hideRules": "Сакриј правила",
       "addConnector": "Додај конектор",
@@ -27802,7 +27824,7 @@
     "emptyProjectExtensions": "Нема проширења радног простора. Региструј једно под extensions у kortix.yaml.",
     "allBut": "Sve osim {count}",
     "allExcept": "Sve osim {list}",
-    "rulesTitle": "Pravila odobravanja",
+    "rulesTitle": "Правила",
     "builtinOn": "{on} of {total} on",
     "toolsAccess": "Приступ алатима за овог агента",
     "emptyProjectTools": "Нема алата радног простора. Региструјте алат под tools у kortix.yaml.",
@@ -29204,6 +29226,10 @@
     "cardGithubUser": "GitHub nalog",
     "cardGithubRepo": "Repozitorijum"
   },
+  "markdownSessionLinks": {
+    "working": "Ради",
+    "untitled": "Нова сесија"
+  },
   "subscriptionUsage": {
     "fiveHour": "5 sati",
     "weekly": "Nedeljno",
@@ -30536,7 +30562,7 @@
       "earlierFailed": "Nije moguće učitati ranije poruke.",
       "dismissFailed": "Pitanje nije moglo da se odbaci. Pokušaj ponovo.",
       "waitsElsewhere": "{count, plural, one {# zahtev čeka van ovog četa} few {# zahteva čekaju van ovog četa} other {# zahteva čeka van ovog četa}}",
-      "threadNeedsInput": "{count, plural, one {# nit čeka tvoj odgovor} few {# niti čekaju tvoj odgovor} other {# niti čeka tvoj odgovor}}",
+      "threadNeedsInput": "{count, plural, one {Čeka tvoj odgovor} few {# stvari čekaju tvoj odgovor} other {# stvari čeka tvoj odgovor}}",
       "answerInThread": "Odgovori",
       "openAsk": "Otvori",
       "votedWaiting": "{count, plural, one {Glasali ste o # pitanju · čeka se na ostale} few {Glasali ste o # pitanja · čeka se na ostale} other {Glasali ste o # pitanja · čeka se na ostale}}",
@@ -30549,19 +30575,32 @@
       "remindPrompt": "Подсети ме на: {text}",
       "reminderSet": "Подсетник постављен за {time}",
       "reminderFailed": "Подсетник није постављен",
-      "threadReplies": "{count, plural, one {# одговор} few {# одговора} other {# одговора}}",
-      "threadMoreReplies": "{count, plural, one {још # одговор} few {још # одговора} other {још # одговора}}",
+      "answers": "Одговор на: {text}",
       "threadWorking": "Ради",
-      "openThread": "Отвори нит",
-      "threadTitle": "Нит",
-      "closeThread": "Затвори нит",
-      "threadPlaceholder": "Одговори у нити",
+      "slowStart": "Покретање траје дуже него обично",
+      "doneCount": "{count, plural, other {# урађено}}",
+      "workingCount": "{count} у току",
+      "waitingCount": "{count} на чекању",
       "viewWork": "Прикажи рад",
-      "threadLimit": "{name} већ ради на 5 нити. Одговори у једној или покушај поново када се нека заврши.",
-      "threadsHint": "Свака порука започиње нит.",
+      "modelSaveFailed": "Model nije promenjen.",
+      "threadLimit": "{name} већ ради на 25 задатака. Покушај поново када се неки заврши.",
       "driveFilesOnly": "Ова датотека се не може послати овде. Пошаљи датотеку са уређаја, из своје фасцикле или из фасцикле агента.",
-      "uploadFailed": "Датотека није отпремљена. Покушај поново.",
-      "threadLoadFailed": "Ова нит није учитана"
+      "uploadFailed": "Датотека није отпремљена. Покушај поново."
+    },
+    "add": {
+      "label": "Add",
+      "tabsLabel": "Agent tabs",
+      "chat": "Chat",
+      "new": "New {kind}",
+      "newGoal": "New goal",
+      "import": "Import",
+      "all": "View all",
+      "remove": "Remove {name}",
+      "drive": "Drive",
+      "review": "Review",
+      "skills": "Skills",
+      "triggers": "Triggers",
+      "connectors": "Connectors"
     },
     "panel": {
       "label": "Детаљи за {name}",
@@ -30731,6 +30770,13 @@
       "nameLabel": "Ime",
       "descriptionLabel": "Опис",
       "nameRequired": "Ime je obavezno"
+    },
+    "files": {
+      "open": "Otvori",
+      "openFile": "Otvori {name}",
+      "copyLink": "Kopiraj link",
+      "copied": "Kopirano",
+      "download": "Preuzmi"
     },
     "media": {
       "empty": "{name} još ništa nije podelio",
@@ -31470,9 +31516,6 @@
     "none": "Ниједан твој фајл",
     "choose": "Изабери фајлове…",
     "picked": "Изабрано: {count}",
-    "chipAll": "Твоји фајлови: сви",
-    "chipNone": "Твоји фајлови: ниједан",
-    "chipPicked": "Твоји фајлови: изабрано {count}",
     "pickerTitle": "Изабери своје фајлове",
     "pickerSessionDescription": "Ова сесија види само оно што изабереш. Memory увек остаје.",
     "pickerAgentDescription": "Сесије које покрећеш са {agent} виде само оно што изабереш. Memory увек остаје.",
@@ -31491,7 +31534,12 @@
     "retry": "Покушај поново",
     "sectionTitle": "Твоје сесије",
     "rowHelp": "Твоје подразумевано за сесије које покрећеш. Memory увек остаје.",
-    "savedToast": "Подразумевано сачувано"
+    "savedToast": "Подразумевано сачувано",
+    "rowDescription": "Које твоје фајлове ова сесија види. Фиксно када сесија почне. Memory увек остаје.",
+    "noneHint": "Само сопствени поглед агента",
+    "allHint": "Све у твојој фасцикли",
+    "chooseHint": "Само фајлови и фасцикле које изабереш",
+    "resetDefault": "Врати на подразумевано агента"
   },
   "grantRequests": {
     "title": "{count, plural, one {# zahtev za pristup} few {# zahteva za pristup} other {# zahteva za pristup}}",
@@ -31529,37 +31577,6 @@
       "reason": "Razlog (opciono)",
       "sent": "Zatraženo — odlučuje osoba koja može da ga odobri",
       "failed": "Zahtev nije poslat."
-    }
-  },
-  "board": {
-    "title": "Канали",
-    "description": "Тематски канали у којима људи и агенти раде заједно.",
-    "loadFailed": "Овај канал није учитан.",
-    "listFailed": "Канали нису учитани.",
-    "tryAgain": "Покушај поново",
-    "threadLimit": "Превише нити ради у овом каналу. Покушај поново када се једна заврши.",
-    "someone": "Неко",
-    "people": "Људи",
-    "agents": "Агенти",
-    "placeholder": "Порука за {name}",
-    "intro": {
-      "title": "Ово је почетак канала {name}.",
-      "lead": "{name} одговара на сваку поруку овде. Помени другог агента са @ да питаш њега.",
-      "noAgents": "Додај агента у овај канал да би почео да ради."
-    },
-    "create": {
-      "title": "Нови канал",
-      "name": "Назив",
-      "namePlaceholder": "launch-plan",
-      "nameTaken": "Канал са овим називом већ постоји.",
-      "topic": "Тема",
-      "topicPlaceholder": "Чему служи овај канал",
-      "agents": "Агенти",
-      "agentsLoading": "Учитавање агената…",
-      "noAgents": "Још нема агената које можеш да користиш.",
-      "cancel": "Откажи",
-      "submit": "Направи",
-      "failed": "Канал није направљен."
     }
   }
 }

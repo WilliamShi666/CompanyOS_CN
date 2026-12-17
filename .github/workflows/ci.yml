@@ -114,7 +114,11 @@ jobs:
     name: Frontend build
     needs: changes
     if: needs.changes.outputs.frontend == 'true' || github.event_name != 'pull_request'
-    runs-on: ${{ vars.CI_RUNNER_L || 'ubuntu-24.04' }}
+    # 16 GB was not enough: the kernel killed the build twice in 100 runs
+    # (2026-12-07 the Turbopack compile, 2026-12-16 a static-page worker; each
+    # Next.js process inherits the 6 GB heap below). XL is a 32 GB runner, and
+    # the build step caps the static-page workers at 3.
+    runs-on: ${{ vars.CI_RUNNER_XL || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -232,6 +236,9 @@ jobs:
         run: pnpm --filter ./apps/web build
         env:
           NODE_OPTIONS: --max-old-space-size=6144
+          # Next.js starts CIRCLE_NODE_TOTAL - 1 static-page workers (else one per
+          # CPU - 1: 7 on the XL runner). 3 workers keep ~8 GB per process.
+          CIRCLE_NODE_TOTAL: "4"
           NEXT_PUBLIC_BACKEND_URL: http://localhost:8008/v1
           NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: local-build-placeholder-anon-key

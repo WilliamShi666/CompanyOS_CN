@@ -10,7 +10,7 @@
  * (support/apps-source-harness.ts).
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { APP_TEMPLATES } from '@kortix/shared/app-templates';
 import { api, box, drivesCalls, flagOff, projectFolder, runCli, setUp, sharedFolderAtProject, tearDown, writeFile } from './support/apps-source-harness.ts';
@@ -141,5 +141,23 @@ describe('kortix apps launch: where the files go', () => {
     if (put === 'file') expect(readFileSync(join(dir, 'runner.js'), 'utf8')).toBe('another member’s file');
     else expect(existsSync(join(dir, 'runner.js'))).toBe(false);
     expect(readFileSync(join(box.repo, 'kortix.yaml'), 'utf8')).not.toContain('pricewatch');
+  });
+});
+
+describe('kortix apps launch: kortix.yaml a link out of the checkout', () => {
+  test.each([
+    ['to a file', true],
+    ['dangling', false],
+  ])('a kortix.yaml link %s outside the checkout: refused before any write, the link target untouched', async (_shape, exists) => {
+    flagOff();
+    const target = join(box.tmp, 'outside.yaml');
+    if (exists) writeFile(target, 'name: outside\n');
+    rmSync(join(box.repo, 'kortix.yaml'));
+    symlinkSync(target, join(box.repo, 'kortix.yaml'));
+    const r = await launchWatcher();
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toContain('outside the folder of the manifest');
+    expect(exists ? readFileSync(target, 'utf8') : existsSync(target)).toBe(exists ? 'name: outside\n' : false);
+    expect(existsSync(join(box.repo, 'apps', 'pricewatch'))).toBe(false);
   });
 });

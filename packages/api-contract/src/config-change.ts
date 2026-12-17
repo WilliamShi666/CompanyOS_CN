@@ -156,6 +156,8 @@ export const ConfigChangeRefusedSchema = z.object({
   error: z.string(),
   action: z.string().optional(),
   paths: z.array(z.string()).optional(),
+  /** `config_resource_file_invalid` (AD91): the own file of the entry `paths` names, where the change must declare it. */
+  belongs_in: z.string().optional(),
   base: z.string().optional(),
   files: z.array(z.string()).optional(),
   issues: z.array(ConfigChangeIssueSchema).optional(),

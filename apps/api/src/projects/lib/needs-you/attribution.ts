@@ -150,11 +150,9 @@ export async function loadSessionChains(projectId: string, sessionIds: readonly 
          and chain.metadata ->> 'spawned_by_session' = chain.parent_session_id
     )
     select chain.start_id, chain.session_id, chain.agent_name, chain.depth::int as depth,
-           coalesce(run_chat.agent_name, r.agent_name, current_chat.agent_name) as chat_agent,
+           coalesce(run_chat.agent_name, current_chat.agent_name) as chat_agent,
            ((current_chat.user_id is not null and current_chat.user_id::text = ${userId ?? ''})
-             or (r.trigger = 'thread' and run_chat.user_id is not null and run_chat.user_id::text = ${userId ?? ''})
-             -- A channel thread's worker runs for the person who asked (board-channels.ts).
-             or (r.trigger = 'thread' and run_chat.kind = 'channel' and r.requested_by_user_id::text = ${userId ?? ''})) as own_current
+             or (r.trigger = 'thread' and run_chat.user_id is not null and run_chat.user_id::text = ${userId ?? ''})) as own_current
       from chain
       left join ${agentChatRuns} r on r.session_id = chain.session_id
       left join ${agentChats} run_chat on run_chat.chat_id = r.chat_id and run_chat.project_id = ${projectId}

@@ -13,6 +13,11 @@ const CASES: Record<string, [string, string, Record<string, unknown>]> = {
   'tools-explicit': ['agents:\n  a:\n    prompt: x\n', 'agents.a.tools', { agents: { a: { prompt: 'x', tools: '*' } } }],
   'agent-disable': ['agents:\n  a:\n    prompt: x\n    tools: all\n    # keep me\n    disable: true\n', 'agents.a.disable', { agents: { a: { prompt: 'x', tools: 'all', enabled: false } } }],
   'agent-env': ['agents:\n  a:\n    prompt: x\n    tools: all\n    env: all\n', 'agents.a.env', { agents: { a: { prompt: 'x', tools: 'all', secrets: 'all' } } }],
+  'agent-tool-permissions': [
+    'agents:\n  a:\n    prompt: x\n    tools: all\n    # keep me\n    permission:\n      bash: { "git push *": ask, "*": allow }\n',
+    'agents.a.permission',
+    { agents: { a: { prompt: 'x', tools: 'all', tool_permissions: { bash: { 'git push *': 'ask', '*': 'allow' } } } } },
+  ],
   'agent-kortix-cli': ['agents:\n  a:\n    prompt: x\n    tools: all\n    kortix_cli: [project.file.read]\n', 'agents.a.kortix_cli', { agents: { a: { prompt: 'x', tools: 'all', kortix_permissions: ['project.file.read'] } } }],
   'agent-connectors-personal': [
     'connectors:\n  - slug: gh\n    provider: mcp\n    url: https://mcp.example.test\nagents:\n  a:\n    prompt: x\n    tools: all\n    connectors: [gh]\n    connectors_personal: [gh]\n',

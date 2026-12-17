@@ -11,7 +11,6 @@ import {
 import {
   ArrowBendUpLeftIcon,
   CaretRightIcon,
-  CopyIcon,
   DotsThreeIcon,
   type Icon,
   LightningIcon,
@@ -89,6 +88,7 @@ import { oneLineWithoutEmails, spaceDisplayName } from './space-identity';
 import { useMentionNames } from './space-people';
 import { type Principal, PrincipalHover, useMemberIdByName } from './principal-card';
 import { usePersonalSpaceName } from './use-personal-space-name';
+import { Copy } from '../../icons';
 
 /** What a thread waits on the viewer for: none, an answer (question or approval), or a review. */
 type NeedsYou = 'answer' | 'review' | null;
@@ -965,7 +965,7 @@ function ThreadToolbar({ session, onOpen, name }: { session: ProjectSession; onO
       </ToolbarButton>
       <Separator orientation="vertical" className="mx-0.5 data-[orientation=vertical]:h-4" />
       <ToolbarButton label={t('copyMessage')} onClick={() => void copyMessage()}>
-        {message.copied ? <SolidCheckIcon /> : <CopyIcon />}
+        {message.copied ? <SolidCheckIcon /> : <Copy />}
       </ToolbarButton>
       <CopyThreadLinkButton sessionId={sessionId} />
       <MessageMoreMenu session={session} name={name} />

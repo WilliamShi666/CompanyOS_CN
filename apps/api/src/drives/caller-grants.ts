@@ -69,7 +69,7 @@ export async function callerGrants(stored: readonly FolderGrant[], caller: Grant
  * session that acts as its agent: it sees the agent's view plus its person's
  * own folder (AD12), so a folder nobody shared with the agent stays closed to
  * it, whoever started it. My Kortix, and a session of a workspace with no
- * agents, act as their person (`borrowed`, AD26) and keep the person's reach.
+ * agents, act as their person (`borrowed`, AD85) and keep the person's reach.
  * Flag off: as before, everyone's own private session has it.
  */
 export function adminRuleReaches(caller: { actor: Actor | null; bound: string | null; pathAccess: boolean }): boolean {

@@ -17,7 +17,9 @@
  *       caused by an event a session emitted, is cut to that session's files
  *       whatever its creator passes: the trigger replay route, a creator that
  *       names no calling session, a trigger run with no request (the drain);
- *   (f) a mount plan that mounts no folder carries no copies of picked files.
+ *   (f) a mount plan that mounts no folder carries no copies of picked files;
+ *   (g) a person's create that chooses nothing, with no saved default, sees
+ *       none of their files (AD84); My Kortix and "All" see the whole folder.
  *
  * Only `createProjectSession` (the box create) and the storage calls
  * (`drives/volumes`) are stubbed: the first records what it was asked and
@@ -573,6 +575,38 @@ describe('(f) a mount plan that mounts no folder carries no copies', () => {
     const noSlot = await sessionVolumeMounts({ accountId: ACCOUNT, projectId: PROJECT, sessionId: CHAT, bootingUserId: ANA, agentName: 'kortix', reservedSlots: 8 });
     expect(noSlot?.mounts ?? []).toEqual([]);
     expect(noSlot?.copies).toBeUndefined();
+  });
+});
+
+describe('(g) a person’s create that chooses nothing (AD84)', () => {
+  const start = (body: Record<string, unknown>, row: ProjectRow = project) =>
+    createSession({ source: 'ui', project: row, userId: ANA, requestingPrincipalType: 'human', body, inSession: false, callerSessionId: null } as Parameters<typeof createSession>[0]);
+
+  test('no choice and no saved default: the agent view only; the session reaches Memory and none of the folder', async () => {
+    const made = await start({ agent_name: 'scout' });
+    expect(made.status).toBe('created');
+    expect(createdFor(made.sessionId).metadata.file_scope).toEqual({ paths: [], from: 'agent_view' });
+    expect(await write(made.sessionId!, `${own}/a.md`)).toBe(404);
+    expect(await read(made.sessionId!, `${own}/b.md`)).toBe(404);
+    expect(await write(made.sessionId!, `${own}/Memory/page.md`)).toBe(200);
+  });
+
+  test('"All your files" (file_scope null), My Kortix with no choice and a saved whole-folder default: no scope, the whole folder', async () => {
+    const all = await start({ agent_name: 'scout', file_scope: null });
+    expect(createdFor(all.sessionId).metadata.file_scope).toBeUndefined();
+    expect(await write(all.sessionId!, `${own}/c.md`)).toBe(200);
+    const myKortix = await start({ agent_name: 'mykortix' });
+    expect(createdFor(myKortix.sessionId).metadata.file_scope).toBeUndefined();
+    await writeAgentFileDefault(PROJECT, ANA, 'helper', null);
+    const saved = await start({ agent_name: 'helper' });
+    expect(createdFor(saved.sessionId).metadata.file_scope).toBeUndefined();
+  });
+
+  test('a chosen list still wins over the rule; path_access off stores no scope', async () => {
+    const picked = await start({ agent_name: 'scout', file_scope: ['c.md'] });
+    expect(createdFor(picked.sessionId).metadata.file_scope).toEqual({ paths: ['c.md'], from: 'session' });
+    const off = await start({ agent_name: 'scout' }, { ...project, metadata: OFF } as ProjectRow);
+    expect(createdFor(off.sessionId).metadata.file_scope).toBeUndefined();
   });
 });
 

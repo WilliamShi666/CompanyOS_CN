@@ -15,7 +15,18 @@
  * facts). A per-Bot action (chat, read, runs, the checks
  * of an update) reads the access facts only.
  */
-import type { Bot, BotChat, BotCreateInput, BotMessage, BotMessagesQuery, BotMessagesResponse, BotRun, BotRunStep, BotUpdateInput, PostPersonMessageBody } from '@kortix/api-contract';
+import type {
+  Bot,
+  BotChat,
+  BotCreateInput,
+  BotMessage,
+  BotMessagesQuery,
+  BotMessagesResponse,
+  BotRun,
+  BotRunStep,
+  BotUpdateInput,
+  PostPersonMessageBody,
+} from '@kortix/api-contract';
 import { agentChatRuns, agentChats, agentProfiles } from '@kortix/db/schema';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { resolveAgentCapabilities } from '../../../connectors/kortix-agent/agent-capabilities';

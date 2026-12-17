@@ -42,7 +42,7 @@ import {
 } from '@kortix/ui/input-group';
 import Loading from '@kortix/ui/loading';
 import { useUiViewerId } from '@kortix/ui/providers/ui-provider';
-import { Skeleton } from '@kortix/ui/skeleton';
+import { useLoadReveal } from '@kortix/ui/load-reveal';
 import { useStoredSort } from '@kortix/ui/sort-menu';
 import { Tabs, TabsList, TabsTrigger } from '@kortix/ui/tabs';
 import { errorToast } from '@kortix/ui/toast';
@@ -95,6 +95,7 @@ import { useTranslations } from '@/i18n/use-translations';
 
 import { KIND_GLYPH } from '@kortix/ui/kind-glyphs';
 import { BackgroundApps, useBackgroundOpen } from './app-background-list';
+import { LIBRARY_PAGE as PAGE, LibraryBodySkeleton } from './library-skeleton';
 import { APP_GRID_COLUMN_OPTIONS, APP_GRID_CONTAINER, useAppGridColumns } from './app-density';
 import {
   LIBRARY_TABS,
@@ -525,6 +526,7 @@ export function LibraryView({
     setScope('all');
   };
 
+  const reveal = useLoadReveal(loading);
   const folderMissing = !!folderId && (folders.isError || (folders.isSuccess && !currentFolder));
   const empty = !items.length && !shownFolders.length && !background.length && !create.isPending;
 
@@ -604,6 +606,16 @@ export function LibraryView({
     router.replace(`${pathname}${params.size ? `?${params}` : ''}`, { scroll: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [createParam, canDeck, createDecided]);
+  // `?create=import` (the Agent page's "+" → Import): the import dialog opens once, where it may.
+  useEffect(() => {
+    if (createParam !== 'import' || createdFromParam.current || !createDecided) return;
+    createdFromParam.current = true;
+    if (onImport) onImport();
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('create');
+    router.replace(`${pathname}${params.size ? `?${params}` : ''}`, { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createParam, createDecided]);
   // Apps start in a session; artifacts never do (Slides are a blank deck above).
   const sessionKinds = showsApps ? SESSION_KINDS : [];
   const sessionHref =
@@ -953,9 +965,12 @@ export function LibraryView({
               />
             )
           ) : loading ? (
-            <LibrarySkeleton layout={layout} columns={gridColumns} />
+            <div aria-busy>
+              <LibraryBodySkeleton layout={layout} grid={APP_GRID_COLUMN_OPTIONS[gridColumns].grid} />
+            </div>
           ) : (
-            <>
+            // One element from the first load on: a tab, a filter or a refetch keeps it, so the fade runs once.
+            <div className={cn('flex flex-col gap-10', reveal)}>
               {appsFailed || artifactsFailed ? (
                 <ErrorState
                   size="sm"
@@ -1123,7 +1138,7 @@ export function LibraryView({
                   />
                 </section>
               ) : null}
-            </>
+            </div>
           )}
         </div>
       </div>
@@ -1131,8 +1146,6 @@ export function LibraryView({
   );
 }
 
-/** The page column: the title, the sticky toolbar and the content share its edges. */
-const PAGE = 'mx-auto w-full max-w-5xl px-4 md:px-10';
 /** Whose items show: the toolbar's tabs. Pinned is a filter in the filter menu. */
 const SCOPE_TABS: ArtifactListScope[] = ['all', 'mine', 'shared'];
 
@@ -1372,43 +1385,5 @@ function LayoutToggle({
         <Glyph />
       </Button>
     </Hint>
-  );
-}
-
-/** The placeholder in the shape of what loads: the same grid and card (well plus two caption lines), or the list's rows. */
-function LibrarySkeleton({
-  layout,
-  columns,
-}: {
-  layout: LibraryLayout;
-  columns: keyof typeof APP_GRID_COLUMN_OPTIONS;
-}) {
-  if (layout === 'list') {
-    return (
-      <div className="flex flex-col">
-        {Array.from({ length: 6 }).map((_, index) => (
-          <div key={index} className="flex h-14 items-center gap-3">
-            <Skeleton className="size-8 rounded-lg py-0" />
-            <Skeleton
-              className={cn('h-3.5 rounded-md py-0', ['w-48', 'w-32', 'w-56'][index % 3])}
-            />
-            <Skeleton className="ms-auto h-3 w-24 rounded-md py-0" />
-          </div>
-        ))}
-      </div>
-    );
-  }
-  return (
-    <div className={cn('grid gap-x-8 gap-y-10', APP_GRID_COLUMN_OPTIONS[columns].grid)}>
-      {Array.from({ length: 6 }).map((_, index) => (
-        <div key={index} className="flex flex-col gap-3">
-          <Skeleton className="aspect-[16/9] w-full rounded-2xl" />
-          <div className="flex flex-col gap-1.5 px-1">
-            <Skeleton className={cn('h-3.5 rounded-md', ['w-1/2', 'w-2/5', 'w-3/5'][index % 3])} />
-            <Skeleton className="h-3 w-1/4 rounded-md" />
-          </div>
-        </div>
-      ))}
-    </div>
   );
 }

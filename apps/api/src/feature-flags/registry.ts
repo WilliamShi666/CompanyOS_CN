@@ -435,7 +435,7 @@ const FLAGS: readonly FeatureFlagDef[] = [
     name: 'Legacy channels',
     description:
       'The earlier channels on Spaces: Slack-style channels and agent chats in one sidebar, existing sessions in #general. ' +
-      'Replaced by v2 UX (`kortix_v2_ux`), whose Channels are on the Board. Removed with Spaces.',
+      'Replaced by v2 UX (`kortix_v2_ux`). Removed with Spaces.',
     stability: 'experimental',
     wip: true,
     available: () => true,
@@ -448,7 +448,7 @@ const FLAGS: readonly FeatureFlagDef[] = [
     adminMayTurnOff: true,
     enforcement: 'routes',
     enforcementNote:
-      'LEGACY: the Spaces-based channels, superseded by `kortix_v2_ux` (Channels on the Board) and removed with Spaces. Hidden: listed only while on. ' +
+      'LEGACY: the Spaces-based channels, superseded by `kortix_v2_ux` and removed with Spaces. Hidden: listed only while on. ' +
       'Turning it on is operator-only: PATCH /features with `channels`, `chat` or `project_channels` and `enabled: true` answers 403 ' +
       'feature_operator_only to anyone else; a project admin may still write false or null. WEB: while `kortix_v2_ux` is on, the v2 layout wins over this sidebar. ' +
       'The one switch for channels, DMs and agent chats (product owner, 2026-11-26). `chat` is withdrawn into it: `chat` resolves exactly as `channels`, ' +
@@ -747,7 +747,7 @@ const FLAGS: readonly FeatureFlagDef[] = [
     key: 'sidebar_rail',
     name: 'Sidebar rail',
     description:
-      'On desktop, a fixed icon rail sits beside the sidebar: Home, Search and More at the top, Help, Customize and the panel toggle at the bottom. More lists every other page, and a pin on a row puts that page on the rail. With the panel collapsed, hovering Home, Spaces or Customize shows the panel on that list.',
+      'On desktop, a fixed icon rail sits beside the sidebar: the Kortix logo, Home, Agents, Artifacts, Review and More at the top, Help, Customize and the panel toggle at the bottom. More lists every other page, and a pin on Drive, Apps or Goals puts that page on the rail. Review shows a dot while something waits on you. With the panel collapsed, hovering Home, Agents, Artifacts or Customize shows the panel on that list.',
     stability: 'experimental',
     wip: true,
     available: () => true,
@@ -775,15 +775,13 @@ const FLAGS: readonly FeatureFlagDef[] = [
       'counts as this flag\'s earlier key (RENAMED_FROM): a project that had `kortix_bot` on has `kortix_v2_ux` on. PATCH /features with `kortix_bot` writes ' +
       '`kortix_v2_ux` (released clients); a write stores `kortix_bot` with the same value (an older API replica or a rollback reads it) and a reset clears both. The experimental map and KORTIX_FEATURE_FLAGS keep sending ' +
       '`kortix_bot` equal to this flag for released clients, CLIs and boxes. ' +
-      'API: every /bots, /bot-runs, /bot-tasks and /needs-you route and every /v1/workspaces/:id/board/channels* route answers 403 feature_disabled ' +
+      'API: every /bots, /bot-runs, /bot-tasks and /needs-you route answers 403 feature_disabled ' +
       'while off. An Agent is a primary agent in kortix.yaml; ' +
       'tables agent_profiles, agent_chats, agent_chat_runs (migration 20261210094330822_agent_bots.sql) hold its owner, switches, per-person chat and runs; ' +
       'agent_chat_tasks (migration 20261211173254000_agent_chat_tasks.sql) holds the tasks a person sees, opens and closes; ' +
       'agent_chat_messages (migration 20261211173255000_agent_chat_messages.sql) holds the stored messages of each chat. ' +
-      'A channel is an agent_chats row with kind \'channel\': its messages are stored first, and a message that names an agent of the channel starts ' +
-      'that agent\'s thread worker, run as the poster. ' +
       'WEB: with it on, the v2 layout wins over the legacy `channels` sidebar. ' +
-      'Turning it off hides the Agents and Channels surfaces and the /Agents/<slug> Drive mount; a stored per-agent capability list stays enforced. No data is lost.',
+      'Turning it off hides the Agents surfaces and the /Agents/<slug> Drive mount; a stored per-agent capability list stays enforced. No data is lost.',
   },
   {
     key: 'kortix_bot',

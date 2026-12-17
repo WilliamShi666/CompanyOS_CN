@@ -31,6 +31,7 @@ for (const key of Object.getOwnPropertyNames(win)) {
 
 const { LocalhostLinkInterceptor } = await import('./localhost-link-interceptor');
 const { sessionPreviewTabId, useSessionBrowserStore } = await import('@kortix/ui/internal/stores/session-browser-store');
+const { registerChatSidePanel, useChatSidePanelStore } = await import('@kortix/ui/internal/stores/chat-side-panel-store');
 const { useTabStore } = await import('@kortix/ui/internal/stores/tab-store');
 
 const PANEL_SESSION = 'chat-session-1';
@@ -104,6 +105,17 @@ describe('LocalhostLinkInterceptor — artifact links', () => {
   test('on a session page, an artifact link opens in the session panel', () => {
     useSessionBrowserStore.getState().setActiveSessionId(PANEL_SESSION);
     expect(click(ARTIFACT_URL).defaultPrevented).toBe(true);
+  });
+
+  test('in an Agent chat or a channel, an artifact link opens in that page\'s right panel', () => {
+    const leave = registerChatSidePanel();
+    expect(click(ARTIFACT_URL).defaultPrevented).toBe(true);
+    expect(useChatSidePanelStore.getState().target).toEqual({ kind: 'artifact', url: ARTIFACT_URL });
+    leave();
+  });
+
+  test('on a page with no panel, an artifact link navigates', () => {
+    expect(click(ARTIFACT_URL).defaultPrevented).toBe(false);
   });
 
   test('a link marked data-no-panel (the panel\'s "Open full page") navigates', () => {

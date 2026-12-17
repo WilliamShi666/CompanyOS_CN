@@ -103,7 +103,10 @@ describe('appIconUrl: the signed icon URL', () => {
     const [body, mac] = token.split('.');
     const forged = Buffer.from(JSON.stringify({ d: 'another-release', exp: Date.now() + 60_000, nonce: '' })).toString('base64url');
     expect(appIconClaim(`${forged}.${mac}`)).toBeNull();
-    expect(appIconClaim(`${body}.x${mac!.slice(1)}`)).toBeNull();
+    // Change the first MAC character to one it is not: a fixed 'x' left the MAC
+    // unchanged in a window whose real MAC starts with 'x' (1 window in 64).
+    const tampered = `${mac![0] === 'x' ? 'y' : 'x'}${mac!.slice(1)}`;
+    expect(appIconClaim(`${body}.${tampered}`)).toBeNull();
     expect(appIconClaim(appIconUrl(deploymentId, Date.now() - 3 * 24 * 60 * 60_000).split('/').pop()!)).toBeNull();
     expect(appIconClaim('not-a-token')).toBeNull();
   });

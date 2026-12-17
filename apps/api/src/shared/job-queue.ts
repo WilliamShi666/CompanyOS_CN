@@ -27,6 +27,17 @@ import { trackDetached } from './drain';
 import { logger } from '../lib/logger';
 
 export type Job = typeof jobQueue.$inferSelect;
+/**
+ * Thrown by a handler whose job cannot run yet through no fault of its own (it
+ * waits for a place): the job goes back for `delayMs`, and this run counts as
+ * no attempt.
+ */
+export class JobDeferred extends Error {
+  constructor(readonly delayMs: number) {
+    super('the job waits for its turn');
+  }
+}
+
 export type JobHandler = (job: Job) => Promise<void>;
 
 type Handler = { run: JobHandler; visibilityMs: number; batch?: number; running: number };
@@ -184,6 +195,14 @@ export async function failJob(job: Job, error: unknown): Promise<void> {
   if (last) logger.error('[job-queue] job dead after max attempts', { queue: job.queue, key: job.jobKey, error: message });
 }
 
+/** Put a claimed job back for `delayMs`: the claim counts as no attempt. */
+async function deferJob(job: Job, delayMs: number): Promise<void> {
+  await db
+    .update(jobQueue)
+    .set({ attempts: job.attempts - 1, runAt: sql`now() + make_interval(secs => ${delayMs / 1000})`, lockedUntil: null, updatedAt: sql`now()` })
+    .where(ownClaim(job));
+}
+
 /** Delete done and dead jobs older than `days`. Bounds the table. */
 export async function pruneFinishedJobs(days = 7): Promise<void> {
   await db.execute(
@@ -281,6 +300,11 @@ async function runJob(handler: Handler, job: Job): Promise<void> {
     await handler.run(job);
     await completeJob(job);
   } catch (error) {
+    if (error instanceof JobDeferred) {
+      await deferJob(job, error.delayMs).catch((settleError) =>
+        logger.error('[job-queue] job not put back; its claim expires', { queue: job.queue, key: job.jobKey, error: String(settleError) }));
+      return;
+    }
     logger.warn('[job-queue] job failed', { queue: job.queue, key: job.jobKey, attempts: job.attempts, error: String(error) });
     await failJob(job, error).catch((settleError) =>
       logger.error('[job-queue] job not settled; its claim expires', { queue: job.queue, key: job.jobKey, error: String(settleError) }));

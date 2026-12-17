@@ -114,7 +114,8 @@ type Scope = NonNullable<ChatInputOverrides['scope']>;
 export function secretsInEffect(scope: Scope): number | null {
   if (scope.catalog.secrets.status !== 'ready') return null;
   if (scope.draft.secrets === null || scope.draft.secrets === undefined) {
-    return scope.catalog.secrets.items.length;
+    // The agent's grant: the viewer's own secrets are never in the default (AD97).
+    return scope.catalog.secrets.items.filter((secret) => !secret.own).length;
   }
   return scope.draft.secrets.length;
 }
@@ -127,6 +128,7 @@ export function secretsInEffect(scope: Scope): number | null {
  */
 export function SecretsPane({ scope }: { scope: Scope }) {
   const t = useTranslations('threads');
+  const tScope = useTranslations('sessionScope');
   const { draft, catalog, loading, disabled, onChange } = scope;
   if (loading) return <PaneNote loading>{t('chatInputLoading')}</PaneNote>;
   if (catalog.secrets.status !== 'ready')
@@ -142,7 +144,7 @@ export function SecretsPane({ scope }: { scope: Scope }) {
           disabled={disabled}
           onSelect={() => onChange(setAllSessionSecrets(draft, true))}
           label={t('chatInputAgentDefault')}
-          description={t('chatInputSecretsAll', { count: items.length })}
+          description={t('chatInputSecretsAll', { count: items.filter((secret) => !secret.own).length })}
         />
       </div>
       {items.length === 0 ? (
@@ -154,7 +156,8 @@ export function SecretsPane({ scope }: { scope: Scope }) {
           className="mt-1.5 flex flex-col gap-px"
         >
           {items.map((secret) => {
-            const checked = inherited || chosen.has(secret.identifier);
+            // The default sends the agent's grant, never the viewer's own (AD97).
+            const checked = inherited ? !secret.own : chosen.has(secret.identifier);
             return (
               <ChoiceRow
                 key={secret.identifier}
@@ -169,6 +172,11 @@ export function SecretsPane({ scope }: { scope: Scope }) {
                   secret.name !== secret.identifier ? (
                     <code className="font-mono">{secret.identifier}</code>
                   ) : undefined
+                }
+                trailing={
+                  secret.own ? (
+                    <span className="text-muted-foreground shrink-0 text-xs">{tScope('secrets.yours')}</span>
+                  ) : null
                 }
               />
             );

@@ -17,7 +17,6 @@ import {
   CheckIcon as Check,
   CaretLeftIcon as ChevronLeft,
   CaretRightIcon as ChevronRight,
-  CopyIcon as Copy,
   NotePencilIcon as FileEdit,
   FilePlusIcon as FilePlus2,
   FileArrowUpIcon as FileSymlink,
@@ -33,6 +32,7 @@ import { useProjectContext } from '../context';
 import { useCommit, useCommitDiff } from '../hooks/use-commits';
 import { DiffRenderer } from './diff-renderer';
 import { VersionAuthorAvatar } from './version-author';
+import { Copy } from '../../../icons';
 
 // ---------------------------------------------------------------------------
 // helpers

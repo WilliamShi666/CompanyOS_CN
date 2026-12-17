@@ -366,6 +366,46 @@ describe('useSendBotMessage', () => {
     expect(calls).toContain(`${base}?limit=50&thread_root_id=${ROOT}`);
   });
 
+  test("continue_thread goes out with the send, and the stored message, filed in the chat's last thread, replaces its row in place", async () => {
+    pages[`${base}?limit=50`] = { messages: [row(1, { message_id: ROOT }), row(2, { thread_root_id: ROOT })], has_more: false };
+    const gate = deferred();
+    postAnswers[sendUrl] = () => gate.promise;
+    const { last, send } = await mountBoth(['P1', 'b1']);
+
+    let pending!: Promise<BotMessage>;
+    await act(async () => {
+      pending = send().mutateAsync({ text: 'And one more thing', continue_thread: true });
+    });
+    await flush();
+    const draft = last().messages.at(-1)!;
+    // The server says where it goes: until it answers, the row names no thread.
+    expect(draft).toMatchObject({ text: 'And one more thing', thread_root_id: null, seq: 3 });
+    expect(posted).toEqual([{ message_id: draft.message_id, text: 'And one more thing', continue_thread: true }]);
+
+    const stored = row(3, { message_id: draft.message_id, author: 'person', source: 'person', text: 'And one more thing', thread_root_id: ROOT });
+    pages[`${base}?limit=50`] = { messages: [row(1, { message_id: ROOT }), row(2, { thread_root_id: ROOT }), stored], has_more: false };
+    await act(async () => {
+      gate.resolve(json(201, { message: stored }));
+      await pending;
+    });
+    await flush();
+    expect(last().messages.map((m) => [m.message_id, m.seq, m.thread_root_id ?? null])).toEqual([
+      [ROOT, 1, null],
+      [row(2).message_id, 2, ROOT],
+      [draft.message_id, 3, ROOT],
+    ]);
+  });
+
+  test('a send with no continue_thread sends no such field', async () => {
+    pages[`${base}?limit=50`] = { messages: [], has_more: false };
+    postAnswers[sendUrl] = async () => json(201, { message: row(1) });
+    const { send } = await mountBoth(['P1', 'b1']);
+    await act(async () => {
+      await send().mutateAsync({ text: 'Hello', continue_thread: false });
+    });
+    expect(posted).toEqual([{ message_id: expect.any(String), text: 'Hello' }]);
+  });
+
   test('a refusal takes the message back out and rejects with the ApiError (429 bot_thread_limit)', async () => {
     pages[`${base}?limit=50`] = { messages: [row(1)], has_more: false };
     postAnswers[sendUrl] = async () => json(429, { error: 'Too many threads', code: 'bot_thread_limit' });

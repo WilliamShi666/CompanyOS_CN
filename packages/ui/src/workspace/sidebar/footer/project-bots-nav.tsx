@@ -2,7 +2,7 @@
 
 import { useMountAfterOpen } from '../../../hooks/use-lazy-dialog';
 import { useBots, useFeatureFlag } from '@kortix/sdk/react';
-import { PlusIcon, RobotIcon, SquaresFourIcon } from '@phosphor-icons/react';
+import { PlusIcon, SquaresFourIcon } from '@phosphor-icons/react';
 import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { CaretRightSolidIcon } from '../../../icons/caret-right-solid';
@@ -18,6 +18,7 @@ import { SidebarMenuButton, SidebarMenuItem } from '../../../primitives/sidebar'
 import { UiLink as Link, useUiPathname, useUiRouter } from '../../../providers/ui-provider';
 import { sidebarBotRows } from '../../bots/bot-nav-model';
 import { BotSidebarRow, botIdFromPath } from '../../bots/bot-sidebar-list';
+import { AgentIcon } from '../../../icons';
 
 const CreateBotDialog = lazy(() =>
   import('../../bots/create-bot-dialog').then((m) => ({ default: m.CreateBotDialog })),
@@ -92,7 +93,6 @@ export function ProjectBotsNavItem({ projectId }: { projectId: string }) {
   const router = useUiRouter();
   const flag = useFeatureFlag(projectId, 'kortix_v2_ux');
   const base = uiRoutes().bots?.(projectId) ?? null;
-  const templatesHref = uiRoutes().botTemplates?.(projectId) ?? null;
   // The Bots page's cache entry (archived included), as the rail reads it: no request of its own.
   const bots = useBots(flag.enabled && base ? projectId : null, { archived: true });
   const held = useSyncExternalStore(noSubscribe, () => readRows(projectId), () => 0);
@@ -116,7 +116,7 @@ export function ProjectBotsNavItem({ projectId }: { projectId: string }) {
   // The flag answered no, or it is still loading on a workspace that never showed Bots here.
   if (!flag.enabled && (!flag.isLoading || held === 0)) return null;
 
-  const active = !!pathname && (pathname === base || pathname === templatesHref);
+  const active = !!pathname && (pathname === base);
   const pending = flag.isLoading || bots.isLoading;
   // NAV_ROW_ACTION_CLASS's place and reveal, for a pair of controls instead of one.
   const actions =
@@ -177,7 +177,7 @@ export function ProjectBotsNavItem({ projectId }: { projectId: string }) {
         }
       >
         <span className="shrink-0 group-focus-within/nav-row:invisible group-hover/nav-row:invisible">
-          <RobotIcon />
+          <AgentIcon />
         </span>
         <span className="truncate">{t('bot')}</span>
       </ProjectNavRow>

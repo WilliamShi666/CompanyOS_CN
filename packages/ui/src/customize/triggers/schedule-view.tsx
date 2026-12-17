@@ -44,13 +44,13 @@ import {
   InputGroupSearchInput,
 } from '../../primitives/input-group';
 import Loading from '../../primitives/loading';
-import { Skeleton } from '../../primitives/skeleton';
 import { SplitSheet, SplitSheetMain } from '../../primitives/split-sheet';
 import { Tabs, TabsList, TabsTrigger } from '../../primitives/tabs';
 import { errorToast, successToast } from '../../primitives/toast';
 import { EmptyState } from '../../primitives/empty-state';
 import { ErrorState } from '../../primitives/error-state';
 import { CapabilityPageShell } from '../shared/capability-page-shell';
+import { ListRowsSkeleton, useLoadReveal } from '../shared/capability-skeleton';
 import {
   NewEntityMenu,
   RICH_ROW_CLASS,
@@ -365,6 +365,7 @@ export function ScheduleView({
     ...contract('config'),
     refetchInterval: 10_000,
   });
+  const reveal = useLoadReveal(triggersQuery.isLoading);
 
   // Runtime triggers (loops included) list below the kortix.yaml ones (`RuntimeTriggers`).
   const hasRuntime = runtimeRowsFor(useUnifiedTriggers(projectId).data?.triggers ?? [], agentName).length > 0;
@@ -768,11 +769,8 @@ export function ScheduleView({
             )}
 
             {triggersQuery.isLoading ? (
-              <div className="space-y-1">
-                {Array.from({ length: 5 }).map((_, i) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: fixed-length placeholder
-                  <Skeleton key={i} className="h-10 rounded-lg" />
-                ))}
+              <div aria-busy>
+                <ListRowsSkeleton />
               </div>
             ) : isForbidden ? (
               <Alert variant="warning">
@@ -826,6 +824,7 @@ export function ScheduleView({
                 <span className="text-foreground font-medium">{debouncedQuery}</span>.
               </p>
             ) : (
+              <div className={reveal}>
               <TriggerList
                 triggers={filtered}
                 groups={appGroups}
@@ -849,6 +848,7 @@ export function ScheduleView({
                     : null
                 }
               />
+              </div>
             )}
 
 

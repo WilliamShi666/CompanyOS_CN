@@ -72,6 +72,7 @@ import { isMyKortixAgentName } from '@kortix/shared';
 import { myKortixSessionGrant } from './colleague-access';
 
 import { resolveSessionPersonalOwner } from './personal-resources';
+import { sessionGrantWithOwnSecrets } from './session-own-secrets';
 import { projectsView } from '../../workspaces/rows';
 
 
@@ -452,6 +453,7 @@ export async function buildSessionSandboxEnvVars(sessionInput: SessionSandboxEnv
     Promise.all([agentConfigRead, policyRead]).then(async ([{ agentGrantEnv }, { sessionPolicyRow, secretsPrincipalUserId }]) => {
       // My Kortix holds every secret its person can use (`myKortixAgentGrant`);
       // the person's reach filters the values in `loadSessionRuntimeSecrets`.
+      const allowlist = sessionPolicyRow?.secretsAllowlist ?? null;
       const grantEnvForSession = intersectSecretGrants(
         input.platformMetaAgent
           ? (await myKortixSessionGrant(input.sessionId, {
@@ -461,8 +463,9 @@ export async function buildSessionSandboxEnvVars(sessionInput: SessionSandboxEnv
               manifestPath: input.manifestPath,
               ...(input.projectMetadata === undefined ? {} : { metadata: input.projectMetadata }),
             })).env
-          : agentGrantEnv,
-        sessionPolicyRow?.secretsAllowlist ?? null,
+          : // AD97: the person's own secrets they named on top of the agent's (session-own-secrets.ts).
+            await sessionGrantWithOwnSecrets({ projectId: input.projectId, sessionId: input.sessionId, accountId: input.accountId, grantEnv: agentGrantEnv, allowlist }),
+        allowlist,
       );
       return tl.span('secrets', () =>
         loadSessionRuntimeSecrets(input, secretsPrincipalUserId, grantEnvForSession, agentGrantEnv),

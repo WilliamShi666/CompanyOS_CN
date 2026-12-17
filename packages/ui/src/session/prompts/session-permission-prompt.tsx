@@ -242,7 +242,7 @@ export function SessionPermissionPrompt({
     }
   }, [sessionId, setAutoApproveAll]);
 
-  /** Persist an allow into the session agent's permission rules (the agent
+  /** Persist an allow into the session agent's tool permissions (the agent
    * editor's surface), then release the pending asks it covers with `always`:
    * the running session keeps the config it started with. `type === '*'` =
    * always allow everything. */
@@ -252,13 +252,14 @@ export function SessionPermissionPrompt({
       setBusy(`config:${type}`);
       try {
         const { opencode: _legacyBehavior, ...block } = agentBlock;
-        const behavior = block.behavior ?? {};
-        const next = permissionRulesAllowing(behavior.permission, type);
+        // AD93: `permission` is the old name of `tool_permissions`; the save sends only the new one.
+        const { permission: oldRules, ...behavior } = block.behavior ?? {};
+        const next = permissionRulesAllowing(behavior.tool_permissions ?? oldRules, type);
         // A person below manage on the agent's file (`path_access` on): the rule waits as a suggestion (202),
         // and the asks it covers are still answered for this session, as "Always" answers them.
         let held = false;
         try {
-          await updateAgentConfig.mutateAsync({ ...block, behavior: { ...behavior, permission: next } });
+          await updateAgentConfig.mutateAsync({ ...block, behavior: { ...behavior, tool_permissions: next } });
         } catch (e) {
           const failed = e instanceof Error ? e.message : tI18nComplete.raw('text14085878939d');
           if (heldToast.toastWriteFailure(e, failed) === 'failed') return;

@@ -24,7 +24,6 @@ import {
   GitPullRequestIcon,
   HardDrivesIcon,
   LightningIcon,
-  RobotIcon,
   UserIcon,
 } from '@phosphor-icons/react';
 import { useTranslations } from '../../../i18n';
@@ -42,6 +41,7 @@ import { KIND_GLYPH } from '../../../primitives/kind-glyphs';
 import { UserAvatar } from '../../../primitives/user-avatar';
 import { buildSpaceMentionSections, type SpaceMentionSource } from './space-mentions';
 import { availableMentionCategories, type MentionCategoryId, parseMentionQuery } from './mention-categories';
+import { AgentIcon } from '../../../icons';
 
 /**
  * Purely presentational — every prop is already the final thing to render.
@@ -224,7 +224,7 @@ export function MentionCategoryIcon({ id, className = ICON }: { id: MentionCateg
     case 'sessions':
       return <ChatTeardropDotsIcon className={className} />;
     case 'agents':
-      return <RobotIcon className={className} />;
+      return <AgentIcon className={className} />;
     case 'people':
       return <UserIcon className={className} />;
   }

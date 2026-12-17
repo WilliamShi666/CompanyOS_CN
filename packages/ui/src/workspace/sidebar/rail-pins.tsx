@@ -21,19 +21,20 @@ import { useAppsRowVisible } from './footer/project-apps-nav';
 import { useGoalsRowVisible } from './footer/project-goals-nav';
 import { isRailPanelPage, railPanelPageOf } from './rail-page-panel';
 
-/** The pages of the rail's More menu a person can pin to the rail. Customize has its own rail button. */
+/**
+ * The pages a person can pin from the rail's More menu (Drive, Apps, Goals).
+ * Review is on the icon rail already; the agent rail shows it as a shared page.
+ */
 export const PINNABLE_PAGES = ['review', 'files', 'apps', 'goals'] as const;
 export type PinnablePage = (typeof PINNABLE_PAGES)[number];
 
 /**
- * The pages on the rail before a person pins or unpins anything: Review and
- * Apps (the library of Apps and artifacts) are the pages people reach for, and
- * behind More they were not found. A person who changes the pins keeps their
- * own list (an empty one too).
+ * The pages pinned before a person pins or unpins anything: none. Review and
+ * Artifacts have their own rail buttons. A person who changes the pins keeps
+ * their own list.
  */
-export const DEFAULT_RAIL_PINS: readonly PinnablePage[] = ['review', 'apps'];
+export const DEFAULT_RAIL_PINS: readonly PinnablePage[] = [];
 
-// v2: the defaults (Review, Apps, Artifacts) came with v2, so every person starts once from them.
 const storageKey = (projectId: string) => `kortix:rail-pins:v2:${projectId}`;
 /** The stored value of a person who never changed the pins. */
 const UNSET = 'unset';

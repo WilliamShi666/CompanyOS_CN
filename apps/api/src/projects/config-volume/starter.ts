@@ -13,7 +13,7 @@
  * agent-split-plan.ts). So its first version is the only one, and no save
  * removes a file, which a Platinum without the removes count refuses.
  */
-import { parseManifestText } from '@kortix/manifest-schema';
+import { RESOURCE_COLLECTIONS, RESOURCE_FILE_FOLDERS, parseManifestText } from '@kortix/manifest-schema';
 import type { StarterTemplateId } from '@kortix/starter';
 import { configReferences, isConfigPath } from '../config-source/config-paths';
 import { agentFilesFolder } from '../agent-files';
@@ -78,8 +78,10 @@ export async function saveStarterConfigVersion(input: {
  * starter splittable).
  */
 export function splitStarterAgents<F extends { path: string; content: string }>(files: F[], manifestPath: string): Array<F | { path: string; content: string }> {
-  const folder = `${agentFilesFolder(manifestPath)}/`;
-  const yaml = files.filter((f) => f.path === manifestPath || (f.path.startsWith(folder) && /\.ya?ml$/i.test(f.path)));
+  // The agent folder and every one-file folder (AD91): the plan reads each YAML file there.
+  const dir = manifestPath.slice(0, manifestPath.lastIndexOf('/') + 1);
+  const folders = [`${agentFilesFolder(manifestPath)}/`, ...RESOURCE_COLLECTIONS.map((key) => `${dir}${RESOURCE_FILE_FOLDERS[key]}/`)];
+  const yaml = files.filter((f) => f.path === manifestPath || (folders.some((folder) => f.path.startsWith(folder)) && /\.ya?ml$/i.test(f.path)));
   const plan = planAgentSplit({
     rootPath: manifestPath,
     files: new Map(yaml.map((f) => [f.path, f.content])),

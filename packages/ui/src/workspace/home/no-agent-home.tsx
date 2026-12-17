@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowSquareOutIcon, CheckIcon, FileCodeIcon, LockSimpleIcon, RobotIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, CheckIcon, FileCodeIcon, LockSimpleIcon } from '@phosphor-icons/react';
 import { Copy } from '../../icons/copy';
 import { useEffect, useState } from 'react';
 
@@ -12,6 +12,7 @@ import { EmptyState } from '../../primitives/empty-state';
 import { errorToast } from '../../primitives/toast';
 
 import { EXISTING_REPO_DOCS_URL, existingRepoSetupPrompt, repositoryLabel } from './existing-repo-setup-prompt';
+import { AgentIcon } from '../../icons';
 
 /**
  * Why no agent runs here. `setup`: the repository has no `kortix.yaml` and the
@@ -86,7 +87,7 @@ export function NoAgentHome({
         />
       ) : (
         <EmptyState
-          media={<EmptyArt icon={reason === 'noAccess' ? LockSimpleIcon : RobotIcon} />}
+          media={<EmptyArt icon={reason === 'noAccess' ? LockSimpleIcon : AgentIcon} />}
           title={t(`${reason}.title`)}
           description={t(`${reason}.body`)}
         />

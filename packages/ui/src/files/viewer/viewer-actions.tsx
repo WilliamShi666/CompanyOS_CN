@@ -78,6 +78,8 @@ export interface ViewerCopy {
 export interface ViewerDownload {
   path: string;
   fileName: string;
+  /** The source's own download, for a file the open session does not hold. */
+  run?: (path: string, fileName: string) => Promise<unknown>;
 }
 
 /** Size and shape of every icon button inside the address pill. */
@@ -486,7 +488,7 @@ export function ViewerDownloadAction({
     if (pending) return;
     setPending(true);
     try {
-      await downloadFile(download.path, download.fileName);
+      await (download.run ?? downloadFile)(download.path, download.fileName);
       track('deliverable_downloaded', { scope: 'one' });
     } catch {
       // The browser reports its own failure; the control just needs to recover.

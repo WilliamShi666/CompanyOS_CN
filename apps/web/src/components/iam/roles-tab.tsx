@@ -29,7 +29,6 @@ import { useTranslations } from '@/i18n/use-translations';
 
 import { invalidatePermissionProbes } from '@kortix/sdk/react';
 import {
-  CopyIcon as Copy,
   EyeIcon as Eye,
   PencilSimpleIcon,
   PlusIcon as Plus,
@@ -82,6 +81,7 @@ import { Skeleton } from '@kortix/ui/skeleton';
 import { Textarea } from '@kortix/ui/textarea';
 import { EnterpriseUpsell } from './enterprise-upsell';
 import { RoleCapabilityMatrix } from './role-capability-matrix';
+import { Copy } from '@kortix/ui/icons';
 
 interface RolesTabProps {
   accountId: string;

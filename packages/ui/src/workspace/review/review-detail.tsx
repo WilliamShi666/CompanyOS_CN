@@ -84,7 +84,7 @@ import { formatItemAgeLong } from './review-actions';
 import { ReviewChoices } from './review-choices';
 import { KeyCap, ReviewComposer } from './review-composer';
 import { APPROVAL_ACTION_ICON, reviewStatusLabel, ROW_STATUS_GLYPH, ROW_TILE } from './review-meta';
-import { ReviewOutputsSkeleton } from './review-skeleton';
+import { REVIEW_BAR, ReviewOutputsSkeleton } from './review-skeleton';
 import {
   askedAnchorLine,
   canReplyOn,
@@ -1638,9 +1638,8 @@ export function ClosePaneButton({
   );
 }
 
-/** The Review page's top bar: where you are on the left, the item's controls on the right. */
-export const REVIEW_BAR =
-  'border-border bg-background sticky top-0 z-10 flex h-12 shrink-0 items-center gap-1 border-b px-3';
+/** The Review page's top bar (review-skeleton.tsx holds it, so the route skeleton draws the same bar). */
+export { REVIEW_BAR };
 
 /** "Review / <view> / #145 Title": the trail of the open item. */
 export function ReviewCrumb({

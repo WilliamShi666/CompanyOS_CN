@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { useDriveFolder, useFolderAccess, useProjectDrive, useShareFolder, useUnshareFolder } from '../../files/drives/use-drives';
 import { useTranslations } from '../../i18n';
 import { agentDisplayName } from '../../internal/components/agent-mark';
+import { cn } from '../../internal/lib/utils';
 import { uiRoutes } from '../../lib/routes';
 import { Button } from '../../primitives/button';
 import { ConfirmDialog } from '../../primitives/confirm-dialog';
@@ -22,6 +23,7 @@ import { errorToast } from '../../primitives/toast';
 import { ManageButton } from '../sections/view/agent-editor-access-fields';
 import { EditorList } from '../sections/view/agent-editor-primitives';
 import { CapabilityPageShell } from '../shared/capability-page-shell';
+import { ListRowsSkeleton, useLoadReveal } from '../shared/capability-skeleton';
 
 /**
  * Drives as mounts, ONE component in two modes (Marko, 2026-10-27: "folder
@@ -62,16 +64,14 @@ export function AgentDrivesSection({
   const canMount = root.data?.access === 'manage';
   const [picking, setPicking] = useState(false);
 
+  const loading = drive.isLoading || plan.isLoading;
+  const reveal = useLoadReveal(loading);
   let body;
-  if (drive.isLoading || plan.isLoading) {
+  if (loading) {
     body = (
-      <EditorList>
-        {[0, 1].map((i) => (
-          <li key={i} className="flex min-h-12 items-center gap-3 px-4 py-2">
-            <Skeleton className="h-4 w-48 rounded-md" />
-          </li>
-        ))}
-      </EditorList>
+      <div aria-busy>
+        <ListRowsSkeleton rows={3} />
+      </div>
     );
   } else if (drive.isError || plan.isError || !driveId || !plan.data) {
     body = (
@@ -93,7 +93,7 @@ export function AgentDrivesSection({
     );
   } else {
     body = (
-      <div className="space-y-3">
+      <div className={cn('space-y-3', reveal)}>
         <EditorList>
           {plan.data.mounts.map((mount) => (
             <MountRow key={mount.path} driveId={driveId} agentName={agentName} mount={mount} />

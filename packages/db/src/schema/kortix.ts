@@ -10410,17 +10410,19 @@ export const driveConflicts = kortixSchema.table('drive_conflicts', {
  * that agent sees when its create names no `file_scope`. Only that person
  * reads and writes their rows (`/v1/workspaces/:id/agents/:agentName/file-scope`).
  * `paths` are relative to their folder (apps/api drives/own-files.ts); `[]`
- * is none of their files. No row: the whole folder.
+ * is none of their files, NULL the whole folder (decision AD84: a saved
+ * choice). No row: the rule decides (none of their files; all of them for
+ * My Kortix).
  */
 export const agentFileDefaults = kortixSchema.table('agent_file_defaults', {
   projectId: uuid('project_id').notNull().references(() => projects.projectId, { onDelete: 'cascade' }),
   userId: uuid('user_id').notNull(),
   agentName: text('agent_name').notNull(),
-  paths: jsonb('paths').$type<string[]>().notNull(),
+  paths: jsonb('paths').$type<string[] | null>(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [
   primaryKey({ columns: [table.projectId, table.userId, table.agentName] }),
-  check('agent_file_defaults_paths_array', sql`jsonb_typeof(${table.paths}) = 'array'`),
+  check('agent_file_defaults_paths_array', sql`${table.paths} is null or jsonb_typeof(${table.paths}) = 'array'`),
 ]).enableRLS();
 
 /** A Postgres `tsvector`, read and written only by SQL (`drive_index_entries.search`). */
@@ -12134,8 +12136,8 @@ export const agentChatTasks = kortixSchema.table(
  * Bots v1: the stored DM of one person's chat with a Bot, apart from the
  * sessions that do the work. A `person` row is written when a prompt reaches
  * the chat's session (idempotent on the prompt's own message id). An `agent`
- * row is a post from `kortix board post` (`cli`) or the turn's last visible
- * text the platform posts at turn end (`auto`). `seq` orders the chat, from 1,
+ * row is a post from `kortix board post` (`cli`), or the last text of a turn
+ * that posted nothing (`auto`). `seq` orders the chat, from 1,
  * taken from `agent_chats.last_message_seq` in the insert's transaction.
  */
 export const agentChatMessages = kortixSchema.table(

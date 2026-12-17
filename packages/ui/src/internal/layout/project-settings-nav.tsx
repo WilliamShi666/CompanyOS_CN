@@ -39,17 +39,17 @@ import {
   GitBranchIcon,
   LockKeyIcon,
   PlugIcon,
-  RobotIcon,
   TrayIcon,
   UsersIcon,
   type Icon,
   LightningIcon,
 } from '@phosphor-icons/react';
 import { Fragment } from 'react';
+import { AgentIcon } from '../../icons';
 
 /** Each tab's glyph: the one the command palette shows for the same page (`menu-registry.ts`). */
 const TAB_ICONS: Record<CapabilityTab['key'], Icon> = {
-  agent: RobotIcon,
+  agent: AgentIcon,
   skills: LightningIcon,
   connectors: PlugIcon,
   triggers: AlarmIcon,

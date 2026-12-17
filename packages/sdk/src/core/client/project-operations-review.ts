@@ -142,11 +142,7 @@ export function bindProjectOperationsReview(projectId: string) {
       },
     },
 
-    /**
-     * The Board (`kortix_v2_ux` flag). `channels`: the workspace's topic
-     * channels. A message that names an agent of the channel wakes it in the
-     * message's thread; a message that names none wakes nothing.
-     */
+    /** @deprecated Channels were removed: every call rejects with a 404. Kept permanently. */
     board: {
       channels: {
         /** The workspace's channels, newest activity first. */

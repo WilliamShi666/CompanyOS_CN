@@ -12,7 +12,6 @@ import {
   MagnifyingGlassIcon,
   PaperPlaneTiltIcon,
   PlusIcon,
-  RobotIcon,
   TrashIcon,
   UsersIcon,
   WarningIcon,
@@ -23,6 +22,7 @@ import { useTranslations } from '@/i18n/use-translations';
 import { useState } from 'react';
 
 import { DEFAULT_ICON_WEIGHT, SHIPPED_ICON_WEIGHTS, cn } from '@kortix/ui';
+import { AgentIcon } from '@kortix/ui/icons';
 
 const SAMPLE_ICONS: Icon[] = [
   PlusIcon,
@@ -37,7 +37,7 @@ const SAMPLE_ICONS: Icon[] = [
   ChatCircleIcon,
   FolderIcon,
   UsersIcon,
-  RobotIcon,
+  AgentIcon,
   LightningIcon,
   PaperPlaneTiltIcon,
 ];

@@ -134,10 +134,10 @@ describe('agents', () => {
     expect(errorPaths(swap('    prompt_file: agents/assistant.md\n', '    prompt_file: agents/assistant.md\n    prompt: hi\n'))).toContain('agents.assistant.prompt_file');
   });
 
-  test('permission rejects skill and task: the grants own them', () => {
-    expect(errorPaths(swap('      external_directory: deny', '      skill: allow'))).toContain('agents.assistant.permission.skill');
-    expect(errorPaths(swap('      external_directory: deny', '      task: allow'))).toContain('agents.assistant.permission.task');
-    expect(errorPaths(swap('      external_directory: deny', '      external_directory: maybe'))).toContain('agents.assistant.permission.external_directory');
+  test('tool_permissions rejects skill and task: the grants own them', () => {
+    expect(errorPaths(swap('      external_directory: deny', '      skill: allow'))).toContain('agents.assistant.tool_permissions.skill');
+    expect(errorPaths(swap('      external_directory: deny', '      task: allow'))).toContain('agents.assistant.tool_permissions.task');
+    expect(errorPaths(swap('      external_directory: deny', '      external_directory: maybe'))).toContain('agents.assistant.tool_permissions.external_directory');
   });
 
   test('every grant names something registered', () => {
@@ -168,8 +168,8 @@ describe('agents', () => {
     expect(result.warnings.map((issue) => [issue.path, issue.fix])).toEqual([['agents.assistant.subagents', 'agent-subagents']]);
   });
 
-  test('a permission.task rule is an error: which agents an agent calls is a Kortix rule', () => {
-    expect(errorPaths(swap('      external_directory: deny\n', '      external_directory: deny\n      task: deny\n'))).toContain('agents.assistant.permission.task');
+  test('a tool_permissions.task rule is an error: which agents an agent calls is a Kortix rule', () => {
+    expect(errorPaths(swap('      external_directory: deny\n', '      external_directory: deny\n      task: deny\n'))).toContain('agents.assistant.tool_permissions.task');
   });
 
   test('skills and extensions take { exclude: [...] }: everything but the named ones', () => {
@@ -419,12 +419,12 @@ describe('"*" is the canonical "every" value; `all` stays its alias', () => {
     expect(warning?.message).toContain('Write `tools: "*"`');
   });
 
-  test('permission: "*" / all, and a rule value "*" / all, mean allow', () => {
-    expect(check(swap('    permission:\n      bash:\n        "*": allow\n        "git push *": ask\n      external_directory: deny\n', '    permission: "*"\n')).errors).toEqual([]);
-    expect(check(swap('    permission:\n      bash:\n        "*": allow\n        "git push *": ask\n      external_directory: deny\n', '    permission: all\n')).errors).toEqual([]);
+  test('tool_permissions: "*" / all, and a rule value "*" / all, mean allow', () => {
+    expect(check(swap('    tool_permissions:\n      bash:\n        "*": allow\n        "git push *": ask\n      external_directory: deny\n', '    tool_permissions: "*"\n')).errors).toEqual([]);
+    expect(check(swap('    tool_permissions:\n      bash:\n        "*": allow\n        "git push *": ask\n      external_directory: deny\n', '    tool_permissions: all\n')).errors).toEqual([]);
     expect(check(swap('        "*": allow\n', '        "*": all\n')).errors).toEqual([]);
     expect(check(swap('      external_directory: deny\n', '      external_directory: deny\n      edit: "*"\n')).errors).toEqual([]);
-    expect(errorPaths(swap('      external_directory: deny', '      external_directory: maybe'))).toContain('agents.assistant.permission.external_directory');
+    expect(errorPaths(swap('      external_directory: deny', '      external_directory: maybe'))).toContain('agents.assistant.tool_permissions.external_directory');
   });
 
   test('a bare * (a YAML alias) tells you to quote it, with the line', () => {

@@ -34,7 +34,6 @@ import { errorToast, successToast } from '@kortix/ui/toast';
 import {
   ArrowSquareOutIcon,
   DotsThreeIcon,
-  DownloadSimpleIcon,
   FolderIcon,
   PencilSimpleIcon,
   PushPinIcon,
@@ -62,6 +61,7 @@ import { useLocale, useTranslations } from '@/i18n/use-translations';
 import { VISIBILITY_ICON, artifactHref, relativeTime } from './artifact-meta';
 import { FolderTreeRadioItems, ROOT_FOLDER } from './artifact-folder-tree';
 import { ShareArtifactDialog } from './share-artifact-dialog';
+import { DownloadIcon } from '@kortix/ui/icons';
 
 /**
  * What a card or row carries while it is dragged onto a folder (or a crumb):
@@ -275,7 +275,7 @@ export function ArtifactMenu({
             {/* A file opens in Kortix's viewer, not a browser tab: its row saves the file instead. */}
             {artifact.type === 'file' ? (
               <DropdownMenuItem onSelect={() => downloadArtifactFile(artifact.view_url, artifact.entry)}>
-                <DownloadSimpleIcon /> {t('download')}
+                <DownloadIcon /> {t('download')}
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem onSelect={() => window.open(artifact.view_url, '_blank', 'noopener')}>

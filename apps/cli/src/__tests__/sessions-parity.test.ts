@@ -691,7 +691,7 @@ describe('kortix sessions new --files / --no-files / --all-files', () => {
     expect(r.stdout.replace(/\x1b\[[0-9;]*m/g, '')).toMatch(/your files\s+none/);
   });
 
-  test('without either flag the request carries no file_scope (the saved default or the whole folder)', async () => {
+  test('without either flag the request carries no file_scope (the saved default, else none of your files: AD84)', async () => {
     const r = await runCli(['sessions', 'new', ...P], config);
     expect(r.code).toBe(0);
     expect(created()[0]?.body).not.toHaveProperty('file_scope');

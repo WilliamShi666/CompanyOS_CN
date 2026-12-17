@@ -118,7 +118,7 @@ export type PDFViewerProps = {
   defaultZoom?: number;
   /** Start the zoom plugin at fit-to-page instead of `defaultZoom`. Off by
    *  default, so every existing caller keeps today's numeric zoom. */
-  fitOnOpen?: boolean;
+  fitOnOpen?: boolean | 'width';
   fileName?: string;
   showDownload?: boolean;
   showToolbar?: boolean;
@@ -166,9 +166,10 @@ const THUMBNAIL_FOCUS_RING_CLASS =
  * at.
  */
 export function selectPdfZoomLevel(
-  fitOnOpen: boolean | undefined,
+  fitOnOpen: boolean | 'width' | undefined,
   defaultZoomLevel: number,
 ): ZoomLevel {
+  if (fitOnOpen === 'width') return ZoomMode.FitWidth;
   return fitOnOpen ? ZoomMode.FitPage : defaultZoomLevel;
 }
 

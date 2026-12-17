@@ -26,7 +26,6 @@ import {
   ChatTeardropTextIcon,
   CheckSquareIcon,
   CircleIcon,
-  CopyIcon,
   CursorClickIcon,
   DiamondIcon,
   FrameCornersIcon,
@@ -52,6 +51,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslations } from '@/i18n/use-translations';
 
 import { FLOATING_BAR } from '../floating-bar';
+import { Copy } from '@kortix/ui/icons';
 
 export type CanvasTool = 'select' | 'hand' | 'text' | 'board' | 'sticky' | 'pen' | 'rect' | 'oval' | 'diamond' | 'arrow' | 'line' | 'section' | 'task';
 
@@ -497,7 +497,7 @@ export function CanvasSelectionBar({
               <>
                 {fillable || inkable || sized || task || board ? <Sep /> : null}
                 <Hint label={t('duplicate')} side="top">
-                  <Button size="icon-sm" variant="ghost" aria-label={t('duplicate')} onClick={onDuplicate}><CopyIcon aria-hidden /></Button>
+                  <Button size="icon-sm" variant="ghost" aria-label={t('duplicate')} onClick={onDuplicate}><Copy aria-hidden /></Button>
                 </Hint>
                 <DropdownMenu>
                   <Hint label={t('more')} side="top">

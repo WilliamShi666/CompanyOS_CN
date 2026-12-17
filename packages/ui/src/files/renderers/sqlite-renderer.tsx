@@ -34,7 +34,6 @@ import {
   CalendarIcon as Calendar,
   CheckIcon as Check,
   CodeSimpleIcon as Code2,
-  CopyIcon as Copy,
   DatabaseIcon as Database,
   EyeIcon as Eye,
   FileMagnifyingGlassIcon as FileQuestion,
@@ -69,6 +68,7 @@ import { AgGridReact } from 'ag-grid-react';
 import { useIsDark } from '../../hooks/use-is-dark';
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download } from '../../internal/icons/download';
+import { Copy } from '../../icons';
 
 // Register AG Grid modules once
 ModuleRegistry.registerModules([AllCommunityModule]);

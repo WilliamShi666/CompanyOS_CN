@@ -27,8 +27,6 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   BookmarkSimpleIcon,
-  CopyIcon,
-  CopySimpleIcon,
   DotsThreeIcon,
   EyeIcon,
   EyeSlashIcon,
@@ -47,6 +45,7 @@ import { actionTargets, RAIL_ATTR, stepBlock } from './deck-selection';
 import type { DeckStore } from './deck-store';
 import { slidesClipData, writeClipboard } from './use-deck-clipboard';
 import { useReorderFlipCapture } from './use-slide-drag';
+import { Copy as CopyIcon, Copy as CopySimpleIcon } from '@kortix/ui/icons';
 
 /** `<page URL without its hash>#slide-<id>`. */
 export function slideLink(id: string): string {

@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { useTranslations } from '../../../i18n';
 import { AgentMark } from '../../../internal/components/agent-mark';
 import { cn } from '../../../internal/lib/utils';
-import { ToolPolicyControl } from '../tools/tool-policy-control';
+import { AllowAskBlockControl } from '../../shared/allow-ask-block-control';
 import type { PolicyChoice } from '../tools/tool-policy';
 
 /** The boundary keys in an agent's rule set on `kortix` (apps/api iam/kortix-rules.ts `decideAgentBoundary`). */
@@ -79,7 +79,7 @@ export function AgentBoundaryRows({
   const rows = [...others.map((agent) => ({ name: agent.name.toLowerCase(), slug: agent.name, label: agent.label })), ...extra.map((name) => ({ name, slug: name, label: name }))];
 
   const control = (key: string, label: string, defaultAction: ConnectorPolicyAction) => (
-    <ToolPolicyControl
+    <AllowAskBlockControl
       label={label}
       value={boundaryChoice(rules, key)}
       onChange={(next) => onChange(key, next)}

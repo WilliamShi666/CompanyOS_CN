@@ -1,7 +1,23 @@
-import { closeSync, constants, existsSync, ftruncateSync, openSync, readFileSync, writeSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
+import { closeSync, constants, existsSync, ftruncateSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeSync } from 'node:fs';
+import { basename, dirname, relative, resolve, sep } from 'node:path';
 import { parseDocument, stringify as stringifyYaml } from 'yaml';
-import { MANIFEST_DOCUMENT_OPTIONS, MANIFEST_YAML_OPTIONS, fixManifestText, legacyFormatOf, manifestCandidatePaths, parseManifestText } from '@kortix/manifest-schema';
+import {
+  MANIFEST_DOCUMENT_OPTIONS,
+  MANIFEST_YAML_OPTIONS,
+  ONE_FILE_COLLECTIONS,
+  ONE_FILE_LIST_COLLECTIONS,
+  type OneFileCollection,
+  fixManifestText,
+  isResourceFileStem,
+  legacyFormatOf,
+  manifestCandidatePaths,
+  normalizeImportPath,
+  parseManifestText,
+  resourceFilePath,
+  resourceImportCollection,
+  resourceImportEntry,
+} from '@kortix/manifest-schema';
+import { insideFolder } from './inside-folder.ts';
 import { resolveLocalManifestImports } from './manifest-imports.ts';
 import { legacyWriteRefusal } from './manifest-legacy.ts';
 
@@ -36,6 +52,8 @@ function resolveManifest(cwd: string = process.cwd()): { path: string; exists: b
 
 /** Write a manifest file (the root or an imported one). A legacy format is converted first, by `kortix validate --fix`. */
 function writeManifest(file: string, text: string): void {
+  // `kortix.yaml` or an imported file: never through a link out of its folder (the caller checks the folder against the manifest's).
+  insideFolder(dirname(file), file);
   const fd = openSync(file, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   try {
     const from = legacyFormatOf(parseManifestText(readFileSync(fd, 'utf8')));
@@ -89,7 +107,7 @@ function declaringFile(section: string, value: string, cwd?: string): string {
   if (!m.exists) return m.path;
   if (section !== 'triggers' && section !== 'connectors') return m.path;
   const origin = resolveLocalManifestImports(m.path).origins[section][value];
-  return origin ? resolve(dirname(m.path), origin) : m.path;
+  return origin ? insideFolder(dirname(m.path), resolve(dirname(m.path), origin)) : m.path;
 }
 
 /**
@@ -178,8 +196,155 @@ function findYamlArrayIndex(doc: YamlDocument, path: string[], field: string, va
   });
 }
 
-/** Append an entry built from `fields` (insertion order) to the `section` list. */
-export function appendArrayBlock(section: string, fields: Record<string, unknown>, cwd?: string): void {
+// ── One file per resource (decision AD91) ──────────────────────────────────
+
+/**
+ * Whether the local config is in the one-file layout: the root manifest
+ * imports an entry of it (`agents/`, `triggers/`,
+ * `connectors/<slug>/connector.yaml`, …; manifest-schema
+ * `resourceImportCollection`). A workspace with Drive-style access on is
+ * (the switch moved every agent and resource into its own file); a save
+ * that declares a new resource anywhere else is refused there with
+ * `config_resource_file_invalid`. Every CLI writer then puts a NEW entry in
+ * its own file ({@link writeOwnEntryFile}); an existing entry is edited in
+ * the file that declares it. Any other config keeps today's place: the root.
+ */
+export function oneFileLayout(rootFile: string): boolean {
+  if (!existsSync(rootFile)) return false;
+  let raw: Record<string, unknown>;
+  try {
+    raw = parseManifestText(readFileSync(rootFile, 'utf8'));
+  } catch {
+    return false;
+  }
+  const imports = Array.isArray(raw.imports) ? raw.imports : [];
+  return imports.some((value) => {
+    const entry = normalizeImportPath(value);
+    return entry !== null && resourceImportCollection(basename(rootFile), entry) !== null;
+  });
+}
+
+/** Whether `key` is a collection the one-file layout holds one file per entry of. */
+export function isOneFileCollection(key: string): key is OneFileCollection {
+  return (ONE_FILE_COLLECTIONS as readonly string[]).includes(key);
+}
+
+/**
+ * Write a new entry `id` of `key` into its own file beside the root manifest
+ * (`triggers/<id>.yaml`, `connectors/<id>/connector.yaml`, …), holding only
+ * that entry, and add the import entry that takes it in to the root
+ * (`triggers/`, or the connector's file). Refuses a file that exists. Returns
+ * the file's path from the root's folder.
+ */
+export function writeOwnEntryFile(rootFile: string, key: OneFileCollection, id: string, entry: unknown, opts: { overwrite?: boolean } = {}): string {
+  if (!isResourceFileStem(id)) throw new Error(`"${id}" cannot be a file name: use lowercase letters, digits, "-" and "_".`);
+  const rel = resourceFilePath(basename(rootFile), key, id);
+  const abs = insideFolder(dirname(rootFile), resolve(dirname(rootFile), rel));
+  if (existsSync(abs) && !opts.overwrite) throw new Error(`${rel} exists. Each ${key === 'apps' ? 'app' : key.replace(/s$/, '')} has its own file: edit that file, or remove it first.`);
+  mkdirSync(dirname(abs), { recursive: true });
+  const body = ONE_FILE_LIST_COLLECTIONS.has(key) ? { [key]: [entry] } : { [key]: { [id]: entry } };
+  writeManifest(abs, stringifyYaml(body, MANIFEST_YAML_OPTIONS));
+  addManifestImport(rootFile, resourceImportEntry(basename(rootFile), key, id));
+  return rel;
+}
+
+/**
+ * The one-file layout for a YAML file that declares several entries (a
+ * template's `<id>.yaml`): each entry of a one-file collection goes into its
+ * own file, imported from the root ({@link writeOwnEntryFile}); what is left
+ * (`skills`, …) stays in `file`. Returns the files written and whether
+ * `file` still holds anything: when not, the caller removes it and its
+ * import. Nothing is written unless the root is in the one-file layout.
+ */
+export function splitIntoOwnFiles(rootFile: string, file: string, opts: { overwrite?: boolean } = {}): { written: string[]; rest: boolean } | null {
+  if (!oneFileLayout(rootFile)) return null;
+  insideFolder(dirname(rootFile), file);
+  const raw = parseManifestText(readFileSync(file, 'utf8'));
+  const written: string[] = [];
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!isOneFileCollection(key)) {
+      rest[key] = value;
+      continue;
+    }
+    const entries: Array<[string, unknown]> = Array.isArray(value)
+      ? value.map((entry) => [entry && typeof entry === 'object' && typeof (entry as { slug?: unknown }).slug === 'string' ? (entry as { slug: string }).slug : '', entry])
+      : value && typeof value === 'object'
+        ? Object.entries(value as Record<string, unknown>)
+        : [];
+    const kept: Array<[string, unknown]> = [];
+    for (const [id, entry] of entries) {
+      if (isResourceFileStem(id)) written.push(writeOwnEntryFile(rootFile, key, id, entry, opts));
+      else kept.push([id, entry]);
+    }
+    if (kept.length > 0) rest[key] = Array.isArray(value) ? kept.map(([, entry]) => entry) : Object.fromEntries(kept);
+  }
+  const left = Object.keys(rest).length > 0;
+  if (left) writeManifest(file, stringifyYaml(rest, MANIFEST_YAML_OPTIONS));
+  return { written, rest: left };
+}
+
+/**
+ * After a removal in the one-file layout (AD91): an imported file left with
+ * no entry is deleted, with its folder when empty, and the root's import
+ * entry that named only it is dropped (a folder entry that matches no YAML
+ * file is an import error). Returns whether the file was deleted.
+ */
+export function dropEmptiedOwnFile(rootFile: string, file: string): boolean {
+  if (file === rootFile || !existsSync(file)) return false;
+  insideFolder(dirname(rootFile), file);
+  let raw: Record<string, unknown>;
+  try {
+    raw = parseManifestText(readFileSync(file, 'utf8'));
+  } catch {
+    return false;
+  }
+  const empty = (value: unknown) => (Array.isArray(value) ? value.length === 0 : value && typeof value === 'object' ? Object.keys(value).length === 0 : value == null);
+  if (!Object.values(raw).every(empty)) return false;
+  rmSync(file);
+  const folder = dirname(file);
+  if (folder !== dirname(rootFile) && readdirSync(folder).length === 0) rmSync(folder, { recursive: true });
+  const rel = relative(dirname(rootFile), file).split(sep).join('/');
+  const doc = parseDocument(readFileSync(rootFile, 'utf8'));
+  const imports = doc.get('imports', true) as { items?: Array<{ value?: unknown } | unknown> } | undefined;
+  const items = imports?.items ?? [];
+  const remainsUnder = (entry: string) => {
+    const at = resolve(dirname(rootFile), entry);
+    if (!existsSync(at)) return false;
+    const yaml = (dir: string): boolean => readdirSync(dir, { withFileTypes: true }).some((d) => (d.isDirectory() ? yaml(resolve(dir, d.name)) : /\.ya?ml$/i.test(d.name)));
+    return statSync(at).isDirectory() ? yaml(at) : true;
+  };
+  const index = items.findIndex((item) => {
+    const value = item && typeof item === 'object' && 'value' in item ? (item as { value: unknown }).value : item;
+    const entry = normalizeImportPath(value);
+    if (entry === null) return false;
+    if (entry === rel) return true;
+    return rel.startsWith(`${entry}/`) && !remainsUnder(entry);
+  });
+  if (index >= 0) {
+    if (items.length === 1) doc.delete('imports');
+    else doc.deleteIn(['imports', index]);
+    writeManifest(rootFile, doc.toString(MANIFEST_DOCUMENT_OPTIONS));
+  }
+  return true;
+}
+
+/**
+ * Append an entry built from `fields` (insertion order) to the `section` list.
+ * In the one-file layout a new trigger or connector goes to its own file (AD91).
+ * Answers the file written, relative to the root manifest's folder.
+ */
+export function appendArrayBlock(section: string, fields: Record<string, unknown>, cwd?: string): string {
+  const slug = fields.slug;
+  const rootFile = manifestFile(cwd);
+  if ((section === 'triggers' || section === 'connectors') && typeof slug === 'string' && oneFileLayout(rootFile)) {
+    return writeOwnEntryFile(rootFile, section, slug, Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined && v !== null)));
+  }
+  appendToRoot(section, fields, cwd);
+  return basename(rootFile);
+}
+
+function appendToRoot(section: string, fields: Record<string, unknown>, cwd?: string): void {
   const doc = parseDocument(readManifestText(cwd));
   const path = section.split('.');
   const existing = doc.getIn(path, true) as
@@ -229,9 +394,15 @@ export function removeArrayBlock(section: string, field: string, value: string, 
   if (idx < 0) return false;
   const seq = doc.getIn(path, true) as { items?: Array<{ range?: [number, number, number] }> };
   const range = seq.items?.[idx]?.range;
+  // AD91: a trigger's or a connector's own file goes with its last entry.
+  const root = manifestFile(cwd);
+  const tidy = () => {
+    if (file !== root && oneFileLayout(root)) dropEmptiedOwnFile(root, file);
+  };
   if (!range) {
     doc.deleteIn([...path, idx]);
     writeManifest(file, doc.toString(MANIFEST_DOCUMENT_OPTIONS));
+    tidy();
     return true;
   }
   const text = readFileSync(file, 'utf8');
@@ -249,6 +420,7 @@ export function removeArrayBlock(section: string, field: string, value: string, 
   let end = range[2];
   if (end < text.length && text[end] === '\n') end += 1;
   spliceRange(file, text, [start, end], '');
+  tidy();
   return true;
 }
 
@@ -445,10 +617,23 @@ export function addManifestImport(file: string, path: string): 'added' | 'presen
   return 'added';
 }
 
-/** True when the root manifest declares `environments.<name>` (an older `sandbox.templates` file counts: it reads as environments). */
+/**
+ * True when the manifest declares `environments.<name>` (an older
+ * `sandbox.templates` file counts: it reads as environments). In the one-file
+ * layout (AD91) the merged manifest is read, so an environment in
+ * `environments/<name>.yaml` counts; otherwise the root alone, as before.
+ */
 export function environmentExists(name: string, cwd?: string): boolean {
-  const environments = parseManifestText(readManifestText(cwd)).environments;
+  const environments = (oneFileLayout(manifestFile(cwd)) ? readParsedManifest(cwd) : parseManifestText(readManifestText(cwd))).environments;
   return Boolean(environments && typeof environments === 'object' && !Array.isArray(environments) && name in environments);
+}
+
+/** The file that declares `environments.<name>` in the one-file layout (AD91): its imported file, or null for the root. */
+function environmentFile(name: string, cwd?: string): string | null {
+  const root = manifestFile(cwd);
+  if (!oneFileLayout(root)) return null;
+  const origin = resolveLocalManifestImports(root).origins.environments[name];
+  return origin && origin !== basename(root) ? insideFolder(dirname(root), resolve(dirname(root), origin)) : null;
 }
 
 /**
@@ -463,14 +648,22 @@ export function editEnvironment(
   fields: Record<string, unknown> | null,
   cwd?: string,
 ): 'created' | 'updated' | 'removed' | 'absent' {
-  const file = manifestFile(cwd);
-  const doc = parseDocument(fixManifestText(readManifestText(cwd)).text);
+  const root = manifestFile(cwd);
+  // AD91: an environment in its own file is edited there; a new one in the one-file layout gets its own file.
+  const own = environmentFile(name, cwd);
+  if (!own && fields !== null && oneFileLayout(root) && !environmentExists(name, cwd)) {
+    writeOwnEntryFile(root, 'environments', name, Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)));
+    return 'created';
+  }
+  const file = own ?? root;
+  const doc = parseDocument(fixManifestText(own ? readFileSync(own, 'utf8') : readManifestText(cwd)).text);
   const current = doc.getIn(['environments', name], true);
   const exists = doc.hasIn(['environments', name]);
   if (fields === null) {
     if (!exists) return 'absent';
     doc.deleteIn(['environments', name]);
     writeManifest(file, doc.toString(MANIFEST_DOCUMENT_OPTIONS));
+    if (own) dropEmptiedOwnFile(root, own);
     return 'removed';
   }
   if (!exists || !current || typeof current !== 'object' || !('set' in current)) {

@@ -82,6 +82,22 @@ describe('session drive files', () => {
     expect(driveReads).toHaveLength(2);
   });
 
+  test('mounts the page knows read with no session, and before its session', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(qk.drives.session('p1', 's1'), { drives: mounts, personal: true });
+    const knownMounts = async () => [{ driveId: 'known', mountPath: '/drives/me', subdir: '/Users/alex' }];
+    undo = setSessionDriveFilesScope({ projectId: 'p1', sessionId: null, queryClient, knownMounts });
+    await readFileAsBlob('/drives/me/a.gif');
+    await readFileAsBlob('/drives/company/b.gif');
+    expect(driveReads).toEqual([{ driveId: 'known', path: '/Users/alex/a.gif' }]);
+    expect(sandboxReads).toEqual(['/drives/company/b.gif']);
+    undo();
+    // A failed read of them falls back to the session's own.
+    undo = setSessionDriveFilesScope({ projectId: 'p1', sessionId: 's1', queryClient, knownMounts: () => Promise.reject(new Error('offline')) });
+    await readFileAsBlob('/drives/me/c.gif');
+    expect(driveReads.at(-1)).toEqual({ driveId: DRIVE, path: '/Users/ana/c.gif' });
+  });
+
   test("closing a scope opened over a session page restores the page's scope", async () => {
     openSession();
     // A review item from another session opens its files over the page.
