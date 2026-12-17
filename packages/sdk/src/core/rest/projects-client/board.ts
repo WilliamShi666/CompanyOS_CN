@@ -28,11 +28,14 @@
  *
  * The wire types mirror `@kortix/api-contract` board.ts; this package does
  * not import it (`src/contract-drift.test.ts` holds the two equal).
+ *
+ * Retired: #14640 removed Channels and their routes. Every function below
+ * rejects with `ENDPOINT_RETIRED` and sends no request; the names and types
+ * stay exported.
  */
 
-import { backendApi } from '../../http/api-client';
+import { retiredEndpointError } from '../../http/api/errors';
 import type { BotChatWorker, BotMessage, BotMessageAuthor, BotMessageListOptions, BotMessagesResponse } from './bots';
-import { unwrap } from './shared';
 
 /** A topic channel of the workspace. */
 export interface BoardChannel {
@@ -102,106 +105,44 @@ export interface BoardChannelWorker extends BotChatWorker {
   agent_name: string;
 }
 
-function segment(value: string, what: string): string {
-  if (value === '.' || value === '..' || !value) {
-    throw new Error(`Refused the ${what} "${value}": a "." or ".." segment would send the request to another endpoint. Pass ids exactly as Kortix prints them.`);
-  }
-  return encodeURIComponent(value);
+/** Where a retired channel call points the caller. */
+const CHANNELS_INSTEAD = 'Board channels were removed: talk to an agent in its own chat.';
+
+/** @deprecated Channels were removed. Always rejects with `ENDPOINT_RETIRED`. Kept permanently. */
+export async function listBoardChannels(_projectId: string): Promise<BoardChannel[]> {
+  throw retiredEndpointError('listBoardChannels', CHANNELS_INSTEAD);
 }
 
-const channelsPath = (projectId: string) => `/workspaces/${segment(projectId, 'workspace id')}/board/channels`;
-const channelPath = (projectId: string, channelId: string) => `${channelsPath(projectId)}/${segment(channelId, 'channel id')}`;
-
-/**
- * The workspace's channels, newest activity first.
- *
- * @deprecated Channels were removed and the route answers 404. Kept permanently.
- */
-export async function listBoardChannels(projectId: string): Promise<BoardChannel[]> {
-  return unwrap(
-    await backendApi.get<{ channels: BoardChannel[] }>(channelsPath(projectId), { showErrors: false }),
-    'Channels request failed',
-  ).channels;
+/** @deprecated Channels were removed. Always rejects with `ENDPOINT_RETIRED`. Kept permanently. */
+export async function createBoardChannel(_projectId: string, _input: BoardChannelCreateInput): Promise<BoardChannel> {
+  throw retiredEndpointError('createBoardChannel', CHANNELS_INSTEAD);
 }
 
-/**
- * Create a channel. Rejects with 409 `board_channel_name_taken`, 400 `board_invalid` (a bad name, an unknown agent, or one the caller may not use).
- *
- * @deprecated Channels were removed and the route answers 404. Kept permanently.
- */
-export async function createBoardChannel(projectId: string, input: BoardChannelCreateInput): Promise<BoardChannel> {
-  return unwrap(
-    await backendApi.post<{ channel: BoardChannel }>(channelsPath(projectId), input, { showErrors: false }),
-    'Channel create failed',
-  ).channel;
+/** @deprecated Channels were removed. Always rejects with `ENDPOINT_RETIRED`. Kept permanently. */
+export async function getBoardChannel(_projectId: string, _channelId: string): Promise<BoardChannel> {
+  throw retiredEndpointError('getBoardChannel', CHANNELS_INSTEAD);
 }
 
-/**
- * One channel. Rejects with 404 `board_channel_not_found`.
- *
- * @deprecated Channels were removed and the route answers 404. Kept permanently.
- */
-export async function getBoardChannel(projectId: string, channelId: string): Promise<BoardChannel> {
-  return unwrap(
-    await backendApi.get<{ channel: BoardChannel }>(channelPath(projectId, channelId), { showErrors: false }),
-    'Channel request failed',
-  ).channel;
+/** @deprecated Channels were removed. Always rejects with `ENDPOINT_RETIRED`. Kept permanently. */
+export async function updateBoardChannel(_projectId: string, _channelId: string, _input: BoardChannelUpdateInput): Promise<BoardChannel> {
+  throw retiredEndpointError('updateBoardChannel', CHANNELS_INSTEAD);
 }
 
-/**
- * Change a channel's topic or its agents.
- *
- * @deprecated Channels were removed and the route answers 404. Kept permanently.
- */
-export async function updateBoardChannel(projectId: string, channelId: string, input: BoardChannelUpdateInput): Promise<BoardChannel> {
-  return unwrap(
-    await backendApi.patch<{ channel: BoardChannel }>(channelPath(projectId, channelId), input, { showErrors: false }),
-    'Channel update failed',
-  ).channel;
+/** @deprecated Channels were removed. Always rejects with `ENDPOINT_RETIRED`. Kept permanently. */
+export async function listBoardChannelMessages(
+  _projectId: string,
+  _channelId: string,
+  _options?: BotMessageListOptions,
+): Promise<BotMessagesResponse> {
+  throw retiredEndpointError('listBoardChannelMessages', CHANNELS_INSTEAD);
 }
 
-/**
- * One page of a channel's messages: the newest ones, or the ones before
- * `options.before`, oldest first. `thread_root_id`: one thread, its root and
- * every reply.
- *
- * @deprecated Channels were removed and the route answers 404. Kept permanently.
- */
-export async function listBoardChannelMessages(projectId: string, channelId: string, options?: BotMessageListOptions): Promise<BotMessagesResponse> {
-  const params = new URLSearchParams();
-  if (options?.before !== undefined) params.set('before', String(options.before));
-  if (options?.limit !== undefined) params.set('limit', String(options.limit));
-  if (options?.q) params.set('q', options.q);
-  if (options?.thread_root_id) params.set('thread_root_id', options.thread_root_id);
-  const query = params.toString();
-  return unwrap(
-    await backendApi.get<BotMessagesResponse>(`${channelPath(projectId, channelId)}/messages${query ? `?${query}` : ''}`, { showErrors: false }),
-    'Channel messages request failed',
-  );
+/** @deprecated Channels were removed. Always rejects with `ENDPOINT_RETIRED`. Kept permanently. */
+export async function postBoardChannelMessage(_projectId: string, _channelId: string, _body: BoardChannelMessageInput): Promise<BotMessage> {
+  throw retiredEndpointError('postBoardChannelMessage', CHANNELS_INSTEAD);
 }
 
-/**
- * Post a person's message to a channel. The message is stored first and comes
- * back at once; an agent it names starts after, in the message's thread. A
- * retry with the same `message_id` resolves the same message.
- *
- * @deprecated Channels were removed and the route answers 404. Kept permanently.
- */
-export async function postBoardChannelMessage(projectId: string, channelId: string, body: BoardChannelMessageInput): Promise<BotMessage> {
-  return unwrap(
-    await backendApi.post<{ message: BotMessage }>(`${channelPath(projectId, channelId)}/messages`, body, { showErrors: false }),
-    'Channel message send failed',
-  ).message;
-}
-
-/**
- * The sessions working on a channel's threads: every running one, then the newest finished ones.
- *
- * @deprecated Channels were removed and the route answers 404. Kept permanently.
- */
-export async function listBoardChannelWorkers(projectId: string, channelId: string): Promise<BoardChannelWorker[]> {
-  return unwrap(
-    await backendApi.get<{ workers: BoardChannelWorker[] }>(`${channelPath(projectId, channelId)}/workers`, { showErrors: false }),
-    'Channel workers request failed',
-  ).workers;
+/** @deprecated Channels were removed. Always rejects with `ENDPOINT_RETIRED`. Kept permanently. */
+export async function listBoardChannelWorkers(_projectId: string, _channelId: string): Promise<BoardChannelWorker[]> {
+  throw retiredEndpointError('listBoardChannelWorkers', CHANNELS_INSTEAD);
 }
