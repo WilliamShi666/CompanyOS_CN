@@ -31,8 +31,8 @@ interface PdfRendererProps {
    *  before the file menu — so a caller adds actions to the ONE header this
    *  viewer already has, instead of stacking a second one above it. */
   toolbarActions?: React.ReactNode;
-  /** Start the zoom plugin at fit-to-page instead of the numeric default. */
-  fitOnOpen?: boolean;
+  /** Start the zoom plugin at fit-to-page (`width`: fit-to-width) instead of the numeric default. */
+  fitOnOpen?: boolean | 'width';
   /** Search for this text once the document opens: highlighted, first hit in view. */
   findText?: string;
   /** False when the host's own toolbar already has the Download button, so the

@@ -12,7 +12,7 @@ import { jobQueue } from '@kortix/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../shared/db';
 import { emitIntegrationEvent, INTEGRATION_EVENTS_QUEUE, registerEventConsumer } from '../integrations/event-inbox';
-import { claimJobs, completeJob, enqueueJob, failJob, pruneFinishedJobs, registerJobHandler, REPLICA_JOB_SLOTS, resumeImmediateClaims, runJobBatch, runQueueNow, stopImmediateClaims } from '../shared/job-queue';
+import { claimJobs, completeJob, enqueueJob, failJob, JobDeferred, pruneFinishedJobs, registerJobHandler, REPLICA_JOB_SLOTS, resumeImmediateClaims, runJobBatch, runQueueNow, stopImmediateClaims } from '../shared/job-queue';
 
 const queue = () => `test-${crypto.randomUUID()}`;
 
@@ -95,6 +95,18 @@ test('a failure backs off, and the last attempt marks the job dead', async () =>
   r = await row(q, 'k');
   expect(r.status).toBe('dead');
   expect(await claimJobs([q], 1, 60_000)).toEqual([]);
+});
+
+test('a job its handler defers goes back with no attempt counted, due after the delay', async () => {
+  const q = queue();
+  registerJobHandler(q, async () => {
+    throw new JobDeferred(60_000);
+  });
+  await enqueueJob(q, 'k', {}, { maxAttempts: 1 });
+  await runJobBatch(4);
+  const job = await row(q, 'k');
+  expect([job.status, job.attempts, job.lockedUntil]).toEqual(['queued', 0, null]);
+  expect(job.runAt.getTime()).toBeGreaterThan(Date.now() + 30_000);
 });
 
 test('a done job is never re-run by a re-enqueue, and pruning drops old finished rows only', async () => {

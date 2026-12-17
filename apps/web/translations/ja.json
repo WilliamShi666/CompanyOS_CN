@@ -1800,6 +1800,15 @@
       "pinTab": "タブを表示",
       "unpinTab": "タブを非表示",
       "appsEmpty": "まだアーティファクトはありません",
+      "searchApps": "アプリを検索",
+      "noApps": "まだアプリはありません",
+      "sortFilter": "並べ替えと絞り込み",
+      "sortHeading": "並べ替え",
+      "sortUpdated": "最終更新",
+      "sortCreated": "新しい順",
+      "sortName": "名前",
+      "kindHeading": "種類",
+      "kindAll": "すべて",
       "goalsEmpty": "まだ目標はありません",
       "loadError": "このリストを読み込めませんでした",
       "searchGoals": "目標を検索",
@@ -2308,9 +2317,10 @@
     "secrets": {
       "unavailableTitle": "シークレットにアクセスできません",
       "unavailableDescription": "現在のシークレット選択は変更されません。",
-      "useProjectDefault": "ワークスペースのデフォルトを使用",
+      "useProjectDefault": "エージェントのデフォルトを使用",
       "empty": "このエージェントで利用できるシークレットはありません。",
-      "loading": "シークレットを読み込み中…"
+      "loading": "シークレットを読み込み中…",
+      "yours": "あなたの"
     },
     "connectors": {
       "unavailableTitle": "コネクタにアクセスできません",
@@ -4329,6 +4339,17 @@
       "trialDescription": "メンバーはこのワークスペースのエージェント、スキル、メモリを共有します。無料トライアルが始まると、各メンバーにメールが届きます。",
       "heldMeta": "トライアル開始後にメールが届きます",
       "added": "追加済み"
+    },
+    "name": {
+      "title": "ワークスペースに名前を付ける",
+      "description": "この名前はチームに表示されます。後で設定から変更できます。",
+      "label": "ワークスペース名",
+      "saveFailed": "ワークスペースの名前を変更できませんでした。{reason}",
+      "validation": {
+        "nameRequired": "名前は必須です",
+        "nameCharacters": "文字、数字、スペース、ハイフン、アンダースコア、ピリオドのみ使用できます",
+        "nameTooLong": "名前は {max} 文字以内にしてください"
+      }
     },
     "finish": {
       "cta": "ワークスペースを開く",
@@ -14933,6 +14954,7 @@
       "text765544af41fd": "ワークスペースを作成してインストール",
       "text765b240c2900": "拒否 — 何も付与されません。",
       "text765f388e2ce6": "このエージェントが呼び出せるツールです。許可するとすぐに実行し、確認すると承認待ちになり、拒否するとブロックします。",
+      "textecb48af54c2d": "このエージェントが呼び出せるツールです。許可するとすぐに実行し、確認すると承認待ちになり、ブロックすると停止します。",
       "text7673a45d3385": "シークレットを削除できませんでした",
       "text76768949196e": "App Federation Metadata Urlを表示したSAML Certificatesセクション",
       "text7689a34422be": "予算を超過しました",
@@ -26219,12 +26241,12 @@
       "colorCustom": "カスタムカラー",
       "ruleAllow": "許可",
       "ruleAsk": "確認",
-      "ruleDeny": "拒否",
+      "ruleDeny": "ブロック",
       "ruleCustom": "ルール",
-      "approvalTitle": "承認ルール",
+      "approvalTitle": "ツールの権限",
       "approvalAsk": "{count, plural, other {# 個のツール}}は実行前に確認します。",
-      "approvalDenied": "{list} は拒否されます。",
-      "approvalNone": "承認ルールはありません。すべてのツールはランタイムの既定に従います。",
+      "approvalDenied": "ブロック: {list}",
+      "approvalNone": "ルールはありません。すべてのツールは確認なしで実行されます。",
       "editRules": "ルールを編集",
       "hideRules": "ルールを隠す",
       "addConnector": "コネクタを追加",
@@ -27802,7 +27824,7 @@
     "emptyProjectExtensions": "ワークスペースの拡張機能はありません。kortix.yaml の extensions に登録してください。",
     "allBut": "{count} 件を除くすべて",
     "allExcept": "{list} を除くすべて",
-    "rulesTitle": "承認ルール",
+    "rulesTitle": "ルール",
     "builtinOn": "{on} of {total} on",
     "toolsAccess": "このエージェントのツールアクセス",
     "emptyProjectTools": "ワークスペースのツールはありません。kortix.yaml の tools に登録してください。",
@@ -29204,6 +29226,10 @@
     "cardGithubUser": "GitHub アカウント",
     "cardGithubRepo": "リポジトリ"
   },
+  "markdownSessionLinks": {
+    "working": "作業中",
+    "untitled": "新しいセッション"
+  },
   "subscriptionUsage": {
     "fiveHour": "5時間",
     "weekly": "週間",
@@ -30536,7 +30562,7 @@
       "earlierFailed": "以前のメッセージを読み込めませんでした。",
       "dismissFailed": "質問を閉じられませんでした。もう一度お試しください。",
       "waitsElsewhere": "{count, plural, other {#件のリクエストがこのチャットの外で待っています}}",
-      "threadNeedsInput": "{count, plural, other {#件のスレッドがあなたの回答を待っています}}",
+      "threadNeedsInput": "{count, plural, other {#件があなたの回答を待っています}}",
       "answerInThread": "回答する",
       "openAsk": "開く",
       "votedWaiting": "{count, plural, other {#件の質問に投票済み · 他のメンバーを待っています}}",
@@ -30549,19 +30575,32 @@
       "remindPrompt": "リマインド: {text}",
       "reminderSet": "{time} にリマインダーを設定しました",
       "reminderFailed": "リマインダーを設定できませんでした",
-      "threadReplies": "{count, plural, other {# 件の返信}}",
-      "threadMoreReplies": "{count, plural, other {他 # 件の返信}}",
+      "answers": "返信先：{text}",
       "threadWorking": "作業中",
-      "openThread": "スレッドを開く",
-      "threadTitle": "スレッド",
-      "closeThread": "スレッドを閉じる",
-      "threadPlaceholder": "スレッドで返信",
+      "slowStart": "開始にいつもより時間がかかっています",
+      "doneCount": "{count, plural, other {完了 # 件}}",
+      "workingCount": "進行中 {count} 件",
+      "waitingCount": "待機中 {count} 件",
       "viewWork": "作業を見る",
-      "threadLimit": "{name} はすでに 5 件のスレッドで作業中です。いずれかのスレッドで返信するか、どれかが終わってから再試行してください。",
-      "threadsHint": "メッセージごとにスレッドが始まります。",
+      "modelSaveFailed": "モデルを変更できませんでした。",
+      "threadLimit": "{name} はすでに 25 件の作業中です。どれかが終わってから再試行してください。",
       "driveFilesOnly": "このファイルはここでは送信できません。デバイス、自分のフォルダ、またはエージェントのフォルダのファイルを送信してください。",
-      "uploadFailed": "ファイルをアップロードできませんでした。もう一度お試しください。",
-      "threadLoadFailed": "このスレッドを読み込めませんでした"
+      "uploadFailed": "ファイルをアップロードできませんでした。もう一度お試しください。"
+    },
+    "add": {
+      "label": "Add",
+      "tabsLabel": "Agent tabs",
+      "chat": "Chat",
+      "new": "New {kind}",
+      "newGoal": "New goal",
+      "import": "Import",
+      "all": "View all",
+      "remove": "Remove {name}",
+      "drive": "Drive",
+      "review": "Review",
+      "skills": "Skills",
+      "triggers": "Triggers",
+      "connectors": "Connectors"
     },
     "panel": {
       "label": "{name} の詳細",
@@ -30731,6 +30770,13 @@
       "nameLabel": "名前",
       "descriptionLabel": "説明",
       "nameRequired": "名前は必須です"
+    },
+    "files": {
+      "open": "開く",
+      "openFile": "{name} を開く",
+      "copyLink": "リンクをコピー",
+      "copied": "コピーしました",
+      "download": "ダウンロード"
     },
     "media": {
       "empty": "{name} はまだ何も共有していません",
@@ -31470,9 +31516,6 @@
     "none": "ファイルなし",
     "choose": "ファイルを選択…",
     "picked": "{count} 件を選択",
-    "chipAll": "あなたのファイル: すべて",
-    "chipNone": "あなたのファイル: なし",
-    "chipPicked": "あなたのファイル: {count} 件を選択",
     "pickerTitle": "ファイルを選択",
     "pickerSessionDescription": "このセッションには選んだものだけが見えます。Memory は常に含まれます。",
     "pickerAgentDescription": "{agent} で開始するセッションには選んだものだけが見えます。Memory は常に含まれます。",
@@ -31491,7 +31534,12 @@
     "retry": "もう一度",
     "sectionTitle": "あなたのセッション",
     "rowHelp": "あなたが開始するセッションの自分用デフォルトです。Memory は常に含まれます。",
-    "savedToast": "デフォルトを保存しました"
+    "savedToast": "デフォルトを保存しました",
+    "rowDescription": "このセッションに見えるあなたのファイルです。セッション開始後は変更できません。Memory は常に含まれます。",
+    "noneHint": "エージェント自身のビューのみ",
+    "allHint": "フォルダ内のすべて",
+    "chooseHint": "選んだファイルとフォルダのみ",
+    "resetDefault": "エージェントのデフォルトに戻す"
   },
   "grantRequests": {
     "title": "{count, plural, other {# 件のアクセスリクエスト}}",
@@ -31529,37 +31577,6 @@
       "reason": "理由（任意）",
       "sent": "リクエスト済み — 付与できる人が決定します",
       "failed": "リクエストを送信できませんでした。"
-    }
-  },
-  "board": {
-    "title": "チャンネル",
-    "description": "人とエージェントが一緒に働くトピック別のチャンネル。",
-    "loadFailed": "このチャンネルを読み込めませんでした。",
-    "listFailed": "チャンネルを読み込めませんでした。",
-    "tryAgain": "再試行",
-    "threadLimit": "このチャンネルで動いているスレッドが多すぎます。どれかが終わってから再試行してください。",
-    "someone": "誰か",
-    "people": "メンバー",
-    "agents": "エージェント",
-    "placeholder": "{name} にメッセージ",
-    "intro": {
-      "title": "{name} の始まりです。",
-      "lead": "このチャンネルのメッセージにはすべて {name} が答えます。別のエージェントに聞くときは @メンションしてください。",
-      "noAgents": "このチャンネルにエージェントを追加して、仕事を任せましょう。"
-    },
-    "create": {
-      "title": "新しいチャンネル",
-      "name": "名前",
-      "namePlaceholder": "launch-plan",
-      "nameTaken": "この名前のチャンネルはすでにあります。",
-      "topic": "トピック",
-      "topicPlaceholder": "このチャンネルの目的",
-      "agents": "エージェント",
-      "agentsLoading": "エージェントを読み込み中…",
-      "noAgents": "使えるエージェントはまだありません。",
-      "cancel": "キャンセル",
-      "submit": "作成",
-      "failed": "チャンネルを作成できませんでした。"
     }
   }
 }

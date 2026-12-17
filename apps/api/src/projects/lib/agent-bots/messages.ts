@@ -6,15 +6,18 @@
  *   CLI all send `POST …/sessions/:id/prompts`). Its `message_id` is the
  *   prompt's own id (`session_lifecycle_commands.command_id`), so a retried
  *   prompt stores it once; a cancel deletes it and an edit changes its text.
- * - An `agent` row from `kortix board post` (`cli`): the chat session or one of
- *   its runs posts with its own token.
- * - An `agent` row at turn end (`auto`): the last visible text of a chat
- *   session's turn (the Slack rule). It is skipped when that text is empty or
- *   equals (trimmed, whitespace collapsed) a message this session already
- *   posted since the turn started. One row per (session, turn): its id is a
- *   hash of both, so a re-sent end frame writes nothing. A task (child)
- *   session never auto-posts: its report reaches the person through the chat
- *   session's next turn.
+ * - An `agent` row from `kortix board post` (`cli`): how an agent answers. The
+ *   chat session or one of its runs writes the message for the person: the
+ *   outcome, with the files, artifacts or ```openui block that show it. What a
+ *   session writes as its own text stays in the session.
+ * - An `agent` row at turn end (`auto`): the safety net (`settleTurnReply`). A
+ *   turn the person asked for that ended well with no post at all: its last
+ *   text goes out, so a question is never left without an answer. The runtime
+ *   asks the agent to post before that (kortixd `extensions/chat-post.ts`), so
+ *   this is rare. One row per (session, turn): its id is a hash of both, so a
+ *   re-sent end frame writes nothing.
+ * - A `notice` row: what the agent cannot say itself (it could not start, it
+ *   failed, it was stopped).
  *
  * `seq` orders one chat from 1. Each insert takes the next value with
  * `UPDATE agent_chats SET last_message_seq = last_message_seq + 1 … RETURNING`
@@ -42,8 +45,11 @@ import { qualifiedColumn } from '../../../shared/sql-qualified-column';
 import { isUuid, UUID_IN_TEXT_PATTERN } from '../../../shared/validate';
 import { projectsView } from '../../../workspaces/rows';
 import type { ProjectRow } from '../serializers';
+import { turnPromptSource } from '../notification-recipients';
 import { readLastTurnAnswer } from '../session-last-answer';
+import type { SessionInvocationSource } from '../../session-lifecycle/types';
 import { storedSandboxTurns } from '../../session-turn-ledger';
+import { genuiPostProblem } from './post-genui';
 import { botKindOf } from './task-events';
 import { AgentBotError, botForbidden, botInvalid, botNotFound, type BotActor, loggedError } from './types';
 
@@ -107,6 +113,18 @@ export function postedFilePath(raw: string): string | null {
   const normal = posix.normalize(path);
   return FILE_ROOTS.some((root) => normal.startsWith(root) && normal.length > root.length) ? normal : null;
 }
+/**
+ * Prompts that only report to the agent: such a turn may end with nothing to
+ * say. Every other prompt continues what the person asked for, also one the
+ * platform writes (a sign-in they finished, an approval, a restart) and the
+ * report of work the agent started for them (a background session, a task):
+ * that turn carries the deliverable.
+ */
+const REPORT_SOURCES: ReadonlySet<string> = new Set<SessionInvocationSource>([
+  'system:peer-message',
+  'system:cr-merged',
+  'system:cr-expired',
+]);
 /** Session-log messages read for the turn's answer when the end frame carries no text. */
 const ANSWER_READ_LIMIT = 20;
 
@@ -119,9 +137,7 @@ export interface ChatOfSession {
   chatId: string;
   projectId: string;
   accountId: string;
-  /** `channel`: a channel thread's worker (board-channels.ts). */
-  kind: 'dm' | 'channel';
-  /** The agent the session runs: the chat's, or a channel run's own. */
+  /** The agent the session runs: the chat's. */
   agentName: string;
   /** The person the chat belongs to. */
   userId: string;
@@ -147,7 +163,8 @@ export async function agentChatOfSession(sessionId: string, projectId?: string):
   const columns = {
     chatId: agentChats.chatId,
     projectId: agentChats.projectId,
-    kind: agentChats.kind,
+    agentName: agentChats.agentName,
+    userId: agentChats.userId,
     accountId: projectsView.accountId,
     metadata: projectsView.metadata,
   };
@@ -155,9 +172,6 @@ export async function agentChatOfSession(sessionId: string, projectId?: string):
   const [run] = await db
     .select({
       ...columns,
-      // A channel's run names its agent and the person it runs for; a 1:1 run runs the chat's.
-      agentName: sql<string>`coalesce(${agentChats.agentName}, ${agentChatRuns.agentName}, '')`,
-      userId: sql<string>`coalesce(${agentChats.userId}, ${agentChatRuns.requestedByUserId})`,
       runId: agentChatRuns.runId,
       trigger: agentChatRuns.trigger,
       threadRootId: agentChatRuns.threadRootId,
@@ -170,20 +184,21 @@ export async function agentChatOfSession(sessionId: string, projectId?: string):
     .where(and(eq(agentChatRuns.sessionId, sessionId), inProject))
     .limit(1);
   if (run) {
-    const { metadata, trigger, kind, ...rest } = run;
-    return { ...rest, kind: kind === 'channel' ? 'channel' : 'dm', trigger: trigger === 'child' || trigger === 'thread' ? trigger : 'chat', flagOn: resolveFeatureFlag(metadata, 'kortix_v2_ux') };
+    // Only a 1:1 has an agent and a person: a run of a removed channel belongs to no chat.
+    if (!run.agentName || !run.userId) return null;
+    const { metadata, trigger, agentName, userId, ...rest } = run;
+    return { ...rest, agentName, userId, trigger: trigger === 'child' || trigger === 'thread' ? trigger : 'chat', flagOn: resolveFeatureFlag(metadata, 'kortix_v2_ux') };
   }
   // The chat run is recorded at create, best effort: the current session still counts without it.
   const [chat] = await db
-    .select({ ...columns, agentName: agentChats.agentName, userId: agentChats.userId })
+    .select(columns)
     .from(agentChats)
     .innerJoin(projectsView, eq(projectsView.projectId, agentChats.projectId))
     .where(and(eq(agentChats.currentSessionId, sessionId), inProject))
     .limit(1);
-  // Only a 1:1 has a session of its own.
   if (!chat || !chat.agentName || !chat.userId) return null;
-  const { metadata, kind: _kind, agentName, userId, ...rest } = chat;
-  return { ...rest, kind: 'dm', agentName, userId, trigger: 'chat', runId: null, threadRootId: null, taskId: null, flagOn: resolveFeatureFlag(metadata, 'kortix_v2_ux') };
+  const { metadata, agentName, userId, ...rest } = chat;
+  return { ...rest, agentName, userId, trigger: 'chat', runId: null, threadRootId: null, taskId: null, flagOn: resolveFeatureFlag(metadata, 'kortix_v2_ux') };
 }
 
 /** A message on the wire. `projectId`: the chat's workspace, which each artifact's URL names. Pure. */
@@ -207,11 +222,6 @@ export function serializeChatMessage(row: MessageRow, projectId: string): BotMes
   };
 }
 
-/** Text compared for "already posted": trimmed, whitespace runs collapsed. Pure. */
-export function comparableText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
-}
-
 /** A file's kind: the lower-case extension of its name, `''` when it has none. Pure. */
 export function fileKindOf(path: string): string {
   const name = path.split('/').pop() ?? '';
@@ -228,7 +238,7 @@ export function stableMessageId(key: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** The id of the turn-end post of one turn of one session. Pure. */
+/** The id of the safety-net post of one turn of one session. Pure. */
 export function autoPostMessageId(sessionId: string, turnMessageId: string): string {
   return stableMessageId(`agent-chat-auto:${sessionId}:${turnMessageId}`);
 }
@@ -244,7 +254,7 @@ interface NewMessage {
   taskId: string | null;
   /** The thread's root message; null (or absent) for a top-level message. */
   threadRootId?: string | null;
-  /** The agent that wrote it (`agent` rows), or the agent a person addressed in a channel. */
+  /** The agent that wrote it (`agent` rows). */
   agentName?: string | null;
   text: string;
   files: MessageFile[];
@@ -293,8 +303,7 @@ export async function insertChatMessage(input: NewMessage): Promise<{ row: Messa
   }
 }
 
-/** An outcome a thread's worker cannot report itself, stored in the thread (`source: notice`). Never throws. */
-/** Posts a notice into a thread. True when it is stored; a failure is logged, never thrown. */
+/** An outcome a thread's worker cannot report itself, stored in the thread (`source: notice`). True when it is stored; a failure is logged, never thrown. */
 export async function postThreadNotice(chatId: string, root: string, key: string, text: string): Promise<boolean> {
   return insertChatMessage({
     messageId: stableMessageId(`agent-chat-notice:${key}`),
@@ -545,6 +554,8 @@ export async function postAgentMessage(
   const chat = await ownSessionChat(project, actor, sessionId);
   const text = body.text.trim();
   if (!text) throw botInvalid('text is empty.');
+  const genuiProblem = genuiPostProblem(text);
+  if (genuiProblem) throw botInvalid(genuiProblem);
   const files: MessageFile[] = [];
   for (const file of body.files ?? []) {
     if (!file.path.trim() || file.path.length > FILE_PATH_MAX) throw botInvalid(`A file path is 1-${FILE_PATH_MAX} characters.`);
@@ -575,7 +586,7 @@ export async function postAgentMessage(
   return { message: serializeChatMessage(stored.row, chat.projectId), created: stored.created, agentName: chat.agentName };
 }
 
-/** What a turn end tells the auto-post (`publishTurnEnd`). */
+/** What a turn end tells the chat (`publishTurnEnd`). */
 export interface TurnReplyInput {
   sessionId: string;
   status: 'idle' | 'error';
@@ -585,10 +596,10 @@ export interface TurnReplyInput {
 }
 
 /**
- * Where "this turn" starts for the already-posted check: the turn's ledger
- * row, else the newest person message of the session, else null (no check).
+ * Where a turn starts, for "did it post": the turn's ledger row, else the
+ * newest person message of the session, else the beginning of the chat.
  */
-async function turnStartOf(chatId: string, sessionId: string, turnMessageId: string): Promise<Date | null> {
+async function turnStartOf(chatId: string, sessionId: string, turnMessageId: string): Promise<Date> {
   const [turn] = await db
     .select({ startedAt: sessionTurns.startedAt })
     .from(sessionTurns)
@@ -602,56 +613,53 @@ async function turnStartOf(chatId: string, sessionId: string, turnMessageId: str
     .where(and(eq(agentChatMessages.chatId, chatId), eq(agentChatMessages.sessionId, sessionId), eq(agentChatMessages.author, 'person')))
     .orderBy(desc(agentChatMessages.seq))
     .limit(1);
-  return person?.createdAt ?? null;
+  return person?.createdAt ?? new Date(0);
 }
 
 /**
- * The Slack rule, at the end of a chat session's turn: post the turn's last
- * visible text to the DM, unless it is empty or equals a message this session
- * already posted since the turn started. An aborted or failed turn that wrote
- * text posts it too: the person saw it stream. Only a chat's own session, only
- * an end with a turn id, only while `kortix_v2_ux` is on. The text comes from
- * the end frame, else (absent or blank) from the stored session log. When no
- * turn start is known, the already-posted check is skipped. One row per turn.
- * The row carries the artifacts the turn hands over (`replyArtifacts`): the ones
- * it made and the ones its text links, not handed over before. Never throws.
- * Returns the stored message, or null when nothing was posted.
+ * A chat session's turn ended: the answer the chat holds for it, as text, or
+ * null when it holds none.
+ *
+ * A turn that posted (`kortix board post`) is answered: the session's own last
+ * text is not copied beside it, whatever it says. A turn that posted nothing
+ * gets the safety net, only when it ended well and a person asked for it (or a
+ * reminder they set): its last text, from the end frame, else from the stored
+ * session log, as one `auto` message. A report (a message from another session,
+ * `REPORT_SOURCES`) may end with nothing to say, and a failed or stopped turn has no
+ * answer: `settleThreadWorkerTurn` says so instead of half of one.
+ *
+ * Only a chat's own session, only an end with a turn id, only while
+ * `kortix_v2_ux` is on. One row per turn. Never throws.
  */
-export async function autoPostTurnReply(input: TurnReplyInput): Promise<BotMessage | null> {
+export async function settleTurnReply(input: TurnReplyInput): Promise<string | null> {
   if (!input.turnMessageId) return null;
   try {
     const chat = await agentChatOfSession(input.sessionId);
     // A thread's worker or the chat's session from before threads; background work reports to its parent instead.
     if (!chat || !chat.flagOn || chat.trigger === 'child') return null;
-    const messageId = autoPostMessageId(input.sessionId, input.turnMessageId);
-    if (await messageById(messageId)) return null;
+    const since = await turnStartOf(chat.chatId, input.sessionId, input.turnMessageId);
+    const [posted] = await db
+      .select({ text: agentChatMessages.text })
+      .from(agentChatMessages)
+      .where(
+        and(
+          eq(agentChatMessages.chatId, chat.chatId),
+          eq(agentChatMessages.sessionId, input.sessionId),
+          eq(agentChatMessages.author, 'agent'),
+          gte(agentChatMessages.createdAt, since),
+        ),
+      )
+      .orderBy(desc(agentChatMessages.seq))
+      .limit(1);
+    if (posted) return posted.text;
+    if (input.status !== 'idle' || REPORT_SOURCES.has((await turnPromptSource(input.sessionId, input.turnMessageId)) ?? '')) return null;
     // The frame's text is relayed to markdown already; the stored log's is turned into markdown here, the same way.
     const fromLog = async () =>
       genuiToMarkdown(((await readLastTurnAnswer(input.sessionId, { limit: ANSWER_READ_LIMIT, maxChars: BOT_LIMITS.message_text_max, full: true }))?.text ?? '').trim());
-    const fromFrame = input.finalText?.trim() ?? '';
-    const text = (fromFrame || (await fromLog()).trim()).slice(0, BOT_LIMITS.message_text_max);
+    const text = (input.finalText?.trim() || (await fromLog()).trim()).slice(0, BOT_LIMITS.message_text_max);
     if (!text) return null;
-    // Text read from the log (a stop, an older daemon) may be the turn before this one, when this
-    // turn's prompt is not stored yet: it is checked against everything this session posted.
-    // No known turn start for frame text: the check is skipped, so an earlier answer never hides this one.
-    const since = fromFrame ? await turnStartOf(chat.chatId, input.sessionId, input.turnMessageId) : new Date(0);
-    if (since) {
-      const posted = await db
-        .select({ text: agentChatMessages.text })
-        .from(agentChatMessages)
-        .where(
-          and(
-            eq(agentChatMessages.chatId, chat.chatId),
-            eq(agentChatMessages.sessionId, input.sessionId),
-            eq(agentChatMessages.author, 'agent'),
-            gte(agentChatMessages.createdAt, since),
-          ),
-        );
-      const wanted = comparableText(text);
-      if (posted.some((row) => comparableText(row.text) === wanted)) return null;
-    }
     const stored = await insertChatMessage({
-      messageId,
+      messageId: autoPostMessageId(input.sessionId, input.turnMessageId),
       chatId: chat.chatId,
       author: 'agent',
       source: 'auto',
@@ -666,31 +674,42 @@ export async function autoPostTurnReply(input: TurnReplyInput): Promise<BotMessa
       // The deck or page this turn made, even when the agent never named it.
       artifacts: await replyArtifacts(chat, input.sessionId, text),
     });
-    if (!stored?.created) return null;
-    // Counts only, for the person whose chat it is (the bot_task_* precedent).
-    captureProductEvent({
-      userId: chat.userId,
-      accountId: chat.accountId,
-      event: 'bot_message_posted',
-      dedupeKey: stored.row.messageId,
-      properties: { project_id: chat.projectId, author: 'agent', via: 'auto', bot_kind: botKindOf(chat.agentName) },
-    });
-    return serializeChatMessage(stored.row, chat.projectId);
+    if (stored?.created) {
+      // Counts only, for the person whose chat it is (the bot_task_* precedent). `via: auto` is a turn the agent did not post for.
+      captureProductEvent({
+        userId: chat.userId,
+        accountId: chat.accountId,
+        event: 'bot_message_posted',
+        dedupeKey: stored.row.messageId,
+        properties: { project_id: chat.projectId, author: 'agent', via: 'auto', bot_kind: botKindOf(chat.agentName) },
+      });
+    }
+    return stored?.row.text ?? null;
   } catch (error) {
-    warn('turn reply not posted', input.sessionId)(error);
+    warn('turn reply not settled', input.sessionId)(error);
     return null;
   }
 }
 
+/** Say in its thread that a person stopped this turn: the message it answers is not left as if work went on. Once per turn. */
+export async function postStoppedNotice(chatId: string, root: string, sessionId: string, turn: string): Promise<boolean> {
+  return postThreadNotice(chatId, root, `turn-stopped:${sessionId}:${turn}`, 'Stopped before it finished. Reply to go on.');
+}
+
 /**
  * A computer stop (`POST …/stop`) ends the box with its turn, and the box is
- * often gone before its end frame arrives. So the stop posts, for each turn
- * the box was running, the text that turn wrote, read from the stored log.
- * The same row as the end frame's own post (`autoPostMessageId`), so a frame
- * that still arrives writes nothing. Never throws.
+ * often gone before its end frame arrives: for each turn a thread's worker was
+ * running, its thread says it stopped. A frame that still arrives writes the
+ * same row. What the turn had written stays in its session. Never throws.
  */
-export async function postStoppedTurnReplies(sessionId: string, metadata: Record<string, unknown> | null | undefined): Promise<void> {
-  for (const turn of storedSandboxTurns(metadata)) {
-    if (turn.messageId) await autoPostTurnReply({ sessionId, status: 'error', turnMessageId: turn.messageId });
+export async function noteStoppedTurns(sessionId: string, metadata: Record<string, unknown> | null | undefined): Promise<void> {
+  const turns = storedSandboxTurns(metadata).filter((turn) => turn.messageId);
+  if (turns.length === 0) return;
+  try {
+    const chat = await agentChatOfSession(sessionId);
+    if (!chat?.flagOn || chat.trigger !== 'thread' || !chat.threadRootId) return;
+    for (const turn of turns) await postStoppedNotice(chat.chatId, chat.threadRootId, sessionId, turn.messageId!);
+  } catch (error) {
+    warn('stop not noted', sessionId)(error);
   }
 }

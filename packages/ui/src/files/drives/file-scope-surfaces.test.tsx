@@ -7,11 +7,11 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 /**
- * Your files (flag `path_access`, Drive-style Access Plan A6.7): the composer
- * chip and the agent page's Your sessions section. With the flag off neither
- * renders nor reads anything. With it on, the chip shows the saved default
- * until the person chooses, and the section saves a choice with one PUT.
- * Synthetic data only.
+ * Your files (flag `path_access`, Drive-style Access Plan A6.7, AD84): the
+ * Files row of the session settings menu and the agent page's Your sessions
+ * section. The row's choices show the value they are given and report a
+ * choice; the section renders and reads nothing with the flag off, and with
+ * it on saves a choice with one PUT. Synthetic data only.
  */
 
 const browser = new Window({ url: 'http://localhost/workspaces/p1' });
@@ -60,7 +60,7 @@ const toast = await import('../../primitives/toast');
 mock.module('../../primitives/toast', () => ({ ...toast, successToast: (message: string) => toasts.push(message) }));
 
 const { IntlTestProvider } = await import('../../test-utils/intl');
-const { YourFilesChip } = await import('../../workspace/home/your-files-chip');
+const { FileScopeChoices } = await import('./file-scope-menu');
 const { AgentFileScopeSection } = await import('../../customize/agents/agent-file-scope-section');
 
 let root: Root | null = null;
@@ -111,28 +111,36 @@ async function mount(flags: Record<string, boolean>, node: ReactNode) {
 const fileScopeRequests = () => requests.filter((r) => r.path.includes('/file-scope'));
 const ON = { path_access: true, drives: true };
 
-test('chip, flag off: nothing renders and no file scope is read', async () => {
-  await mount({ drives: true }, <YourFilesChip projectId="p1" agentName="scout" value={undefined} onChange={() => {}} />);
-  expect(container.innerHTML).toBe('');
+const radios = () =>
+  [...container.querySelectorAll<HTMLElement>('[role="radio"]')].map((radio) => ({
+    label: radio.closest('label')?.textContent ?? '',
+    checked: radio.getAttribute('aria-checked') === 'true',
+  }));
+
+test('Files row, none chosen: None of your files is checked, and All reports null', async () => {
+  const chosen: Array<string[] | null> = [];
+  await mount(ON, <FileScopeChoices projectId="p1" value={[]} onChange={(scope) => chosen.push(scope)} />);
+  expect(radios()).toEqual([
+    { label: "None of your filesOnly the agent's own view", checked: true },
+    { label: 'All your filesEverything in your folder', checked: false },
+    { label: 'Choose files…Only the files and folders you pick', checked: false },
+  ]);
+  const all = [...container.querySelectorAll<HTMLElement>('[role="radio"]')][1]!;
+  await act(async () => all.click());
+  await settle();
+  expect(chosen).toEqual([null]);
+  // The row reads nothing: the value comes from its host.
   expect(fileScopeRequests()).toEqual([]);
 });
 
-test('chip, Files off: nothing renders, even with path_access on', async () => {
-  await mount({ path_access: true }, <YourFilesChip projectId="p1" agentName="scout" value={undefined} onChange={() => {}} />);
-  expect(container.innerHTML).toBe('');
-  expect(fileScopeRequests()).toEqual([]);
-});
+test('Files row, picks: the pick row says how many and is checked; unknown checks nothing', async () => {
+  await mount(ON, <FileScopeChoices projectId="p1" value={['notes', 'plan.md']} onChange={() => {}} />);
+  expect(radios().map((radio) => radio.checked)).toEqual([false, false, true]);
+  expect(radios()[2]!.label).toContain('2 picked');
+  await act(async () => root?.unmount());
 
-test('chip, untouched: it shows the saved default for the agent, read once', async () => {
-  await mount(ON, <YourFilesChip projectId="p1" agentName="scout" value={undefined} onChange={() => {}} />);
-  expect(container.textContent).toContain('Your files: 2 picked');
-  expect(fileScopeRequests()).toEqual([{ method: 'GET', path: '/workspaces/p1/agents/scout/file-scope', body: null }]);
-});
-
-test('chip, a choice made: it shows the choice and reads no default', async () => {
-  await mount(ON, <YourFilesChip projectId="p1" agentName="scout" value={[]} onChange={() => {}} />);
-  expect(container.textContent).toContain('Your files: none');
-  expect(fileScopeRequests()).toEqual([]);
+  await mount(ON, <FileScopeChoices projectId="p1" value={undefined} onChange={() => {}} />);
+  expect(radios().map((radio) => radio.checked)).toEqual([false, false, false]);
 });
 
 test('section, flag off or no right to start sessions: nothing renders and nothing is read', async () => {

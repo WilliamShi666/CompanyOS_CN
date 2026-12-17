@@ -68,6 +68,7 @@ import { AgentAccessText } from './agent-access-text';
 import { AgentCoverCard } from './agent-cover-card';
 import { filterAgents } from './agent-filter';
 import { CapabilityPageShell } from '../shared/capability-page-shell';
+import { useLoadReveal } from '../shared/capability-skeleton';
 import { CreateAgentModal } from './create-agent-modal';
 
 type Agent = ProjectConfigSummary['agents'][number];
@@ -108,6 +109,7 @@ export function AgentsPage({ projectId }: { projectId: string }) {
     ...contract('config'),
   });
   const config = detailQuery.data?.config ?? null;
+  const reveal = useLoadReveal(detailQuery.isLoading);
 
   const triggersQuery = useQuery({
     queryKey: qk.project.triggers(projectId),
@@ -217,7 +219,7 @@ export function AgentsPage({ projectId }: { projectId: string }) {
     }
     if (filtered.length === 0) return <CatalogNoMatch query={query} />;
     return (
-      <div className="space-y-8">
+      <div className={cn('space-y-8', reveal)}>
         {work.length > 0 ? (
           <section className="space-y-8">
             {groups.length > 0 ? (

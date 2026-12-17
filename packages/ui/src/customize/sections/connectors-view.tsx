@@ -6,7 +6,6 @@ import {
   CheckIcon as Check,
   CaretDownIcon as ChevronDown,
   CaretRightIcon as ChevronRight,
-  CopyIcon as Copy,
   DotsThreeIcon,
   ArrowSquareOutIcon as ExternalLink,
   PlugIcon as Plug,
@@ -178,6 +177,7 @@ import {
   accountVisibility,
   connectorConnectionRows,
 } from './view/connector-connections';
+import { Copy } from '../../icons';
 
 function SaveBar({
   dirty,

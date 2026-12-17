@@ -3,15 +3,17 @@
 import { getPublicArtifact, type ArtifactDetail, type ArtifactKind } from '@kortix/sdk';
 import { useArtifact } from '@kortix/sdk/react';
 import { ArrowSquareOutIcon, XIcon } from '@phosphor-icons/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
+import { useTranslations } from '../i18n';
 import { useLocalizedUiCatalog } from '../i18n/ui-catalog/use-localized-ui-catalog';
 import { Button } from '../primitives/button';
 import Hint from '../primitives/hint';
 import { KIND_GLYPH, artifactKindOf } from '../primitives/kind-glyphs';
-import { cn } from '../lib/utils';
 import { Skeleton } from '../primitives/skeleton';
 import { useUiComponents, useUiRouter } from '../providers/ui-provider';
+import { ChatOutcomeCard, ChatOutcomeCopyAction } from '../internal/components/chat-outcome-card';
+import { pruneFrames, useFrameStatus } from '../apps/app-preview-pool';
 import { ArtifactFileThumbnail, ArtifactFileView } from './artifact-file-view';
 import { ArtifactFrame, SLIDE_STAGE } from './artifact-frame';
 import { artifactFrameKey, parseArtifactUrl } from './frame-policy';
@@ -108,7 +110,7 @@ export function ShowArtifactCard({ url, fallback }: { url: string; fallback: Rea
 }
 
 /** The artifact's live first page at card size, inert; a skeleton while it loads. */
-function ArtifactThumb({ artifact }: { artifact: ShownArtifact | null }) {
+function ArtifactThumb({ artifact, frameKey }: { artifact: ShownArtifact | null; frameKey?: string }) {
   if (artifact?.type === 'file' && artifact.entry)
     return <ArtifactFileThumbnail viewUrl={artifact.src} entry={artifact.entry} revision={artifact.revision} className="absolute inset-0" />;
   if (!artifact) return <Skeleton className="absolute inset-0 rounded-none" />;
@@ -116,7 +118,7 @@ function ArtifactThumb({ artifact }: { artifact: ShownArtifact | null }) {
     <ArtifactFrame
       preview
       // Its own frame: the chat card keeps its preview while the panel shows the artifact.
-      frameKey={`${artifact.frameKey}:chat`}
+      frameKey={frameKey ?? `${artifact.frameKey}:chat`}
       src={artifact.src}
       title={artifact.title}
       stage={artifact.kind === 'slides' ? SLIDE_STAGE : undefined}
@@ -126,38 +128,45 @@ function ArtifactThumb({ artifact }: { artifact: ShownArtifact | null }) {
 }
 
 /**
- * An artifact a chat message hands over or links to, under its text: the
- * live first page (16:9), then the kind glyph and the title. It is a link to
- * the artifact, as the session's show card is: the web app's link
- * interceptor opens it in a session's panel, and anywhere else it opens the
- * Artifacts viewer in a new tab. An artifact the viewer cannot open draws
- * nothing: the message's text keeps its link.
+ * An artifact a chat message hands over or links to, under its text: a small
+ * card on the bubble's surface (`ChatOutcomeCard`), with the kind glyph and
+ * the title over the live first page, and Copy link. The card is a link to the
+ * artifact, as the session's show card is: the web app's link interceptor
+ * opens it in the side panel of the session, the Agent chat or the channel on
+ * screen, and where there is no panel it opens the Artifacts viewer in a new
+ * tab. An artifact the viewer cannot open draws nothing: the
+ * message's text keeps its link.
  */
-export function ArtifactChatCard({ url, className }: { url: string; className?: string }) {
+export function ArtifactChatCard({ url, shape, className }: { url: string; shape?: string; className?: string }) {
+  const t = useTranslations('botPage.files');
   const { artifact, failed } = useShownArtifact(url);
+  // A frame is in one place at a time, and one artifact can have many cards on screen (two replies, the chat
+  // and its open thread): each card draws its own, and drops it when it leaves.
+  const id = useId();
+  const frameKey = artifact ? `${artifact.frameKey}:chat:${id}` : '';
+  useEffect(() => () => pruneFrames(new Set(), (key) => key === frameKey), [frameKey]);
+  // The page loads after its record: a deck with many pictures takes seconds, and an empty page reads as broken.
+  // Once drawn it stays: a saved edit loads behind the page on show.
+  const page = useFrameStatus(frameKey);
+  const [drawn, setDrawn] = useState(false);
+  if (page === 'loaded' && !drawn) setDrawn(true);
   if (failed) return null;
+  const framed = !!artifact && !(artifact.type === 'file' && artifact.entry);
   const Glyph = KIND_GLYPH[artifact ? artifactKindOf(artifact) : 'doc'];
   return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label={artifact?.title}
-      data-testid="chat-artifact-card"
-      className={cn(
-        'bg-background hover:bg-hover focus-visible:ring-ring flex w-full min-w-0 flex-col overflow-hidden rounded-2xl border outline-none focus-visible:ring-2', // audit:allow a chat card, the radius of the file card beside it (BotFileCard)
-        'transition-colors duration-(--duration-fast) ease-out',
-        className,
-      )}
+    <ChatOutcomeCard
+      shape={shape}
+      className={className}
+      open={{ href: url, label: artifact?.title ?? t('open'), title: artifact?.title, testId: 'chat-artifact-card' }}
+      glyph={artifact ? <Glyph /> : <Skeleton className="size-4 shrink-0" />}
+      title={artifact ? artifact.title : <Skeleton className="h-3.5 w-32" />}
+      titleText={artifact?.title}
+      action={<ChatOutcomeCopyAction label={t('copyLink')} copiedLabel={t('copied')} text={() => new URL(url, window.location.href).href} />}
+      state={!artifact ? 'loading' : !framed || drawn ? 'ready' : page === 'failed' ? 'failed' : 'loading'}
+      fallback={<Glyph className="text-muted-foreground size-8" />}
     >
-      <span className="bg-muted relative block aspect-[16/9] w-full overflow-hidden">
-        <ArtifactThumb artifact={artifact} />
-      </span>
-      <span className="flex min-w-0 items-center gap-2 border-t px-3 py-2.5">
-        {artifact ? <Glyph className="size-4 shrink-0" /> : <Skeleton className="size-4 shrink-0" />}
-        {artifact ? <span className="text-foreground min-w-0 truncate text-sm">{artifact.title}</span> : <Skeleton className="h-3.5 w-32" />}
-      </span>
-    </a>
+      {artifact ? <ArtifactThumb artifact={artifact} frameKey={frameKey} /> : null}
+    </ChatOutcomeCard>
   );
 }
 
@@ -169,12 +178,15 @@ export function ArtifactPanelPreview({
   url,
   onClose,
   sessionId,
+  besideChat = false,
   expandable = false,
 }: {
   url: string;
   onClose: () => void;
   /** The session whose panel this is. */
   sessionId?: string;
+  /** The chat that made it sits beside the panel (an Agent chat, a channel): the viewer offers no second chat. */
+  besideChat?: boolean;
   /** The panel can fill the window (desktop only). */
   expandable?: boolean;
 }) {
@@ -188,6 +200,7 @@ export function ArtifactPanelPreview({
         artifactId={ref.artifactId}
         onClose={onClose}
         sessionId={sessionId}
+        besideChat={besideChat}
         expandable={expandable}
       />
     );

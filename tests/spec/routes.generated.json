@@ -1,7 +1,7 @@
 {
   "generatedAt": "static",
-  "count": 2129,
-  "aliases": 850,
+  "count": 2115,
+  "aliases": 843,
   "routes": [
     {
       "method": "GET",
@@ -3157,41 +3157,6 @@
       "method": "GET",
       "path": "/v1/projects/:workspaceId/audit",
       "aliasOf": "/v1/workspaces/:workspaceId/audit/events"
-    },
-    {
-      "method": "GET",
-      "path": "/v1/projects/:workspaceId/board/channels",
-      "aliasOf": "/v1/workspaces/:workspaceId/board/channels"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/projects/:workspaceId/board/channels",
-      "aliasOf": "/v1/workspaces/:workspaceId/board/channels"
-    },
-    {
-      "method": "GET",
-      "path": "/v1/projects/:workspaceId/board/channels/:channelId",
-      "aliasOf": "/v1/workspaces/:workspaceId/board/channels/:channelId"
-    },
-    {
-      "method": "PATCH",
-      "path": "/v1/projects/:workspaceId/board/channels/:channelId",
-      "aliasOf": "/v1/workspaces/:workspaceId/board/channels/:channelId"
-    },
-    {
-      "method": "GET",
-      "path": "/v1/projects/:workspaceId/board/channels/:channelId/messages",
-      "aliasOf": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/projects/:workspaceId/board/channels/:channelId/messages",
-      "aliasOf": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages"
-    },
-    {
-      "method": "GET",
-      "path": "/v1/projects/:workspaceId/board/channels/:channelId/workers",
-      "aliasOf": "/v1/workspaces/:workspaceId/board/channels/:channelId/workers"
     },
     {
       "method": "GET",
@@ -6704,34 +6669,6 @@
     {
       "method": "PATCH",
       "path": "/v1/workspaces/:workspaceId/automations"
-    },
-    {
-      "method": "GET",
-      "path": "/v1/workspaces/:workspaceId/board/channels"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/workspaces/:workspaceId/board/channels"
-    },
-    {
-      "method": "GET",
-      "path": "/v1/workspaces/:workspaceId/board/channels/:channelId"
-    },
-    {
-      "method": "PATCH",
-      "path": "/v1/workspaces/:workspaceId/board/channels/:channelId"
-    },
-    {
-      "method": "GET",
-      "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages"
-    },
-    {
-      "method": "GET",
-      "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/workers"
     },
     {
       "method": "GET",

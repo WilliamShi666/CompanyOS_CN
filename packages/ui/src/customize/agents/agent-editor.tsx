@@ -680,6 +680,7 @@ export function AgentEditor({
             canEditIdentity={writes}
             canEditSettings={mode === 'config'}
             builtin={builtin}
+            onDelete={mode === 'config' && !builtin ? () => configure.compose(tTabs('deletePrompt', { name: agent.name, path: agent.path })) : undefined}
             meta={metaLine}
             showSpace={spacesOn}
             sourcePath={sourcePath}
@@ -872,8 +873,8 @@ export function AgentEditor({
                     rules={
                       <EditorSectionStyleProvider value="panel">
                         <ToolsSection
-                          permission={editor.oc.permission}
-                          onChange={(next) => editor.setOc('permission', next)}
+                          permission={editor.oc.tool_permissions}
+                          onChange={(next) => editor.setOc('tool_permissions', next)}
                           title={tCapabilities('rulesTitle')}
                         />
                       </EditorSectionStyleProvider>
@@ -1011,6 +1012,7 @@ export function AgentEditor({
           </div>
         </div>
         {discardDialog}
+        {configure.composer}
       </LeaveGuardProvider>
     );
   }

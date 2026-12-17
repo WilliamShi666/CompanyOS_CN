@@ -18,7 +18,6 @@ import {
   ArrowRightIcon as ArrowRight,
   CheckIcon as Check,
   CaretRightIcon as ChevronRight,
-  CopyIcon as Copy,
   ArrowSquareOutIcon as ExternalLink,
   KeyIcon as KeyRound,
   ArrowClockwiseIcon as RefreshCw,
@@ -75,6 +74,7 @@ import {
   getProviderGuide,
   getScimGuide,
 } from './guides';
+import { Copy } from '@kortix/ui/icons';
 
 // Each provider's own mark in its own colors (`public/sso-logos/`). OneLogin,
 // JumpCloud and PingOne have no color mark yet, so they keep the black

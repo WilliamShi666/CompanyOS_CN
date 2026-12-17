@@ -30,7 +30,7 @@ import {
   seedPatternDraft,
   signPatternRules,
 } from '../tools/pattern-rule-draft';
-import { POLICY_CHOICE_LABEL } from '../tools/tool-policy-labels';
+import { POLICY_CHOICE_LABEL } from '../../shared/allow-ask-block-labels';
 
 const PATTERN_ACTIONS: ConnectorPolicyAction[] = ['block', 'require_approval', 'always_run'];
 let patternRowSequence = 0;

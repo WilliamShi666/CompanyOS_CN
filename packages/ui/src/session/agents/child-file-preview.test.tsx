@@ -27,9 +27,15 @@ const previousBrowserState = useSessionBrowserStore.getState();
 const previousComputerState = useKortixComputerStore.getState();
 const requests: string[] = [];
 let childAvailable = true;
+let childAsleep = false;
+/** Holds the first text read, which then answers "asleep". */
+let slowFirst: Promise<void> | null = null;
 configureKortix({ backendUrl: 'https://api.example.test/v1', getToken: async () => 'synthetic', fetch: async (input) => {
   const url = String(input);
   requests.push(url);
+  if (url.includes('/ses_child/start')) { childAsleep = false; return Response.json({ stage: 'ready', agent_name: 'a', retriable: false, sandbox: null }); }
+  if (slowFirst && url.includes('/file/content')) { const wait = slowFirst; slowFirst = null; await wait; return Response.json({ error: 'sandbox not ready (status: stopped)', code: 'sandbox_not_ready' }, { status: 503 }); }
+  if (childAsleep && url.includes('/p/child-box/')) return Response.json({ error: 'sandbox not ready (status: stopped)', code: 'sandbox_not_ready' }, { status: 503 });
   if (url.includes('/sessions/')) return Response.json({ session_id: 'ses_child', sandbox_url: childAvailable ? 'https://stale-origin.example.test/v1/p/child-box/8000' : null });
   if (url.includes('/p/child-box/8000/file/content')) return Response.json({ type: 'text', content: 'CHILD CONTENT' });
   if (url.includes('/p/child-box/8000/file/raw')) return new Response('CHILD BYTES');
@@ -39,8 +45,8 @@ function Content() {
   const owner = useFilePreviewStore((s) => s.owner);
   return owner ? <OwnedContent owner={owner} /> : null;
 }
-function OwnedContent({ owner }: { owner: { projectId: string; sessionId: string } }) {
-  const source = useSessionFileSource(owner);
+function OwnedContent({ owner, asleep }: { owner: { projectId: string; sessionId: string }; asleep?: 'skip' | 'wake' }) {
+  const source = useSessionFileSource(owner, asleep);
   const text = source.useFileContent(PATH);
   const binary = source.useBinaryBlob(PATH);
   return <div data-content>{text.error instanceof Error ? text.error.message : text.data?.content}{binary.error ?? ''}<span data-binary>{binary.blob?.size}</span></div>;
@@ -67,6 +73,7 @@ afterEach(async () => {
   document.body.innerHTML = '';
   requests.length = 0;
   childAvailable = true;
+  childAsleep = false;
   useSessionBrowserStore.setState({ fileOpenBySession: {} });
   useFilePreviewStore.getState().closePreview();
 });
@@ -115,4 +122,35 @@ test('an unavailable child never falls back to parent bytes', async () => {
   expect(host.querySelector('[data-content]')?.textContent).toContain('no available computer');
   expect(requests.every((url) => !url.includes('/file/'))).toBe(true);
   expect(useSessionBrowserStore.getState().fileOpenBySession.thr_parent).toBeUndefined();
+});
+
+test('a sleeping computer: a preview leaves it asleep, and opening the file wakes it and reads it', async () => {
+  const owner = { projectId: 'proj_test', sessionId: 'ses_child' };
+  const settled = async (host: HTMLElement, text: string) => {
+    for (let i = 0; i < 20 && !host.querySelector('[data-content]')?.textContent?.includes(text); i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    return host.querySelector('[data-content]')?.textContent;
+  };
+  childAsleep = true;
+  expect(await settled(await mount(<OwnedContent owner={owner} asleep="skip" />), 'no available computer')).toContain('no available computer');
+  expect(requests.some((url) => url.includes('/start'))).toBe(false);
+  // Both at once: the opened file never joins the card's read, and the card draws once the computer is up.
+  const both = await mount(<><OwnedContent owner={owner} asleep="skip" /><OwnedContent owner={owner} asleep="wake" /></>);
+  const texts = () => [...both.querySelectorAll('[data-content]')].map((node) => node.textContent?.includes('CHILD CONTENT'));
+  for (let i = 0; i < 40 && !texts().every(Boolean); i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(texts()).toEqual([true, true]);
+  expect(requests.some((url) => url.includes('/sessions/ses_child/start'))).toBe(true);
+});
+
+test('a card whose first read answers "asleep" only after the wake still draws', async () => {
+  const owner = { projectId: 'proj_test', sessionId: 'ses_child' };
+  let release = () => {};
+  slowFirst = new Promise((resolve) => { release = resolve; });
+  childAsleep = true;
+  const host = await mount(<><OwnedContent owner={owner} asleep="skip" /><OwnedContent owner={owner} asleep="wake" /></>);
+  const texts = () => [...host.querySelectorAll('[data-content]')].map((node) => node.textContent?.includes('CHILD CONTENT'));
+  const tick = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  for (let i = 0; i < 40 && !texts()[1]; i++) await tick();
+  release();
+  for (let i = 0; i < 40; i++) await tick();
+  expect(texts()).toEqual([true, true]);
 });

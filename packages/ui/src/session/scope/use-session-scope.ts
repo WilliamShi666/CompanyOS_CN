@@ -52,6 +52,8 @@ export interface UseSessionScopeInput {
   projectId: string | null | undefined;
   sessionId?: string | null;
   agentName?: string | null;
+  /** Offer the viewer's own secrets outside the agent's grant (AD97; their own private session, `path_access` on). */
+  ownSecrets?: boolean;
 }
 
 /**
@@ -201,7 +203,7 @@ const unavailableCatalog = (): SessionScopeSelectionCatalog => ({
   connector_connections: { status: 'unavailable' },
 });
 
-export function useSessionScope({ projectId, sessionId, agentName }: UseSessionScopeInput) {
+export function useSessionScope({ projectId, sessionId, agentName, ownSecrets = false }: UseSessionScopeInput) {
   const queryClient = useQueryClient();
   const catalogSources = useMemo(
     () => createSessionScopeCatalogSources(queryClient),
@@ -283,8 +285,9 @@ export function useSessionScope({ projectId, sessionId, agentName }: UseSessionS
         secrets: agentScope?.env,
         connectors: agentScope?.connectors,
       },
+      ownSecrets,
     });
-  }, [agentName, catalogQuery.data, projectConfig, projectConfigError, projectConfigLoading]);
+  }, [agentName, catalogQuery.data, ownSecrets, projectConfig, projectConfigError, projectConfigLoading]);
 
   const saveScope = useMutation({
     mutationFn: (replacement: SessionScopeInput) => {

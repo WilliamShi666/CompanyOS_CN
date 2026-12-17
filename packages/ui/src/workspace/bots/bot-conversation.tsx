@@ -572,7 +572,7 @@ function ConversationBody({ bot, session, previousSessionIds, memberCount, confi
  */
 export function useMarkReadWhenSeen(
   projectId: string,
-  /** Null: nothing to mark (a channel has no read state). */
+  /** Null: nothing to mark. */
   bot: Pick<Bot, 'bot_id' | 'unread'> | null,
   lastReplyKey: string | null,
   loaded: boolean,
@@ -692,6 +692,8 @@ export interface ConversationScroll {
   unseen: boolean;
   /** The reader is more than one screen above the end. */
   far: boolean;
+  /** The reader left the end. */
+  away: boolean;
   /** The reader is at the end (a ref: read it in effects, not in render). */
   atEnd: { readonly current: boolean };
   /** Stick to the end again (the person just sent). */
@@ -822,6 +824,7 @@ export function useConversationScroll(items: ConversationItem[], working: boolea
     onScroll,
     unseen,
     far,
+    away: leftAt !== undefined,
     atEnd,
     follow,
     jump,

@@ -219,6 +219,12 @@
   }
 }
 
+/* Content that replaces a loading skeleton: opacity only, so the layout the
+   skeleton held does not move. Reduced motion keeps it: no element travels. */
+.kx-fade {
+  animation: kx-fade 200ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
 /* A mention chip's hover card: its kind, then where it lives (a path, a URL,
    a session id, an email). `mention-chip.tsx`'s `chipTip` writes the two
    data attributes; the composer's chip is plain DOM inside a contenteditable,

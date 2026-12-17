@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterAll, expect } from 'bun:test';
 import { agentChats, agentChatRuns, agentChatTasks, agentChatMessages, agentProfiles, projectSessions, serviceAccounts } from '@kortix/db';
-import { agentChatChannels } from '@kortix/db/schema';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../shared/db';
 // eslint-disable-next-line kortix-api/projects-surface -- Seed local domain fixtures; exercise authorization only through HTTP.
@@ -80,20 +79,6 @@ async function ownChat(cell: AuthorizationMatrixCell) {
   return chat;
 }
 
-/** A channel of the cell's workspace (Channels on the Board), seeded as `createBoardChannel` stores it. */
-async function seedChannel(cell: AuthorizationMatrixCell) {
-  const [chat] = await db.insert(agentChats).values({ projectId: cell.projectId, kind: 'channel', agentName: null, userId: null }).returning();
-  assert(chat, 'Synthetic channel was inserted');
-  await db.insert(agentChatChannels).values({ chatId: chat.chatId, projectId: cell.projectId, name: `synthetic-${chat.chatId.slice(0, 8)}`, topic: 'Synthetic topic', createdByUserId: cell.userId });
-  return chat.chatId;
-}
-
-/** Every board route is a person's: an agent credential gets `403 operation_not_for_agents` from the agent gate. */
-const board = (operation: string, input: (channelId: string) => Input, output: (channelId: string) => object, status = 200) => async (cell: AuthorizationMatrixCell) => {
-  const channelId = await seedChannel(cell);
-  await contract(cell, operation, input(channelId), output(channelId), status, true);
-};
-
 const bot = { bot_id: 'fixture-agent', agent_name: 'fixture-agent', name: 'Synthetic Ledger', instructions: 'Maintain the synthetic ledger.', status: 'idle' };
 const params: Record<string, string> = { botId: 'fixture-agent', itemId: 'synthetic-item', spaceId: 'synthetic-space', principalType: 'member', principalId: 'synthetic-member', handle: 'synthetic-handle' };
 const retired = (operation: string) => async (cell: AuthorizationMatrixCell) => {
@@ -166,19 +151,6 @@ export const primary = {
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ code: 'bot_forbidden' });
   },
-  'board.channels.list': board('board.channels.list', () => ({}), (channelId) => ({ channels: expect.arrayContaining([expect.objectContaining({ channel_id: channelId })]) })),
-  'board.channels.create': async cell => {
-    const name = `made-${crypto.randomUUID().slice(0, 8)}`;
-    await contract(cell, 'board.channels.create', { body: { name, topic: 'Synthetic topic' } }, { channel: expect.objectContaining({ name, topic: 'Synthetic topic', agents: [] }) }, 201, true);
-    const stored = await db.select().from(agentChatChannels).where(and(eq(agentChatChannels.projectId, cell.projectId), eq(agentChatChannels.name, name)));
-    expect(stored).toHaveLength(!cell.sessionCaller && (cell.role !== 'none' || cell.caller === 'service-account') ? 1 : 0);
-  },
-  'board.channels.get': board('board.channels.get', (channelId) => ({ params: { channelId } }), (channelId) => ({ channel: expect.objectContaining({ channel_id: channelId, agents: [] }) })),
-  'board.channels.update': board('board.channels.update', (channelId) => ({ params: { channelId }, body: { topic: 'Renamed synthetic topic' } }), (channelId) => ({ channel: expect.objectContaining({ channel_id: channelId, topic: 'Renamed synthetic topic' }) })),
-  'board.channels.messages.list': board('board.channels.messages.list', (channelId) => ({ params: { channelId } }), () => ({ messages: [], has_more: false })),
-  // A message that names no agent: stored, and it wakes nothing (no worker, no job).
-  'board.channels.messages.create': board('board.channels.messages.create', (channelId) => ({ params: { channelId }, body: { message_id: crypto.randomUUID(), text: 'Synthetic channel message.' } }), (channelId) => ({ message: expect.objectContaining({ chat_id: channelId, author: 'person', agent_name: null, text: 'Synthetic channel message.' }) }), 201),
-  'board.channels.workers.list': board('board.channels.workers.list', (channelId) => ({ params: { channelId } }), () => ({ workers: [] })),
   'bots.list': async cell => contract(cell, 'bots.list', {}, { bots: expect.arrayContaining([expect.objectContaining(bot)]) }),
   'bots.get': async cell => contract(cell, 'bots.get', { params: { botId: 'fixture-agent' } }, bot),
   'bots.runs.all': async cell => contract(cell, 'bots.runs.all', {}, { runs: [] }),

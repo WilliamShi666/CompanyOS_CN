@@ -205,7 +205,7 @@ export interface FileContentRendererProps {
   imageControls?: 'hover' | 'always' | 'none';
   /** PDF only: start the zoom plugin at fit-to-page instead of the numeric
    *  default. No effect on any other file category. */
-  fitOnOpen?: boolean;
+  fitOnOpen?: boolean | 'width';
   /** PDF only: search for this text once the file opens. Hits are highlighted and
    *  the first one is scrolled into view (a citation's quote, for example). */
   findText?: string;

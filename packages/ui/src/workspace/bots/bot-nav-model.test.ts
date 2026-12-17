@@ -5,7 +5,6 @@ import {
   botIdForAgentChat,
   botRowSignal,
   chatSidebarLayout,
-  sidebarShowsSessionList,
   tasksNavCount,
   botRowPreview,
   botsInTab,
@@ -14,7 +13,6 @@ import {
   groupRunsByBot,
   groupRunsOfBots,
   needsYouPath,
-  ownBotCount,
   runProgress,
   runsOfBot,
   sidebarBotRows,
@@ -155,39 +153,12 @@ describe('Sessions', () => {
   });
 });
 
-describe('ownBotCount', () => {
-  test('a Personal Bot shared with the workspace still counts, so the first-Bot shortcuts stay away', () => {
-    const shared = bot('notes', { personal: true, visibility: 'workspace' });
-    expect(botsInTab([bot('mykortix'), shared], 'personal').length).toBe(1);
-    expect(ownBotCount([bot('mykortix'), shared], 'user-1')).toBe(1);
-  });
-
-  test('a Bot the viewer owns counts in either tab; My Kortix and other people\'s Bots never do', () => {
-    const bots = [
-      bot('mykortix', { owner_user_id: 'user-1' }),
-      bot('support', { owner_user_id: 'user-1', visibility: 'workspace' }),
-      bot('sales', { owner_user_id: 'user-2', visibility: 'workspace' }),
-    ];
-    expect(ownBotCount(bots, 'user-1')).toBe(1);
-    expect(ownBotCount(bots, 'user-2')).toBe(1);
-    expect(ownBotCount(bots, undefined)).toBe(0);
-  });
-});
-
 describe('sidebar layout by kortix_v2_ux', () => {
   test('chat layout: only with chat on and kortix_v2_ux off', () => {
     expect(chatSidebarLayout({ chat: true, kortixBot: false })).toBe(true);
     expect(chatSidebarLayout({ chat: true, kortixBot: true })).toBe(false);
     expect(chatSidebarLayout({ chat: false, kortixBot: false })).toBe(false);
     expect(chatSidebarLayout({ chat: false, kortixBot: true })).toBe(false);
-  });
-});
-
-describe('sidebarShowsSessionList', () => {
-  test('flag off lists sessions; flag on or still loading does not', () => {
-    expect(sidebarShowsSessionList({ kortixBot: false, kortixBotLoading: false })).toBe(true);
-    expect(sidebarShowsSessionList({ kortixBot: true, kortixBotLoading: false })).toBe(false);
-    expect(sidebarShowsSessionList({ kortixBot: false, kortixBotLoading: true })).toBe(false);
   });
 });
 
@@ -204,11 +175,13 @@ describe('tasksNavCount', () => {
 });
 
 describe('botRowSignal', () => {
-  test('unread wins over working; a needs-you count is never a signal', () => {
-    expect(botRowSignal(bot('a', { unread: true, working_count: 2, needs_you_count: 4 } as Partial<Bot>))).toBe('unread');
-    expect(botRowSignal(bot('a', { working_count: 1, needs_you_count: 4 } as Partial<Bot>))).toBe('working');
+  test('needs-you wins over unread, unread over working', () => {
+    expect(botRowSignal(bot('a', { unread: true, working_count: 2, needs_you_count: 4 } as Partial<Bot>))).toBe('needs_you');
+    expect(botRowSignal(bot('a', { status: 'waiting' } as Partial<Bot>))).toBe('needs_you');
+    expect(botRowSignal(bot('a', { unread: true, working_count: 2 } as Partial<Bot>))).toBe('unread');
+    expect(botRowSignal(bot('a', { working_count: 1 } as Partial<Bot>))).toBe('working');
     expect(botRowSignal(bot('a', { status: 'working' } as Partial<Bot>))).toBe('working');
-    expect(botRowSignal(bot('a', { needs_you_count: 4, open_inbox_count: 3 } as Partial<Bot>))).toBeNull();
+    expect(botRowSignal(bot('a', { open_inbox_count: 3 } as Partial<Bot>))).toBeNull();
   });
 
   test('an archived Bot shows nothing', () => {

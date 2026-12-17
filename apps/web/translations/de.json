@@ -1800,6 +1800,15 @@
       "pinTab": "Tab anzeigen",
       "unpinTab": "Tab ausblenden",
       "appsEmpty": "Noch keine Artefakte",
+      "searchApps": "Apps durchsuchen",
+      "noApps": "Noch keine Apps",
+      "sortFilter": "Sortieren und filtern",
+      "sortHeading": "Sortieren",
+      "sortUpdated": "Zuletzt bearbeitet",
+      "sortCreated": "Neueste",
+      "sortName": "Name",
+      "kindHeading": "Typ",
+      "kindAll": "Alle",
       "goalsEmpty": "Noch keine Ziele",
       "loadError": "Diese Liste konnte nicht geladen werden",
       "searchGoals": "Ziele suchen",
@@ -2308,9 +2317,10 @@
     "secrets": {
       "unavailableTitle": "Zugriff auf Geheimnisse nicht verfügbar",
       "unavailableDescription": "Die aktuelle Auswahl der Geheimnisse bleibt unverändert.",
-      "useProjectDefault": "Workspace-Standard verwenden",
+      "useProjectDefault": "Agent-Standard verwenden",
       "empty": "Für diesen Agenten sind keine Geheimnisse verfügbar.",
-      "loading": "Geheimnisse werden geladen…"
+      "loading": "Geheimnisse werden geladen…",
+      "yours": "Deins"
     },
     "connectors": {
       "unavailableTitle": "Zugriff auf Konnektoren nicht verfügbar",
@@ -4329,6 +4339,17 @@
       "trialDescription": "Teammitglieder teilen die Agenten, Skills und das Gedächtnis dieses Workspace. Jede Person erhält eine E-Mail, sobald deine kostenlose Testphase beginnt.",
       "heldMeta": "Erhält eine E-Mail, sobald deine Testphase beginnt",
       "added": "Hinzugefügt"
+    },
+    "name": {
+      "title": "Workspace benennen",
+      "description": "Ihr Team sieht diesen Namen. Sie können ihn später in den Einstellungen ändern.",
+      "label": "Workspace-Name",
+      "saveFailed": "Der Workspace konnte nicht umbenannt werden. {reason}",
+      "validation": {
+        "nameRequired": "Ein Name ist erforderlich",
+        "nameCharacters": "Verwende nur Buchstaben, Zahlen, Leerzeichen, Bindestriche, Unterstriche oder Punkte",
+        "nameTooLong": "Der Name darf höchstens {max} Zeichen lang sein"
+      }
     },
     "finish": {
       "cta": "Workspace öffnen",
@@ -14933,6 +14954,7 @@
       "text765544af41fd": "Workspace erstellen und installieren",
       "text765b240c2900": "Verweigern — nichts gewährt.",
       "text765f388e2ce6": "Welche Tools dieser Agent aufrufen darf. „Erlauben“ führt sie sofort aus, „Fragen“ pausiert für deine Genehmigung, „Verweigern“ blockiert sie.",
+      "textecb48af54c2d": "Welche Tools dieser Agent aufrufen darf. „Erlauben“ führt sie sofort aus, „Nachfragen“ pausiert für deine Genehmigung, „Blockieren“ stoppt sie.",
       "text7673a45d3385": "Geheimnis konnte nicht gelöscht werden",
       "text76768949196e": "Bereich SAML Certificates mit der App Federation Metadata Url",
       "text7689a34422be": "Budget überschritten",
@@ -26219,12 +26241,12 @@
       "colorCustom": "Eigene Farbe",
       "ruleAllow": "Erlauben",
       "ruleAsk": "Fragen",
-      "ruleDeny": "Verweigern",
+      "ruleDeny": "Blockieren",
       "ruleCustom": "Regeln",
-      "approvalTitle": "Freigaberegeln",
+      "approvalTitle": "Tool-Berechtigungen",
       "approvalAsk": "{count, plural, one {# Tool fragt} other {# Tools fragen}} vor der Ausführung.",
-      "approvalDenied": "{list} ist verweigert.",
-      "approvalNone": "Keine Freigaberegeln. Jedes Tool folgt der Standardeinstellung der Laufzeit.",
+      "approvalDenied": "Blockiert: {list}.",
+      "approvalNone": "Keine Regeln. Jedes Tool wird ohne Nachfrage ausgeführt.",
       "editRules": "Regeln bearbeiten",
       "hideRules": "Regeln ausblenden",
       "addConnector": "Connector hinzufügen",
@@ -27802,7 +27824,7 @@
     "emptyProjectExtensions": "Keine Workspace-Erweiterungen. Registriere eine unter extensions in kortix.yaml.",
     "allBut": "Alle außer {count}",
     "allExcept": "Alle außer {list}",
-    "rulesTitle": "Freigaberegeln",
+    "rulesTitle": "Regeln",
     "builtinOn": "{on} of {total} on",
     "toolsAccess": "Werkzeugzugriff für diesen Agenten",
     "emptyProjectTools": "Keine Workspace-Werkzeuge. Registriere eines unter tools in kortix.yaml.",
@@ -29204,6 +29226,10 @@
     "cardGithubUser": "GitHub-Konto",
     "cardGithubRepo": "Repository"
   },
+  "markdownSessionLinks": {
+    "working": "Arbeitet",
+    "untitled": "Neue Sitzung"
+  },
   "subscriptionUsage": {
     "fiveHour": "5 Stunden",
     "weekly": "Wöchentlich",
@@ -30536,7 +30562,7 @@
       "earlierFailed": "Frühere Nachrichten konnten nicht geladen werden.",
       "dismissFailed": "Die Frage konnte nicht verworfen werden. Versuche es erneut.",
       "waitsElsewhere": "{count, plural, one {# Anfrage wartet außerhalb dieses Chats} other {# Anfragen warten außerhalb dieses Chats}}",
-      "threadNeedsInput": "{count, plural, one {Ein Thread braucht deine Eingabe} other {# Threads brauchen deine Eingabe}}",
+      "threadNeedsInput": "{count, plural, one {Braucht deine Eingabe} other {# Dinge brauchen deine Eingabe}}",
       "answerInThread": "Antworten",
       "openAsk": "Öffnen",
       "votedWaiting": "{count, plural, one {Über # Frage abgestimmt · wartet auf andere} other {Über # Fragen abgestimmt · wartet auf andere}}",
@@ -30549,19 +30575,32 @@
       "remindPrompt": "Erinnere mich an: {text}",
       "reminderSet": "Erinnerung für {time} gesetzt",
       "reminderFailed": "Die Erinnerung wurde nicht gesetzt",
-      "threadReplies": "{count, plural, one {# Antwort} other {# Antworten}}",
-      "threadMoreReplies": "{count, plural, one {# weitere Antwort} other {# weitere Antworten}}",
+      "answers": "Antwort auf: {text}",
       "threadWorking": "Arbeitet",
-      "openThread": "Thread öffnen",
-      "threadTitle": "Thread",
-      "closeThread": "Thread schließen",
-      "threadPlaceholder": "Im Thread antworten",
+      "slowStart": "Der Start dauert länger als üblich",
+      "doneCount": "{count, plural, other {# erledigt}}",
+      "workingCount": "{count} in Arbeit",
+      "waitingCount": "{count} wartend",
       "viewWork": "Arbeit ansehen",
-      "threadLimit": "{name} arbeitet bereits an 5 Threads. Antworte in einem davon oder versuche es erneut, wenn einer fertig ist.",
-      "threadsHint": "Jede Nachricht startet einen Thread.",
+      "modelSaveFailed": "Das Modell konnte nicht geändert werden.",
+      "threadLimit": "{name} arbeitet bereits an 25 Aufgaben. Versuche es erneut, wenn eine fertig ist.",
       "driveFilesOnly": "Diese Datei lässt sich hier nicht senden. Sende eine Datei von deinem Gerät, aus deinem Ordner oder aus dem Ordner des Agenten.",
-      "uploadFailed": "Die Datei wurde nicht hochgeladen. Versuche es noch einmal.",
-      "threadLoadFailed": "Dieser Thread konnte nicht geladen werden"
+      "uploadFailed": "Die Datei wurde nicht hochgeladen. Versuche es noch einmal."
+    },
+    "add": {
+      "label": "Add",
+      "tabsLabel": "Agent tabs",
+      "chat": "Chat",
+      "new": "New {kind}",
+      "newGoal": "New goal",
+      "import": "Import",
+      "all": "View all",
+      "remove": "Remove {name}",
+      "drive": "Drive",
+      "review": "Review",
+      "skills": "Skills",
+      "triggers": "Triggers",
+      "connectors": "Connectors"
     },
     "panel": {
       "label": "Details zu {name}",
@@ -30731,6 +30770,13 @@
       "nameLabel": "Name",
       "descriptionLabel": "Beschreibung",
       "nameRequired": "Name ist erforderlich"
+    },
+    "files": {
+      "open": "Öffnen",
+      "openFile": "{name} öffnen",
+      "copyLink": "Link kopieren",
+      "copied": "Kopiert",
+      "download": "Herunterladen"
     },
     "media": {
       "empty": "{name} hat noch nichts geteilt",
@@ -31470,9 +31516,6 @@
     "none": "Keine deiner Dateien",
     "choose": "Dateien auswählen…",
     "picked": "{count} ausgewählt",
-    "chipAll": "Deine Dateien: alle",
-    "chipNone": "Deine Dateien: keine",
-    "chipPicked": "Deine Dateien: {count} ausgewählt",
     "pickerTitle": "Deine Dateien auswählen",
     "pickerSessionDescription": "Diese Session sieht nur, was du auswählst. Memory bleibt immer.",
     "pickerAgentDescription": "Sessions, die du mit {agent} startest, sehen nur, was du auswählst. Memory bleibt immer.",
@@ -31491,7 +31534,12 @@
     "retry": "Nochmal versuchen",
     "sectionTitle": "Deine Sessions",
     "rowHelp": "Dein eigener Standard für Sessions, die du startest. Memory bleibt immer.",
-    "savedToast": "Standard gespeichert"
+    "savedToast": "Standard gespeichert",
+    "rowDescription": "Welche deiner eigenen Dateien diese Session sieht. Fest, sobald die Session startet. Memory bleibt immer.",
+    "noneHint": "Nur die eigene Sicht des Agenten",
+    "allHint": "Alles in deinem Ordner",
+    "chooseHint": "Nur die Dateien und Ordner, die du auswählst",
+    "resetDefault": "Auf Agent-Standard zurücksetzen"
   },
   "grantRequests": {
     "title": "{count, plural, one {# Zugriffsanfrage} other {# Zugriffsanfragen}}",
@@ -31529,37 +31577,6 @@
       "reason": "Grund (optional)",
       "sent": "Angefragt — eine Person, die ihn erteilen darf, entscheidet",
       "failed": "Die Anfrage wurde nicht gesendet."
-    }
-  },
-  "board": {
-    "title": "Channels",
-    "description": "Themen-Channels, in denen Menschen und Agenten zusammenarbeiten.",
-    "loadFailed": "Dieser Channel konnte nicht geladen werden.",
-    "listFailed": "Channels konnten nicht geladen werden.",
-    "tryAgain": "Erneut versuchen",
-    "threadLimit": "In diesem Channel arbeiten zu viele Threads. Versuche es erneut, wenn einer fertig ist.",
-    "someone": "Jemand",
-    "people": "Personen",
-    "agents": "Agenten",
-    "placeholder": "Nachricht an {name}",
-    "intro": {
-      "title": "Das ist der Anfang von {name}.",
-      "lead": "{name} beantwortet hier jede Nachricht. Erwähne einen anderen Agenten mit @, um stattdessen ihn zu fragen.",
-      "noAgents": "Füge diesem Channel einen Agenten hinzu, damit er loslegt."
-    },
-    "create": {
-      "title": "Neuer Channel",
-      "name": "Name",
-      "namePlaceholder": "launch-plan",
-      "nameTaken": "Ein Channel mit diesem Namen existiert bereits.",
-      "topic": "Thema",
-      "topicPlaceholder": "Wofür dieser Channel ist",
-      "agents": "Agenten",
-      "agentsLoading": "Agenten werden geladen…",
-      "noAgents": "Noch keine Agenten, die du nutzen kannst.",
-      "cancel": "Abbrechen",
-      "submit": "Erstellen",
-      "failed": "Der Channel wurde nicht erstellt."
     }
   }
 }

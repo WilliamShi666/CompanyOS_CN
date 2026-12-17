@@ -10,7 +10,7 @@ import { applyStoppedState } from '../reaping/sandbox-state-sync';
 import { claimManualSandboxStop, releaseSandboxStopClaim } from '../reaping/box-queries';
 import { abortLiveTurnBeforeStop, flushDriveSyncBeforeStop } from '../reaping/stop-box';
 import { markTurnStopRequested } from '../session-turn-ledger';
-import { postStoppedTurnReplies } from '../lib/agent-bots/messages';
+import { noteStoppedTurns } from '../lib/agent-bots/messages';
 import { trackDetached } from '../../shared/drain';
 import { holdInboxPrompts } from './inbox-rows';
 import { RUNTIME_WAKE_LATE_START_GUARD_MS, runtimeWakeInProgress } from './runtime-wake-fence';
@@ -59,6 +59,8 @@ export async function stopSession(input: {
   userId: string;
   /** The person recorded on the stopped turn; null for an agent credential. Default `userId`. */
   stoppedBy?: string | null;
+  /** The caller starts the session again by itself (a resize): its Agent chat is not told the work stopped. */
+  resumes?: boolean;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   const { projectId, sessionId, accountId, userId } = input;
   const budgetEndsAt = Date.now() + stopSyncBudgetMs();
@@ -238,11 +240,11 @@ export async function stopSession(input: {
   // the stop when the provider confirms, and the reaper's next pass stops the
   // box if this process dies first. Stop is idempotent on every path.
   const pending = settle();
-  // An Agent chat keeps what the stopped turn wrote: the box is gone before
-  // its end frame, so post it from the stored log once the stop settles.
-  if (!cancellingWake) {
+  // An Agent chat says its work stopped: the box is gone before its end
+  // frame, so the stop itself leaves the notice once it settles.
+  if (!cancellingWake && !input.resumes) {
     const metadata = (sandbox.metadata ?? {}) as Record<string, unknown>;
-    trackDetached(pending.then(() => postStoppedTurnReplies(sessionId, metadata)));
+    trackDetached(pending.then(() => noteStoppedTurns(sessionId, metadata)));
   }
   const outcome = await within(pending, budgetEndsAt - Date.now());
   if (!outcome.timedOut) return outcome.value;

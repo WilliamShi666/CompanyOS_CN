@@ -61,7 +61,7 @@ import { useLocale, useTranslations } from '../../../../i18n';
  */
 
 import { type ReactNode, useState } from 'react';
-import { RobotIcon, UsersThreeIcon } from '@phosphor-icons/react';
+import { UsersThreeIcon } from '@phosphor-icons/react';
 
 import { Button } from '../../../../primitives/button';
 import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription} from '../../../../primitives/alert';
@@ -92,6 +92,7 @@ import { cn } from '../../../../internal/lib/utils';
 import { CREDITS_PER_DOLLAR } from '@kortix/shared';
 
 import { CostSection, fmtCredits } from './_metrics';
+import { AgentIcon } from '../../../../icons';
 
 const PERIODS: { value: 'day' | 'week' | 'month'; label: string }[] = [
   { value: 'day', label: 'Daily' },
@@ -409,7 +410,7 @@ export function GatewayBudgetSection({
           hint={t('agentCapsHint')}
           panel="agent"
           rows={agentRows}
-          leading={<RobotIcon className="text-muted-foreground size-4" />}
+          leading={<AgentIcon className="text-muted-foreground size-4" />}
           spendOf={spendOf}
           canWrite={canWrite}
           onSetCap={(row) => setEditing({ scope: 'agent', agentName: row.id })}

@@ -148,6 +148,9 @@ export const AgentBehaviorConfigSchema = z
     options: z.record(z.string(), z.any()).optional(),
     color: z.string().max(64).optional(),
     steps: z.number().optional(),
+    /** The agent's tool permissions (`agents.<name>.tool_permissions`, AD93). */
+    tool_permissions: z.any().optional(),
+    /** @deprecated The old name of `tool_permissions`, from older clients. Written as `tool_permissions`. */
     permission: z.any().optional(),
   })
   .strict();
@@ -450,9 +453,13 @@ function compileAgent(
   const tools = agentToolsMap(block.tools);
   if (tools) out.tools = tools;
 
-  // Omitted permission is `allow`: a tool never waits for an answer unless the agent says `ask`.
+  // Omitted tool permissions are `allow`: a tool never waits for an answer unless the agent says `ask`.
   // `"*"` and `all` as an action are `allow`: the harness sees only allow, ask and deny.
-  const permission = withPermissionRule(normalizePermissionConfig(block.permission) ?? 'allow', 'skill', skillsRule(block.skills, universe.skills));
+  // AD93: the file's `tool_permissions` keeps the compiled wire key `permission`, so a running
+  // box and an older daemon read it unchanged. The readers heal the old name `permission` into
+  // `tool_permissions`; a block that still holds only the old name compiles its rules, never `allow`.
+  const rules = block.tool_permissions ?? (block as { permission?: unknown }).permission;
+  const permission = withPermissionRule(normalizePermissionConfig(rules) ?? 'allow', 'skill', skillsRule(block.skills, universe.skills));
   out.permission = orderPermissionRules(denyToolsBehindDeniedPermission(permission));
 
   const extensions = grantedNames(block.extensions, universe.extensions);

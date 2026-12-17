@@ -362,9 +362,9 @@ export async function triggersAddLocal(
       ...(disabled ? { enabled: false } : {}),
       ...caps,
     };
-    appendArrayBlock('triggers', fields);
+    const written = appendArrayBlock('triggers', fields);
     process.stdout.write(
-      `${status.ok(`Added trigger ${C.bold}${slug}${C.reset} (${type}) to kortix.yaml`)} ${C.dim}— \`kortix ship\` to apply.${C.reset}\n`,
+      `${status.ok(`Added trigger ${C.bold}${slug}${C.reset} (${type}) to ${written}`)} ${C.dim}— \`kortix ship\` to apply.${C.reset}\n`,
     );
     return 0;
   } catch (err) {

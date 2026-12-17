@@ -22,6 +22,7 @@ import { useLocale, useTranslations } from '../../../i18n';
 import { PROJECT_ACTIONS } from '../../../internal/lib/project-actions';
 import { useProjectCans } from '../../../internal/lib/use-project-can';
 import { cn } from '../../../internal/lib/utils';
+import { useLoadReveal } from '../../shared/capability-skeleton';
 import {
   type SandboxTemplate,
   buildSandboxTemplate,
@@ -516,12 +517,13 @@ export function SandboxTabView({
     emptyDescription: t('emptyDescription'),
   };
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const reveal = useLoadReveal(isLoading);
   return (
     <div className="mx-auto w-full max-w-2xl space-y-8">
       <div className="space-y-8">
         <SettingsTabHeader tab="sandbox" action={headerAction} />
         {isLoading ? (
-          <div className="space-y-2">
+          <div className="space-y-2" aria-busy aria-hidden>
             {TEMPLATE_SKELETON_ROWS.map((row) => (
               <Skeleton key={row} className={cn(TEMPLATE_SKELETON_HEIGHT, 'rounded-lg')} />
             ))}
@@ -538,7 +540,7 @@ export function SandboxTabView({
             }
           />
         ) : (
-          <div className="space-y-4">
+          <div className={cn('space-y-4', reveal)}>
             <p className="text-muted-foreground text-sm text-pretty">
               {copy.descriptionEnd}{' '}
               <code className="font-mono">sandbox.templates</code>{' '}

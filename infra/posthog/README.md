@@ -1,8 +1,9 @@
 # PostHog dashboards as code
 
-Terraform definitions for the Kortix product-analytics dashboards in PostHog
-EU Cloud, project `334925` ("Kortix"). Applying this folder creates or updates
-11 dashboards, their insights, and 5 conversion-goal actions. Definitions live
+Terraform definitions for the Kortix product-analytics dashboards and A/B
+experiments in PostHog EU Cloud, project `334925` ("Kortix"). Applying this
+folder creates or updates 11 dashboards, their insights, 5 conversion-goal
+actions, and each experiment with its feature flag. Definitions live
 here; data lives in PostHog. The event contract and the privacy rules are in
 the `product-analytics` skill (`.agents/skills/product-analytics/SKILL.md`).
 
@@ -35,6 +36,8 @@ skill, "Kortix staff are out of every chart".
   (intro text tile, then insights two per row). `locals.goals` defines the
   conversion goals as `posthog_action` resources; the Conversion dashboard
   references them, and they are selectable as Web analytics goals.
+- `experiments.tf`: one multivariate `posthog_feature_flag` and one
+  `posthog_experiment` per A/B test. See "Experiments" below.
 - `.terraform.lock.hcl`: committed, pins the provider build.
 
 ## Apply
@@ -42,8 +45,8 @@ skill, "Kortix staff are out of every chart".
 Needs Terraform ≥ 1.5, the AWS profile `kortix` (state bucket), and a PostHog
 personal API key with `dashboard:write`, `insight:write`, `action:write`,
 `cohort:write`, `alert:write`, `survey:write`, `dashboard_template:read`,
-`organization:read`, `project:read`, `user:read`, `query:read`, scoped to
-project 334925. Keep it in the gitignored `infra/posthog/.env.local`:
+`organization:read`, `project:read`, `user:read`, `query:read`,
+`feature_flag:write`, `experiment:write`, scoped to project 334925. Keep it in the gitignored `infra/posthog/.env.local`:
 
 ```sh
 POSTHOG_API_KEY=phx_...
@@ -69,6 +72,29 @@ terraform -chdir=infra/posthog apply
 
 `posthog_dashboard_layout` owns tile positions: a tile added by hand to a
 managed dashboard loses its position on the next apply. Add it here instead.
+
+## Experiments
+
+| Flag | Arms | Asks | Primary metric |
+| --- | --- | --- | --- |
+| `signup-workspace-name-step` | `control`, `name_step` (50/50) | Does asking for the workspace name on the last setup step, right before the signup-trial card, change how many people add the card? | `subscription_activated` with `signup_trial = true` |
+
+- The web reads an arm with `useExperimentVariant`
+  (`apps/web/src/lib/analytics/experiments.ts`); its `EXPERIMENTS` map holds
+  the same flag key. The read sends `$feature_flag_called`, the exposure the
+  metrics count from, so a screen reads the flag only where the experiment
+  changes something.
+- `status.state` drives the lifecycle, forward only: `draft` → `running` →
+  `paused` → `stopped` (`stopped.ship_variant` ships the winner; then add
+  `lifecycle { ignore_changes = [filters] }` to its flag). The flag of a draft is
+  inactive (`active = false`): everyone gets control. Launch = `active = true`
+  on the flag and `running` on the experiment, in one apply, only after the
+  code that reads the flag is live on kortix.com.
+- Only the production project holds the flags: dev and staging send to the
+  dev project, so they show control, and so does local. To see an arm on any
+  host, sign in, then force it in the browser (a sign-in clears `kortix:`
+  keys): `localStorage.setItem('kortix:experiment:<flag>', '<arm>')`, then
+  reload. A forced arm reads no flag: no exposure, the tester never counts.
 
 ## Query notes
 

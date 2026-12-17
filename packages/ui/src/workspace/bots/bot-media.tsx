@@ -9,6 +9,7 @@ import {
 import { safeHttpUrl } from '@kortix/shared';
 import { GitPullRequestIcon } from '@phosphor-icons/react';
 
+import { getFileCategory } from '../../files/viewer/preview-policy';
 import { cn } from '../../lib/utils';
 import { showFileTypeIcon } from '../../session/tool/shared/show-helpers';
 
@@ -26,6 +27,10 @@ interface ShownItem {
 }
 
 const baseName = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path;
+const extensionOf = (path: string) => {
+  const file = baseName(path);
+  return file.includes('.') ? file.split('.').pop()!.toLowerCase() : '';
+};
 
 /** A URL a person can open in a new tab: http(s), and not a port inside the Bot's sandbox. */
 function openableUrl(value: string | undefined): string | null {
@@ -71,46 +76,48 @@ export function shownResults(calls: readonly ToolCallBlock[], at: string): BotMe
   return out;
 }
 
-const KIND_LABEL: Readonly<Record<string, string>> = {
-  md: 'Markdown',
-  mdx: 'Markdown',
-  pdf: 'PDF',
-  csv: 'CSV',
-  tsv: 'TSV',
-  html: 'HTML page',
-  htm: 'HTML page',
-  xlsx: 'Spreadsheet',
-  xls: 'Spreadsheet',
-  docx: 'Document',
-  doc: 'Document',
-  pptx: 'Slides',
-  txt: 'Text',
-  json: 'JSON',
-  png: 'Image',
-  jpg: 'Image',
-  jpeg: 'Image',
-  gif: 'Image',
-  webp: 'Image',
-  svg: 'Image',
-  mp4: 'Video',
-  mov: 'Video',
-  mp3: 'Audio',
-  wav: 'Audio',
-};
+/**
+ * How a file shows in the chat. `page` (a PDF), `picture`, `svg` and `html`
+ * are a small preview card; `tile` is one row with the file's icon and name,
+ * for everything that does not read at that size: Markdown, text, code, a
+ * sheet, slides, an archive, video, audio, an unknown kind. Pure.
+ */
+export type ResultPreview = 'page' | 'picture' | 'svg' | 'html' | 'tile';
 
-/** A result's second line: its kind and file name ("Markdown · review.md"), or a link's host. Pure. */
-export function shownResultDetail(item: BotMediaItem): string {
-  if (item.kind === 'link') {
-    try {
-      return new URL(item.url).host;
-    } catch {
-      return item.url;
+export function resultPreview(path: string): ResultPreview {
+  switch (getFileCategory(path)) {
+    case 'html':
+      return 'html';
+    case 'pdf':
+      return 'page';
+    case 'image':
+      // An SVG arrives as text: the viewer would draw its markup, so the card draws the picture itself.
+      return extensionOf(path) === 'svg' ? 'svg' : 'picture';
+    default:
+      return 'tile';
+  }
+}
+
+/** What a page drawn from its text gets first in its head. */
+const INERT_HEAD = '<base href="about:blank"><style>img:not([src^="data:"]):not([src*="://"]){visibility:hidden}</style>';
+
+/**
+ * An HTML page drawn from its text, ready for the chat card's frame. Nothing
+ * serves its relative URLs, and resolved against this app they would fetch
+ * app pages: a base that resolves nothing stops those fetches, and an image
+ * with no source it can load keeps its box but draws no broken mark. A page
+ * that sets its own base keeps it. Pure.
+ */
+export function inertHtmlPage(html: string): string {
+  if (/<base\s[^>]*href\s*=/i.test(html)) return html;
+  for (const tag of [/<head(?:\s[^>]*)?>/i, /<html(?:\s[^>]*)?>/i, /<!doctype[^>]*>/i]) {
+    const match = tag.exec(html);
+    if (match) {
+      const end = match.index + match[0].length;
+      return html.slice(0, end) + INERT_HEAD + html.slice(end);
     }
   }
-  const file = baseName(item.path);
-  const ext = file.includes('.') ? file.split('.').pop()!.toLowerCase() : '';
-  const kind = KIND_LABEL[ext] ?? (ext ? ext.toUpperCase() : '');
-  return kind && file !== item.name ? `${kind} · ${file}` : kind || file;
+  return INERT_HEAD + html;
 }
 
 /** The glyph of a result: a pull request mark, or the file type's icon. */

@@ -49,6 +49,7 @@ import Loading from '../../primitives/loading';
 import { Modal, ModalBody, ModalContent, ModalHeader, ModalTitle } from '../../primitives/modal';
 import { Skeleton } from '../../primitives/skeleton';
 import { ReviewPageSkeleton } from './review-skeleton';
+import { useLoadReveal } from '../../primitives/load-reveal';
 import { DiffStat } from '../../primitives/status';
 import { Tabs, TabsList, TabsTrigger } from '../../primitives/tabs';
 import { SidebarToggle } from '../../internal/layout/sidebar-toggle';
@@ -2131,47 +2132,52 @@ export function ReviewCenter({
 
   /** The Review page with nothing to open: the view is empty, or still loading. */
   // Until the list and the Cards/List choice settle, the page is loading, not empty.
-  const focusEmpty =
+  const focusLoading =
     !isError &&
     (((isLoading || isFetching) && visible.length === 0) ||
       !listLoaded ||
       !viewRead ||
       // The list opens its first item on the next effect: no empty flash before it.
-      (!focusCards && !showQuestions && visible.length > 0)) ? (
-      <ReviewPageSkeleton />
-    ) : (
-      <div className="flex min-h-full flex-1 items-center justify-center px-6 py-8">
-        {isError ? (
-          listBody
-        ) : facetCount(facets) > 0 ? (
-          <EmptyState
-            media={<EmptyArt icon={Tray} />}
-            size="sm"
-            title={tPage('filter.emptyTitle')}
-            description={tPage('filter.emptyDescription')}
-            action={
-              <Button variant="outline" size="sm" data-testid="review-filter-empty-clear" onClick={() => setFacets(NO_FACETS)}>
-                {tPage('filter.clear')}
+      (!focusCards && !showQuestions && visible.length > 0));
+  // The page column fades in once, when the change page skeleton gives way on the first load.
+  const reveal = useLoadReveal(
+    !selected && ((focus && focusLoading) || (!!idParam && !listLoaded && !isError)),
+  );
+  const focusEmpty = focusLoading ? (
+    <ReviewPageSkeleton />
+  ) : (
+    <div className="flex min-h-full flex-1 items-center justify-center px-6 py-8">
+      {isError ? (
+        listBody
+      ) : facetCount(facets) > 0 ? (
+        <EmptyState
+          media={<EmptyArt icon={Tray} />}
+          size="sm"
+          title={tPage('filter.emptyTitle')}
+          description={tPage('filter.emptyDescription')}
+          action={
+            <Button variant="outline" size="sm" data-testid="review-filter-empty-clear" onClick={() => setFacets(NO_FACETS)}>
+              {tPage('filter.clear')}
+            </Button>
+          }
+        />
+      ) : (
+        <EmptyState
+          media={<EmptyArt icon={Tray} />}
+          size="sm"
+          title={tPage(`empty.${segment}.title`)}
+          description={tPage(`empty.${segment}.description`)}
+          action={
+            loadMore ? (
+              <Button variant="outline" size="sm" onClick={loadMore.onLoadMore} disabled={loadMore.isLoading}>
+                {tPage('loadMore')}
               </Button>
-            }
-          />
-        ) : (
-          <EmptyState
-            media={<EmptyArt icon={Tray} />}
-            size="sm"
-            title={tPage(`empty.${segment}.title`)}
-            description={tPage(`empty.${segment}.description`)}
-            action={
-              loadMore ? (
-                <Button variant="outline" size="sm" onClick={loadMore.onLoadMore} disabled={loadMore.isLoading}>
-                  {tPage('loadMore')}
-                </Button>
-              ) : undefined
-            }
-          />
-        )}
-      </div>
-    );
+            ) : undefined
+          }
+        />
+      )}
+    </div>
+  );
 
   /** Nothing open: a quiet prompt to pick a row. */
   const paneEmpty = (
@@ -2275,7 +2281,8 @@ export function ReviewCenter({
   // The Review page as cards: the deck where the open item would be. It stays
   // mounted (paused, hidden) while a card is open, so a staged verdict keeps
   // its Undo window.
-  const focusDeckShown = focusCards;
+  // Until the list has loaded once, the column shows the change page skeleton, as the route boundary does.
+  const focusDeckShown = focusCards && listLoaded;
   // Nothing to deal (filters hide every card, or Needs you is empty): the empty
   // state shows, and the deck stays mounted behind it so a staged verdict keeps its Undo.
   const deckEmpty = focusCards && visible.length === 0 && !isLoading && !isError && !loadMore;
@@ -2673,6 +2680,7 @@ export function ReviewCenter({
                 'min-h-0 min-w-0 flex-1 flex-col',
                 !cards && '@3xl/inbox:flex',
                 selected || focus ? 'flex' : 'hidden',
+                focus && reveal,
               )}
             >
               {/* The Review page keeps its bar with nothing open: the view switcher. */}

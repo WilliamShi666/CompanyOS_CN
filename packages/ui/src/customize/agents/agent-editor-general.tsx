@@ -52,6 +52,7 @@ export function AgentGeneral({
   canEditIdentity,
   canEditSettings,
   builtin,
+  onDelete,
   meta,
   showSpace,
   sourcePath,
@@ -71,6 +72,8 @@ export function AgentGeneral({
   /** Enabled, In sidebar and Space write the draft: only the kortix.yaml save carries them. */
   canEditSettings: boolean;
   builtin: boolean;
+  /** Ask for the agent to be deleted (a kortix.yaml writer, never a built-in agent). */
+  onDelete?: () => void;
   /** The one muted line under the description. */
   meta: string;
   showSpace: boolean;
@@ -115,6 +118,7 @@ export function AgentGeneral({
             projectId={projectId}
             identityElsewhere
             environment={environment}
+            onDelete={onDelete}
           />
         )}
         <AgentFileScopeSection projectId={projectId} agentName={agent.name} agentLabel={name} />

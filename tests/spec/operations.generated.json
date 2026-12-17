@@ -4457,54 +4457,6 @@
   },
   {
     "method": "GET",
-    "path": "/v1/workspaces/:workspaceId/board/channels",
-    "typed": true,
-    "operation_id": "board.channels.list",
-    "action": "project.read",
-    "exposure": "human",
-    "summary": "List the channels of a workspace",
-    "tags": [
-      "workspaces"
-    ]
-  },
-  {
-    "method": "GET",
-    "path": "/v1/workspaces/:workspaceId/board/channels/:channelId",
-    "typed": true,
-    "operation_id": "board.channels.get",
-    "action": "project.read",
-    "exposure": "human",
-    "summary": "Read a channel",
-    "tags": [
-      "workspaces"
-    ]
-  },
-  {
-    "method": "GET",
-    "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages",
-    "typed": true,
-    "operation_id": "board.channels.messages.list",
-    "action": "project.read",
-    "exposure": "human",
-    "summary": "Read a channel's messages",
-    "tags": [
-      "workspaces"
-    ]
-  },
-  {
-    "method": "GET",
-    "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/workers",
-    "typed": true,
-    "operation_id": "board.channels.workers.list",
-    "action": "project.read",
-    "exposure": "human",
-    "summary": "List a channel's agent sessions",
-    "tags": [
-      "workspaces"
-    ]
-  },
-  {
-    "method": "GET",
     "path": "/v1/workspaces/:workspaceId/bot-runs",
     "typed": true,
     "operation_id": "bots.runs.all",
@@ -7839,18 +7791,6 @@
   },
   {
     "method": "PATCH",
-    "path": "/v1/workspaces/:workspaceId/board/channels/:channelId",
-    "typed": true,
-    "operation_id": "board.channels.update",
-    "action": "project.read",
-    "exposure": "human",
-    "summary": "Change a channel",
-    "tags": [
-      "workspaces"
-    ]
-  },
-  {
-    "method": "PATCH",
     "path": "/v1/workspaces/:workspaceId/bot-tasks/:taskId",
     "typed": true,
     "operation_id": "bots.tasks.update",
@@ -11151,30 +11091,6 @@
     "action": "account.write",
     "exposure": "agent",
     "summary": "Replay a durable audit webhook delivery",
-    "tags": [
-      "workspaces"
-    ]
-  },
-  {
-    "method": "POST",
-    "path": "/v1/workspaces/:workspaceId/board/channels",
-    "typed": true,
-    "operation_id": "board.channels.create",
-    "action": "project.read",
-    "exposure": "human",
-    "summary": "Create a channel",
-    "tags": [
-      "workspaces"
-    ]
-  },
-  {
-    "method": "POST",
-    "path": "/v1/workspaces/:workspaceId/board/channels/:channelId/messages",
-    "typed": true,
-    "operation_id": "board.channels.messages.create",
-    "action": "project.read",
-    "exposure": "human",
-    "summary": "Post to a channel",
     "tags": [
       "workspaces"
     ]

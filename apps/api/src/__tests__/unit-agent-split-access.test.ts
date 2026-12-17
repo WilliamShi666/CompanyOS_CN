@@ -12,10 +12,16 @@ import { planAgentSplit, type AgentSplitPlan } from '../projects/agent-split-pla
 const CRM = 'synthetic-crm';
 const OWNER = '11111111-2222-4333-8444-555555555555';
 
+/** The root in the one-file layout (AD91): each connector in its own file, so these tests see the access move alone. */
 const ROOT = `default_agent: alpha
 imports:
   - agents/
-connectors:
+  - connectors/${CRM}/connector.yaml
+  - connectors/kortix/connector.yaml
+`;
+
+const CONNECTORS: Record<string, string> = {
+  [`connectors/${CRM}/connector.yaml`]: `connectors:
   - slug: ${CRM}
     provider: mcp
     url: https://crm.example.test/mcp
@@ -30,6 +36,8 @@ connectors:
         policies:
           - match: send_*
             action: block
+`,
+  'connectors/kortix/connector.yaml': `connectors:
   - slug: kortix
     provider: mcp
     url: https://agent.mcp.kortix.com/kortix
@@ -38,7 +46,8 @@ connectors:
         policies:
           - match: "@agents"
             action: block
-`;
+`,
+};
 
 const agentFile = (name: string, extra = '') => `agents:\n  ${name}:\n    description: Synthetic.\n    prompt: You are ${name}.\n    connectors: [${CRM}]\n${extra}`;
 const STORED: Record<string, string[]> = { [CRM]: ['read-only', 'alpha'], kortix: ['careful'] };
@@ -66,7 +75,7 @@ const accountRow = (agent: string, label: string, over: Partial<SplitAccessRow> 
 };
 
 const files = (extra: Record<string, string> = {}) =>
-  new Map(Object.entries({ 'kortix.yaml': ROOT, 'agents/alpha.yaml': agentFile('alpha'), 'agents/beta.yaml': agentFile('beta'), ...extra }));
+  new Map(Object.entries({ 'kortix.yaml': ROOT, ...CONNECTORS, 'agents/alpha.yaml': agentFile('alpha'), 'agents/beta.yaml': agentFile('beta'), ...extra }));
 
 const plan = (rows: SplitAccessRow[], extra: Record<string, string> = {}) =>
   planAgentSplit({ rootPath: 'kortix.yaml', files: files(extra), prompts: new Map(), access: { rows, hash: 'h' } });
@@ -82,10 +91,11 @@ function blockOf(result: AgentSplitPlan, name: string, extra: Record<string, str
   return (parseManifestText(text).agents as Record<string, Record<string, unknown>>)[name]!;
 }
 
-/** The connector entries of the root as the planned version writes it. */
-function rootConnectors(result: AgentSplitPlan): Array<Record<string, unknown>> {
-  const text = (result.status === 'split' ? result.files.find((f) => f.path === 'kortix.yaml')?.content : undefined) ?? ROOT;
-  return parseManifestText(text).connectors as Array<Record<string, unknown>>;
+/** Connector `slug`'s entry as the planned version writes its own file. */
+function connectorOf(result: AgentSplitPlan, slug: string): Record<string, unknown> {
+  const path = `connectors/${slug}/connector.yaml`;
+  const text = (result.status === 'split' ? result.files.find((f) => f.path === path)?.content : undefined) ?? CONNECTORS[path]!;
+  return (parseManifestText(text).connectors as Array<Record<string, unknown>>)[0]!;
 }
 
 describe('planAgentSplit with access rows (M5)', () => {
@@ -124,10 +134,10 @@ describe('planAgentSplit with access rows (M5)', () => {
     const alpha = blockOf(result, 'alpha');
     expect(alpha.policy_sets).toEqual({ [CRM]: { description: "Alpha's own rules.", policies: [{ match: 'send_*', action: 'block' }] } });
     expect(alpha.accounts).toEqual({ [CRM]: [{ account: 'Shared inbox', policy_set: 'own' }] });
-    const crm = rootConnectors(result).find((c) => c.slug === CRM)!;
+    const crm = connectorOf(result, CRM);
     expect(Object.keys(crm.policy_sets as object)).toEqual(['read-only']);
     expect(result.access?.inlined).toEqual([{ agent: 'alpha', connector: CRM, from: 'alpha' }]);
-    expect(result.files.map((f) => f.path).sort()).toEqual(['agents/alpha.yaml', 'kortix.yaml']);
+    expect(result.files.map((f) => f.path).sort()).toEqual(['agents/alpha.yaml', `connectors/${CRM}/connector.yaml`]);
   });
 
   test('an own set another agent also names stays on the connector by name', () => {
@@ -159,6 +169,8 @@ describe('planAgentSplit with access rows (M5)', () => {
     const result = split(planAgentSplit({ rootPath: 'kortix.yaml', files: new Map([['kortix.yaml', inline]]), prompts: new Map(), access: { rows: [accountRow('alpha', 'Shared inbox')], hash: 'h' } }));
     expect(result.agents).toEqual(['alpha']);
     expect(blockOf(result, 'alpha').accounts).toEqual({ [CRM]: [{ account: 'Shared inbox' }] });
+    // AD91: the connector moves into its own file in the same version.
+    expect(result.moves).toEqual([{ key: 'connectors', id: CRM, from: 'kortix.yaml', to: `connectors/${CRM}/connector.yaml` }]);
   });
 
   test('a row YAML cannot say refuses with 409 agent_split_access_unexpressible, one entry per row and reason', () => {

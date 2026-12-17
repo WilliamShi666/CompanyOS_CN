@@ -82,6 +82,8 @@ mock.module('../../shared/db', () => ({
         },
       }),
     }),
+    // A push fences the env-sync record first (env-sync-durable-state.ts `fenceEnvSyncRecord`).
+    update: () => ({ set: () => ({ where: async () => undefined }) }),
   },
 }));
 

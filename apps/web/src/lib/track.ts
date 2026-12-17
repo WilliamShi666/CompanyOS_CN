@@ -34,7 +34,7 @@ export const PANEL_EVENTS = [
 export const SETUP_EVENTS = [
   /**
    * A step of the setup wizard showed. `step`: an id of `ONBOARDING_STEPS` (`profile`,
-   * `model`, `chat`, `apps`, `connect`, `invite`). `position` and `total`: what the step bar
+   * `model`, `chat`, `apps`, `connect`, `invite`, `name`). `position` and `total`: what the step bar
    * says. The last one a person sent is where they left; the next event of a person who
    * finished is `checkout_started`.
    */
@@ -45,6 +45,12 @@ export const SETUP_EVENTS = [
    * stamp sends nothing. Only a setup with no trial Checkout offers it.
    */
   'onboarding_setup_skipped',
+  /**
+   * The name step (`name`, before the trial Checkout, only in the `signup-workspace-name-step`
+   * experiment's `name_step` arm) ended, once. `named`: true when a typed name was saved,
+   * false for Skip. Never the name itself.
+   */
+  'onboarding_workspace_named',
 ] as const;
 
 /** Acquisition journey in the browser: marketing CTA → auth. Checkout and payment are API events. */

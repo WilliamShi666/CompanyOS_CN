@@ -1,5 +1,9 @@
 import { cn } from '../../lib/utils';
 
+/** The Review page's top bar: where you are on the left, the item's controls on the right. */
+export const REVIEW_BAR =
+  'border-border bg-background sticky top-0 z-10 flex h-12 shrink-0 items-center gap-1 border-b px-3';
+
 /**
  * Review's loading placeholders. Each is drawn in the shape of what replaces
  * it (the change page, its outputs), so nothing moves when the data lands.
@@ -81,6 +85,29 @@ export function ReviewPageSkeleton() {
           <Bone className="h-4 w-4/5" />
         </div>
         <ReviewOutputsSkeleton count={3} grouped={false} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The Review page before its module arrives, in `WorkspaceInbox`'s frame: the
+ * top bar (the crumb "Review / <view>" left, the filter right), then the
+ * change page skeleton in its column. The route boundary
+ * (`review/loading.tsx`) paints it; this file imports nothing heavy.
+ */
+export function ReviewRouteSkeleton() {
+  return (
+    <div aria-busy className="bg-background flex h-svh min-h-0 flex-col overflow-hidden">
+      <div aria-hidden className={REVIEW_BAR}>
+        <div className="kx-skeleton-group flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
+          <Bone className="h-3.5 w-12" />
+          <Bone className="h-3.5 w-20" />
+        </div>
+        <Bone className="size-7 rounded-lg" />
+      </div>
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <ReviewPageSkeleton />
       </div>
     </div>
   );

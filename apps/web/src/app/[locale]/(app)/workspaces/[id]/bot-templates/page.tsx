@@ -1,16 +1,10 @@
-'use client';
-
-import { useParams } from 'next/navigation';
-
-import { BotTemplatesPage } from '@kortix/ui/workspace/bots/bots-page';
+import { redirect } from 'next/navigation';
 
 /**
- * /workspaces/[id]/bot-templates — the Bot template library (flag
- * `kortix_v2_ux`). Its own segment, so no template path reads as a Bot id under
- * /workspaces/[id]/bot/[botId]. The page renders the feature gate while the
- * flag is off.
+ * /workspaces/[id]/bot-templates — the old Agent template library. Agents no
+ * longer start from a template, so the old address opens the Agents page.
  */
-export default function BotTemplatesRoute() {
-  const { id } = useParams<{ id: string }>();
-  return <BotTemplatesPage projectId={id} />;
+export default async function BotTemplatesRoute({ params }: { params: Promise<{ id: string; locale: string }> }) {
+  const { id } = await params;
+  redirect(`/workspaces/${id}/bot`);
 }

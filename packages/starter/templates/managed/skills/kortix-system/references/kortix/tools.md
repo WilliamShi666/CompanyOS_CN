@@ -51,7 +51,7 @@ agents:
 ```
 
 Set `tools` on every agent; `tools: "*"` is every tool (`all` is the same). A name must be a
-runtime, Kortix or registered tool. `tools` hides a tool; `permission`
+runtime, Kortix or registered tool. `tools` hides a tool; `tool_permissions`
 decides calls to a visible one. A subagent gets the tools both its own list
 and the caller's list allow. Leave `agent` and `task` (its old name) out to
 stop an agent from delegating.

@@ -112,7 +112,7 @@ describe('a kortix_version 2 project', () => {
       model: 'kortix/glm-5.3-flash',
       temperature: 0.2,
       prompt_file: 'agents/lead.md',
-      permission: { bash: 'ask' },
+      tool_permissions: { bash: 'ask' },
       tools: { exclude: OFF },
       skills: '*',
       commands: ['standup'],
@@ -125,7 +125,7 @@ describe('a kortix_version 2 project', () => {
     expect(agents.reviewer).toEqual({
       description: 'Reviews.',
       prompt_file: 'agents/reviewer.md',
-      permission: { edit: 'deny' },
+      tool_permissions: { edit: 'deny' },
       tools: { exclude: OFF },
       skills: ['triage', 'kortix-system'],
       commands: ['weekly-report'],
@@ -276,7 +276,7 @@ describe('a kortix.toml (kortix_version = 1) project', () => {
     expect(validateManifest(raw).issues.filter((i) => i.severity === 'error')).toEqual([]);
     expect(raw.default_agent).toBe('ops');
     const agents = raw.agents as Record<string, Record<string, unknown>>;
-    expect(agents.ops).toMatchObject({ primary: true, description: 'Runs ops.', permission: { bash: 'ask' }, connectors: 'none', secrets: ['HELPDESK_TOKEN'], kortix_permissions: '*', skills: '*' });
+    expect(agents.ops).toMatchObject({ primary: true, description: 'Runs ops.', tool_permissions: { bash: 'ask' }, connectors: 'none', secrets: ['HELPDESK_TOKEN'], kortix_permissions: '*', skills: '*' });
     expect(agents.helper).toMatchObject({ connectors: '*', secrets: '*', kortix_permissions: '*', skills: '*', tools: '*' });
     // The written kortix.yaml spells "every" as a double-quoted "*".
     const written = changes.find((c) => c.path === 'kortix.yaml')!.content!;

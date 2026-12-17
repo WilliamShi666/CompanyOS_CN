@@ -22,8 +22,7 @@ import Hint from '../../primitives/hint';
 import { SidebarMenuButton, SidebarMenuItem, useSidebar } from '../../primitives/sidebar';
 import { useIsMobile } from '../../internal/hooks';
 import { useTranslations } from '../../i18n';
-import { DotsThreeOutlineIcon, PlusIcon, StackSimpleIcon } from '@phosphor-icons/react';
-import { useFeatureFlag } from '@kortix/sdk/react';
+import { DotsThreeOutlineIcon, PlusIcon } from '@phosphor-icons/react';
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react';
 import {
   DropdownMenu,
@@ -65,8 +64,8 @@ import { useMountAfterOpen } from '../../hooks/use-lazy-dialog';
  * never push the fixed rows down. The icon rail (`sidebar_rail`) draws its own
  * Bots button, so its More menu leaves it out.
  */
-/** The customizable rows, Bots, Tasks (`ProjectBotNavItems`) and Agent templates (the rail's More, `kortix_v2_ux`). */
-type NavRowId = SidebarNavEntry['id'] | 'bots' | 'tasks' | 'botTemplates';
+/** The customizable rows, Bots and Tasks (`ProjectBotNavItems`). */
+type NavRowId = SidebarNavEntry['id'] | 'bots' | 'tasks';
 
 const subscribeNoop = () => () => {};
 
@@ -94,6 +93,7 @@ export const ProjectNavItems = memo(function ProjectNavItems({
   bots = true,
   customize = true,
   pin,
+  omit = [],
   counts = true,
 }: {
   projectId: string;
@@ -104,20 +104,21 @@ export const ProjectNavItems = memo(function ProjectNavItems({
   customize?: boolean;
   /** The rail's More menu: each row gets a pin button that shows the page on the rail. */
   pin?: { pins: readonly PinnablePage[]; toggle: (id: PinnablePage) => void };
+  /** Rows the host shows elsewhere (the icon rail's own buttons). */
+  omit?: readonly NavRowId[];
   /** False (the rail's More menu): no count badges. */
   counts?: boolean;
 }) {
   const { shown, layout } = useNavRows();
   // The rail's More menu (`pin`) lists every row; the plain sidebar follows the layout.
-  // The rail's More also lists Agent templates (the row draws nothing with `kortix_v2_ux` off).
   // Review is the workspace home, so a shown Review row leads.
   const rows: NavRowId[] = pin
-    ? [...SIDEBAR_NAV_DEFAULTS.map((e) => e.id), 'bots', 'botTemplates']
+    ? [...SIDEBAR_NAV_DEFAULTS.map((e) => e.id), 'bots']
     : reviewFirst(shown);
   return (
     <>
-      {rows.filter((id) => (review || id !== 'review') && (customize || id !== 'customize') && (bots && !pin ? true : id !== 'bots')).map((id) =>
-        pin && id !== 'customize' && id !== 'bots' && id !== 'memory' && id !== 'artifacts' && id !== 'botTemplates' && id !== 'tasks' ? (
+      {rows.filter((id) => !omit.includes(id) && (review || id !== 'review') && (customize || id !== 'customize') && (bots && !pin ? true : id !== 'bots')).map((id) =>
+        pin && id !== 'customize' && id !== 'bots' && id !== 'memory' && id !== 'artifacts' && id !== 'tasks' ? (
           <PinnableRow key={id} pinned={pin.pins.includes(id)} onToggle={() => pin.toggle(id)}>
             <NavItem id={id} projectId={projectId} counts={counts} />
           </PinnableRow>
@@ -148,9 +149,6 @@ function MoreNavItem({ projectId, layout }: { projectId: string; layout: readonl
   const menuMounted = useMountAfterOpen(open);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const hidden = layout.filter((e) => e.visibility === 'never' && meta[e.id]);
-  // The Agent template library (`kortix_v2_ux`): in More, where the host serves the page.
-  const botFlag = useFeatureFlag(projectId, 'kortix_v2_ux');
-  const templatesHref = botFlag.enabled ? (uiRoutes().botTemplates?.(projectId) ?? null) : null;
 
   const closeSheet = () => {
     if (isMobile) setOpenMobile(false);
@@ -229,15 +227,7 @@ function MoreNavItem({ projectId, layout }: { projectId: string; layout: readonl
                 </DropdownMenuItem>
               );
             })}
-            {templatesHref ? (
-              <DropdownMenuItem asChild>
-                <Link href={templatesHref} prefetch={false} onClick={closeSheet}>
-                  <StackSimpleIcon />
-                  {t('botTemplates')}
-                </Link>
-              </DropdownMenuItem>
-            ) : null}
-            {hidden.length > 0 || templatesHref ? <DropdownMenuSeparator /> : null}
+            {hidden.length > 0 ? <DropdownMenuSeparator /> : null}
             {/* Opens a modal from a menu: let the menu close and return focus first. */}
             <DropdownMenuItem
               onClick={() => {
@@ -334,8 +324,6 @@ function NavItem({ id, projectId, counts }: { id: NavRowId; projectId: string; c
   switch (id) {
     case 'tasks':
       return <ProjectTasksNavItem projectId={projectId} bare={!counts} />;
-    case 'botTemplates':
-      return <ProjectBotTemplatesNavItem projectId={projectId} />;
     case 'bots':
       return <ProjectBotsNavItem projectId={projectId} />;
     case 'review':
@@ -362,20 +350,19 @@ function NavItem({ id, projectId, counts }: { id: NavRowId; projectId: string; c
 }
 
 /**
- * The nav rows with `kortix_v2_ux` on: the same rows as with the flag off (no
- * Tasks row; an Agent's tasks open from its chat header). Their order and visibility come from "Customize sidebar", and
- * the last row is More (the rows moved under it, Agent templates, then
- * "Customize sidebar"). The Bots block is not here: the host draws it after
- * these rows, before Pinned and Sessions.
+ * The nav rows with `kortix_v2_ux` on: every row, always, in the default
+ * order with Review first. No More menu and no "Customize sidebar": a saved
+ * layout from before is ignored, so no page hides behind a menu. No Tasks row
+ * (an Agent's tasks open from its chat header). The Bots block is not here:
+ * the host draws it after these rows, before Pinned and Sessions.
  */
 export const ProjectBotNavItems = memo(function ProjectBotNavItems({ projectId }: { projectId: string }) {
-  const { shown } = useNavRows();
-  // Review is the workspace home: it leads, above Tasks (unless "Customize sidebar" hides it).
-  const reviewLeads = shown.includes('review');
+  const rows = reviewFirst(SIDEBAR_NAV_DEFAULTS.map((e) => e.id));
   return (
     <>
-      {reviewLeads ? <NavItem id="review" projectId={projectId} counts /> : null}
-      <ProjectNavItems projectId={projectId} bots={false} review={!reviewLeads} />
+      {rows.map((id) => (
+        <NavItem key={id} id={id} projectId={projectId} counts />
+      ))}
     </>
   );
 });
@@ -383,19 +370,4 @@ export const ProjectBotNavItems = memo(function ProjectBotNavItems({ projectId }
 /** The shown rows with Review moved first; a hidden Review stays hidden. */
 export function reviewFirst(rows: readonly NavRowId[]): NavRowId[] {
   return rows.includes('review') ? ['review', ...rows.filter((id) => id !== 'review')] : [...rows];
-}
-
-/** Agent templates (`kortix_v2_ux`), a row of the rail's More. Nothing while the flag is off or the host serves no template page. */
-function ProjectBotTemplatesNavItem({ projectId }: { projectId: string }) {
-  const t = useTranslations('sidebar');
-  const pathname = useUiPathname();
-  const flag = useFeatureFlag(projectId, 'kortix_v2_ux');
-  const href = flag.enabled ? (uiRoutes().botTemplates?.(projectId) ?? null) : null;
-  if (!href) return null;
-  return (
-    <ProjectNavRow active={pathname === href} label={t('botTemplates')} href={href} prefetch>
-      <StackSimpleIcon />
-      <span className="min-w-0 flex-1 truncate">{t('botTemplates')}</span>
-    </ProjectNavRow>
-  );
 }

@@ -16,12 +16,16 @@ import Hint from '../../primitives/hint';
 import Loading from '../../primitives/loading';
 import { UiLink as Link, useUiSearchParams } from '../../providers/ui-provider';
 import { useOptionalSessionPanel } from '../../session/panel/session-panel-provider';
+import { BotNeedsYouList } from './bot-needs-you-list';
 import { TasksView } from './tasks/tasks-view';
 
-/** `tasks`: the viewer's tasks with this Bot (list ↔ detail). `folder`: the Bot's own Drive folder. */
-export type BotPanelTab = 'tasks' | 'folder';
+/**
+ * `tasks`: the viewer's tasks with this Bot (list ↔ detail). `folder`: the Bot's own Drive folder.
+ * `needs`: what this Bot waits on the viewer for.
+ */
+export type BotPanelTab = 'tasks' | 'folder' | 'needs';
 
-export const BOT_PANEL_TABS: ReadonlySet<BotPanelTab> = new Set(['tasks', 'folder']);
+export const BOT_PANEL_TABS: ReadonlySet<BotPanelTab> = new Set(['tasks', 'folder', 'needs']);
 
 /** Most entries the Files tab lists; the rest are one click away in Files. */
 const FILES_MAX = 20;
@@ -67,7 +71,7 @@ export function BotPanel({
   // Files only where the workspace has Drive and the Bot keeps its own folder (My Kortix keeps none).
   const drive = useDriveAvailability(projectId);
   const filesShown = drive.enabled && !bot.builtin && !!bot.drive_path;
-  const current: BotPanelTab = tab === 'folder' && filesShown ? 'folder' : 'tasks';
+  const current: BotPanelTab = tab === 'needs' ? 'needs' : tab === 'folder' && filesShown ? 'folder' : 'tasks';
   // An open task (`?task=`) brings its own header: the panel draws none above it.
   const params = useUiSearchParams();
   const taskOpen = current === 'tasks' && !!params?.get('task');
@@ -104,7 +108,7 @@ export function BotPanel({
           ) : null}
           {/* The bar's `px-2` plus `px-1`: the title starts on the edge of the tabs and the add field below it. */}
           <h2 className={cn('min-w-0 flex-1 truncate text-sm font-medium', current !== 'folder' && 'px-1')}>
-            {current === 'folder' ? tPage('files.tab') : tTabs('tabs.work')}
+            {current === 'folder' ? tPage('files.tab') : current === 'needs' ? tTabs('status.waiting') : tTabs('tabs.work')}
           </h2>
           {current === 'tasks' && menu.length > 0 ? (
             <DropdownMenu>
@@ -131,7 +135,11 @@ export function BotPanel({
           {close}
         </div>
       )}
-      {current === 'folder' && bot.drive_path ? (
+      {current === 'needs' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <BotNeedsYouList projectId={projectId} botId={bot.bot_id} />
+        </div>
+      ) : current === 'folder' && bot.drive_path ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <BotFiles projectId={projectId} bot={bot} path={bot.drive_path} />
         </div>

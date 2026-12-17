@@ -38,6 +38,7 @@ import { isAccountCreationRestricted, isBillingEnabled } from '@/lib/config';
 import { sanitizeAuthReturnUrl } from '@/lib/auth/return-url';
 import { cn, uiRoutes } from '@kortix/ui';
 import { qk } from '@kortix/sdk/react';
+import { useExperimentVariant } from '@/lib/analytics/experiments';
 import { readSignupAnswers, saveSignupUseCase, signupQuestionsDone } from './signup-answers';
 import { continueSetupIn, SignupQuestions } from './signup-questions';
 
@@ -147,6 +148,8 @@ export function WorkspaceCreateForm({
   // A return URL or the Computer settings name their own destination: those
   // creates keep the click and open where they were asked to.
   const autoCreate = firstWorkspace && isBillingEnabled() && !returnUrl && !connectComputer;
+  // The setup this create opens may end on the name step (`EXPERIMENTS.workspaceNameStep`).
+  const askName = useExperimentVariant('workspaceNameStep', { enabled: autoCreate }) === 'name_step';
 
   // `?source=` is how the picked repository source survives the real
   // navigation to `/github/setup` and back (`readSourceParam`). Read into the
@@ -265,10 +268,10 @@ export function WorkspaceCreateForm({
     async (projectId: string) => {
       const updated = await saveSignupUseCase(projectId);
       if (updated) queryClient.setQueryData(qk.project.summary(projectId), updated);
-      continueSetupIn(projectId);
+      continueSetupIn(projectId, askName);
       router.replace(uiRoutes().project(encodeURIComponent(projectId)));
     },
-    [queryClient, router],
+    [queryClient, router, askName],
   );
   const entered = useRef(false);
   useEffect(() => {
@@ -284,6 +287,7 @@ export function WorkspaceCreateForm({
       <SignupQuestions
         creating={!asking}
         phase={phase}
+        askName={askName}
         onFirstAnswer={() => setAnswered(true)}
         onDone={() => setQuestionsDone(true)}
       />

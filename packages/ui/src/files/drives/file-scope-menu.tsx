@@ -3,7 +3,7 @@
 import type { DriveEntry } from '@kortix/sdk';
 import { useFeatureFlag } from '@kortix/sdk/react';
 import { CaretRightIcon } from '@phosphor-icons/react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 
 import { useTranslations } from '../../i18n';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '../../primitives/breadcrumb';
@@ -19,7 +19,9 @@ import {
 import { ErrorState } from '../../primitives/error-state';
 import Loading from '../../primitives/loading';
 import { Modal, ModalBody, ModalContent, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from '../../primitives/modal';
+import { RadioGroup, RadioGroupItem } from '../../primitives/radio-group';
 import { Skeleton } from '../../primitives/skeleton';
+import { DialogDepthProvider, useDialogDepth } from '../../lib/z-stack';
 import { getFileIcon } from '../project/components/file-icon';
 import {
   FILE_SCOPE_MAX_PATHS,
@@ -43,27 +45,18 @@ export function useFileScopeAvailable(projectId: string | null | undefined): boo
   return pathAccess && drives;
 }
 
-/**
- * A scope in words: `value` as a menu row says it ("All your files"), `chip`
- * as one line with its subject ("Your files: 2 picked"). `undefined`: not
- * known yet, so no value is claimed.
- */
+/** A scope in words, as a menu row says it: "All your files", "2 picked". */
 export function useFileScopeText() {
   const t = useTranslations('fileScope');
-  const value = (scope: FileScope): string => {
-    const kind = fileScopeKind(scope);
-    if (kind === 'all') return t('all');
-    if (kind === 'none') return t('none');
-    return t('picked', { count: scope!.length });
-  };
-  const chip = (scope: FileScope | undefined): string => {
-    if (scope === undefined) return t('label');
-    const kind = fileScopeKind(scope);
-    if (kind === 'all') return t('chipAll');
-    if (kind === 'none') return t('chipNone');
-    return t('chipPicked', { count: scope!.length });
-  };
-  return { value, chip };
+  return useMemo(() => {
+    const value = (scope: FileScope): string => {
+      const kind = fileScopeKind(scope);
+      if (kind === 'all') return t('all');
+      if (kind === 'none') return t('none');
+      return t('picked', { count: scope!.length });
+    };
+    return { value };
+  }, [t]);
 }
 
 /**
@@ -134,6 +127,70 @@ export function FileScopeMenu({
           else setChoosing(false);
         }}
       />
+    </>
+  );
+}
+
+/**
+ * The same three choices as `FileScopeMenu`, laid out as the Files row of the
+ * session settings menu (decision AD84): a radio list for the session about
+ * to start. "Choose files…" opens `OwnFilesPicker` on every click, so the
+ * picks can change after they were made. `value` undefined: not known yet,
+ * nothing is checked.
+ */
+export function FileScopeChoices({
+  projectId,
+  value,
+  onChange,
+  disabled = false,
+}: {
+  projectId: string;
+  value: FileScope | undefined;
+  onChange: (scope: FileScope) => void;
+  disabled?: boolean;
+}) {
+  const t = useTranslations('fileScope');
+  const [choosing, setChoosing] = useState(false);
+  const kind = value === undefined ? undefined : fileScopeKind(value);
+  // These choices sit in the settings popover, one layer above `depth`: the
+  // picker opens a layer above that popover, or it would draw under it.
+  const depth = useDialogDepth();
+  return (
+    <>
+      <RadioGroup
+        aria-label={t('label')}
+        value={kind ?? ''}
+        disabled={disabled}
+        onValueChange={(next) => {
+          if (next === 'none') onChange([]);
+          else if (next === 'all') onChange(null);
+        }}
+        className="gap-px"
+      >
+        <RadioGroupItem value="none" size="sm" label={t('none')} description={t('noneHint')} />
+        <RadioGroupItem value="all" size="sm" label={t('all')} description={t('allHint')} />
+        <RadioGroupItem
+          value="pick"
+          size="sm"
+          label={kind === 'pick' ? t('picked', { count: value!.length }) : t('choose')}
+          description={t('chooseHint')}
+          onClick={() => setChoosing(true)}
+        />
+      </RadioGroup>
+      <DialogDepthProvider depth={depth + 1}>
+        <OwnFilesPicker
+          open={choosing}
+          onOpenChange={setChoosing}
+          projectId={projectId}
+          initial={kind === 'pick' ? value! : []}
+          description={t('pickerSessionDescription')}
+          confirmLabel={t('useFiles')}
+          onConfirm={(paths) => {
+            onChange(paths);
+            setChoosing(false);
+          }}
+        />
+      </DialogDepthProvider>
     </>
   );
 }

@@ -11,7 +11,8 @@
  * sharing is written in either direction (connectors/share.ts
  * `setSessionSharing`, projects/trigger-session-access.ts), before a Space
  * narrows (projects/lib/session-groups.ts), on a turn for a person other than
- * the creator (projects/lib/on-behalf-of.ts), and when a session is created
+ * the creator (projects/lib/on-behalf-of.ts), when a chat thread member is
+ * admitted (`markSessionAndStartedReached`), and when a session is created
  * reachable (`markSessionReachedAtCreate`). Read by `REACHED_BY_OTHERS`, and so
  * by `isPersonalSession`.
  */
@@ -141,6 +142,70 @@ export async function markSessionAndStarted(executor: Executor, sessionId: strin
         join kortix.project_sessions c on c.project_id = t.project_id and ${sql.raw(STARTER_OF('c'))} = t.session_id
        where t.depth < ${STARTER_DEPTH})`,
   );
+}
+
+/**
+ * A person other than its creator is admitted to session `sessionId` (a chat
+ * thread member: channels/core/person-only-secrets.ts): the session and every
+ * session it started, at any depth, carry the mark, whatever their
+ * visibility. A member grant is no sharing, so `markSessionAndStarted`, which
+ * marks only what sharing lets others reach, would leave a private one out.
+ */
+export async function markSessionAndStartedReached(executor: Executor, sessionId: string): Promise<void> {
+  await executor.execute(sql`
+    with recursive reached(session_id, project_id, depth) as (
+      select r.session_id, r.project_id, 0 from kortix.project_sessions r where r.session_id = ${sessionId}
+      union all
+      select c.session_id, c.project_id, t.depth + 1
+        from reached t
+        join kortix.project_sessions c on c.project_id = t.project_id and ${sql.raw(STARTER_OF('c'))} = t.session_id
+       where t.depth < ${STARTER_DEPTH})
+    update kortix.project_sessions s
+       set reached_by_others_at = now()
+     where s.session_id in (select session_id from reached)
+       and s.reached_by_others_at is null`);
+}
+
+/**
+ * SQL over a session row aliased `s`: the session is a Bot's chat (source
+ * `bot`), or a Bot's chat started it, up the chain of starters. A Bot chat is
+ * created by the Bot's owner and shared with the Bot's members at any time
+ * while its box runs (projects/lib/bots/members.ts, without a check per
+ * session), so it is never one person's own (./service.ts `CHAT_SOURCES`).
+ */
+export const IN_A_BOT_CHAT = sql.raw(`exists (
+  with recursive chain(session_id, starter, source, depth) as (
+    select s.session_id, ${STARTER_OF('s')}, s.metadata->>'source', 0
+    union all
+    select p.session_id, ${STARTER_OF('p')}, p.metadata->>'source', c.depth + 1
+      from chain c
+      join kortix.project_sessions p on p.project_id = s.project_id and p.session_id = c.starter
+     where c.depth < ${STARTER_DEPTH})
+  select 1 from chain c where c.source = 'bot')`);
+
+/**
+ * Whether session `sessionId` is `personId`'s alone: private, created by
+ * them, never reached by another person (the mark, `REACHED_BY_OTHERS`), and
+ * no Bot's chat (`IN_A_BOT_CHAT`). A session that is theirs alone acts at
+ * their own level and holds their own values; any other session acts for no
+ * one person. A missing row or a read failure answers no.
+ */
+export async function sessionIsPersonsAlone(executor: Executor, sessionId: string, personId: string): Promise<boolean> {
+  try {
+    const result = await executor.execute(sql`
+      select (s.visibility = 'private'
+              and s.created_by = ${personId}::uuid
+              and s.reached_by_others_at is null
+              and not ${REACHED_BY_OTHERS}
+              and not ${IN_A_BOT_CHAT}) as "alone"
+        from kortix.project_sessions s
+       where s.session_id = ${sessionId}
+       limit 1`);
+    const rows = ((result as { rows?: unknown[] }).rows ?? result) as Array<{ alone: boolean }>;
+    return rows[0]?.alone === true;
+  } catch {
+    return false;
+  }
 }
 
 /**

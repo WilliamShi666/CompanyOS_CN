@@ -22,9 +22,10 @@ import { UnifiedMarkdown } from '@kortix/ui/markdown';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@kortix/ui/tabs';
 import { errorToast, successToast } from '@kortix/ui/toast';
-import { CheckIcon, CopyIcon, DownloadSimpleIcon, StackIcon, XIcon } from '@phosphor-icons/react';
+import { CheckIcon, StackIcon, XIcon } from '@phosphor-icons/react';
 import { useAction, useConvex, useMutation } from 'convex/react';
 import { useCallback, useState } from 'react';
+import { Copy as CopyIcon, DownloadIcon } from '@kortix/ui/icons';
 
 type Issue = RunView['issues'][number];
 type Severity = 'high' | 'medium' | 'low';
@@ -205,7 +206,7 @@ export function IssuesView({ view, runId }: { view: RunView; runId: Id<'runs'> }
         <div className="flex flex-wrap gap-2">
           {redline && (
             <Button onClick={() => download(redline, `${doc.replace(/\.[^.]+$/, '')}-redline.docx`)} data-testid="download-redline">
-              <DownloadSimpleIcon className="size-4" /> Download redline (.docx)
+              <DownloadIcon className="size-4" /> Download redline (.docx)
             </Button>
           )}
           {view.documents[0] && <SaveAccepted documentId={view.documents[0]._id} issues={view.issues} />}
@@ -273,10 +274,10 @@ export function ReportView({ view, matterId, runId }: { view: RunView; matterId:
     <div className="space-y-4" data-testid="report-view">
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={() => void downloadDocx()} data-testid="download-report-docx">
-          <DownloadSimpleIcon className="size-4" /> Download report (.docx)
+          <DownloadIcon className="size-4" /> Download report (.docx)
         </Button>
         <Button variant="outline" onClick={downloadMarkdown} data-testid="download-report-md">
-          <DownloadSimpleIcon className="size-4" /> Markdown
+          <DownloadIcon className="size-4" /> Markdown
         </Button>
         <Button variant="ghost" onClick={() => void copyMarkdown()}>
           <CopyIcon className="size-4" /> Copy
@@ -354,7 +355,7 @@ export function DraftView({ view, runId }: { view: RunView; runId: Id<'runs'> })
         )}
         {docx && (
           <Button className="ml-auto" onClick={() => download(docx, name)} data-testid="download-draft">
-            <DownloadSimpleIcon className="size-4" /> Download (.docx)
+            <DownloadIcon className="size-4" /> Download (.docx)
           </Button>
         )}
       </section>

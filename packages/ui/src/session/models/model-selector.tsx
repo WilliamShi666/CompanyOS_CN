@@ -392,8 +392,10 @@ export interface ModelSelectorProps {
   /** The catalog failed to load: the empty list offers this retry instead of "No models available". */
   onRetryModels?: () => void;
   triggerLabelClassName?: string;
-  /** `secondary` for a page-level control; the composer keeps `ghost`. */
-  triggerVariant?: 'ghost' | 'secondary';
+  /** Extra classes for the chip trigger's Button (its radius, its hover fill). */
+  triggerClassName?: string;
+  /** `secondary` for a page-level control, `outline` for one that stands alone over the page; the composer keeps `ghost`. */
+  triggerVariant?: 'ghost' | 'secondary' | 'outline';
   /**
    * The chip trigger's Button size: `sm` (29px, the default and the height of a
    * default field) or `md` (33px) beside a `md` field.
@@ -455,6 +457,7 @@ export function ModelSelector({
   modelsLoading = false,
   onRetryModels,
   triggerLabelClassName,
+  triggerClassName,
   triggerVariant = 'ghost',
   triggerSize = 'sm',
   appearance = 'chip',
@@ -1036,7 +1039,7 @@ export function ModelSelector({
             // model name truncates; the controls beside it keep their width.
             // While models load, the button itself is the skeleton: the same
             // height and full rounding as the controls beside it, no caret.
-            className={cn('min-w-0 shrink', triggerLoading && 'bg-primary/10 w-24 animate-pulse')}
+            className={cn('min-w-0 shrink', triggerClassName, triggerLoading && 'bg-primary/10 w-24 animate-pulse')}
           >
             {triggerLoading ? null : (
               <>

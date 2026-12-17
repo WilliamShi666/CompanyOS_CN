@@ -11,10 +11,11 @@
  * the layout is a single stack of `Label` + `bg-popover rounded-lg border`
  * panels — the `settings-view.tsx` dialect. No `SectionCard`, no `List`.
  *
- * Plain-language framing (the UI never says the wire value):
- *   • "Ask first" = require_approval
- *   • "Allow"     = always_run
- *   • "Block"     = block (also hidden from agent tool search)
+ * Plain-language framing (the UI never says the wire value), on the one
+ * Allow / Ask / Block control (AD94, `customize/shared/allow-ask-block-control.tsx`):
+ *   • "Ask"   = require_approval
+ *   • "Allow" = always_run
+ *   • "Block" = block (also hidden from agent tool search)
  *   • Default behavior: "Ask before risky actions" (risk) vs "Run everything"
  *     (allow_all, legacy).
  */
@@ -39,6 +40,7 @@ import {
 import { Skeleton } from '../../primitives/skeleton';
 import { errorToast, successToast } from '../../primitives/toast';
 import { EmptyState } from '../../primitives/empty-state';
+import { AllowAskBlockControl } from '../../customize/shared/allow-ask-block-control';
 import { cn } from '../../internal/lib/utils';
 import {
   type PolicyAction,
@@ -73,25 +75,14 @@ interface DraftCondition extends PolicyArgCondition {
 }
 
 /**
- * Label + description are separate so the trigger can show the label alone.
- * Putting the description in the trigger is what previously forced a
- * `min-w-[16rem]` select and squeezed the pattern input beside it.
+ * What each decision does, under the rule: the control shows only Allow, Ask
+ * and Block, and Block also hides the tool from an agent's tool search.
  */
-const ACTION_META: Record<PolicyAction, { label: string; description: string; tint: string }> = {
-  always_run: { label: 'Allow', description: 'Runs without asking', tint: 'text-foreground' },
-  require_approval: {
-    label: 'Ask first',
-    description: 'Waits for your approval',
-    tint: 'text-kortix-orange',
-  },
-  block: {
-    label: 'Block',
-    description: 'Never runs, and agents cannot see it',
-    tint: 'text-kortix-red',
-  },
+const ACTION_DESCRIPTION: Record<PolicyAction, string> = {
+  always_run: 'Runs without asking',
+  require_approval: 'Waits for your approval',
+  block: 'Never runs, and agents cannot see it',
 };
-
-const ACTION_ORDER: PolicyAction[] = ['always_run', 'require_approval', 'block'];
 
 const DEFAULT_OPTIONS: Array<{ value: PolicyDefaultMode; label: string; description: string }> = [
   {
@@ -457,7 +448,7 @@ function RuleRow({
   onRemoveCondition: (index: number) => void;
 }) {
   const tI18nHardcoded = useTranslations('hardcodedUi');
-  const actionMeta = useLocalizedUiCatalog(ACTION_META);
+  const actionDescription = useLocalizedUiCatalog(ACTION_DESCRIPTION);
   const position = index + 1;
 
   return (
@@ -468,7 +459,7 @@ function RuleRow({
         </span>
 
         <div className="min-w-0 flex-1 space-y-2">
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <Input
               value={rule.match}
               onChange={(e) => onChange({ match: e.target.value })}
@@ -480,35 +471,19 @@ function RuleRow({
               spellCheck={false}
               aria-label={tI18nHardcoded('i18nComplete.textb5af740a6585', { value0: position })}
             />
-            {/* `SelectItem description` renders in the menu only, never in the
-                trigger — so the closed control is just "Ask first" and the row
-                keeps its width for the tool pattern beside it. */}
-            <Select
+            {/* A rule always decides: the control has no Default and Reset slot. */}
+            <AllowAskBlockControl
+              label={tI18nHardcoded('i18nComplete.text5b2ba171f55f', { value0: position })}
               value={rule.action}
-              onValueChange={(v) => onChange({ action: v as PolicyAction })}
-            >
-              <SelectTrigger
-                variant="outline"
-                className="w-full shrink-0 sm:w-40"
-                aria-label={tI18nHardcoded('i18nComplete.text5b2ba171f55f', {
-                  value0: position,
-                })}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {ACTION_ORDER.map((a) => (
-                  <SelectItem key={a} value={a} description={actionMeta[a].description}>
-                    <span className={cn('text-sm font-medium', actionMeta[a].tint)}>
-                      {actionMeta[a].label}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              onChange={(next) => {
+                if (next !== 'default') onChange({ action: next });
+              }}
+            />
           </div>
 
-          <p className="text-muted-foreground text-xs text-pretty">{matchHint(rule.match)}</p>
+          <p className="text-muted-foreground text-xs text-pretty">
+            {matchHint(rule.match)} {actionDescription[rule.action]}.
+          </p>
         </div>
 
         <Button

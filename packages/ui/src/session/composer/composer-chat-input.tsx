@@ -82,6 +82,7 @@ export function ComposerChatInput({
   clearOnSend,
   onAgentSelectionChange,
   sandboxSlot,
+  filesSlot,
   draftScope,
   draftHandoffScope,
   draftActive,
@@ -160,6 +161,8 @@ export function ComposerChatInput({
   onAgentSelectionChange?: (agentName: string | null) => void;
   /** Pre-create sandbox-template chooser, rendered inside the overrides panel. */
   sandboxSlot?: SessionOverrideSlot;
+  /** Pre-create own-files chooser (flag `path_access`, AD84), the overrides panel's Files row. */
+  filesSlot?: SessionOverrideSlot;
   /** Persist the unsent draft under this scope — see `composer/draft/`. */
   draftScope?: DraftScope | null;
   draftHandoffScope?: import('react').RefObject<DraftScope | null>;
@@ -317,9 +320,10 @@ export function ComposerChatInput({
           onProviderSecretPoolsChange={setNewProviderSecretPools}
           selectedAgent={selectedAgentName}
           sandboxSlot={sandboxSlot}
+          filesSlot={filesSlot}
         />
       ) : null,
-    [handleCommittedScope, newProviderSecretPools, projectId, sandboxSlot, selectedAgentName, sessionId],
+    [filesSlot, handleCommittedScope, newProviderSecretPools, projectId, sandboxSlot, selectedAgentName, sessionId],
   );
 
   const combinedToolbarSlot = useMemo(

@@ -1,9 +1,9 @@
 'use client';
 
-import type { Artifact, ProjectGoal } from '@kortix/sdk';
+import type { Artifact, ArtifactKind, ProjectGoal } from '@kortix/sdk';
 import { useArtifacts, useProjectApps, useProjectGoals } from '@kortix/sdk/react';
-import { ArrowUpRightIcon, BrowserIcon, FileTextIcon, MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { FunnelSimpleIcon, MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { AppIcon } from '../../apps/app-icon';
 import { appStatus, gridApps } from '../../apps/app-shared';
@@ -15,19 +15,30 @@ import { useProjectCan } from '../../internal/lib/use-project-can';
 import { uiRoutes } from '../../lib/routes';
 import { cn } from '../../lib/utils';
 import { Button } from '../../primitives/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '../../primitives/dropdown-menu';
 import { FadedScrollArea } from '../../primitives/faded-scroll-area';
 import Hint from '../../primitives/hint';
 import { InputGroupSearch, InputGroupSearchIcon, InputGroupSearchInput } from '../../primitives/input-group';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '../../primitives/sidebar';
+import { KIND_GLYPH, artifactKindOf } from '../../primitives/kind-glyphs';
 import { Skeleton } from '../../primitives/skeleton';
 import { UiLink as Link, useUiPathname, useUiSearchParams } from '../../providers/ui-provider';
 import { BotRailActions, BotSidebarList } from '../bots/bot-sidebar-list';
+import { ArtifactCreateMenu } from './footer/project-apps-nav';
 
 /**
  * The rail pages whose items the panel lists, as it lists the sessions and the spaces (`sidebar_rail`).
- * Apps is the library of Apps AND artifacts (KRTX-5370): no Artifacts page of its own.
+ * Apps lists the Apps, Artifacts the slides, sheets and docs: two pages, two lists.
  */
-export const RAIL_PANEL_PAGES = ['bots', 'apps', 'goals'] as const;
+export const RAIL_PANEL_PAGES = ['bots', 'apps', 'artifacts', 'goals'] as const;
 export type RailPanelPage = (typeof RAIL_PANEL_PAGES)[number];
 
 export function isRailPanelPage(value: string): value is RailPanelPage {
@@ -37,6 +48,7 @@ export function isRailPanelPage(value: string): value is RailPanelPage {
 /** The page's own URL, or null where the host does not offer it. */
 export function railPanelHref(projectId: string, page: RailPanelPage): string | null {
   if (page === 'bots') return uiRoutes().bots?.(projectId) ?? null;
+  if (page === 'artifacts') return uiRoutes().artifacts(projectId);
   return page === 'apps' ? uiRoutes().apps(projectId) : uiRoutes().goals(projectId);
 }
 
@@ -49,14 +61,10 @@ const under = (pathname: string, href: string | null) => !!href && (pathname ===
 
 /**
  * The rail page the route is on: the panel shows its items there, and its
- * sidebar row and rail pin read as the current page. An artifact (the
- * Artifacts gallery, one artifact) is in the Apps library.
+ * sidebar row and rail pin read as the current page.
  */
 export function railPanelPageOf(projectId: string, pathname: string | null | undefined): RailPanelPage | null {
   if (!pathname) return null;
-  // The Bot template library lists the Bots beside it, as the Bots page does.
-  if (pathname === uiRoutes().botTemplates?.(projectId)) return 'bots';
-  if (under(pathname, uiRoutes().artifacts(projectId))) return 'apps';
   return (
     RAIL_PANEL_PAGES.find((page) => {
       const href = railPanelHref(projectId, page);
@@ -65,6 +73,12 @@ export function railPanelPageOf(projectId: string, pathname: string | null | und
   );
 }
 
+/**
+ * The panel's search field: its left edge on the title's x, its right edge on
+ * the last title action's glyph, pulled up toward the title row.
+ */
+export const RAIL_SEARCH_CLASS = '-mt-1.5 pr-3 pl-2';
+
 /** Above this many items the list gets a search field. */
 const SEARCH_THRESHOLD = 10;
 const SKELETON_WIDTHS = ['w-36', 'w-28', 'w-40', 'w-24'];
@@ -72,13 +86,15 @@ const SKELETON_WIDTHS = ['w-36', 'w-28', 'w-40', 'w-24'];
 /**
  * The panel's list for Bots, Apps, Artifacts or Goals: one sidebar row per
  * item, the open one marked, so these pages read like the sessions and the
- * spaces beside them. A long list gets a search field. Rows prefetch on hover
- * only. Bots bring their own list (`BotSidebarList`), shared with the Bots
- * page's column where the rail is off.
+ * spaces beside them. A long list gets a search field, fixed above the list:
+ * only the list scrolls. Rows prefetch on hover only. Bots bring their own
+ * list (`BotSidebarList`), shared with the Bots page's column where the rail
+ * is off.
  */
 export function RailPagePanel({ projectId, page }: { projectId: string; page: RailPanelPage }) {
-  if (page === 'bots') return <BotSidebarList projectId={projectId} />;
-  return <RailItemsPanel projectId={projectId} page={page} />;
+  if (page === 'bots') return <BotSidebarList projectId={projectId} searchClassName={RAIL_SEARCH_CLASS} />;
+  // Keyed by page: a search typed in one list never filters the next one.
+  return <RailItemsPanel key={page} projectId={projectId} page={page} />;
 }
 
 function RailItemsPanel({ projectId, page }: { projectId: string; page: Exclude<RailPanelPage, 'bots'> }) {
@@ -87,11 +103,12 @@ function RailItemsPanel({ projectId, page }: { projectId: string; page: Exclude<
   const [searchable, setSearchable] = useState(false);
   const [onCount] = useState(() => (count: number) => setSearchable(count > SEARCH_THRESHOLD));
   const needle = query.trim().toLowerCase();
-  const placeholder = page === 'apps' ? t('searchApps') : t('iconRail.searchGoals');
+  const placeholder =
+    page === 'apps' ? t('iconRail.searchApps') : page === 'artifacts' ? t('searchApps') : t('iconRail.searchGoals');
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       {searchable ? (
-        <div className="px-2">
+        <div className={RAIL_SEARCH_CLASS}>
           <InputGroupSearch>
             <InputGroupSearchIcon>
               <MagnifyingGlassIcon />
@@ -104,6 +121,8 @@ function RailItemsPanel({ projectId, page }: { projectId: string; page: Exclude<
         <SidebarMenu className="gap-px">
           {page === 'apps' ? (
             <AppsList projectId={projectId} needle={needle} onCount={onCount} />
+          ) : page === 'artifacts' ? (
+            <ArtifactsList projectId={projectId} needle={needle} onCount={onCount} />
           ) : (
             <GoalsList projectId={projectId} needle={needle} onCount={onCount} />
           )}
@@ -114,10 +133,11 @@ function RailItemsPanel({ projectId, page }: { projectId: string; page: Exclude<
 }
 
 /**
- * The panel title row's actions for a page: the page itself (↗), then create
- * one (+, a ghost button like the page link). Apps opens New app, Goals opens New goal on the
- * Goals page. Each create shows only to a caller who may create there. Bots bring
- * their own (`BotRailActions`): New bot (+), then the list's ⋯ menu.
+ * The panel title row's actions for a page: create one (+, a ghost button). Apps opens New app,
+ * Goals opens New goal on the Goals page, Artifacts the Create menu of the Artifacts page, after
+ * its sort-and-filter menu. Each create shows only to a caller who may create there. The rail
+ * button itself opens the page, so the row has no page link. Bots bring their own
+ * (`BotRailActions`): New bot (+), then the list's ⋯ menu.
  */
 export function RailPageActions({ projectId, page, label }: { projectId: string; page: RailPanelPage; label: string }) {
   if (page === 'bots') return <BotRailActions projectId={projectId} />;
@@ -132,18 +152,20 @@ function RailItemActions({ projectId, page, label }: { projectId: string; page: 
   if (!href) return null;
 
   const createLabel = page === 'apps' ? tApps('create') : tGoals('newGoal');
-  const createHref = page === 'apps' ? (canStart ? `${uiRoutes().project(projectId)}/apps/new` : null) : `${href}?new=1`;
+  const createHref =
+    page === 'artifacts'
+      ? null
+      : page === 'apps'
+        ? canStart
+          ? `${uiRoutes().project(projectId)}/apps/new`
+          : null
+        : `${href}?new=1`;
 
   return (
     // `-mr-1.75` cancels the `icon` button's inset: the last glyph ends on the row's edge.
     <div className="-mr-1.75 flex shrink-0 items-center gap-1">
-      <Hint label={label} side="bottom">
-        <Button asChild variant="ghost" size="icon" className="text-muted-foreground hover:text-foreground">
-          <Link href={href} prefetch aria-label={label}>
-            <ArrowUpRightIcon className="cn-rtl-flip size-4" />
-          </Link>
-        </Button>
-      </Hint>
+      {page === 'artifacts' ? <ArtifactViewMenu projectId={projectId} /> : null}
+      {page === 'artifacts' ? <ArtifactCreateMenu projectId={projectId} href={href} header /> : null}
       {createHref ? (
         <Hint label={createLabel} side="bottom">
           <Button asChild variant="ghost" className="text-muted-foreground hover:text-foreground" size="icon">
@@ -225,52 +247,33 @@ type ListProps = { projectId: string; needle: string; onCount: (count: number) =
 /** One artifact row: its type glyph and title, to its own page. */
 function ArtifactItem({ artifact, artifactsHref, pathname }: { artifact: Artifact; artifactsHref: string; pathname: string | null }) {
   const to = `${artifactsHref}/${encodeURIComponent(artifact.artifact_id)}`;
-  const Glyph = artifact.type === 'html' ? BrowserIcon : FileTextIcon;
+  // The kind's own glyph (Slides, Sheet, Doc, PDF, Page, Canvas), as on the Artifacts page.
+  const Glyph = KIND_GLYPH[artifactKindOf(artifact)];
   return (
-    <Row href={to} active={pathname === to} noPanel={desktopTabsMounted()} title={artifact.title} icon={<Glyph className="text-muted-foreground size-4" />}>
+    <Row href={to} active={pathname === to} noPanel={desktopTabsMounted()} title={artifact.title} icon={<Glyph className="size-4" />}>
       {artifact.title}
     </Row>
   );
 }
 
-/**
- * What the Apps page shows: the Apps (`gridApps`), then the slides, sheets and
- * docs the page lists beside them (the project's artifacts, newest first).
- * App read and artifact read are separate rights: a list the caller may not
- * read (or that failed) is left out, and the other one still shows.
- */
+/** The Apps (`gridApps`): each opens on the Apps page, with its running dot. */
 function AppsList({ projectId, needle, onCount }: ListProps) {
   const t = useTranslations('sidebar.iconRail');
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
-  const pathname = useUiPathname();
   const apps = useProjectApps(projectId);
-  const artifacts = useArtifacts(projectId, { scope: 'all' });
   const canAdmin = useProjectCan(projectId, PROJECT_ACTIONS.PROJECT_APP_ADMIN).allowed === true;
   const open = useUiSearchParams()?.get('app');
   const href = uiRoutes().apps(projectId);
-  const artifactsHref = uiRoutes().artifacts(projectId);
   const listed = apps.data ? gridApps(apps.data, canAdmin) : [];
-  const docs = artifacts.data ?? [];
-  const total = listed.length + docs.length;
-  useCount(total, onCount);
+  useCount(listed.length, onCount);
   if (!href) return null;
-  if (apps.isLoading || artifacts.isLoading) return <LoadingRows />;
-  if (apps.isError && artifacts.isError) {
-    return (
-      <LoadError
-        onRetry={() => {
-          void apps.refetch();
-          void artifacts.refetch();
-        }}
-      />
-    );
-  }
-  const shownApps = needle ? listed.filter((app) => app.name.toLowerCase().includes(needle) || app.slug.includes(needle)) : listed;
-  const shownDocs = needle ? docs.filter((artifact) => artifact.title.toLowerCase().includes(needle)) : docs;
-  if (shownApps.length + shownDocs.length === 0) return <Empty>{needle ? t('noMatches') : t('appsEmpty')}</Empty>;
+  if (apps.isLoading) return <LoadingRows />;
+  if (apps.isError) return <LoadError onRetry={() => void apps.refetch()} />;
+  const shown = needle ? listed.filter((app) => app.name.toLowerCase().includes(needle) || app.slug.includes(needle)) : listed;
+  if (shown.length === 0) return <Empty>{needle ? t('noMatches') : t('noApps')}</Empty>;
   return (
     <>
-      {shownApps.map((app) => {
+      {shown.map((app) => {
         const status = appStatus(app, tI18nComplete);
         return (
           <Row
@@ -290,9 +293,37 @@ function AppsList({ projectId, needle, onCount }: ListProps) {
           </Row>
         );
       })}
-      {artifactsHref
-        ? shownDocs.map((artifact) => <ArtifactItem key={artifact.artifact_id} artifact={artifact} artifactsHref={artifactsHref} pathname={pathname} />)
-        : null}
+    </>
+  );
+}
+
+/** The project's slides, sheets and docs, newest first, each to its own page. */
+function ArtifactsList({ projectId, needle, onCount }: ListProps) {
+  const t = useTranslations('sidebar.iconRail');
+  const pathname = useUiPathname();
+  const artifacts = useArtifacts(projectId, { scope: 'all' });
+  const artifactsHref = uiRoutes().artifacts(projectId);
+  const view = useArtifactView();
+  const docs = artifacts.data ?? [];
+  useCount(docs.length, onCount);
+  if (!artifactsHref) return null;
+  if (artifacts.isLoading) return <LoadingRows />;
+  if (artifacts.isError) return <LoadError onRetry={() => void artifacts.refetch()} />;
+  const shown = sortArtifacts(
+    docs.filter(
+      (artifact) =>
+        (view.kind === 'all' || artifactKindOf(artifact) === view.kind) &&
+        (!needle || artifact.title.toLowerCase().includes(needle)),
+    ),
+    view.sort,
+  );
+  const filtered = !!needle || view.kind !== 'all';
+  if (shown.length === 0) return <Empty>{filtered ? t('noMatches') : t('appsEmpty')}</Empty>;
+  return (
+    <>
+      {shown.map((artifact) => (
+        <ArtifactItem key={artifact.artifact_id} artifact={artifact} artifactsHref={artifactsHref} pathname={pathname} />
+      ))}
     </>
   );
 }
@@ -324,4 +355,120 @@ function GoalsList({ projectId, needle, onCount }: ListProps) {
 /** Reports the list's full size to the panel, which shows the search field past `SEARCH_THRESHOLD`. */
 function useCount(count: number, onCount: (count: number) => void) {
   useEffect(() => onCount(count), [count, onCount]);
+}
+
+type ArtifactSort = 'updated' | 'created' | 'name';
+type ArtifactView = { sort: ArtifactSort; kind: ArtifactKind | 'all' };
+
+const ARTIFACT_SORTS: readonly ArtifactSort[] = ['updated', 'created', 'name'];
+const ARTIFACT_KINDS: readonly ArtifactKind[] = ['slides', 'sheet', 'doc', 'pdf', 'page', 'canvas'];
+const DEFAULT_ARTIFACT_VIEW: ArtifactView = { sort: 'updated', kind: 'all' };
+const ARTIFACT_VIEW_KEY = 'kortix:rail-artifacts-view:v1';
+
+// One view per browser, shared by the panel's title-row menu and its list; kept in localStorage.
+let artifactView: ArtifactView | null = null;
+const artifactViewListeners = new Set<() => void>();
+
+function readArtifactView(): ArtifactView {
+  if (artifactView) return artifactView;
+  artifactView = DEFAULT_ARTIFACT_VIEW;
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(ARTIFACT_VIEW_KEY) ?? 'null') as Partial<ArtifactView> | null;
+    artifactView = {
+      sort: raw?.sort && ARTIFACT_SORTS.includes(raw.sort) ? raw.sort : 'updated',
+      kind: raw?.kind && ARTIFACT_KINDS.includes(raw.kind as ArtifactKind) ? raw.kind : 'all',
+    };
+  } catch {
+    // Unreadable storage: the default view.
+  }
+  return artifactView;
+}
+
+function setArtifactView(next: Partial<ArtifactView>) {
+  artifactView = { ...readArtifactView(), ...next };
+  try {
+    globalThis.localStorage?.setItem(ARTIFACT_VIEW_KEY, JSON.stringify(artifactView));
+  } catch {
+    // Storage full or blocked: the view still applies until reload.
+  }
+  for (const listener of artifactViewListeners) listener();
+}
+
+function subscribeArtifactView(listener: () => void) {
+  artifactViewListeners.add(listener);
+  return () => void artifactViewListeners.delete(listener);
+}
+
+function useArtifactView(): ArtifactView {
+  return useSyncExternalStore(subscribeArtifactView, readArtifactView, () => DEFAULT_ARTIFACT_VIEW);
+}
+
+function sortArtifacts(list: Artifact[], sort: ArtifactSort): Artifact[] {
+  const sorted = [...list];
+  if (sort === 'name') sorted.sort((a, b) => a.title.localeCompare(b.title));
+  else {
+    const key = sort === 'created' ? 'created_at' : 'updated_at';
+    sorted.sort((a, b) => Date.parse(b[key]) - Date.parse(a[key]));
+  }
+  return sorted;
+}
+
+/** Sort and filter the Artifacts panel in one menu: the order, then the kinds the workspace has. */
+function ArtifactViewMenu({ projectId }: { projectId: string }) {
+  const t = useTranslations('sidebar.iconRail');
+  const tKind = useTranslations('appsList.kind');
+  const view = useArtifactView();
+  const artifacts = useArtifacts(projectId, { scope: 'all' });
+  const present = new Set((artifacts.data ?? []).map(artifactKindOf));
+  const kinds = ARTIFACT_KINDS.filter((kind) => present.has(kind) || view.kind === kind);
+  const label = t('sortFilter');
+  const sortLabel: Record<ArtifactSort, string> = { updated: t('sortUpdated'), created: t('sortCreated'), name: t('sortName') };
+  return (
+    <DropdownMenu>
+      <Hint label={label} side="bottom">
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            type="button"
+            aria-label={label}
+            className={cn(
+              'text-muted-foreground hover:text-foreground data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground relative',
+              view.kind !== 'all' && 'text-foreground',
+            )}
+          >
+            <FunnelSimpleIcon className="size-4" weight={view.kind !== 'all' ? 'fill' : 'regular'} />
+          </Button>
+        </DropdownMenuTrigger>
+      </Hint>
+      <DropdownMenuContent side="bottom" align="end" className="min-w-48">
+        <DropdownMenuLabel>{t('sortHeading')}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={view.sort} onValueChange={(sort) => setArtifactView({ sort: sort as ArtifactSort })}>
+          {ARTIFACT_SORTS.map((sort) => (
+            <DropdownMenuRadioItem key={sort} value={sort}>
+              {sortLabel[sort]}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        {kinds.length > 1 || view.kind !== 'all' ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>{t('kindHeading')}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={view.kind} onValueChange={(kind) => setArtifactView({ kind: kind as ArtifactView['kind'] })}>
+              <DropdownMenuRadioItem value="all">{t('kindAll')}</DropdownMenuRadioItem>
+              {kinds.map((kind) => {
+                const Glyph = KIND_GLYPH[kind];
+                return (
+                  <DropdownMenuRadioItem key={kind} value={kind}>
+                    <Glyph className="size-4" />
+                    {tKind(kind)}
+                  </DropdownMenuRadioItem>
+                );
+              })}
+            </DropdownMenuRadioGroup>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }

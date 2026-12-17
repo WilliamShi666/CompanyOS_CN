@@ -14,7 +14,6 @@ import {
   KeyIcon,
   LightningIcon,
   PlugsConnectedIcon,
-  RobotIcon,
   ShieldCheckIcon,
   SparkleIcon,
   TerminalWindowIcon,
@@ -38,6 +37,7 @@ import {
 } from '@kortix/ui/card';
 import { localizeUiCatalog } from '@kortix/ui/i18n';
 import { DemoContainer, InfoHint, SpecRow } from './spec';
+import { AgentIcon } from '@kortix/ui/icons';
 
 /**
  * Body of the Card section. The `#comp-card` anchor, the heading and the
@@ -362,7 +362,7 @@ export function CardSection() {
         <CardGroup columns={3} separated border="outlined">
           <Card label={tI18nComplete.raw('textb6eb7c48522c')}>
             <CardHeader>
-              <CardMedia icon={RobotIcon} />
+              <CardMedia icon={AgentIcon} />
               <CardTitle>{tI18nComplete.raw('texta35abcd6dac9')}</CardTitle>
               <CardDescription>{tI18nComplete.raw('textc09bd5ffeba2')}</CardDescription>
             </CardHeader>

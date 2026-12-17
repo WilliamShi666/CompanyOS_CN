@@ -18,6 +18,7 @@ import { repositoryAccessFromSessionMetadata } from './session-sandbox-metadata'
 import { hasConfigReleaseCapability } from './session-config-release';
 import { resolveSandboxEnvSnapshot } from './sandbox-env-snapshot';
 import { SANDBOX_SERVICE_PORT, postEnvToDaemon } from './sandbox-env-transport';
+import { fenceEnvSyncRecord } from './env-sync-durable-state';
 
 /**
  * A push target that exists but is not `active` is a control-plane DIVERGENCE,
@@ -414,6 +415,9 @@ export async function pushSessionScopeToSandbox(input: {
       port: SANDBOX_SERVICE_PORT,
       transport: 'http',
     });
+    // The next prompt pushes again whatever this push does: a removed secret
+    // never stays in the box behind a record of the env before it was added.
+    await fenceEnvSyncRecord(input.sessionId);
     await postEnvToDaemon({
       previewUrl: url,
       providerHeaders: headers,

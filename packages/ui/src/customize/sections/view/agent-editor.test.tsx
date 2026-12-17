@@ -36,6 +36,13 @@ describe('behaviorBlock', () => {
     expect(behaviorBlock(served)).toEqual({ secrets: 'all', behavior: { mode: 'primary' } } as never);
   });
 
+  test('the draft carries the tool rules once, as `tool_permissions` (AD93), whichever name the API answered', () => {
+    const both = { behavior: { tool_permissions: { bash: 'ask' }, permission: { bash: 'ask' } } } as never;
+    expect(behaviorBlock(both)).toEqual({ behavior: { tool_permissions: { bash: 'ask' } } } as never);
+    const old = { behavior: { model: 'm', permission: { bash: 'deny' } } } as never;
+    expect(behaviorBlock(old)).toEqual({ behavior: { model: 'm', tool_permissions: { bash: 'deny' } } } as never);
+  });
+
   test('an API that answers only `opencode` still fills `behavior`', () => {
     expect(behaviorBlock({ opencode: { steps: 3 } } as never)).toEqual({ behavior: { steps: 3 } } as never);
   });
@@ -224,7 +231,7 @@ describe('mode pickers use the shared component library', () => {
   test('Tabs stay scoped to grants and enums use Select', () => {
     for (const source of sectionSources) {
       expect(source).not.toContain('@/components/ui/tabs');
-      if (source !== accessFieldsSource) expect(source).toContain("from '../../../primitives/select'");
+      if (source === basicsFieldsSource) expect(source).toContain("from '../../../primitives/select'");
     }
   });
 
@@ -233,10 +240,6 @@ describe('mode pickers use the shared component library', () => {
   test('every inherit-capable picker names its inherit option', () => {
     expect(accessFieldsSource).toContain("raw('texte8cb80e5c5cb')");
     expect(basicsFieldsSource).toContain("raw('text64f405e80a8d')");
-    expect(permissionEditorSource).toContain('inheritLabel');
-    expect(permissionEditorSource).toContain(
-      "inheritLabel={tI18nComplete.raw('text3f72f0385768')}",
-    );
   });
 });
 

@@ -56,10 +56,8 @@ export function runTitleFromBrief(brief: string | null | undefined): string {
 export interface AgentChatOwner {
   chatId: string;
   projectId: string;
-  /** The chat's agent; in a channel, the agent of the run. */
+  /** The chat's agent. */
   agentName: string;
-  /** Set only on a channel's run: the agent it records (a 1:1 run records none). */
-  runAgentName?: string | null;
   /** The person the chat belongs to: every run of it works for them. */
   userId: string;
   /** The chat's session from before threads. */
@@ -86,10 +84,6 @@ export async function agentChatOwnerOfSession(sessionId: string): Promise<AgentC
   const [run] = await db
     .select({
       ...ownerColumns,
-      // A 1:1 keeps its own agent and person; a channel's run carries them (board-channels.ts).
-      agentName: sql<string>`coalesce(${agentChats.agentName}, ${agentChatRuns.agentName}, '')`,
-      userId: sql<string>`coalesce(${agentChats.userId}, ${agentChatRuns.requestedByUserId})`,
-      runAgentName: agentChatRuns.agentName,
       trigger: agentChatRuns.trigger,
       threadRootId: agentChatRuns.threadRootId,
     })
@@ -97,9 +91,9 @@ export async function agentChatOwnerOfSession(sessionId: string): Promise<AgentC
     .innerJoin(agentChats, eq(agentChats.chatId, agentChatRuns.chatId))
     .where(eq(agentChatRuns.sessionId, sessionId))
     .limit(1);
-  if (run) return run;
+  // Only a 1:1 has an agent and a person: a run of a removed channel belongs to no chat.
+  if (run) return run.agentName && run.userId ? { ...run, agentName: run.agentName, userId: run.userId } : null;
   const [chat] = await db.select(ownerColumns).from(agentChats).where(eq(agentChats.currentSessionId, sessionId)).limit(1);
-  // Only a 1:1 has a session of its own.
   if (!chat?.agentName || !chat.userId) return null;
   return { ...chat, agentName: chat.agentName, userId: chat.userId, trigger: null, threadRootId: null };
 }
@@ -139,8 +133,6 @@ export async function recordAgentChatSessionRun(input: {
   title: string;
   /** Set: the session is the worker of this thread (`trigger = 'thread'`). */
   threadRootId?: string | null;
-  /** Set on a channel's thread worker: the agent it runs (a 1:1 run runs the chat's agent). */
-  agentName?: string | null;
 }): Promise<void> {
   await db
     .insert(agentChatRuns)
@@ -150,7 +142,6 @@ export async function recordAgentChatSessionRun(input: {
       trigger: input.threadRootId ? 'thread' : 'chat',
       threadRootId: input.threadRootId ?? null,
       requestedByUserId: input.userId,
-      agentName: input.agentName ?? null,
       title: input.title.slice(0, TITLE_MAX),
     })
     .onConflictDoNothing({ target: agentChatRuns.sessionId })
@@ -197,8 +188,6 @@ export async function recordAgentChatChildRun(input: {
           // Work a thread's worker starts belongs to that thread.
           threadRootId: owner.threadRootId,
           requestedByUserId: owner.userId,
-          // Work a channel's worker starts runs for the same agent.
-          agentName: owner.runAgentName ?? null,
           title: runTitleFromBrief(input.brief),
         })
         .onConflictDoNothing({ target: agentChatRuns.sessionId })

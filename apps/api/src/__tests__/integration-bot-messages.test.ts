@@ -15,12 +15,13 @@
  * - History: oldest first, paged back by `seq` (`before`, `limit`,
  *   `has_more`), filtered by `q`. The person reads the same DM through
  *   `GET /bots/:botId/messages`; B has no chat (`404`).
- * - The turn-end post (`autoPostTurnReply`, the Slack rule): one auto row
- *   with the final text when the agent posted nothing; none when it posted the
- *   same text this turn; one when it posted other text; none for a task
- *   session; one per turn when the end is sent again; one for an aborted or
- *   failed turn that wrote text, also when a computer stop ended it and the
- *   text is read from the stored log.
+ * - Turn end (`settleTurnReply`): a turn that posted gets nothing more, also
+ *   when its last text differs; a turn a person asked for that ended well with
+ *   no post gets its last text once; a turn a platform notice started, a
+ *   failed or stopped one, a task session and an end with no turn id get
+ *   nothing.
+ * - A post with an ```openui block that does not render as written is
+ *   `400 bot_invalid` with the reason, and nothing is stored.
  * - A person prompting through an OAuth token joins the DM; the chat
  *   session's own token does not.
  * - `seq` is strictly increasing with no gap, also under concurrent posts.
@@ -42,7 +43,7 @@ mock.module('../projects/lib/session-last-answer', () => ({
   readLastTurnAnswer: async () => (storedAnswer === null ? null : { id: 'msg_stored', text: storedAnswer, error: null }),
 }));
 
-const { accountMembers, accounts, oauthAccessTokens, oauthClients, projectMembers, projectSessionRuntimeContexts, projectSessions, projects, sessionSandboxes } = await import('@kortix/db');
+const { accountMembers, accounts, oauthAccessTokens, oauthClients, projectMembers, projectSessionRuntimeContexts, projectSessions, projects, sessionLifecycleCommands, sessionSandboxes } = await import('@kortix/db');
 const { agentChatMessages, agentChatTasks, agentChats } = await import('@kortix/db/schema');
 const { and, asc, eq, sql } = await import('drizzle-orm');
 const { app } = await import('../index');
@@ -50,7 +51,7 @@ const { grantBotToPerson } = await import('../projects/lib/agent-bots/grants');
 const { ensureAgentChat } = await import('../projects/lib/agent-bots/chat');
 const { recordAgentChatChildRun } = await import('../projects/lib/agent-bots/runs');
 const { AGENT_CHAT_VERSION_CONTEXT_KEY } = await import('../projects/lib/agent-bots/session-hooks');
-const { autoPostMessageId, autoPostTurnReply, insertPersonMessage, postStoppedTurnReplies } = await import('../projects/lib/agent-bots/messages');
+const { autoPostMessageId, insertPersonMessage, noteStoppedTurns, settleTurnReply } = await import('../projects/lib/agent-bots/messages');
 const { createAccountToken } = await import('../repositories/account-tokens');
 const { hashSecretKey } = await import('../shared/crypto');
 const { db } = await import('../shared/db');
@@ -318,85 +319,95 @@ describe('agent posts', () => {
   });
 });
 
-describe('auto-post at turn end (the Slack rule)', () => {
-  /** A person's prompt opens the turn: the floor of the already-posted check. */
+describe('turn end', () => {
+  /** A person's prompt opens the turn: what the session posts after it belongs to the turn. */
   const openTurn = async (text: string) => expect((await prompt(chatSession, text)).status).toBe(202);
   const autoRows = async () => (await rowsOf()).filter((row) => row.source === 'auto');
+  const end = (turnMessageId: string | null, finalText?: string, status: 'idle' | 'error' = 'idle', sessionId = chatSession) =>
+    settleTurnReply({ sessionId, status, finalText, turnMessageId });
 
-  test('(a) the agent posted nothing: one auto row with the final text; the end sent again writes nothing', async () => {
-    await openTurn('What did we spend on travel?');
-    const before = (await autoRows()).length;
-    const posted = await autoPostTurnReply({ sessionId: chatSession, status: 'idle', finalText: 'Travel: 1,180 EUR in March.', turnMessageId: 'msg_turn_a' });
-    expect(posted).toMatchObject({ message_id: autoPostMessageId(chatSession, 'msg_turn_a'), author: 'agent', source: 'auto', session_id: chatSession, text: 'Travel: 1,180 EUR in March.' });
-    expect(await autoPostTurnReply({ sessionId: chatSession, status: 'idle', finalText: 'Travel: 1,180 EUR in March.', turnMessageId: 'msg_turn_a' })).toBeNull();
-    expect((await autoRows()).length).toBe(before + 1);
-  });
-
-  test('(b) the agent posted the same text this turn: no auto row', async () => {
-    await openTurn('And on software?');
-    const before = (await autoRows()).length;
-    expect((await req('POST', `/sessions/${chatSession}/chat-messages`, keys.chat!, { text: 'Software: 640 EUR.\n' })).status).toBe(201);
-    // Whitespace differs; the text is the same.
-    expect(await autoPostTurnReply({ sessionId: chatSession, status: 'idle', finalText: '  Software:   640 EUR. ', turnMessageId: 'msg_turn_b' })).toBeNull();
-    expect((await autoRows()).length).toBe(before);
-  });
-
-  test('(c) the agent posted other text this turn (an interim post): one auto row with the final text', async () => {
+  test('a turn that posted is answered by its post: its last text is never copied beside it', async () => {
     await openTurn('Compare both months.');
-    const before = (await autoRows()).length;
-    expect((await req('POST', `/sessions/${chatSession}/chat-messages`, keys.chat!, { text: 'Reading both sheets now.' })).status).toBe(201);
-    const posted = await autoPostTurnReply({ sessionId: chatSession, status: 'idle', finalText: 'April is 12% lower than March.', turnMessageId: 'msg_turn_c' });
-    expect(posted?.text).toBe('April is 12% lower than March.');
-    expect((await autoRows()).length).toBe(before + 1);
-  });
-
-  test('the same text posted in an earlier turn does not count for this one', async () => {
-    await openTurn('Software again?');
-    const posted = await autoPostTurnReply({ sessionId: chatSession, status: 'idle', finalText: 'Software: 640 EUR.', turnMessageId: 'msg_turn_e' });
-    expect(posted?.text).toBe('Software: 640 EUR.');
-  });
-
-  test('(d) a task session, an end with no turn id and empty text post nothing', async () => {
     const before = (await rowsOf()).length;
-    expect(await autoPostTurnReply({ sessionId: taskSession, status: 'idle', finalText: 'Task report.', turnMessageId: 'msg_turn_d' })).toBeNull();
-    expect(await autoPostTurnReply({ sessionId: chatSession, status: 'idle', finalText: 'No id.', turnMessageId: null })).toBeNull();
-    expect(await autoPostTurnReply({ sessionId: chatSession, status: 'idle', finalText: '   ', turnMessageId: 'msg_turn_g' })).toBeNull();
-    expect(await autoPostTurnReply({ sessionId: plainSession, status: 'idle', finalText: 'Not a chat.', turnMessageId: 'msg_turn_h' })).toBeNull();
-    expect((await rowsOf()).length).toBe(before);
+    expect((await req('POST', `/sessions/${chatSession}/chat-messages`, keys.chat!, { text: 'April is 12% lower than March.' })).status).toBe(201);
+    // The same answer in other words: what the session wrote for itself.
+    expect(await end('msg_turn_a', 'I compared both sheets and posted the result: April came in 12% under March.')).toBe('April is 12% lower than March.');
+    expect(await end('msg_turn_a')).toBe('April is 12% lower than March.');
+    expect((await rowsOf()).length).toBe(before + 1);
+    expect(await autoRows()).toEqual([]);
   });
 
-  test('(e) an aborted or failed turn that wrote text posts it: the person saw it stream; once per turn', async () => {
-    await openTurn('Total May too.');
-    const before = (await autoRows()).length;
-    const posted = await autoPostTurnReply({ sessionId: chatSession, status: 'error', finalText: 'May so far: 2,300 EUR.', turnMessageId: 'msg_turn_f' });
-    expect(posted).toMatchObject({ message_id: autoPostMessageId(chatSession, 'msg_turn_f'), source: 'auto', text: 'May so far: 2,300 EUR.' });
-    expect(await autoPostTurnReply({ sessionId: chatSession, status: 'error', finalText: 'May so far: 2,300 EUR.', turnMessageId: 'msg_turn_f' })).toBeNull();
-    // A failed turn with no text (and no stored log) posts nothing.
-    expect(await autoPostTurnReply({ sessionId: chatSession, status: 'error', finalText: '', turnMessageId: 'msg_turn_i' })).toBeNull();
-    expect((await autoRows()).length).toBe(before + 1);
+  test('a turn that posted nothing gets its last text once; a re-sent end writes nothing', async () => {
+    await openTurn('What did we spend on travel?');
+    expect(await end('msg_turn_b', 'Travel: 1,180 EUR in March.')).toBe('Travel: 1,180 EUR in March.');
+    expect(await end('msg_turn_b', 'Travel: 1,180 EUR in March.')).toBe('Travel: 1,180 EUR in March.');
+    expect((await autoRows()).map((row) => [row.messageId, row.author, row.sessionId, row.text])).toEqual([
+      [autoPostMessageId(chatSession, 'msg_turn_b'), 'agent', chatSession, 'Travel: 1,180 EUR in March.'],
+    ]);
   });
 
-  test('(f) a turn a computer stop ended posts the text it wrote, read from the stored log; once, whichever end comes first', async () => {
-    await openTurn('List three carriers.');
-    const before = (await autoRows()).length;
-    const turn = { token: 'tok_stop', state: 'active', runtimeSessionId: 'ses_stop', messageId: 'msg_turn_stop', startedAtMs: 1 };
-    const metadata = { activeTurns: { tok_stop: turn, tok_none: { ...turn, token: 'tok_none', messageId: undefined } } };
-    storedAnswer = '1. North Haul\n2. Blue Lane';
+  test('a post of an earlier turn does not answer this one; the text comes from the stored log when the end carries none', async () => {
+    await openTurn('And on software?');
+    storedAnswer = 'Software: 640 EUR.';
     try {
-      await postStoppedTurnReplies(chatSession, metadata);
-      await postStoppedTurnReplies(chatSession, metadata);
-      // The abort's own end frame, when it still arrives, is the same row.
-      expect(await autoPostTurnReply({ sessionId: chatSession, status: 'error', turnMessageId: 'msg_turn_stop' })).toBeNull();
+      expect(await end('msg_turn_c')).toBe('Software: 640 EUR.');
     } finally {
       storedAnswer = null;
     }
-    const rows = await autoRows();
-    expect(rows.length).toBe(before + 1);
-    expect(rows.at(-1)).toMatchObject({ messageId: autoPostMessageId(chatSession, 'msg_turn_stop'), text: '1. North Haul\n2. Blue Lane' });
-    // No open turn, or no stored text: nothing.
-    await postStoppedTurnReplies(chatSession, {});
-    await postStoppedTurnReplies(chatSession, { activeTurns: { tok_x: { ...turn, token: 'tok_x', messageId: 'msg_turn_empty' } } });
-    expect((await autoRows()).length).toBe(before + 1);
+    expect((await autoRows()).length).toBe(2);
+  });
+
+  test('a turn a report started may end with nothing to say; one a reminder or a finished sign-in started owes its answer', async () => {
+    await openTurn('Keep going.');
+    const before = (await autoRows()).length;
+    const turnOf = async (source: string, messageId: string) =>
+      db.insert(sessionLifecycleCommands).values({
+        commandType: 'continue_session', source, status: 'succeeded', projectId: PROJECT, accountId: ACCOUNT, sessionId: chatSession, actorUserId: A,
+        idempotencyKey: `test:${messageId}`, payload: { wireMessageId: messageId },
+      });
+    await turnOf('system:peer-message', 'msg_turn_notice');
+    expect(await end('msg_turn_notice', 'The other sheet is still running, nothing to report.')).toBeNull();
+    expect((await autoRows()).length).toBe(before);
+    await turnOf('trigger:reminder', 'msg_turn_reminder');
+    expect(await end('msg_turn_reminder', 'Call the vendor.')).toBe('Call the vendor.');
+    await openTurn('Read my inbox.');
+    await turnOf('system:connector-connected', 'msg_turn_connected');
+    expect(await end('msg_turn_connected', 'Two new invoices.')).toBe('Two new invoices.');
+    expect((await autoRows()).length).toBe(before + 2);
+  });
+
+  test('a failed or stopped turn posts no half answer; a task session, an end with no turn id and empty text post nothing', async () => {
+    await openTurn('Total May too.');
+    const before = (await rowsOf()).length;
+    storedAnswer = 'May so far: 2,300';
+    try {
+      expect(await end('msg_turn_d', 'May so far: 2,300', 'error')).toBeNull();
+      const turn = { token: 'tok_stop', state: 'active', runtimeSessionId: 'ses_stop', messageId: 'msg_turn_d', startedAtMs: 1 };
+      await noteStoppedTurns(chatSession, { activeTurns: { tok_stop: turn } });
+    } finally {
+      storedAnswer = null;
+    }
+    expect(await end('msg_turn_e', 'Task report.', 'idle', taskSession)).toBeNull();
+    expect(await end(null, 'No id.')).toBeNull();
+    expect(await end('msg_turn_f', '   ')).toBeNull();
+    expect(await end('msg_turn_g', 'Not a chat.', 'idle', plainSession)).toBeNull();
+    expect((await rowsOf()).length).toBe(before);
+  });
+});
+
+describe('a post with generative UI', () => {
+  const LINE = 'Software is the larger share: 640 of 820 EUR.';
+  const chart = (code: string) => `${LINE}\n\n\`\`\`openui\n${code}\n\`\`\``;
+
+  test('a block that renders is stored as written; one that does not is 400 with the reason, and nothing is stored', async () => {
+    const good = chart('root = BarChart(["Software", "Travel"], [s], "the March sheet", "EUR")\ns = Series("Spend", [640, 180])');
+    const posted = await req('POST', `/sessions/${chatSession}/chat-messages`, keys.chat!, { text: good });
+    expect([posted.status, posted.body.message?.text]).toEqual([201, good]);
+    const before = (await rowsOf()).length;
+    const refused = await req('POST', `/sessions/${chatSession}/chat-messages`, keys.chat!, { text: chart('root = Dashboard("Spend")') });
+    expect([refused.status, refused.body.code]).toEqual([400, 'bot_invalid']);
+    expect(refused.body.error).toContain('Dashboard');
+    expect((await rowsOf()).length).toBe(before);
   });
 });
 
@@ -414,7 +425,7 @@ describe('history', () => {
     expect(fromTask.body).toMatchObject({ has_more: false });
     expect(fromTask.body.messages).toHaveLength(all.length);
     const search = await req('GET', `/sessions/${chatSession}/chat-messages?q=${encodeURIComponent('SOFTWARE')}`, keys.chat!);
-    expect(search.body.messages.map((m: { text: string }) => m.text)).toEqual(['And on software?', 'Software: 640 EUR.', 'Software again?', 'Software: 640 EUR.']);
+    expect(search.body.messages.map((m: { text: string }) => m.text)).toEqual(['And on software?', 'Software: 640 EUR.', expect.stringContaining('Software is the larger share')]);
     // `%` is a character, not a wildcard.
     const percent = await req('GET', `/sessions/${chatSession}/chat-messages?q=${encodeURIComponent('12%')}`, keys.chat!);
     expect(percent.body.messages.map((m: { text: string }) => m.text)).toEqual(['April is 12% lower than March.']);
@@ -519,23 +530,6 @@ describe('security review', () => {
     });
     expect(posted.status).toBe(201);
     expect(posted.body.message.files.map((file: { path: string }) => file.path)).toEqual(['/workspace/out/report.md', '/drives/agent/notes.md']);
-  });
-
-  test('a stop whose log still ends on the previous turn posts nothing: that answer is in the chat already', async () => {
-    const autoRows = async () => (await rowsOf()).filter((row) => row.source === 'auto');
-    expect((await prompt(chatSession, 'Which carrier is cheapest?')).status).toBe(202);
-    expect(await autoPostTurnReply({ sessionId: chatSession, status: 'idle', finalText: 'North Haul is cheapest.', turnMessageId: 'msg_turn_prev' })).not.toBeNull();
-    expect((await prompt(chatSession, 'And the fastest?')).status).toBe(202);
-    const before = (await autoRows()).length;
-    // The stopped turn's prompt is not in the stored log yet: the log's last answer is the previous turn's.
-    storedAnswer = 'North Haul is cheapest.';
-    try {
-      const turn = { token: 'tok_prev', state: 'active', runtimeSessionId: 'ses_prev', messageId: 'msg_turn_next', startedAtMs: 1 };
-      await postStoppedTurnReplies(chatSession, { activeTurns: { tok_prev: turn } });
-    } finally {
-      storedAnswer = null;
-    }
-    expect((await autoRows()).length).toBe(before);
   });
 
   test("a retried prompt id writes the queued text to the chat, never the retry's own body", async () => {

@@ -40,7 +40,7 @@ agents:
     primary: true
     model: kortix/glm-5.3-flash
     prompt_file: agents/assistant.md
-    permission:
+    tool_permissions:
       bash:
         "*": allow
         "git push *": ask
@@ -56,7 +56,7 @@ agents:
   researcher:
     description: Looks up an account's history.
     prompt: You research accounts. Never edit files.
-    permission:
+    tool_permissions:
       edit: deny
     tools:
       exclude: [lookup_order]

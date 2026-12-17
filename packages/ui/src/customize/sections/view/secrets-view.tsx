@@ -87,6 +87,7 @@ import { errorToast, infoToast, successToast, warningToast } from '../../../prim
 import { EmptyState } from '../../../primitives/empty-state';
 import { ErrorState } from '../../../primitives/error-state';
 import { CapabilityPageShell } from '../../shared/capability-page-shell';
+import { ListRowsSkeleton, useLoadReveal } from '../../shared/capability-skeleton';
 import { VaultPointer } from '../vault-items';
 import {
   type AgentGrant,
@@ -331,6 +332,7 @@ export function SecretsView({
 
   /** The list resolved. Neither header control means anything before it does. */
   const showContent = !secretsQuery.isLoading && !secretsQuery.isError;
+  const reveal = useLoadReveal(secretsQuery.isLoading);
   // The search only renders over a non-empty list; focus it once it does.
   const searchRef = useRef<HTMLInputElement>(null);
   useSlashFocus(searchRef, showContent && allRows.length > 0);
@@ -396,10 +398,8 @@ export function SecretsView({
       <div className="space-y-4">
         {agentGrant ? null : <VaultPointer projectId={projectId} connectors={connectorsQuery.data?.connectors} />}
         {secretsQuery.isLoading ? (
-          <div className="space-y-1">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <Skeleton key={i} className="h-10 rounded-lg" />
-            ))}
+          <div aria-busy>
+            <ListRowsSkeleton />
           </div>
         ) : secretsQuery.isError ? (
           <ErrorState
@@ -417,7 +417,7 @@ export function SecretsView({
             }
           />
         ) : (
-          <>
+          <div className={cn('space-y-4', reveal)}>
             {missingRequired.length > 0 && (
               <BannerAlert variant="warning" ><BannerAlertMedia>{<DangerTriangleSolid weight="fill" />}</BannerAlertMedia><BannerAlertTitle>{tI18nComplete('text10d33709a797', {
                   value0: missingRequired.length,
@@ -490,8 +490,7 @@ export function SecretsView({
                 </TableBody>
               </Table>
             )}
-
-          </>
+          </div>
         )}
       </div>
       <ConfirmDialog

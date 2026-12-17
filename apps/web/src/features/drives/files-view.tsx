@@ -3,7 +3,8 @@
 import { Button } from '@kortix/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@kortix/ui/popover';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@kortix/ui/sheet';
-import { Skeleton } from '@kortix/ui/skeleton';
+import { useLoadReveal } from '@kortix/ui/load-reveal';
+import { DriveSkeleton } from '@kortix/ui/workspace/layout/drive-skeleton';
 import {
   createFilesStore,
   type FilesStoreApi,
@@ -53,7 +54,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useDebounce } from '@kortix/ui';
+import { cn, useDebounce } from '@kortix/ui';
 import { type ComponentType, type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { DriveConflictsBar } from './drive-conflicts-bar';
@@ -101,15 +102,13 @@ export function FilesView({ projectId }: { projectId: string }) {
   }, [off, projectId, router]);
 
   let body: ReactNode;
+  const loading = availability.isLoading || (availability.enabled && drive.isLoading);
+  const reveal = useLoadReveal(loading);
   // Loading and error have no action row, so the sidebar opener floats over
   // them: on a phone it is the only way out of this page.
-  if (availability.isLoading || (availability.enabled && drive.isLoading)) {
-    body = (
-      <div className="space-y-2 p-4 pt-12">
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-40 w-full" />
-      </div>
-    );
+  if (loading) {
+    // The route boundary draws the same shape (`drive/loading.tsx`).
+    body = <DriveSkeleton />;
   } else if (!availability.enabled) {
     body = null;
   } else if (drive.isError || !drive.data) {
@@ -125,7 +124,12 @@ export function FilesView({ projectId }: { projectId: string }) {
       />
     );
   } else {
-    body = <FilesBrowser key={drive.data.driveId} drive={drive.data} projectId={projectId} />;
+    body = (
+      // Fades in once, when it replaces the skeleton on the first load.
+      <div className={cn('flex min-h-0 flex-1 flex-col', reveal)}>
+        <FilesBrowser key={drive.data.driveId} drive={drive.data} projectId={projectId} />
+      </div>
+    );
   }
 
   // The browser draws its own opener in its action row.

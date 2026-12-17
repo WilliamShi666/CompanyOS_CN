@@ -1,12 +1,14 @@
 // Which of a person's own files a session's agent sees (Drive-style Access
-// Plan A5.5, decisions AD12, AD24, AD25). Pure, so the rules are tested
+// Plan A5.5, decisions AD24, AD25, AD84). Pure, so the rules are tested
 // without a database.
 //
-// With `path_access` on, a session a person starts for themselves sees their
-// own folder (`/Users/<name>`, AD12). The person may narrow that to some of
-// its files and folders (AD24): the session's file scope. It narrows only the
-// person's own folder, never the agent's own view: a folder shared with the
-// agent stays mounted, whatever the scope says.
+// With `path_access` on, a session a person starts with an agent sees the
+// agent's view, and of the person's own folder (`/Users/<name>`) only what the
+// person adds (AD84, superseding AD12): none of it by default, all of it, or
+// some of its files and folders (AD24): the session's file scope. My Kortix
+// acts as its person and sees the whole folder by default. The scope narrows
+// only the person's own folder, never the agent's own view: a folder shared
+// with the agent stays mounted, whatever the scope says.
 //
 // - Unset (no `file_scope` in the session's metadata): the whole own folder.
 // - A list: only those paths, relative to the own folder. A picked folder
@@ -31,9 +33,24 @@ export const FILE_SCOPE_METADATA_KEY = 'file_scope';
 
 /**
  * Where the scope came from: the create's own `file_scope`, the person's saved
- * default for the agent, or the session that started this one (`parent`).
+ * default for the agent, the session that started this one (`parent`), or
+ * the rule for a create that chose nothing (`agent_view`, AD84: the agent's
+ * view only, none of the person's files).
  */
-export type FileScopeSource = 'session' | 'default' | 'parent';
+export type FileScopeSource = 'session' | 'default' | 'parent' | 'agent_view';
+
+/**
+ * Session metadata without a rule-made scope (`from: 'agent_view'`, AD84):
+ * the create of a session that named no agent stores it before the agent is
+ * known, and a session whose agent resolves to My Kortix sees the whole
+ * folder, as its person does. A scope anyone chose stays.
+ */
+export function withoutAgentViewScope<T extends Record<string, unknown>>(metadata: T | undefined): T | undefined {
+  const raw = metadata?.[FILE_SCOPE_METADATA_KEY];
+  if (!raw || typeof raw !== 'object' || (raw as Record<string, unknown>).from !== 'agent_view') return metadata;
+  const { [FILE_SCOPE_METADATA_KEY]: _rule, ...rest } = metadata!;
+  return rest as T;
+}
 
 /** The stored shape: `paths` relative to the own folder, normalized and sorted. */
 export interface StoredFileScope {

@@ -3,6 +3,7 @@
 import { appLink } from './app-links';
 import { AppLinkHoverCard } from './app-link-hover-card';
 import { ArtifactLink, isArtifactLink } from './artifact-link';
+import { SESSION_LINK_CLASS, SessionLink, isSessionLink } from './session-link';
 import { Github } from '../internal/icons/github';
 import { SlackLogoIcon } from '@phosphor-icons/react';
 import { LinearMark, FigmaMark, NotionMark, GoogleDocsMark, GoogleSheetsMark, GoogleSlidesMark } from './app-link-icons';
@@ -189,6 +190,15 @@ export function MarkdownLink({ href, children }: { href?: string; children?: Rea
       )}
     </ArtifactLink>;
   }
+  if (variant !== 'document' && href && isSessionLink(href)) {
+    return <SessionLink href={href} raw={bareLinkText(children) === href}>
+      {(label, lead) => (
+        <PlainMarkdownLink href={href} lead={lead} linkClass={lead === undefined ? undefined : SESSION_LINK_CLASS}>
+          {label ?? children}
+        </PlainMarkdownLink>
+      )}
+    </SessionLink>;
+  }
   return <PlainMarkdownLink href={href}>{children}</PlainMarkdownLink>;
 }
 
@@ -196,12 +206,15 @@ function PlainMarkdownLink({
   href,
   children,
   lead,
+  linkClass,
   ...anchorProps
 }: {
   href?: string;
   children?: React.ReactNode;
   /** A Kortix mark before the label (an artifact's kind glyph): an app link's shape. `null` keeps its slot empty. */
   lead?: React.ReactNode;
+  /** The anchor's class in place of the link ink (a session link). */
+  linkClass?: string;
 } & React.ComponentPropsWithRef<'a'>) {
   const tAppLink = useTranslations('markdownAppLinks');
   const Link = useUiLink();
@@ -317,7 +330,7 @@ function PlainMarkdownLink({
       {split ? split[1] : label}
     </>
   ) : children;
-  const anchorClass = (presentation && Mark) || lead !== undefined ? APP_LINK_CLASS : LINK_CLASS;
+  const anchorClass = linkClass ?? ((presentation && Mark) || lead !== undefined ? APP_LINK_CLASS : LINK_CLASS);
   const isHash = resolvedHref.startsWith('#');
   const isExternal = !isInternalUrl(resolvedHref);
   // A sandbox address under a host preview resolver: the proxied href would

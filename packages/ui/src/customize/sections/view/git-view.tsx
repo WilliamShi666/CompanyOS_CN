@@ -27,7 +27,6 @@ import { Badge } from '../../../primitives/badge';
 import { SETTINGS_ROW_GROUP_CLASS, SettingsRow, SettingsRowGroup } from '../../../primitives/settings-row';
 import { SettingsSubsectionHeader } from '../../../primitives/settings-subsection-header';
 import { Switch } from '../../../primitives/switch';
-import { Skeleton } from '../../../primitives/skeleton';
 import { TRIGGER_CARET_CLASS, TRIGGER_ICON_SIZE, triggerVariants } from '../../../primitives/trigger-variants';
 import { errorToast, infoToast, successToast } from '../../../primitives/toast';
 import { Github as GithubIcon } from '../../../internal/icons/github';
@@ -49,6 +48,7 @@ import { PROVIDER_LABEL, availableGitProviders } from '../../../workspace/git/gi
 import { useGitHostingProviders } from '../../../workspace/git/git-destination-fields';
 import { MigrateGitDialog } from '../../../workspace/git/migrate-git-dialog';
 import { cn } from '../../../internal/lib/utils';
+import { SectionBodySkeleton, useLoadReveal } from '../../shared/capability-skeleton';
 import {
   getProjectDetail,
   inviteRepoCollaborator,
@@ -1130,6 +1130,7 @@ export function GitView({ projectId }: { projectId: string }) {
   // its `default_branch`/`manifest_path` from this SAME query rather than firing
   // a second project fetch.
   const project = detail.data?.project;
+  const reveal = useLoadReveal(detail.isLoading);
   // Two leaves, one roundtrip. This used to be a single `project.write` probe
   // reused for BOTH the repository settings and the collaborator invite — but
   // the invite route asserts `project.members.manage`
@@ -1168,9 +1169,8 @@ export function GitView({ projectId }: { projectId: string }) {
           title (`project-settings-page.tsx`). */}
 
       {detail.isLoading ? (
-        <div className="space-y-5">
-          <Skeleton className="h-44 rounded-lg" />
-          <Skeleton className="h-56 rounded-lg" />
+        <div aria-busy>
+          <SectionBodySkeleton shape="form" />
         </div>
       ) : null}
 
@@ -1189,7 +1189,7 @@ export function GitView({ projectId }: { projectId: string }) {
       ) : null}
 
       {project ? (
-        <>
+        <div className={cn('space-y-8', reveal)}>
           <RepositoryGroup
             project={project}
             connection={detail.data?.git_connection}
@@ -1211,7 +1211,7 @@ export function GitView({ projectId }: { projectId: string }) {
           {/* Plain `git` is the alternative to the Kortix command line, so it
               follows the supported path instead of interrupting it. */}
           <OwnGitClient project={project as ProjectWithOrigin} />
-        </>
+        </div>
       ) : null}
     </div>
   );

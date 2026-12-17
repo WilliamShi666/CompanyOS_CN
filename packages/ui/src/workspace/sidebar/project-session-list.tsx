@@ -150,7 +150,6 @@ import {
   PlusIcon,
   PushPinIcon,
   PushPinSlashIcon,
-  RobotIcon,
   FolderSimpleIcon as MetaFolder,
   GitForkIcon,
   PencilSimpleIcon,
@@ -168,6 +167,7 @@ import { createPortal } from 'react-dom';
 import { useSessionListActions } from '../../session/actions/use-session-list-actions';
 import { CaretRightSolidIcon } from '../../icons/caret-right-solid';
 import { useMountAfterOpen } from '../../hooks/use-lazy-dialog';
+import { AgentIcon } from '../../icons';
 
 interface ProjectSessionListProps {
   /** The spaces are drawn elsewhere (the icon rail, `sidebar_rail`): no Spaces block here. */
@@ -1123,12 +1123,17 @@ function SessionListHeader({
         />
       )}
       <DropdownMenuTrigger asChild>
+        {/* In the panel's title row: the same ghost `icon` button as the other panels' title actions. */}
         <Button
           variant="ghost"
-          size="icon-xs"
+          size={filterSlot ? 'icon' : 'icon-xs'}
           type="button"
           aria-label={t('sessionViewOptions')}
-          className={filterSlot ? SESSION_MENU_TRIGGER_CLASS : controlClass}
+          className={
+            filterSlot
+              ? 'text-muted-foreground hover:text-foreground data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground'
+              : controlClass
+          }
         >
           <FunnelSimpleIcon className="size-4" />
         </Button>
@@ -2159,7 +2164,7 @@ function ProjectSubsessionRow({
           {/* The sub-agent mark, the same glyph its hover card names. A
               runtime sub-session carries no status and no agent identity, so
               the mark never changes. */}
-          <RobotIcon aria-hidden className="text-muted-foreground size-4 shrink-0" />
+          <AgentIcon aria-hidden className="text-muted-foreground size-4 shrink-0" />
           <span className={cn('flex-1 truncate', isActive && 'font-medium')}>{title}</span>
           {relative && <span className={SESSION_RELATIVE_TIME_CLASS}>{relative}</span>}
         </div>

@@ -1,39 +1,24 @@
-Review as the workspace home, risk-rated merges, and desktop tabs for everyone
+New workspaces open on their setup again, one Allow / Ask / Block control for agent tools, and clearer two-factor codes
 
 ### New
-- Review is the workspace home. Every workspace opens on Review, and Review leads the sidebar. You go through what agents made one change at a time: ↑ ↓ and ← → step between changes, a searchable list opens as a side pane, and one filter narrows by risk, state and output type (PDF, document, sheet, slides, web page, image, video, code, config). (#13410, #14616)
-- Each change is rated low, medium or high risk, and the chip says why ("Changes an agent's instructions"). A merge asks first only when a change is high risk or not rated yet. The Low risk section merges every low-risk, clean change in one click, and a merge can be undone. (#13410, #14616)
-- Review shows what the agent made before the diff. A click opens a PDF, Word, PowerPoint, Excel, CSV, HTML or image output full screen, on web and on mobile. (#13410)
-- Ask for changes keeps the notes you pinned on a sheet cell or a PDF page, and the agent gets each note with the request. (#14605)
-- Desktop tabs are on for everyone. Turn them off on your device in Settings › Preferences › Tabs. (#14613)
+- Agent tool permissions, connector rules and workspace rules use one Allow / Ask / Block control. In an agent file the key `permission` is now `tool_permissions`. A file with the old key loads and works as before, with a warning, and `kortix validate --fix` renames it. Stored values do not change. (#14663)
 
 ### Improved
-- On mobile, a right swipe on a high-risk change asks before it merges. (#14605, #14616)
-- Forking a long session reaches its first reply faster: 1.3 s instead of 3.3 s in our test. (#14594)
-- `kortix` commands inside a session start faster: inspecting and calling a connector takes 141 ms instead of 465 ms. (#14591)
-- `kortix plan` returns as soon as its work is done, without a ten-second pause. (#14588)
-- Repeat connector calls in a workspace skip a redundant provider request. (#14581)
-- A live session log reads only the thread you selected. (#14595)
-- The cookie notice offers Customise and Accept All; Reject All is in Customise. It shows only in the EEA, the UK and Switzerland, and the privacy policy says so. (#14618, #14623, #14619)
+- The two-factor code boxes are larger and readable in both themes, and the sign-in check accepts a code pasted with a space or a dash. (#14654)
+- Agents, copy and download use Kortix's own icons. (#14651)
 
 ### Fixed
-- Saving a session's access shows progress. When the result is unknown, it asks you to reload and check, and it never saves twice. The message is translated. (#14609, #14617)
-- Sessions an agent runs on its own can use the workspace's shared Codex account again. (#14599)
-- Many automation run lists open at once no longer slow down every other request. (#14614)
-- A Files folder keeps a manager when the owner who took it over also leaves. (#14603)
-- Deleting an account empties its session files on storage that keeps real folders. (#14607)
+- A new workspace opens on its setup and trial card again, not on Review. (#14677)
 
 ### Security
-- An agent reads shared config files only when its own rules allow it to read files. (#14600)
-- `semver` 7.8.6 and 6.3.2 fix a ReDoS advisory in version range parsing (GHSA-rfgr-cjwv-66j6). (#14625)
-- Review reads an agent's "What changed" lines in linear time, so a crafted line cannot stall the page on web or mobile. (#14630)
+- `vite` 7.3.8 and 8.3.8 fix a critical advisory in the development server (GHSA-p4f5-76q4-ffq7). (#14684)
 
 ### Internal
-- Behind the `kortix_v2_ux` flag, off by default (it replaces `kortix_bot`): Slack-style Channels, artifact cards on Agent replies, each Agent chat message in its own thread, and Agent settings in three short groups. (#14620, #14596, #14597)
-- Drive-style access behind the `config_volume` and `path_access` flags, off by default: it comes with the config volume, the workspace config is one /Config folder in Files, and the starter skill puts a new agent in its own file. (#14602, #14622, #14604, #14608)
-- The Library flag and page are removed. Apps and Artifacts keep their own pages. (#14612)
-- Prod API and gateway outages page the on-call engineer through Better Stack. (#14621)
-- TestFlight builds once a day, only when the app changed. (#14598)
-- The contract tests follow the changes above, and new API flows cover the review policy, risk and reply routes. (#14624, #14625)
-- A channel's failure streak opens once, even when two messages fail in the same millisecond. (#14626)
-- Learnings entries, and the prod env file's database password. (#14615, #14610)
+- Behind the `kortix_v2_ux` flag, off by default: you can keep sending to an Agent while it works (5 run at once, the rest wait and start by themselves), its results open beside the chat, the Agent answers with its own post instead of a copy of its session text, the Agent page gets tabs, a model picker and loading skeletons, the sidebar shows every page, New agent opens the standard dialog, and Channels are removed. (#14640, #14647, #14655, #14646)
+- Behind the `sidebar_rail` flag, off by default: a short icon rail with pins, and an Artifacts panel that sorts and filters. (#14651)
+- Behind the `path_access` flag, off by default: each connector, trigger and other resource lives in its own config file, a change that drops an old-layout file or agent asks for rights on it, and a person picks their own files and secrets in the session settings. The session menu reads "Use the agent default" for everyone. A migration lets a saved file default mean "all your files". (#14664, #14682, #14667)
+- An A/B test of a "Name your workspace" step before the trial card, off until it launches, and a forced test arm that works on every host. (#14678, #14681)
+- The CI frontend build no longer runs out of memory, and the merge and revert test suites no longer deadlock in their cleanup. (#14636, #14632)
+- Learnings entries and the Drive-style access decision records. (#14629, #14637, #14679, #14660)
+- The release checks follow the changes above, and an App icon test no longer fails in 1 of 64 time windows. (#14684)
+- The SDK's board channel functions reject as retired instead of calling the routes #14640 removed. (#14686)

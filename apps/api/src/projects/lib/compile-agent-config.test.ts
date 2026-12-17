@@ -103,7 +103,8 @@ describe('AgentBehaviorConfigSchema (the agent editor\'s behavior half)', () => 
   test('every field but `prompt` is an agent block key, so a save never writes a key the manifest refuses', () => {
     const schemaKeys = Object.keys(AgentBehaviorConfigSchema.shape);
     expect(schemaKeys).toContain('prompt');
-    expect(schemaKeys.filter((key) => key !== 'prompt' && !(AGENT_BLOCK_KEYS_V3 as readonly string[]).includes(key))).toEqual([]);
+    // `permission` is the old name of `tool_permissions` (AD93): accepted, and written as `tool_permissions`.
+    expect(schemaKeys.filter((key) => key !== 'prompt' && !(AGENT_BLOCK_KEYS_V3 as readonly string[]).includes(key))).toEqual(['permission']);
   });
 });
 
@@ -119,6 +120,21 @@ describe('a broken part of kortix.yaml is turned off, never fatal', () => {
     expect(set.agent.lead!.prompt).toBe('Lead.');
     expect(set.agent.broken).toEqual({ disable: true });
     expect(set.manifest_issues?.[0]).toMatchObject({ path: 'agents.broken.temperature', severity: 'error', line: 7 });
+  });
+
+  test('AD93: `permission` beside `tool_permissions` with different rules turns that agent off; equal rules compile', () => {
+    const file = (old: string) =>
+      `default_agent: lead\nagents:\n  lead:\n    prompt: Lead.\n  both:\n    prompt: Both.\n    permission: { bash: ${old} }\n    tool_permissions: { bash: ask }\n`;
+    const compile = (text: string) => {
+      const { parsed, issues } = validateManifest(text);
+      return compileAgentConfig(usableManifest(parsed, issues), {}, [...issues]);
+    };
+    const conflict = compile(file('deny'));
+    expect(conflict.agent.both).toEqual({ disable: true });
+    expect(conflict.manifest_issues?.[0]).toMatchObject({ path: 'agents.both.permission', severity: 'error' });
+    expect(conflict.agent.lead!.prompt).toBe('Lead.');
+    const same = compile(file('ask'));
+    expect(permissionAction(same.agent.both!.permission, 'bash', 'ls')).toBe('ask');
   });
 
   test('a missing prompt file turns its agent off and names the file; a selected agent without it throws', () => {
@@ -362,7 +378,7 @@ describe('a compiled config over 128 KiB', () => {
     const agents: Record<string, unknown> = { lead: { mode: 'primary', prompt: 'Lead.' }, admin: { mode: 'primary', prompt: 'Admin.' } };
     const files: Record<string, string> = {};
     for (let i = 0; i < 15; i++) {
-      agents[`worker-${i}`] = { mode: 'subagent', model: 'kortix/test-model', variant: 'high', permission: 'allow', prompt_file: `agents/worker-${i}.md` };
+      agents[`worker-${i}`] = { mode: 'subagent', model: 'kortix/test-model', variant: 'high', tool_permissions: 'allow', prompt_file: `agents/worker-${i}.md` };
       files[`agents/worker-${i}.md`] = prose(i);
     }
     const compiled = JSON.stringify(compileAgentConfig({ default_agent: 'lead', agents }, files));
@@ -376,7 +392,7 @@ describe('a compiled config over 128 KiB', () => {
     // The set also compiles OpenCode's build/plan/general/explore as `disable: true` entries.
     expect(Object.keys(delivered.agent).filter((name) => !delivered.agent[name].disable)).toHaveLength(17);
     expect(delivered.agent['worker-14']).toMatchObject({ mode: 'all', model: 'kortix/test-model', variant: 'high', prompt: prose(14) });
-    // `permission: allow` compiles to explicit rules; the omitted skills grant denies skill. No `task` rule: calls are the API's.
+    // `tool_permissions: allow` compiles to explicit rules; the omitted skills grant denies skill. No `task` rule: calls are the API's.
     expect(delivered.agent['worker-14'].permission).toMatchObject({ bash: 'allow', edit: 'allow', skill: 'deny' });
     expect(delivered.agent['worker-14'].permission.task).not.toBe('deny');
   });
@@ -401,9 +417,9 @@ describe('agent tools', () => {
     expect(config.agent.unset!.tools).toBeUndefined();
   });
 
-  test('"*", ["*"] and ALL compile exactly like `all`: every tool; `permission: all` / "*" is allow', () => {
+  test('"*", ["*"] and ALL compile exactly like `all`: every tool; `tool_permissions: all` / "*" is allow', () => {
     const yaml = (tools: string, permission: string) =>
-      `default_agent: a\nskills:\n  review: skills/review\nagents:\n  a:\n    prompt: x\n    permission: ${permission}\n    tools: ${tools}\n    skills: ${tools}\n`;
+      `default_agent: a\nskills:\n  review: skills/review\nagents:\n  a:\n    prompt: x\n    tool_permissions: ${permission}\n    tools: ${tools}\n    skills: ${tools}\n`;
     const reference = compileAgentConfig(parseManifestText(yaml('all', 'allow'))).agent.a!;
     expect(reference.tools).toBeUndefined();
     for (const [tools, permission] of [['"*"', 'all'], ['["*"]', '"*"'], ['ALL', 'ALL'], ['[bash, "*"]', 'allow']] as const) {
@@ -419,7 +435,7 @@ describe('agent tools', () => {
 
   test('a per-tool rule and a pattern action of all / "*" compile to allow', () => {
     const permission = compileAgentConfig(
-      parseManifestText('default_agent: a\nagents:\n  a:\n    prompt: x\n    tools: "*"\n    permission:\n      bash: all\n      edit:\n        "*": "*"\n        "secret/*": deny\n'),
+      parseManifestText('default_agent: a\nagents:\n  a:\n    prompt: x\n    tools: "*"\n    tool_permissions:\n      bash: all\n      edit:\n        "*": "*"\n        "secret/*": deny\n'),
     ).agent.a!.permission as Record<string, unknown>;
     expect(permission.bash).toBe('allow');
     expect(permission.edit).toEqual({ '*': 'allow', 'secret/*': 'deny' });
@@ -458,7 +474,7 @@ describe('project tools', () => {
 
 describe('compileAgentConfig — a denied bash/edit also denies the tools that do the same job', () => {
   const compileNoEdit = (permission: Record<string, unknown>) =>
-    compileAgentConfig({ default_agent: 'kortix', agents: { kortix: { prompt: 'x' }, 'no-edit': { prompt: 'body', permission } } }).agent['no-edit']!
+    compileAgentConfig({ default_agent: 'kortix', agents: { kortix: { prompt: 'x' }, 'no-edit': { prompt: 'body', tool_permissions: permission } } }).agent['no-edit']!
       .permission as Record<string, unknown>;
 
   test('bash: deny and edit: deny deny pty_* and memory', () => {
@@ -515,7 +531,7 @@ agents:
   researcher:
     mode: subagent
     prompt_file: prompts/researcher.md
-    permission:
+    tool_permissions:
       edit: deny
     skills: [triage, kortix-system]
     commands: [summarize]
@@ -523,7 +539,7 @@ agents:
   quiet:
     mode: subagent
     prompt: Quiet.
-    permission: deny
+    tool_permissions: deny
   off:
     mode: subagent
     prompt: Off.
@@ -724,15 +740,27 @@ describe('compileAgentConfig — the most specific rule wins on OpenCode, whatev
   });
 
   test('a bash map with `*` last keeps its specific rule', () => {
-    const set = wire(compileAgentConfig({ default_agent: 'a', agents: { a: { prompt: 'x', permission: { bash: { 'git push *': 'ask', '*': 'allow' } } } } }));
+    const set = wire(compileAgentConfig({ default_agent: 'a', agents: { a: { prompt: 'x', tool_permissions: { bash: { 'git push *': 'ask', '*': 'allow' } } } } }));
     const permission = set.agent.a!.permission;
     expect(permissionAction(permission, 'bash', 'git push origin main')).toBe('ask');
     expect(permissionAction(permission, 'bash', 'ls')).toBe('allow');
   });
 
+  test('AD93: the old name `permission` compiles the same rules under the wire key `permission`', () => {
+    const rules = { bash: { 'git push *': 'ask', '*': 'allow' }, webfetch: 'deny' };
+    const renamed = wire(compileAgentConfig({ default_agent: 'a', agents: { a: { prompt: 'x', tool_permissions: rules } } }));
+    // Read as the readers give it (healed), and as written (a raw caller).
+    const healed = wire(compileAgentConfig(parseManifestText(`default_agent: a\nagents:\n  a:\n    prompt: x\n    permission:\n      bash:\n        "git push *": ask\n        "*": allow\n      webfetch: deny\n`)));
+    const raw = wire(compileAgentConfig({ default_agent: 'a', agents: { a: { prompt: 'x', permission: rules } as Record<string, unknown> } }));
+    expect(healed.agent.a!.permission).toEqual(renamed.agent.a!.permission);
+    expect(raw.agent.a!.permission).toEqual(renamed.agent.a!.permission);
+    expect(permissionAction(renamed.agent.a!.permission, 'webfetch', 'https://example.test')).toBe('deny');
+    expect(renamed.agent.a).not.toHaveProperty('tool_permissions');
+  });
+
   test('a tool key outranks a `*` written after it', () => {
     const set = wire(
-      compileAgentConfig(parseYaml('default_agent: a\nagents:\n  a:\n    prompt: Hi.\n    permission:\n      bash: ask\n      edit:\n        "*.env": deny\n        "*": allow\n      "*": allow\n')),
+      compileAgentConfig(parseYaml('default_agent: a\nagents:\n  a:\n    prompt: Hi.\n    tool_permissions:\n      bash: ask\n      edit:\n        "*.env": deny\n        "*": allow\n      "*": allow\n')),
     );
     const permission = set.agent.a!.permission;
     expect(permissionAction(permission, 'bash', 'ls')).toBe('ask');

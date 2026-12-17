@@ -52,7 +52,6 @@ import {
   ClockCounterClockwiseIcon,
   CornersOutIcon,
   DotsThreeIcon,
-  DownloadSimpleIcon,
   FileHtmlIcon,
   FileImageIcon,
   FilePdfIcon,
@@ -120,6 +119,7 @@ import { settleSaves } from './doc-autosave';
 import { DOWNLOAD_FORMAT_ICON } from './download-format';
 import { ShareArtifactDialog } from './share-artifact-dialog';
 import { rootRem, useElementWidth } from './use-element-width';
+import { DownloadIcon } from '@kortix/ui/icons';
 
 /** An icon-only button (a narrow header) names itself in a hint; a labelled one needs none. */
 /** A small status mark beside the title (visibility, pinned): focusable for its hint. */
@@ -206,6 +206,8 @@ type ArtifactViewerProps = {
   onClose?: () => void;
   /** The session whose panel shows it. In the session that made it, the chat is already beside it: no Chat here. */
   sessionId?: string;
+  /** The panel sits beside the chat that made it (an Agent chat, a channel): no Chat here either. */
+  besideChat?: boolean;
   /** The panel can fill the window (desktop): expand does that, and the full page moves into ⋯. */
   expandable?: boolean;
 };
@@ -214,7 +216,7 @@ export function ArtifactViewer(props: ArtifactViewerProps) {
   return <ArtifactViewerContent key={`${props.projectId}:${props.artifactId}`} {...props} />;
 }
 
-function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, expandable = false }: ArtifactViewerProps) {
+function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, besideChat = false, expandable = false }: ArtifactViewerProps) {
   const embedded = !!onClose;
   // The session panel's full screen: the chat column folds away and the artifact fills the window.
   const panelExpanded = useKortixComputerStore((s) => s.isExpanded);
@@ -370,7 +372,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, expa
   const makingRunLive = inMakingSession && sessionPanel?.isSessionBusy === true;
   // Ask Kortix (and Make editable) start a session, and a session writes only what Files lets it:
   // a person who edits only through the artifact's share (`can_edit_files` false) gets neither.
-  const canAsk = canEdit && artifact?.can_edit_files !== false && !inMakingSession;
+  const canAsk = canEdit && artifact?.can_edit_files !== false && !inMakingSession && !besideChat;
   // A page of its own (not a panel in a session): the tab shows the artifact's kind.
   useKindFavicon(artifact && !embedded ? artifactKind(artifact) : null);
   // A real document (.pptx, .xlsx, .csv, .pdf, .docx): the Files viewer opens it.
@@ -686,7 +688,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, expa
             {downloads.length ? (
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>
-                  <DownloadSimpleIcon /> {t('download')}
+                  <DownloadIcon /> {t('download')}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
                   {downloads.map((choice) => {
@@ -1006,7 +1008,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, expa
                     aria-label={compact ? t('download') : undefined}
                     onClick={() => runDownload(downloads[0]!)}
                   >
-                    <DownloadSimpleIcon className="size-3.5" aria-hidden />
+                    <DownloadIcon className="size-3.5" aria-hidden />
                     {compact ? null : t('download')}
                   </Button>
                 </Hint>
@@ -1018,7 +1020,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose, sessionId, expa
                       variant="secondary"
                       aria-label={compact ? t('download') : undefined}
                     >
-                      <DownloadSimpleIcon className="size-3.5" aria-hidden />
+                      <DownloadIcon className="size-3.5" aria-hidden />
                       {compact ? null : t('download')}
                     </Button>
                   </DropdownMenuTrigger>

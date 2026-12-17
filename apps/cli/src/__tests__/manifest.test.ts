@@ -363,3 +363,166 @@ describe('manifest-edit — YAML (Document-AST editing, comment-preserving)', ()
     );
   });
 });
+
+describe('one file per resource (AD91): the local writers in the one-file layout', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'kortix-one-file-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const SPLIT_ROOT = '# Synthetic root.\ndefault_agent: worker\nimports:\n  - agents/\n';
+  const write = (files: Record<string, string>) => {
+    const { mkdirSync } = require('node:fs') as typeof import('node:fs');
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(join(dir, path, '..'), { recursive: true });
+      writeFileSync(join(dir, path), content);
+    }
+  };
+  const read = (path: string) => (require('node:fs') as typeof import('node:fs')).readFileSync(join(dir, path), 'utf8');
+  const exists = (path: string) => (require('node:fs') as typeof import('node:fs')).existsSync(join(dir, path));
+
+  test('a new trigger goes to triggers/<slug>.yaml and the root imports `triggers/`; the merged manifest reads it', async () => {
+    const { appendArrayBlock, arrayEntryExists } = await import('../manifest-edit');
+    write({ 'kortix.yaml': SPLIT_ROOT, 'agents/worker.yaml': 'agents:\n  worker:\n    description: Synthetic.\n' });
+    expect(appendArrayBlock('triggers', { slug: 'weekly', type: 'cron', cron: '0 0 * * 0', prompt: 'weekly run' }, dir)).toBe('triggers/weekly.yaml');
+    expect(read('kortix.yaml')).toBe(`${SPLIT_ROOT}  - triggers/\n`);
+    expect(read('triggers/weekly.yaml')).toBe('triggers:\n  - slug: weekly\n    type: cron\n    cron: 0 0 * * 0\n    prompt: weekly run\n');
+    expect(arrayEntryExists('triggers', 'slug', 'weekly', dir)).toBe(true);
+  });
+
+  test('a new connector goes to connectors/<slug>/connector.yaml, imported by its path; removing it takes the file and the import entry', async () => {
+    const { appendArrayBlock, removeArrayBlock, arrayEntryExists } = await import('../manifest-edit');
+    write({ 'kortix.yaml': SPLIT_ROOT, 'agents/worker.yaml': 'agents:\n  worker:\n    description: Synthetic.\n' });
+    appendArrayBlock('connectors', { slug: 'side-crm', provider: 'mcp', url: 'https://crm.example.test/mcp' }, dir);
+    expect(read('kortix.yaml')).toBe(`${SPLIT_ROOT}  - connectors/side-crm/connector.yaml\n`);
+    expect(read('connectors/side-crm/connector.yaml')).toContain('  - slug: side-crm\n');
+    expect(removeArrayBlock('connectors', 'slug', 'side-crm', dir)).toBe(true);
+    expect(arrayEntryExists('connectors', 'slug', 'side-crm', dir)).toBe(false);
+    expect(exists('connectors/side-crm')).toBe(false);
+    expect(read('kortix.yaml')).toBe(SPLIT_ROOT);
+  });
+
+  test('the last trigger removed takes its file and the `triggers/` entry; another trigger file keeps the entry', async () => {
+    const { appendArrayBlock, removeArrayBlock } = await import('../manifest-edit');
+    write({ 'kortix.yaml': SPLIT_ROOT, 'agents/worker.yaml': 'agents:\n  worker:\n    description: Synthetic.\n' });
+    appendArrayBlock('triggers', { slug: 'one', type: 'cron', cron: '0 1 * * *', prompt: 'one' }, dir);
+    appendArrayBlock('triggers', { slug: 'two', type: 'cron', cron: '0 2 * * *', prompt: 'two' }, dir);
+    expect(removeArrayBlock('triggers', 'slug', 'one', dir)).toBe(true);
+    expect(exists('triggers/one.yaml')).toBe(false);
+    expect(read('kortix.yaml')).toBe(`${SPLIT_ROOT}  - triggers/\n`);
+    expect(removeArrayBlock('triggers', 'slug', 'two', dir)).toBe(true);
+    expect(exists('triggers')).toBe(false);
+    expect(read('kortix.yaml')).toBe(SPLIT_ROOT);
+  });
+
+  test('a new environment goes to environments/<name>.yaml; an edit and a delete reach that file', async () => {
+    const { editEnvironment, environmentExists } = await import('../manifest-edit');
+    write({ 'kortix.yaml': SPLIT_ROOT, 'agents/worker.yaml': 'agents:\n  worker:\n    description: Synthetic.\n' });
+    expect(editEnvironment('build', { cpu: 2 }, dir)).toBe('created');
+    expect(read('environments/build.yaml')).toBe('environments:\n  build:\n    cpu: 2\n');
+    expect(read('kortix.yaml')).toBe(`${SPLIT_ROOT}  - environments/\n`);
+    expect(environmentExists('build', dir)).toBe(true);
+    expect(editEnvironment('build', { cpu: 4 }, dir)).toBe('updated');
+    expect(read('environments/build.yaml')).toBe('environments:\n  build:\n    cpu: 4\n');
+    expect(editEnvironment('build', null, dir)).toBe('removed');
+    expect(exists('environments/build.yaml')).toBe(false);
+    expect(read('kortix.yaml')).toBe(SPLIT_ROOT);
+  });
+
+  test('a root that imports no one-file entry keeps today\'s place: the root', async () => {
+    const { appendArrayBlock, editEnvironment } = await import('../manifest-edit');
+    write({ 'kortix.yaml': '# Synthetic root.\ndefault_agent: worker\n' });
+    expect(appendArrayBlock('triggers', { slug: 'weekly', type: 'cron', cron: '0 0 * * 0', prompt: 'weekly run' }, dir)).toBe('kortix.yaml');
+    editEnvironment('build', { cpu: 2 }, dir);
+    expect(read('kortix.yaml')).toContain('  - slug: weekly\n');
+    expect(read('kortix.yaml')).toContain('environments:\n  build:\n    cpu: 2\n');
+    expect(exists('triggers')).toBe(false);
+    expect(exists('environments')).toBe(false);
+  });
+
+  test('splitIntoOwnFiles: a template file\'s agents, triggers and environments each go into their own file; its skills stay', async () => {
+    const { splitIntoOwnFiles } = await import('../manifest-edit');
+    write({
+      'kortix.yaml': SPLIT_ROOT,
+      'agents/worker.yaml': 'agents:\n  worker:\n    description: Synthetic.\n',
+      'sales.yaml': 'skills:\n  sales-loop: skills/sales-loop\nenvironments:\n  sales:\n    cpu: 2\nagents:\n  sales:\n    description: Synthetic sales.\ntriggers:\n  - slug: sales-daily\n    type: cron\n    cron: "0 8 * * *"\n    prompt: daily\n',
+    });
+    const split = splitIntoOwnFiles(join(dir, 'kortix.yaml'), join(dir, 'sales.yaml'));
+    expect(split).toEqual({ written: ['environments/sales.yaml', 'agents/sales.yaml', 'triggers/sales-daily.yaml'], rest: true });
+    expect(read('sales.yaml')).toBe('skills:\n  sales-loop: skills/sales-loop\n');
+    expect(read('kortix.yaml')).toBe(`${SPLIT_ROOT}  - environments/\n  - triggers/\n`);
+  });
+
+  describe('a folder that is a link out of the manifest folder: no write, no delete outside it', () => {
+    let outside: string;
+    beforeEach(() => {
+      outside = mkdtempSync(join(tmpdir(), 'kortix-one-file-outside-'));
+    });
+    afterEach(() => {
+      rmSync(outside, { recursive: true, force: true });
+    });
+    const fs = () => require('node:fs') as typeof import('node:fs');
+    const outsideFiles = () => fs().readdirSync(outside).sort();
+    const linkOut = (folder: string) => fs().symlinkSync(outside, join(dir, folder), 'dir');
+
+    test('a new trigger, connector or environment through a linked folder is refused; the root and the outside folder are unchanged', async () => {
+      const { appendArrayBlock, editEnvironment } = await import('../manifest-edit');
+      write({ 'kortix.yaml': SPLIT_ROOT, 'agents/worker.yaml': 'agents:\n  worker:\n    description: Synthetic.\n' });
+      linkOut('triggers');
+      linkOut('environments');
+      fs().mkdirSync(join(dir, 'connectors'));
+      fs().symlinkSync(outside, join(dir, 'connectors', 'side-crm'), 'dir');
+      expect(() => appendArrayBlock('triggers', { slug: 'weekly', type: 'cron', cron: '0 0 * * 0', prompt: 'weekly run' }, dir)).toThrow(/triggers\/weekly\.yaml is outside the folder/);
+      expect(() => appendArrayBlock('connectors', { slug: 'side-crm', provider: 'mcp', url: 'https://crm.example.test/mcp' }, dir)).toThrow(/connectors\/side-crm\/connector\.yaml is outside the folder/);
+      expect(() => editEnvironment('build', { cpu: 2 }, dir)).toThrow(/environments\/build\.yaml is outside the folder/);
+      expect(outsideFiles()).toEqual([]);
+      expect(read('kortix.yaml')).toBe(SPLIT_ROOT);
+    });
+
+    test('an edit or a removal of an entry whose file is reached through a linked folder is refused; the outside file is kept unchanged', async () => {
+      const { removeArrayBlock, setScalarInArrayBlock, editEnvironment } = await import('../manifest-edit');
+      const OLD = 'triggers:\n  - slug: old\n    type: cron\n    cron: "0 1 * * *"\n    prompt: synthetic\n';
+      write({ 'kortix.yaml': `${SPLIT_ROOT}  - triggers/\n`, 'agents/worker.yaml': 'agents:\n  worker:\n    description: Synthetic.\n' });
+      fs().writeFileSync(join(outside, 'old.yaml'), OLD);
+      linkOut('triggers');
+      // The import resolver refuses the linked folder before any writer reaches it.
+      expect(() => removeArrayBlock('triggers', 'slug', 'old', dir)).toThrow('import "triggers" is not a path inside the repository');
+      expect(() => setScalarInArrayBlock('triggers', 'slug', 'old', 'prompt', 'changed', dir)).toThrow('import "triggers" is not a path inside the repository');
+      expect(fs().readFileSync(join(outside, 'old.yaml'), 'utf8')).toBe(OLD);
+
+      // An environment in a linked folder: no edit, no delete.
+      fs().rmSync(join(dir, 'triggers'));
+      fs().writeFileSync(join(dir, 'kortix.yaml'), `${SPLIT_ROOT}  - environments/\n`);
+      fs().writeFileSync(join(outside, 'build.yaml'), 'environments:\n  build:\n    cpu: 2\n');
+      linkOut('environments');
+      expect(() => editEnvironment('build', { cpu: 4 }, dir)).toThrow('import "environments" is not a path inside the repository');
+      expect(() => editEnvironment('build', null, dir)).toThrow('import "environments" is not a path inside the repository');
+      expect(outsideFiles()).toEqual(['build.yaml', 'old.yaml']);
+      expect(fs().readFileSync(join(outside, 'build.yaml'), 'utf8')).toBe('environments:\n  build:\n    cpu: 2\n');
+    });
+
+    test('splitIntoOwnFiles through a linked `triggers/` folder writes nothing outside', async () => {
+      const { splitIntoOwnFiles } = await import('../manifest-edit');
+      write({
+        'kortix.yaml': SPLIT_ROOT,
+        'agents/worker.yaml': 'agents:\n  worker:\n    description: Synthetic.\n',
+        'sales.yaml': 'triggers:\n  - slug: sales-daily\n    type: cron\n    cron: "0 8 * * *"\n    prompt: daily\n',
+      });
+      linkOut('triggers');
+      expect(() => splitIntoOwnFiles(join(dir, 'kortix.yaml'), join(dir, 'sales.yaml'))).toThrow(/triggers\/sales-daily\.yaml is outside the folder/);
+      expect(outsideFiles()).toEqual([]);
+    });
+  });
+
+  test('the local import resolver refuses a drive-letter import, even when a folder of that name exists', async () => {
+    const { resolveLocalManifestImports } = await import('../manifest-imports');
+    write({
+      'kortix.yaml': '# Synthetic root.\ndefault_agent: worker\nimports:\n  - C:/shared/triggers.yaml\nagents:\n  worker:\n    description: Synthetic.\n',
+      'C:/shared/triggers.yaml': 'triggers:\n  - slug: far\n    type: cron\n    cron: "0 1 * * *"\n    prompt: synthetic\n',
+    });
+    expect(() => resolveLocalManifestImports(join(dir, 'kortix.yaml'))).toThrow(/"C:\/shared\/triggers\.yaml" is not a path inside the repository/);
+  });
+});

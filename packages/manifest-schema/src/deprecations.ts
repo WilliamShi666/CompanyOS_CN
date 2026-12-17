@@ -322,6 +322,13 @@ function rewriteToEnvironments(doc: Document): string[] {
 
 export const DEPRECATIONS: readonly Deprecation[] = [
   {
+    // AD93: "permission" read as access permissions; the field holds tool rules.
+    id: 'agent-tool-permissions',
+    since: '2026-12-16',
+    summary: '`permission` is now `tool_permissions` (same value).',
+    apply: (doc) => renameAgentKey(doc, 'permission', 'tool_permissions'),
+  },
+  {
     id: 'agent-mode-primary',
     since: '2026-12-02',
     summary: '`mode` is replaced by `primary: true`. Write `primary: true` instead.',

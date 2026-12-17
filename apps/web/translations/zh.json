@@ -1800,6 +1800,15 @@
       "pinTab": "显示标签页",
       "unpinTab": "隐藏标签页",
       "appsEmpty": "还没有工件",
+      "searchApps": "搜索应用",
+      "noApps": "还没有应用",
+      "sortFilter": "排序和筛选",
+      "sortHeading": "排序",
+      "sortUpdated": "最近更新",
+      "sortCreated": "最新",
+      "sortName": "名称",
+      "kindHeading": "类型",
+      "kindAll": "全部",
       "goalsEmpty": "还没有目标",
       "loadError": "无法加载此列表",
       "searchGoals": "搜索目标",
@@ -2308,9 +2317,10 @@
     "secrets": {
       "unavailableTitle": "无法访问密钥",
       "unavailableDescription": "当前密钥选择保持不变。",
-      "useProjectDefault": "使用工作区默认设置",
+      "useProjectDefault": "使用智能体默认设置",
       "empty": "此智能体没有可用的密钥。",
-      "loading": "正在加载密钥…"
+      "loading": "正在加载密钥…",
+      "yours": "你的"
     },
     "connectors": {
       "unavailableTitle": "无法访问连接器",
@@ -4329,6 +4339,17 @@
       "trialDescription": "队友共享此工作区的智能体、技能和记忆。免费试用开始后，每人都会收到邮件。",
       "heldMeta": "试用开始后会收到邮件",
       "added": "已添加"
+    },
+    "name": {
+      "title": "为工作区命名",
+      "description": "你的团队会看到这个名称。之后可以在设置中更改。",
+      "label": "工作区名称",
+      "saveFailed": "无法重命名工作区。{reason}",
+      "validation": {
+        "nameRequired": "名称为必填项",
+        "nameCharacters": "只能使用字母、数字、空格、连字符、下划线或点",
+        "nameTooLong": "名称不得超过 {max} 个字符"
+      }
     },
     "finish": {
       "cta": "打开工作区",
@@ -14933,6 +14954,7 @@
       "text765544af41fd": "创建工作区并安装",
       "text765b240c2900": "拒绝 — 未授予任何权限。",
       "text765f388e2ce6": "此代理可以调用的工具。允许会立即运行，询问会暂停并等待您的批准，拒绝会阻止调用。",
+      "textecb48af54c2d": "此代理可以调用的工具。允许会立即运行，询问会暂停并等待您的批准，阻止会停止调用。",
       "text7673a45d3385": "无法删除秘密",
       "text76768949196e": "包含 App Federation Metadata Url 的 SAML Certificates 区域",
       "text7689a34422be": "已超出预算",
@@ -26219,12 +26241,12 @@
       "colorCustom": "自定义颜色",
       "ruleAllow": "允许",
       "ruleAsk": "询问",
-      "ruleDeny": "拒绝",
+      "ruleDeny": "阻止",
       "ruleCustom": "规则",
-      "approvalTitle": "审批规则",
+      "approvalTitle": "工具权限",
       "approvalAsk": "{count, plural, other {# 个工具}}在运行前会询问。",
-      "approvalDenied": "{list} 被拒绝。",
-      "approvalNone": "没有审批规则。每个工具都遵循运行时默认设置。",
+      "approvalDenied": "已阻止：{list}",
+      "approvalNone": "没有规则。每个工具都无需询问即可运行。",
       "editRules": "编辑规则",
       "hideRules": "隐藏规则",
       "addConnector": "添加连接器",
@@ -27802,7 +27824,7 @@
     "emptyProjectExtensions": "没有工作区扩展。请在 kortix.yaml 的 extensions 下注册。",
     "allBut": "除 {count} 项外全部",
     "allExcept": "除 {list} 外全部",
-    "rulesTitle": "审批规则",
+    "rulesTitle": "规则",
     "builtinOn": "{on} of {total} on",
     "toolsAccess": "此智能体的工具访问权限",
     "emptyProjectTools": "没有工作区工具。请在 kortix.yaml 的 tools 下注册。",
@@ -29204,6 +29226,10 @@
     "cardGithubUser": "GitHub 账户",
     "cardGithubRepo": "代码仓库"
   },
+  "markdownSessionLinks": {
+    "working": "工作中",
+    "untitled": "新会话"
+  },
   "subscriptionUsage": {
     "fiveHour": "5 小时",
     "weekly": "每周",
@@ -30536,7 +30562,7 @@
       "earlierFailed": "无法加载更早的消息。",
       "dismissFailed": "无法关闭此问题。请重试。",
       "waitsElsewhere": "{count, plural, other {# 个请求在此聊天之外等待}}",
-      "threadNeedsInput": "{count, plural, other {# 个会话串需要你的回复}}",
+      "threadNeedsInput": "{count, plural, other {# 项需要你的回复}}",
       "answerInThread": "回答",
       "openAsk": "打开",
       "votedWaiting": "{count, plural, other {已对 # 个问题投票 · 等待其他人}}",
@@ -30549,19 +30575,32 @@
       "remindPrompt": "提醒我：{text}",
       "reminderSet": "已设置 {time} 的提醒",
       "reminderFailed": "提醒未能设置",
-      "threadReplies": "{count, plural, other {# 条回复}}",
-      "threadMoreReplies": "{count, plural, other {另外 # 条回复}}",
+      "answers": "回复：{text}",
       "threadWorking": "工作中",
-      "openThread": "打开话题",
-      "threadTitle": "话题",
-      "closeThread": "关闭话题",
-      "threadPlaceholder": "在话题中回复",
+      "slowStart": "启动时间比平时长",
+      "doneCount": "{count, plural, other {# 项已完成}}",
+      "workingCount": "{count} 项进行中",
+      "waitingCount": "{count} 项等待中",
       "viewWork": "查看工作",
-      "threadLimit": "{name} 已在处理 5 个话题。请在其中一个话题中回复，或等其中一个完成后再试。",
-      "threadsHint": "每条消息都会开启一个话题。",
+      "modelSaveFailed": "无法更改模型。",
+      "threadLimit": "{name} 已在处理 25 项任务。请等其中一项完成后再试。",
       "driveFilesOnly": "此文件无法在这里发送。请发送设备上、你的文件夹或智能体文件夹中的文件。",
-      "uploadFailed": "文件未上传。请重试。",
-      "threadLoadFailed": "无法加载此话题"
+      "uploadFailed": "文件未上传。请重试。"
+    },
+    "add": {
+      "label": "Add",
+      "tabsLabel": "Agent tabs",
+      "chat": "Chat",
+      "new": "New {kind}",
+      "newGoal": "New goal",
+      "import": "Import",
+      "all": "View all",
+      "remove": "Remove {name}",
+      "drive": "Drive",
+      "review": "Review",
+      "skills": "Skills",
+      "triggers": "Triggers",
+      "connectors": "Connectors"
     },
     "panel": {
       "label": "{name} 的详情",
@@ -30731,6 +30770,13 @@
       "nameLabel": "名称",
       "descriptionLabel": "描述",
       "nameRequired": "名称为必填项"
+    },
+    "files": {
+      "open": "打开",
+      "openFile": "打开 {name}",
+      "copyLink": "复制链接",
+      "copied": "已复制",
+      "download": "下载"
     },
     "media": {
       "empty": "{name} 还没有分享任何内容",
@@ -31470,9 +31516,6 @@
     "none": "不使用你的文件",
     "choose": "选择文件…",
     "picked": "已选 {count} 项",
-    "chipAll": "你的文件：全部",
-    "chipNone": "你的文件：无",
-    "chipPicked": "你的文件：已选 {count} 项",
     "pickerTitle": "选择你的文件",
     "pickerSessionDescription": "此会话只能看到你选择的内容。Memory 始终保留。",
     "pickerAgentDescription": "你用 {agent} 启动的会话只能看到你选择的内容。Memory 始终保留。",
@@ -31491,7 +31534,12 @@
     "retry": "重试",
     "sectionTitle": "你的会话",
     "rowHelp": "你自己启动的会话的默认值。Memory 始终保留。",
-    "savedToast": "默认值已保存"
+    "savedToast": "默认值已保存",
+    "rowDescription": "此会话可以看到你的哪些文件。会话开始后固定。Memory 始终保留。",
+    "noneHint": "仅智能体自己的视图",
+    "allHint": "你文件夹中的全部内容",
+    "chooseHint": "仅你选择的文件和文件夹",
+    "resetDefault": "恢复为智能体默认设置"
   },
   "grantRequests": {
     "title": "{count, plural, other {# 个访问请求}}",
@@ -31529,37 +31577,6 @@
       "reason": "原因（可选）",
       "sent": "已请求 — 由有权授予的人决定",
       "failed": "请求未能发送。"
-    }
-  },
-  "board": {
-    "title": "频道",
-    "description": "人与智能体协作的主题频道。",
-    "loadFailed": "此频道未能加载。",
-    "listFailed": "频道未能加载。",
-    "tryAgain": "重试",
-    "threadLimit": "此频道中正在进行的话题太多。请在其中一个完成后重试。",
-    "someone": "某人",
-    "people": "成员",
-    "agents": "智能体",
-    "placeholder": "发消息到 {name}",
-    "intro": {
-      "title": "这是 {name} 的开始。",
-      "lead": "{name} 会回复这里的每条消息。如需询问其他智能体，请 @ 提及它。",
-      "noAgents": "为此频道添加一个智能体，让它开始工作。"
-    },
-    "create": {
-      "title": "新建频道",
-      "name": "名称",
-      "namePlaceholder": "launch-plan",
-      "nameTaken": "已存在同名频道。",
-      "topic": "主题",
-      "topicPlaceholder": "此频道的用途",
-      "agents": "智能体",
-      "agentsLoading": "正在加载智能体…",
-      "noAgents": "还没有你可以使用的智能体。",
-      "cancel": "取消",
-      "submit": "创建",
-      "failed": "频道未能创建。"
     }
   }
 }

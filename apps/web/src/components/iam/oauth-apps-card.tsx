@@ -80,7 +80,6 @@ import { relativeTime } from '@kortix/ui/internal/lib/relative-time';
 import {
   AppWindowIcon,
   ArrowsClockwiseIcon,
-  CopyIcon,
   PencilSimpleIcon,
   PlusIcon,
   TrashIcon,
@@ -88,6 +87,7 @@ import {
 } from '@phosphor-icons/react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from '@/components/site-link';
+import { Copy } from '@kortix/ui/icons';
 
 
 const OAUTH_CLIENTS_KEY = (accountId: string) => ['oauth-clients', accountId];
@@ -338,7 +338,7 @@ export function OAuthAppsCard({ accountId, canManage }: OAuthAppsCardProps) {
               const kebab: KebabItem[] = [
                 {
                   label: tI18nComplete.raw('text0d683ef7eb96'),
-                  icon: <CopyIcon className="size-3.5 shrink-0" />,
+                  icon: <Copy className="size-3.5 shrink-0" />,
                   onSelect: () =>
                     void copyValue(
                       client.client_id,

@@ -373,6 +373,16 @@ describe('MfaGate', () => {
     expect(serialize(root)).not.toContain('APP CONTENT');
   });
 
+  test('accepts authenticator codes pasted with a space or dash between groups', async () => {
+    verifiedTotpAal();
+    const root = await mount(createElement(MfaGate, null, APP));
+    const transformPaste = input(root)?.props?.pasteTransformer as (pasted: string) => string;
+    await enterAndVerify(root, transformPaste(' 012-345\n'));
+
+    expect(challengeAndVerifyCalls).toEqual([{ factorId: 'f-totp', code: '012345' }]);
+    expect(transformPaste('012 345')).toBe('012345');
+  });
+
   test('a wrong code shows the inline error and keeps the gate up', async () => {
     verifiedTotpAal();
     challengeAndVerifyResponse = { data: null, error: { message: 'Invalid TOTP code entered' } };
@@ -380,6 +390,8 @@ describe('MfaGate', () => {
     await enterAndVerify(root, '111111');
 
     expect(serialize(root)).toContain('That code did not work.');
+    expect(input(root)?.props?.['aria-invalid']).toBe(true);
+    expect(input(root)?.props?.['aria-describedby']).toBe('mfa-code-error');
     expect(serialize(root)).not.toContain('APP CONTENT');
   });
 

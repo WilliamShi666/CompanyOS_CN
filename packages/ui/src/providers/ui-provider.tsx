@@ -452,6 +452,8 @@ export interface UiHostComponents {
     onClose: () => void;
     /** The session whose panel shows it: in the session that made it, the panel has no Chat of its own. */
     sessionId?: string;
+    /** The panel sits beside the chat that made it (an Agent chat, a channel): no Chat of its own either. */
+    besideChat?: boolean;
     /** The panel can fill the window (desktop): the expand control does that instead of leaving the session. */
     expandable?: boolean;
   }>;

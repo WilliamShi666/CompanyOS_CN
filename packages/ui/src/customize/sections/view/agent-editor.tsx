@@ -170,14 +170,19 @@ export function withBehaviorKey<K extends keyof RuntimeAgentConfig>(
 }
 
 /**
- * A served block with its behavior under `behavior` only. An older API answers
- * the pre-W4 `opencode` alias beside it; a draft that kept both would send two
+ * A served block with its behavior under `behavior` only, and its tool rules
+ * under `tool_permissions` only. An older API answers the pre-W4 `opencode`
+ * alias beside `behavior`, and the API answers the old name `permission`
+ * beside `tool_permissions` (AD93); a draft that kept both would send two
  * copies of every edit.
  */
 export function behaviorBlock(block: AgentConfigBlock): AgentConfigBlock {
   const { opencode, ...rest } = block;
-  const behavior = block.behavior ?? opencode;
-  return behavior ? { ...rest, behavior } : rest;
+  const served = block.behavior ?? opencode;
+  if (!served) return rest;
+  const { permission: oldRules, ...behavior } = served;
+  const rules = behavior.tool_permissions ?? oldRules;
+  return { ...rest, behavior: rules === undefined ? behavior : { ...behavior, tool_permissions: rules } };
 }
 
 /**
@@ -515,7 +520,7 @@ export function AgentConfigSections({
         );
       case 'tools':
         return (
-          <ToolsSection permission={oc.permission} onChange={(next) => setOc('permission', next)} />
+          <ToolsSection permission={oc.tool_permissions} onChange={(next) => setOc('tool_permissions', next)} />
         );
       case 'basics':
         return (

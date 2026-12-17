@@ -87,7 +87,14 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
  * rows, one line each (`BotSidebarRow compact`, project-bots-nav.tsx). It reads the same `useBots` cache
  * entry as the page and the rail. ArrowUp and ArrowDown move between the Bot rows.
  */
-export function BotSidebarList({ projectId }: { projectId: string }) {
+export function BotSidebarList({
+  projectId,
+  searchClassName = 'px-2',
+}: {
+  projectId: string;
+  /** The search field's wrapper: the rail panel aligns it to its title row (`RAIL_SEARCH_CLASS`). */
+  searchClassName?: string;
+}) {
   const t = useTranslations('botPage');
   const flag = useFeatureFlag(projectId, 'kortix_v2_ux');
   // The same cache entry as the rail and the Bots page (`archived: true`); v1 has no archived Bots, so none are drawn.
@@ -149,7 +156,7 @@ export function BotSidebarList({ projectId }: { projectId: string }) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
       {all.length > SEARCH_THRESHOLD ? (
-        <div className="px-2">
+        <div className={searchClassName}>
           <InputGroupSearch>
             <InputGroupSearchIcon>
               <MagnifyingGlassIcon />

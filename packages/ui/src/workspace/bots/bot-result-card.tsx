@@ -1,106 +1,219 @@
 'use client';
 
+import { isSandboxNotReadyError } from '@kortix/sdk';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import { useTranslations } from '../../i18n';
-import { cn } from '../../lib/utils';
+import { FileTypeIcon, fileTypeKind } from '../../icons/file-type-icon';
+import { Download } from '../../internal/icons/download';
+import { track } from '../../lib/telemetry';
 import { FileAnnotationsProvider } from '../../files/viewer/file-annotations';
+import { HTML_PREVIEW_IFRAME_CLASS } from '../../files/viewer/html-preview';
 // The runtime binding: the live workspace's files, the same reads the panel's preview makes.
 import { FileContentRenderer } from '../../files/runtime/components/file-content-renderer';
-import { getFileCategory, type FileCategory } from '../../files/viewer/preview-policy';
+import { workspaceFileSource } from '../../files/runtime/file-source';
+import { NO_OWNER, useSessionFileSource } from '../../files/runtime/session-file-source';
+import type { FileSource } from '../../files/viewer/file-source';
+import { postedFileOwner, useFilePreview } from '../../internal/stores/file-preview-store';
 import { useNearViewport } from '../../hooks/use-near-viewport';
-import { shownResultDetail, shownResultGlyph, type BotMediaItem } from './bot-media';
+import { inertHtmlPage, resultPreview, shownResultGlyph, type BotMediaItem, type ResultPreview } from './bot-media';
+import { ChatOutcomeAction, ChatOutcomeCard, ChatOutcomeTile, type ChatOutcomePageState } from '../../internal/components/chat-outcome-card';
 
 type FileResult = Extract<BotMediaItem, { kind: 'file' }>;
 
-/**
- * The kinds whose first page reads at card size. Others show their type glyph.
- * Never `html`: its page is a live document that runs its own scripts, so it
- * runs only when the person opens the file.
- */
-const PAGED: ReadonlySet<FileCategory> = new Set(['code', 'text', 'pdf', 'docx', 'pptx', 'xlsx', 'csv', 'image']);
-
-/** The page is the document at this zoom: a 220px page lays it out at ~490px, like a narrow window. */
-const PAGE_SCALE = 0.45;
+/** A document at this zoom: the ~250px page lays it out at ~630px, one page wide. */
+const PAGE_SCALE = 0.4;
+/** An HTML page lays out at about 1200px, a desktop window, then shrinks to the card. */
+const HTML_SCALE = 0.21;
 const noAnnotations = () => [];
 
+const scaled = (scale: number) => ({ transform: `scale(${scale})`, width: `${100 / scale}%`, height: `${100 / scale}%` });
+
 /**
- * A file the Bot made, as a card: its first page on a muted tile, then its
- * title and kind. The whole card opens the file in the right panel. Hover
- * lifts the page 4px; a press sinks the card. Every card has one size, so a
- * reply with three files reads as one row of equal tiles.
+ * A file the Agent made. A file that says something as a small picture (a PDF,
+ * an image, an HTML page) is a preview card; any other (Markdown, text, code,
+ * a sheet, slides, an archive) is one row with its icon and name. Either opens
+ * the file in the side panel on a click, and its one action is Download.
  */
-export function BotFileCard({ result, shape, onOpen }: { result: FileResult; shape?: string; onOpen: (path: string) => void }) {
-  const t = useTranslations('hardcodedUi.i18nComplete');
-  const paged = PAGED.has(getFileCategory(result.path));
-  const open = () => onOpen(result.path);
-  // A div, not a <button>: the page preview inside renders the file's own
-  // controls (a checklist's checkboxes are buttons), and a button may not hold one.
+export function BotFileCard({ result, shape }: { result: FileResult; shape?: string }) {
+  const t = useTranslations('botPage.files');
+  const { openPreview, owner: posted } = useFilePreview();
+  // A `/workspace` file is on the computer of the session that posted it; a Drive file is the page's own read.
+  const owner = postedFileOwner(result.path, posted);
+  const ownerSource = useSessionFileSource(owner ?? NO_OWNER, 'skip');
+  const source = owner ? ownerSource : workspaceFileSource;
+  const preview = resultPreview(result.path);
+  const open = { label: t('openFile', { name: result.name }), title: result.name, onOpen: () => openPreview(result.path) };
+  if (preview !== 'tile') return <FilePreviewCard key={source.id} source={source} result={result} preview={preview} shape={shape} open={open} />;
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={open}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
-        event.preventDefault();
-        open();
-      }}
-      aria-label={`${t.raw('text324b134f57c7')} ${result.name}`}
-      className={cn(
-        'group/file bg-background focus-visible:ring-ring flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-2xl border text-left outline-none focus-visible:ring-2',
-        'transition-[background-color,transform] duration-(--duration-fast) ease-out hover:bg-hover motion-safe:active:scale-[0.98]',
-        shape,
-      )}
-    >
-      <div className="bg-muted relative aspect-[16/10] w-full overflow-hidden">
-        {paged ? (
-          <FilePage path={result.path} glyph={shownResultGlyph(result, 'size-6')} />
-        ) : (
-          <div className="text-muted-foreground grid h-full place-items-center">{shownResultGlyph(result, 'size-6')}</div>
-        )}
-      </div>
-      <div className="flex min-w-0 items-center gap-2.5 border-t px-3 py-2.5">
-        <span className="text-muted-foreground shrink-0">{shownResultGlyph(result)}</span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-foreground truncate text-sm">{result.name}</span>
-          <span className="text-muted-foreground truncate text-xs">{shownResultDetail(result)}</span>
-        </span>
-      </div>
-    </div>
+    <ChatOutcomeTile
+      shape={shape}
+      open={open}
+      glyph={<FileGlyph result={result} />}
+      title={result.name}
+      action={<DownloadAction source={source} path={result.path} label={t('download')} />}
+    />
+  );
+}
+
+/** The kind's coloured glyph; a kind with no colour of its own keeps its muted outline glyph. */
+function FileGlyph({ result }: { result: FileResult }) {
+  const family = fileTypeKind(result.path);
+  if (family === 'code' || family === 'text') return <span className="text-muted-foreground">{shownResultGlyph(result)}</span>;
+  return <FileTypeIcon name={result.path} className="size-4" />;
+}
+
+/** Download: the bytes take a moment to arrive, so the button spins and takes no second click meanwhile. */
+function DownloadAction({ source, path, label }: { source: FileSource; path: string; label: string }) {
+  const [pending, setPending] = useState(false);
+  const run = async () => {
+    setPending(true);
+    try {
+      await source.download(path, path.split('/').pop() || path);
+      track('deliverable_downloaded', { scope: 'one' });
+    } catch {
+      // The browser reports its own failure; the button recovers.
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <ChatOutcomeAction label={label} busy={pending} onClick={() => void run()}>
+      <Download />
+    </ChatOutcomeAction>
   );
 }
 
 /**
- * The file's first page: the Files viewer's own renderer, zoomed out and inert.
- * It reads the file once the card nears the viewport. The page runs past the
- * tile's bottom edge, so lifting it on hover never shows a gap under it.
+ * The preview card. Its page mounts once the card nears the viewport. HTML
+ * and SVG draw from the file's text, which the card reads once.
  */
-function FilePage({ path, glyph }: { path: string; glyph: React.ReactNode }) {
-  const [nearRef, near] = useNearViewport<HTMLDivElement>();
+function FilePreviewCard({
+  source,
+  result,
+  preview,
+  shape,
+  open,
+}: {
+  /** Where the file's bytes come from. Fixed per mount (the card is keyed by it). */
+  source: FileSource;
+  result: FileResult;
+  preview: Exclude<ResultPreview, 'tile'>;
+  shape?: string;
+  open: { label: string; title: string; onOpen: () => void };
+}) {
+  const t = useTranslations('botPage.files');
+  const [pageRef, near] = useNearViewport<HTMLDivElement>();
+  const fromText = preview === 'html' || preview === 'svg';
+  const content = source.useFileContent(near && fromText ? result.path : null);
+  const text = content.data?.type === 'text' ? content.data.content : null;
+  const unreadable = (!!content.error && !isSandboxNotReadyError(content.error)) || (!!content.data && text === null);
+  const [status, setStatus] = useState<ChatOutcomePageState>('loading');
+  const [failed, setFailed] = useState(false);
+  const ready = useCallback(() => setStatus('ready'), []);
+  const fail = useCallback(() => setFailed(true), []);
+  const onRendererStatus = useCallback((next: 'loading' | 'ready' | 'error') => setStatus(next === 'error' ? 'failed' : next), []);
+  const state: ChatOutcomePageState = failed || (fromText && unreadable) ? 'failed' : status;
+
+  return (
+    <ChatOutcomeCard
+      shape={shape}
+      open={open}
+      glyph={<FileGlyph result={result} />}
+      title={result.name}
+      titleText={result.name}
+      action={<DownloadAction source={source} path={result.path} label={t('download')} />}
+      state={state}
+      fallback={<FileTypeIcon name={result.path} className="size-8" />}
+      pageRef={pageRef}
+    >
+      {!near ? null : fromText ? (
+        text === null ? null : preview === 'html' ? (
+          <HtmlPage html={text} title={result.name} onLoad={ready} />
+        ) : (
+          <SvgPage svg={text} onLoad={ready} onError={fail} />
+        )
+      ) : (
+        <RendererPage source={source} path={result.path} picture={preview === 'picture'} onStatus={onRendererStatus} onFail={fail} />
+      )}
+    </ChatOutcomeCard>
+  );
+}
+
+/** The Files viewer's own renderer, zoomed out, with no toolbar. A picture keeps its size: it fits the page itself. */
+function RendererPage({
+  source,
+  path,
+  picture,
+  onStatus,
+  onFail,
+}: {
+  source: FileSource;
+  path: string;
+  picture: boolean;
+  onStatus: (status: 'loading' | 'ready' | 'error') => void;
+  onFail: () => void;
+}) {
   return (
     <div
-      ref={nearRef}
-      className="bg-background absolute inset-x-[11%] top-[11%] -bottom-2 overflow-hidden rounded-t-lg border border-b-0 transition-transform duration-(--duration-fast) ease-out motion-safe:group-hover/file:-translate-y-1"
+      className="absolute top-0 left-0 origin-top-left [&_[data-viewer-toolbar]]:hidden [&_[role=toolbar]]:hidden [&_aside]:hidden [&_button]:hidden"
+      style={scaled(picture ? 1 : PAGE_SCALE)}
     >
-      {near ? (
-        <div
-          // A picture, not a viewer: no toolbar, no keyboard stop, no pointer.
-          className="pointer-events-none absolute top-0 left-0 origin-top-left select-none [&_[data-viewer-toolbar]]:hidden [&_[role=toolbar]]:hidden [&_aside]:hidden [&_button]:hidden"
-          style={{ transform: `scale(${PAGE_SCALE})`, width: `${100 / PAGE_SCALE}%`, height: `${100 / PAGE_SCALE}%` }}
-          inert
-          aria-hidden
-        >
-          <FileAnnotationsProvider diagnosticsFor={noAnnotations}>
-            <FileContentRenderer
-              filePath={path}
-              readOnly
-              showHeader={false}
-              fitOnOpen
-              className="h-full"
-              errorFallback={() => <div className="text-muted-foreground grid h-full place-items-center [&_svg]:size-16">{glyph}</div>}
-            />
-          </FileAnnotationsProvider>
-        </div>
-      ) : null}
+      <FileAnnotationsProvider diagnosticsFor={noAnnotations}>
+        <FileContentRenderer
+          source={source}
+          filePath={path}
+          readOnly
+          showHeader={false}
+          compact
+          // A portrait page fills the card and shows its top, not a thin strip of the whole page.
+          fitOnOpen="width"
+          imageControls="none"
+          className="h-full"
+          onStatusChange={onStatus}
+          errorFallback={() => <ReportFailure onFail={onFail} />}
+        />
+      </FileAnnotationsProvider>
     </div>
   );
+}
+
+/** A renderer that could not draw the file says so once; the card then shows the kind glyph. */
+function ReportFailure({ onFail }: { onFail: () => void }) {
+  useEffect(() => onFail(), [onFail]);
+  return null;
+}
+
+/**
+ * An HTML page as a picture: its text in a frame with an empty sandbox, so
+ * none of its scripts run in the chat. It runs only when the person opens
+ * the file in the panel.
+ */
+function HtmlPage({ html, title, onLoad }: { html: string; title: string; onLoad: () => void }) {
+  const page = useMemo(() => inertHtmlPage(html), [html]);
+  return (
+    <div className="absolute top-0 left-0 origin-top-left" style={scaled(HTML_SCALE)}>
+      <iframe
+        srcDoc={page}
+        sandbox=""
+        referrerPolicy="no-referrer"
+        tabIndex={-1}
+        title={title}
+        onLoad={onLoad}
+        className={HTML_PREVIEW_IFRAME_CLASS}
+      />
+    </div>
+  );
+}
+
+/** An SVG through an image: the browser draws it static, with no script and no fetch. */
+function SvgPage({ svg, onLoad, onError }: { svg: string; onLoad: () => void; onError: () => void }) {
+  const image = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    if (image.current) image.current.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [svg]);
+  // eslint-disable-next-line @next/next/no-img-element -- a blob URL of the Agent's own file
+  return <img ref={image} alt="" onLoad={onLoad} onError={onError} className="size-full object-contain p-4" />;
 }

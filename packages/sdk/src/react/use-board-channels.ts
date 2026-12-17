@@ -61,7 +61,11 @@ const retryUnlessRefused = (count: number, error: unknown) =>
 // `onError` keeps the QueryClient's default mutation `onError` from adding a generic toast.
 const callerShowsError = () => {};
 
-/** The workspace's channels, newest activity first (`GET …/board/channels`). Re-reads every 15 s. */
+/**
+ * The workspace's channels, newest activity first (`GET …/board/channels`). Re-reads every 15 s.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
+ */
 export function useBoardChannels(projectId: Id, options?: ReadOptions) {
   return useQuery({
     queryKey: qk.project.boardChannels(projectId ?? ''),
@@ -77,6 +81,8 @@ export function useBoardChannels(projectId: Id, options?: ReadOptions) {
  * One channel. Opened from the list, it shows the cached list row at once;
  * its own read replaces it. The error is an `ApiError` 404
  * `board_channel_not_found`; it is not retried.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
  */
 export function useBoardChannel(projectId: Id, channelId: Id, options?: ReadOptions) {
   const queryClient = useQueryClient();
@@ -96,6 +102,8 @@ export function useBoardChannel(projectId: Id, channelId: Id, options?: ReadOpti
  * own entry. Rejects with the `ApiError` (409 `board_channel_name_taken`, 400
  * `board_invalid`: a bad name, or an agent that is unknown or the caller may
  * not use); the caller shows it.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
  */
 export function useCreateBoardChannel(projectId: string) {
   const queryClient = useQueryClient();
@@ -118,6 +126,8 @@ type ChannelSnapshot = { channel: BoardChannel | undefined; list: BoardChannel[]
  * Change a channel's topic or replace its agents. Optimistic: the channel and
  * its list row show the change at once; a refusal puts the old values back and
  * rejects with the `ApiError` (400 `board_invalid`: an agent that is unknown or the caller may not use).
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
  */
 export function useUpdateBoardChannel(projectId: string, channelId: string) {
   const queryClient = useQueryClient();
@@ -154,6 +164,8 @@ export function useUpdateBoardChannel(projectId: string, channelId: string) {
  * messages. `live`: a worker runs or a message waits for one, so the messages
  * re-read every 5 s. Otherwise they re-read every 10 s, so another member's
  * post shows. A refusal (403, 404) is not retried.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
  */
 export function useBoardChannelMessages(
   projectId: Id,
@@ -192,6 +204,8 @@ export interface BoardChannelMessageDraft extends Omit<BoardChannelMessageInput,
  * the `ApiError` (409 `board_thread_agent`, 403 `board_agent_forbidden`, 429
  * `bot_thread_limit`); the caller shows it. On settle the messages, the
  * workers and the channel list read again. Resolves the stored message.
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
  */
 export function usePostBoardChannelMessage(projectId: string, channelId: string) {
   const queryClient = useQueryClient();
@@ -243,6 +257,8 @@ export function usePostBoardChannelMessage(projectId: string, channelId: string)
  * The sessions working on a channel's threads (`GET …/workers`): every
  * running one, then the newest finished ones. Re-reads every 5 s while one
  * runs, or while `live` (the host waits for a worker to start).
+ *
+ * @deprecated Channels were removed and the route answers 404. Kept permanently.
  */
 export function useBoardChannelWorkers(projectId: Id, channelId: Id, options?: ReadOptions & { live?: boolean }) {
   const live = options?.live === true;

@@ -2,7 +2,7 @@
 
 import type { SessionLogMessage } from '@kortix/sdk';
 import { useRuntimeAgents, useRuntimeConfig, useRuntimeProviders, useSessionModelSelection, type UseSessionResult } from '@kortix/sdk/react';
-import { useCallback, useMemo, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useMemo, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
 import { useTranslations } from '../../i18n';
 import { appendMentionRefs } from '../../internal/lib/project-preamble';
@@ -263,6 +263,32 @@ function isEmptyField(target: EventTarget): boolean {
  */
 const BOT_CARD_CLASS =
   'data-[composer-collapsed]:rounded-full [&_.kortix-composer-underbar_button]:rounded-full';
+
+/**
+ * A composer with the message its next send answers over it (`ReplyChip`), for
+ * a chat with no session behind it. Esc in the empty field cancels the reply.
+ */
+export function ReplyComposer({
+  replyTo,
+  onReplyChange,
+  children,
+}: {
+  replyTo: BotReplyTarget | null;
+  onReplyChange: (target: null) => void;
+  children: ReactNode;
+}) {
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing || !replyTo || !isEmptyField(event.target)) return;
+    event.preventDefault();
+    onReplyChange(null);
+  };
+  return (
+    <div onKeyDown={onKeyDown}>
+      {replyTo ? <ReplyChip key={replyTo.key} target={replyTo} onCancel={() => onReplyChange(null)} /> : null}
+      {children}
+    </div>
+  );
+}
 
 /**
  * The reply waiting to go out, directly above the card: who it answers, one

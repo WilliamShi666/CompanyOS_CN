@@ -6,10 +6,11 @@
  *
  *   a person posts          → the message is stored and one job is queued, in one transaction
  *   a top-level message     → a new thread: its own worker session, created by the job
+ *   a plain message         → with `continue_thread`: a reply in the chat's last thread when it can take it (threadToContinue)
  *   a reply in a thread     → the thread's worker: steers its running turn, or starts the next one
  *   the worker is gone      → a new worker for that thread, which reads the thread first
- *   the worker answers      → `kortix board post`, or its turn's last text (messages.ts)
- *   the worker's turn fails → a notice in its thread
+ *   the worker answers      → `kortix board post`: its own message, never a copy of its session's text (messages.ts)
+ *   its turn fails or stops → a notice in its thread
  *
  * Jobs of one thread run one at a time, in send order (`order` = chat and
  * thread root): a reply never overtakes the message that started its worker.
@@ -21,56 +22,47 @@
  * delivered to that worker again.
  *
  * Persisted keys (never change them: the queue and the lifecycle keep them):
- *   queue            `agent-chat.messages` (1:1), `agent-chat.channel-messages` (channel)
+ *   queue            `agent-chat.messages`
  *   job              `agent-chat-msg:<message_id>`, then `…:wait-<n>` while the worker waits for capacity
  *   job order        `agent-chat:<chat_id>:<thread_root_id>`
  *   worker create    `agent-chat:create:<chat_id>:<thread_root_id>:<n>`, n = earlier workers of the thread;
  *                    `…:<n>:retry-<k>` after that create failed for good k times
  *   delivery         `agent-chat:msg:<message_id>`
- *
- * A channel (`agent_chats.kind = 'channel'`, flag `kortix_v2_ux`, board-channels.ts)
- * uses the same router. Its thread's agent is its worker run's `agent_name`, else
- * the agent the message that woke it addressed (`agent_chat_messages.agent_name`).
- * A worker runs as the person whose message created it; a reply runs as its poster.
- * A message that addresses no agent, in a thread with no agent, queues no job.
  */
 import type { BotMessage, PostPersonMessageBody } from '@kortix/api-contract';
 import { BOT_LIMITS } from '@kortix/api-contract';
-import { jobQueue, projectSessions, sessionLifecycleCommands } from '@kortix/db';
-import { agentChatChannels, agentChatMessages, agentChatRuns, agentChats } from '@kortix/db/schema';
+import { jobQueue, projectSessions, sessionLifecycleCommands, sessionTurns } from '@kortix/db';
+import { agentChatMessages, agentChatRuns, agentChats } from '@kortix/db/schema';
+import { genuiToMarkdown } from '@kortix/sdk/genui';
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { resolveFeatureFlag } from '../../../feature-flags/registry';
 import { logger } from '../../../lib/logger';
 import { db } from '../../../shared/db';
-import { enqueueJob, registerJobHandler, runQueueNow, type Job } from '../../../shared/job-queue';
+import { enqueueJob, JobDeferred, registerJobHandler, runQueueNow, type Job } from '../../../shared/job-queue';
 import { captureProductEvent } from '../../../shared/product-analytics';
 import { projectsView } from '../../../workspaces/rows';
-import { displayNameOf } from '../../review-policy-view';
 import { createSession, drainSessionLifecycleQueue, enqueueContinueSessionCommand } from '../../session-lifecycle';
 import { BOT_SESSION_SOURCE } from '../bots/keys';
 import type { ProjectRow } from '../serializers';
 import { sessionContinues, upsertAgentChat } from './chat';
 import { finishAgentChatRun, reopenAgentChatRun, type ReadyAgentChatTask } from './runs';
-import { fileKindOf, postedFilePath, postThreadNotice, serializeChatMessage } from './messages';
+import { fileKindOf, postedFilePath, postStoppedNotice, postThreadNotice, serializeChatMessage } from './messages';
 import { botKindOf } from './task-events';
+import {
+  AGENT_CHAT_BUSY_THREADS_MAX,
+  AGENT_CHAT_QUEUE,
+  AGENT_CHAT_RUNNING_THREADS_MAX,
+  busyThreadCount,
+  THREAD_PLACE_RETRY_MS,
+  threadHasPlace,
+  threadOrderKey,
+  wakeWaitingThreads,
+} from './thread-queue';
 import { AgentBotError, botInvalid, loggedError } from './types';
 
 type MessageRow = typeof agentChatMessages.$inferSelect;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-export const AGENT_CHAT_QUEUE = 'agent-chat.messages';
-/**
- * The routing jobs of channel messages: a queue of their own, so a replica that
- * predates channels (its router reads only 1:1 chats) never claims one.
- */
-export const AGENT_CHAT_CHANNEL_QUEUE = 'agent-chat.channel-messages';
-
-/** The queue that routes a chat's messages. Pure. */
-function chatQueueOf(kind: string): string {
-  return kind === 'channel' ? AGENT_CHAT_CHANNEL_QUEUE : AGENT_CHAT_QUEUE;
-}
-/** Workers of one chat that may run at once; a new thread past it answers `429 bot_thread_limit`. */
-export const AGENT_CHAT_RUNNING_THREADS_MAX = 5;
 /** The session metadata key of a worker: the highest `seq` of its thread its first prompt quoted. */
 export const AGENT_CHAT_QUOTED_SEQ_KEY = 'agent_chat_quoted_seq';
 /** The session metadata key of a worker: the agent's display name, for the notices of its thread. */
@@ -95,6 +87,23 @@ const WAIT_DELAY_MS = 60_000;
 const WAIT_MAX = 6;
 /** Creates of one worker that failed for good before the thread gets a notice instead. */
 const CREATE_RETRIES_MAX = 5;
+/** A plain message joins the chat's last thread only while that thread's newest message is at most this old. */
+export const CONTINUE_THREAD_IDLE_MS = 15 * 60_000;
+/**
+ * A worker with an open turn takes no plain message once the person's last
+ * message in its thread is older than this: it is at work. A worker whose box
+ * still boots has no open turn, so this clock does not apply to it.
+ */
+export const CONTINUE_THREAD_BUSY_MS = 30_000;
+/**
+ * A message that joined a thread by itself (`continue_thread`) and finds the
+ * thread's worker still created looks again this often while it is younger
+ * than the window: it reaches the worker seconds after the worker exists.
+ */
+const WORKER_START_POLL_MS = 3_000;
+const WORKER_START_POLL_WINDOW_MS = 2 * 60_000;
+
+export { AGENT_CHAT_BUSY_THREADS_MAX, AGENT_CHAT_QUEUE, AGENT_CHAT_RUNNING_THREADS_MAX };
 
 const warn = (what: string, fields: Record<string, unknown>) => (error: unknown) => {
   logger.warn(`[agent-chat] ${what}`, { ...fields, error: loggedError(error) });
@@ -111,29 +120,6 @@ export function threadRootOf(row: Pick<MessageRow, 'messageId' | 'threadRootId'>
   return row.threadRootId ?? row.messageId;
 }
 
-/** The job order of one thread: its jobs run one at a time, in send order. Pure. */
-function threadOrderKey(chatId: string, root: string): string {
-  return `agent-chat:${chatId}:${root}`;
-}
-
-/**
- * Threads of a chat that hold a worker or will start one: the running `thread`
- * runs, and the threads whose routing job is still queued or running and that
- * have no run yet. Read in the caller's transaction.
- */
-async function busyThreadCount(tx: Tx, chatId: string): Promise<number> {
-  const rows = await tx.execute<{ n: number }>(sql`
-    select (
-      (select count(*) from ${agentChatRuns} r
-        where r.chat_id = ${chatId}::uuid and r.trigger = 'thread' and r.status = 'running')
-      + (select count(distinct j.order_key) from ${jobQueue} j
-          where j.queue in (${AGENT_CHAT_QUEUE}, ${AGENT_CHAT_CHANNEL_QUEUE}) and j.status = 'queued' and j.order_key like ${`agent-chat:${chatId}:%`}
-            and not exists (select 1 from ${agentChatRuns} r
-              where r.chat_id = ${chatId}::uuid and r.trigger = 'thread' and r.thread_root_id::text = split_part(j.order_key, ':', 3)))
-    )::int as n`);
-  return Number([...rows][0]?.n ?? 0);
-}
-
 /**
  * The thread has a worker or one is starting: a `thread` run, or a queued
  * routing job. False: a post to it starts its first worker. Read in the
@@ -145,9 +131,63 @@ async function threadStarted(tx: Tx, chatId: string, threadRootId: string): Prom
       exists (select 1 from ${agentChatRuns} r
         where r.chat_id = ${chatId}::uuid and r.trigger = 'thread' and r.thread_root_id::text = ${threadRootId})
       or exists (select 1 from ${jobQueue} j
-        where j.queue in (${AGENT_CHAT_QUEUE}, ${AGENT_CHAT_CHANNEL_QUEUE}) and j.status = 'queued' and j.order_key = ${threadOrderKey(chatId, threadRootId)})
+        where j.queue = ${AGENT_CHAT_QUEUE} and j.status = 'queued' and j.order_key = ${threadOrderKey(chatId, threadRootId)})
     ) as started`);
   return Boolean([...rows][0]?.started);
+}
+
+/**
+ * The thread a plain message joins (`continue_thread`, no `thread_root_id`):
+ * the thread of the chat's newest message before `seq`, so quick messages and
+ * small talk share one worker. Null (a new thread) when the chat has no
+ * message yet, when that thread's newest message is a notice (a failed start
+ * or a stopped turn) or older than {@link CONTINUE_THREAD_IDLE_MS}, or when
+ * its worker runs and is at work: it posted after the person's last message
+ * there, or it has an open turn and that message is older than
+ * {@link CONTINUE_THREAD_BUSY_MS}. A worker whose box still boots has no open
+ * turn: it takes the message, however long the boot. In doubt a new thread:
+ * one long task never holds a new question. Read in the caller's transaction
+ * after the seq bump, at the database's clock, once.
+ */
+async function threadToContinue(tx: Tx, chatId: string, seq: number): Promise<string | null> {
+  // The chat's newest message is also the newest message of its thread. `turn_open`: the box took a prompt
+  // (its claim or acceptance writes the ledger row) and that turn has not ended.
+  const rows = await tx.execute<{
+    root: string;
+    source: string;
+    idle_ms: string | number;
+    person_ms: string | number | null;
+    running: boolean;
+    turn_open: boolean;
+    answered: boolean;
+  }>(sql`
+    with last as (
+      select coalesce(m.thread_root_id, m.message_id) as root, m.source, m.created_at
+        from ${agentChatMessages} m
+       where m.chat_id = ${chatId}::uuid and m.seq < ${seq}
+       order by m.seq desc limit 1
+    ), person as (
+      select max(p.seq) as seq, max(p.created_at) as at
+        from ${agentChatMessages} p, last
+       where p.chat_id = ${chatId}::uuid and p.author = 'person' and (p.message_id = last.root or p.thread_root_id = last.root)
+    )
+    select last.root::text as root, last.source,
+           extract(epoch from now() - last.created_at) * 1000 as idle_ms,
+           extract(epoch from now() - person.at) * 1000 as person_ms,
+           exists (select 1 from ${agentChatRuns} r
+             where r.chat_id = ${chatId}::uuid and r.trigger = 'thread' and r.thread_root_id = last.root and r.status = 'running') as running,
+           exists (select 1 from ${agentChatRuns} r join ${sessionTurns} t on t.session_id = r.session_id
+             where r.chat_id = ${chatId}::uuid and r.trigger = 'thread' and r.thread_root_id = last.root and r.status = 'running'
+               and t.state <> 'ended') as turn_open,
+           exists (select 1 from ${agentChatMessages} a
+             where a.chat_id = ${chatId}::uuid and a.source in ('cli', 'auto') and (a.message_id = last.root or a.thread_root_id = last.root)
+               and a.seq > coalesce(person.seq, 0)) as answered
+      from last, person`);
+  const last = [...rows][0];
+  if (!last || last.source === 'notice' || Number(last.idle_ms) > CONTINUE_THREAD_IDLE_MS) return null;
+  const lateForTurn = Boolean(last.turn_open) && Number(last.person_ms) > CONTINUE_THREAD_BUSY_MS;
+  const atWork = Boolean(last.running) && (Boolean(last.answered) || last.person_ms === null || lateForTurn);
+  return atWork ? null : last.root;
 }
 
 /**
@@ -155,9 +195,12 @@ async function threadStarted(tx: Tx, chatId: string, threadRootId: string): Prom
  * The service checked that the caller may use the agent. `message_id` is the
  * client's: a retry with the same id and the same text returns the stored row
  * (`created: false`) and queues nothing; the same id with anything else
- * answers `409 message_id_conflict`. A new thread past
- * {@link AGENT_CHAT_RUNNING_THREADS_MAX} busy threads answers `429
- * bot_thread_limit`: counted under the chat row's lock, so concurrent posts
+ * answers `409 message_id_conflict`. A message with `continue_thread` and no
+ * `thread_root_id` is stored as a reply in the thread {@link threadToContinue}
+ * picks, else as a new thread. A new thread past
+ * {@link AGENT_CHAT_RUNNING_THREADS_MAX} running workers is stored and waits for
+ * a place; past {@link AGENT_CHAT_BUSY_THREADS_MAX} threads that work or wait it
+ * answers `429 bot_thread_limit`: counted under the chat row's lock, so concurrent posts
  * count each other.
  */
 export async function postPersonMessage(
@@ -167,32 +210,6 @@ export async function postPersonMessage(
   body: PostPersonMessageBody,
 ): Promise<{ message: BotMessage; created: boolean }> {
   const chat = await upsertAgentChat(project.projectId, agent.slug, userId);
-  return storePersonMessage(project, { chatId: chat.chatId, kind: 'dm' }, userId, body, agent);
-}
-
-/**
- * Store a person's message to a channel and queue its routing (board-channels.ts
- * checked the channel, the thread's agent and the caller's right to use it).
- * `agent`: the agent it wakes, stored on the row; null: it wakes nothing and no
- * job is queued. Same retry, reply and limit rules as {@link postPersonMessage}.
- */
-export async function postChannelPersonMessage(
-  project: ProjectRow,
-  chatId: string,
-  userId: string,
-  agent: ThreadAgent | null,
-  body: PostPersonMessageBody,
-): Promise<{ message: BotMessage; created: boolean }> {
-  return storePersonMessage(project, { chatId, kind: 'channel' }, userId, body, agent);
-}
-
-async function storePersonMessage(
-  project: ProjectRow,
-  chat: { chatId: string; kind: 'dm' | 'channel' },
-  userId: string,
-  body: PostPersonMessageBody,
-  agent: ThreadAgent | null,
-): Promise<{ message: BotMessage; created: boolean }> {
   const text = body.text.trim().slice(0, BOT_LIMITS.message_text_max);
   const files = (body.files ?? []).map((file) => {
     const path = postedFilePath(file.path);
@@ -201,15 +218,17 @@ async function storePersonMessage(
   });
   if (!text && files.length === 0) throw botInvalid('The message is empty.');
 
+  // The server picks the thread: a retry may find its message in any thread.
+  const continues = !body.thread_root_id && body.continue_thread === true;
   const [stored] = await db.select().from(agentChatMessages).where(eq(agentChatMessages.messageId, body.message_id)).limit(1);
-  if (stored) return { message: sameRetry(stored, project.projectId, chat.chatId, userId, text, body.thread_root_id), created: false };
+  if (stored) return { message: sameRetry(stored, project.projectId, chat.chatId, userId, text, body.thread_root_id, continues), created: false };
 
-  const threadRootId = body.thread_root_id ?? null;
-  if (threadRootId) {
+  const explicitRoot = body.thread_root_id ?? null;
+  if (explicitRoot) {
     const [root] = await db
       .select({ threadRootId: agentChatMessages.threadRootId, source: agentChatMessages.source })
       .from(agentChatMessages)
-      .where(and(eq(agentChatMessages.messageId, threadRootId), eq(agentChatMessages.chatId, chat.chatId)))
+      .where(and(eq(agentChatMessages.messageId, explicitRoot), eq(agentChatMessages.chatId, chat.chatId)))
       .limit(1);
     // Only a top-level person or agent message starts a thread: a reply is never a root, nor a notice.
     if (!root || root.threadRootId !== null || root.source === 'notice') throw botInvalid('thread_root_id names no thread of this chat.');
@@ -223,17 +242,19 @@ async function storePersonMessage(
       .where(eq(agentChats.chatId, chat.chatId))
       .returning({ seq: agentChats.lastMessageSeq });
     if (!bumped) return null;
+    const seq = Number(bumped.seq);
+    // Under the lock: two quick plain messages see each other, so the second joins the first's thread.
+    const threadRootId = explicitRoot ?? (continues ? await threadToContinue(tx, chat.chatId, seq) : null);
     // Only a post that starts a thread's first worker counts against the limit: a new thread, or a reply
-    // that wakes an agent in a thread with no worker yet (a channel thread nobody addressed, an agent's post).
-    const startsWorker = agent !== null && (!threadRootId || !(await threadStarted(tx, chat.chatId, threadRootId)));
-    if (startsWorker && (await busyThreadCount(tx, chat.chatId)) >= AGENT_CHAT_RUNNING_THREADS_MAX) {
+    // that wakes an agent in a thread with no worker yet (an agent's own post).
+    const startsWorker = !threadRootId || !(await threadStarted(tx, chat.chatId, threadRootId));
+    if (startsWorker && (await busyThreadCount(tx, chat.chatId)) >= AGENT_CHAT_BUSY_THREADS_MAX) {
       throw new AgentBotError(
         429,
         'bot_thread_limit',
-        `${agent.name} is already working on ${AGENT_CHAT_RUNNING_THREADS_MAX} things. Reply in one of them, or wait until one is done.`,
+        `${agent.name} already has ${AGENT_CHAT_BUSY_THREADS_MAX} things to do. Reply in one of them, or wait until one is done.`,
       );
     }
-    const seq = Number(bumped.seq);
     const [row] = await tx
       .insert(agentChatMessages)
       .values({
@@ -248,21 +269,17 @@ async function storePersonMessage(
         runId: null,
         taskId: null,
         threadRootId,
-        // A channel row names the agent it addresses; a 1:1 row needs none (the chat's agent).
-        agentName: chat.kind === 'channel' ? (agent?.slug ?? null) : null,
         text,
         files,
       })
       .onConflictDoNothing({ target: agentChatMessages.messageId })
       .returning();
     if (!row) return null;
-    // A channel message that addresses no agent wakes nothing: stored, never routed.
-    if (!agent) return row;
-    // The job commits with the message: a stored message is always routed.
+    // The job commits with the message: a stored message is always routed. `continued`: it joined a thread by itself.
     await enqueueJob(
-      chatQueueOf(chat.kind),
+      AGENT_CHAT_QUEUE,
       `agent-chat-msg:${row.messageId}`,
-      { message_id: row.messageId, agent_name: agent.name },
+      { message_id: row.messageId, agent_name: agent.name, ...(continues && threadRootId ? { continued: true } : {}) },
       { maxAttempts: JOB_MAX_ATTEMPTS, order: { key: threadOrderKey(chat.chatId, threadRootOf(row)), seq }, executor: tx },
     );
     return row;
@@ -271,9 +288,9 @@ async function storePersonMessage(
     // A concurrent retry of the same id committed first.
     const [raced] = await db.select().from(agentChatMessages).where(eq(agentChatMessages.messageId, body.message_id)).limit(1);
     if (!raced) throw new AgentBotError(503, 'bot_chat_unavailable', 'The message was not stored. Try again.');
-    return { message: sameRetry(raced, project.projectId, chat.chatId, userId, text, body.thread_root_id), created: false };
+    return { message: sameRetry(raced, project.projectId, chat.chatId, userId, text, body.thread_root_id, continues), created: false };
   }
-  if (agent) void runQueueNow(chatQueueOf(chat.kind)).catch(() => undefined);
+  void runQueueNow(AGENT_CHAT_QUEUE).catch(() => undefined);
   captureProductEvent({
     userId,
     accountId: project.accountId,
@@ -282,54 +299,46 @@ async function storePersonMessage(
     properties: {
       project_id: project.projectId,
       author: 'person',
-      via: chat.kind === 'channel' ? 'channel' : 'person',
-      bot_kind: agent ? botKindOf(agent.slug) : null,
-      thread: threadRootId ? 'reply' : 'new',
+      via: 'person',
+      bot_kind: botKindOf(agent.slug),
+      thread: inserted.threadRootId ? 'reply' : 'new',
     },
   });
   return { message: serializeChatMessage(inserted, project.projectId), created: true };
 }
 
-/** A stored row a retry names: the same post, else `409 message_id_conflict`. */
-function sameRetry(row: MessageRow, projectId: string, chatId: string, userId: string, text: string, threadRootId: string | undefined): BotMessage {
+/**
+ * A stored row a retry names: the same post, else `409 message_id_conflict`.
+ * `anyThread`: the server picked the thread (`continue_thread`), so the stored one stands.
+ */
+function sameRetry(
+  row: MessageRow,
+  projectId: string,
+  chatId: string,
+  userId: string,
+  text: string,
+  threadRootId: string | undefined,
+  anyThread: boolean,
+): BotMessage {
   const same =
-    row.chatId === chatId && row.author === 'person' && row.userId === userId && row.text === text && (row.threadRootId ?? undefined) === threadRootId;
+    row.chatId === chatId &&
+    row.author === 'person' &&
+    row.userId === userId &&
+    row.text === text &&
+    (anyThread || (row.threadRootId ?? undefined) === threadRootId);
   if (!same) throw new AgentBotError(409, 'message_id_conflict', 'message_id names another message.');
   return serializeChatMessage(row, projectId);
 }
 
-/** The worker of a thread: its newest `thread` run, with the agent it runs (null on a 1:1 run: the chat's agent). */
-async function threadWorker(chatId: string, threadRootId: string): Promise<{ runId: string; sessionId: string; agentName: string | null } | null> {
+/** The worker of a thread: its newest `thread` run. */
+async function threadWorker(chatId: string, threadRootId: string): Promise<{ runId: string; sessionId: string } | null> {
   const [run] = await db
-    .select({ runId: agentChatRuns.runId, sessionId: agentChatRuns.sessionId, agentName: agentChatRuns.agentName })
+    .select({ runId: agentChatRuns.runId, sessionId: agentChatRuns.sessionId })
     .from(agentChatRuns)
     .where(and(eq(agentChatRuns.chatId, chatId), eq(agentChatRuns.threadRootId, threadRootId), eq(agentChatRuns.trigger, 'thread')))
     .orderBy(desc(agentChatRuns.createdAt))
     .limit(1);
   return run ?? null;
-}
-
-/**
- * The agent of a channel thread: its newest worker's, else the first agent a
- * person message of the thread addressed. Null: no agent works on it yet.
- */
-export async function threadAgentOf(chatId: string, threadRootId: string): Promise<string | null> {
-  const worker = await threadWorker(chatId, threadRootId);
-  if (worker?.agentName) return worker.agentName;
-  const [row] = await db
-    .select({ agentName: agentChatMessages.agentName })
-    .from(agentChatMessages)
-    .where(
-      and(
-        eq(agentChatMessages.chatId, chatId),
-        or(eq(agentChatMessages.messageId, threadRootId), eq(agentChatMessages.threadRootId, threadRootId)),
-        eq(agentChatMessages.author, 'person'),
-        isNotNull(agentChatMessages.agentName),
-      ),
-    )
-    .orderBy(asc(agentChatMessages.seq))
-    .limit(1);
-  return row?.agentName ?? null;
 }
 
 async function threadWorkerCount(chatId: string, threadRootId: string): Promise<number> {
@@ -362,14 +371,11 @@ function neutralizeChatTags(text: string): string {
   return text.replace(/<(\/?(?:kortix_system|conversation|thread|trigger_event))/gi, '&lt;$1');
 }
 
-/** Who wrote a quoted row: the person's and the agent's names in a channel; "Person" and the agent in a 1:1. */
-type Speaker = (row: Pick<MessageRow, 'author' | 'userId' | 'agentName'>) => string;
-
 /** One quoted line of the conversation. Pure. */
-function quoted(row: Pick<MessageRow, 'author' | 'text' | 'files' | 'threadRootId' | 'userId' | 'agentName'>, agentName: string, inThread = false, speaker?: Speaker): string {
-  const who = speaker ? speaker(row) : row.author === 'person' ? 'Person' : agentName;
+function quoted(row: Pick<MessageRow, 'author' | 'text' | 'files' | 'threadRootId'>, agentName: string, inThread = false): string {
+  const who = row.author === 'person' ? 'Person' : agentName;
   const where = !inThread && row.threadRootId ? ' (in a thread)' : '';
-  const text = neutralizeChatTags(row.text);
+  const text = neutralizeChatTags(genuiToMarkdown(row.text));
   const body = text.length > CONTEXT_MESSAGE_CHARS ? `${text.slice(0, CONTEXT_MESSAGE_CHARS)}…` : text;
   const files = Array.isArray(row.files) && row.files.length > 0 ? ` [files: ${row.files.map((file) => file.path).join(', ')}]` : '';
   return `${who}${where}: ${body}${files}`;
@@ -423,7 +429,6 @@ async function newWorkerPrompt(
   chatId: string,
   message: MessageRow,
   agentName: string,
-  channel: ChannelFacts | null = null,
 ): Promise<{ prompt: string; quotedSeq: number }> {
   const root = threadRootOf(message);
   const threadRows = await db
@@ -452,14 +457,12 @@ async function newWorkerPrompt(
       .limit(AGENT_CHAT_RUNNING_THREADS_MAX),
   ]);
   const before = [...topLevel, ...replies].sort((a, b) => b.seq - a.seq);
-  // A channel quotes each speaker by name: several people and agents write there.
-  const speaker = channel ? await channelSpeaker([...threadRows, ...before]) : undefined;
 
   let budget = CONTEXT_TOTAL_CHARS;
   const take = (rows: MessageRow[], inThread: boolean) => {
     const lines: string[] = [];
     for (const row of rows) {
-      const line = quoted(row, agentName, inThread, speaker);
+      const line = quoted(row, agentName, inThread);
       if (line.length > budget) break;
       budget -= line.length;
       lines.push(line);
@@ -467,7 +470,7 @@ async function newWorkerPrompt(
     return lines;
   };
   // Every later reply is quoted whole (within the per-message cap): its job skips it.
-  const laterLines = later.map((row) => quoted(row, agentName, true, speaker));
+  const laterLines = later.map((row) => quoted(row, agentName, true));
   budget -= laterLines.reduce((sum, line) => sum + line.length, 0);
   const threadLines = take([...thread].reverse(), true).reverse();
   const beforeLines = take(before, false).reverse();
@@ -475,16 +478,10 @@ async function newWorkerPrompt(
   const attached = filesLine(message);
   if (attached) parts.push(attached);
   if (laterLines.length > 0) parts.push('', 'Then, in this thread:', ...laterLines);
-  const note = [channel ? 'Platform note (no one in the channel sees it):' : 'Platform note (the person does not see it):'];
-  if (channel) {
-    const topic = channel.topic ? ` (topic: ${neutralizeChatTags(channel.topic)})` : '';
-    note.push(`${channel.askedBy} asked you this in the channel #${channel.name}${topic}. Other people of the workspace read your replies there.`);
-  }
+  const note = ['Platform note (the person does not see it):'];
   if (threadLines.length > 0) {
     note.push(
-      channel
-        ? 'This message is a reply in a thread of the channel. The thread so far, oldest first:'
-        : 'This message is a reply in a thread you pick up from an earlier session. The thread so far, oldest first:',
+      'This message is a reply in a thread you pick up from an earlier session. The thread so far, oldest first:',
       '<thread>',
       ...threadLines,
       '</thread>',
@@ -492,46 +489,22 @@ async function newWorkerPrompt(
   }
   if (beforeLines.length > 0) {
     note.push(
-      channel
-        ? 'The channel before this thread, oldest first (other threads, for context only; "(in a thread)" is the last agent reply in that thread):'
-        : 'The chat before this thread, oldest first (other threads, for context only; "(in a thread)" is your last answer in that thread):',
+      'The chat before this thread, oldest first (other threads, for context only; "(in a thread)" is your last answer in that thread):',
       '<conversation>',
       ...beforeLines,
       '</conversation>',
     );
   }
   if (running.length > 0) {
-    note.push(`Other work running now in this ${channel ? 'channel' : 'chat'}: ${running.map((run) => `"${neutralizeChatTags(run.title)}"`).join(', ')}. Do not redo it.`);
+    note.push(`Other work running now in this chat: ${running.map((run) => `"${neutralizeChatTags(run.title)}"`).join(', ')}. Do not redo it.`);
   }
   note.push(
-    'Your last message of each turn is posted in this thread for you. Post a file or an update before that with `kortix board post "<text>" --file <path>`.',
-    `Read more of the ${channel ? 'channel' : 'chat'} with \`kortix board history\` (\`--search <words>\`; \`--thread ${root}\` for this thread only).`,
+    'Answer with `kortix board post`: the person sees only what you post, never the text you write here.',
+    'Long work or more than one deliverable: post one short line before anything else, then start one background session per deliverable.',
+    `Read more of the chat with \`kortix board history\` (\`--search <words>\`; \`--thread ${root}\` for this thread only).`,
   );
   parts.push('', hiddenContext(note.join('\n')));
   return { prompt: parts.join('\n'), quotedSeq: Math.max(message.seq, ...later.map((row) => row.seq)) };
-}
-
-/** What a channel thread's worker is told about its channel. */
-interface ChannelFacts {
-  name: string;
-  topic: string;
-  /** The display name of the person whose message woke the worker. */
-  askedBy: string;
-}
-
-/** The channel of `chatId` with the name of `userId`, or null for a 1:1 chat. */
-async function channelFactsOf(chatId: string, userId: string | null): Promise<ChannelFacts | null> {
-  const [row] = await db.select({ name: agentChatChannels.name, topic: agentChatChannels.topic }).from(agentChatChannels).where(eq(agentChatChannels.chatId, chatId)).limit(1);
-  if (!row) return null;
-  const askedBy = (userId ? await displayNameOf(userId) : null) ?? 'A person';
-  return { name: row.name, topic: row.topic, askedBy: askedBy.replace(/\s+/g, ' ').slice(0, 120) };
-}
-
-/** Names the speakers of `rows` in a channel: each person's display name, each agent's name. */
-async function channelSpeaker(rows: readonly Pick<MessageRow, 'author' | 'userId'>[]): Promise<Speaker> {
-  const userIds = [...new Set(rows.filter((row) => row.author === 'person' && row.userId).map((row) => row.userId!))].slice(0, 20);
-  const names = new Map(await Promise.all(userIds.map(async (id) => [id, (await displayNameOf(id)) ?? 'A person'] as const)));
-  return (row) => (row.author === 'person' ? neutralizeChatTags(names.get(row.userId ?? '') ?? 'A person') : (row.agentName ?? 'Agent'));
 }
 
 /**
@@ -597,10 +570,13 @@ class WorkerStarting extends Error {
 }
 
 /**
- * Route one stored person message (the `agent-chat.messages` or `agent-chat.channel-messages` job). Throws to
- * retry. On the last attempt a message whose worker still waits for capacity
- * is queued again (`…:wait-<n>`, up to {@link WAIT_MAX} times); any other
- * failure leaves a notice in the thread.
+ * Route one stored person message (the `agent-chat.messages` job). Throws to
+ * retry. A message that joined a thread by itself (`continued`) and finds its
+ * worker still created is put back for {@link WORKER_START_POLL_MS} while it
+ * is younger than {@link WORKER_START_POLL_WINDOW_MS}. On the last attempt a
+ * message whose worker still waits for capacity is queued again
+ * (`…:wait-<n>`, up to {@link WAIT_MAX} times); any other failure leaves a
+ * notice in the thread.
  */
 export async function routeAgentChatMessage(job: Pick<Job, 'payload' | 'attempts' | 'maxAttempts'>): Promise<void> {
   const messageId = String(job.payload.message_id ?? '');
@@ -610,11 +586,12 @@ export async function routeAgentChatMessage(job: Pick<Job, 'payload' | 'attempts
   const [message] = await db.select().from(agentChatMessages).where(eq(agentChatMessages.messageId, messageId)).limit(1);
   if (!message) return; // Deleted with its chat.
   const [chat] = await db.select().from(agentChats).where(eq(agentChats.chatId, message.chatId)).limit(1);
-  if (!chat) return;
+  // Only a 1:1 chat has an agent and a person: what a removed channel queued starts nothing.
+  if (!chat?.agentName || !chat.userId) return;
   const project = await loadProject(chat.projectId);
   if (!project) return;
   const root = threadRootOf(message);
-  const agentName = agentNameHint ?? chat.agentName ?? message.agentName ?? 'The agent';
+  const agentName = agentNameHint ?? chat.agentName ?? 'The agent';
   // Checked when it runs: a message queued before the flag went off starts nothing, and says so.
   if (!resolveFeatureFlag(project.metadata, 'kortix_v2_ux')) {
     await postNotice(chat.chatId, root, `flag-off:${message.messageId}`, `Agents are turned off in this workspace, so ${agentName} did not get this message.`);
@@ -623,11 +600,15 @@ export async function routeAgentChatMessage(job: Pick<Job, 'payload' | 'attempts
   try {
     await routeMessage(project, chat, message, root, agentName);
   } catch (error) {
-    if (!finalAttempt) throw error;
+    // A young message that joined a thread by itself waits for the starting worker in short steps: put back with
+    // no attempt counted, so it keeps its place before the thread's later messages and keeps every retry.
+    const young = Date.now() - message.createdAt.getTime() < WORKER_START_POLL_WINDOW_MS;
+    if (error instanceof WorkerStarting && job.payload.continued === true && young) throw new JobDeferred(WORKER_START_POLL_MS);
+    if (!finalAttempt || error instanceof JobDeferred) throw error;
     if (error instanceof WorkerStarting && waits < WAIT_MAX) {
       // The worker is queued for capacity: this message waits for it, in its thread's order.
       await enqueueJob(
-        chatQueueOf(chat.kind),
+        AGENT_CHAT_QUEUE,
         `agent-chat-msg:${message.messageId}:wait-${waits + 1}`,
         { message_id: message.messageId, agent_name: agentName, waits: waits + 1 },
         { maxAttempts: JOB_MAX_ATTEMPTS, runAt: new Date(Date.now() + WAIT_DELAY_MS), order: { key: threadOrderKey(chat.chatId, root), seq: message.seq } },
@@ -672,16 +653,16 @@ async function currentWorkerCreate(projectId: string, base: string): Promise<Wor
 
 /**
  * Bind a created session to its thread as its worker: the `thread` run that
- * session create records. For a create whose run was never written (a
- * best-effort insert failed) or was written as a `chat` run (a replica from
- * before threads ran the create).
+ * session create records. For a create whose run was
+ * never written (a best-effort insert failed) or was written as a `chat` run
+ * (a replica from before threads ran the create).
  */
 async function bindWorkerRun(
   chat: typeof agentChats.$inferSelect,
   sessionId: string,
   root: string,
   title: string,
-  worker: { userId: string; agentSlug: string },
+  userId: string,
 ): Promise<void> {
   await db
     .insert(agentChatRuns)
@@ -690,9 +671,7 @@ async function bindWorkerRun(
       sessionId,
       trigger: 'thread',
       threadRootId: root,
-      requestedByUserId: worker.userId,
-      // A channel's worker names its agent; a 1:1 run runs the chat's.
-      agentName: chat.kind === 'channel' ? worker.agentSlug : null,
+      requestedByUserId: userId,
       title: title.slice(0, 200),
     })
     .onConflictDoUpdate({
@@ -704,11 +683,8 @@ async function bindWorkerRun(
 
 async function routeMessage(project: ProjectRow, chat: typeof agentChats.$inferSelect, message: MessageRow, root: string, agentName: string): Promise<void> {
   const worker = await threadWorker(chat.chatId, root);
-  // The worker runs as the person whose message creates it: in a 1:1 always the chat's person.
-  const poster = message.userId ?? chat.userId;
-  // The thread's agent: its worker's, else the agent the message addressed, else (a 1:1) the chat's.
-  const agentSlug = worker?.agentName ?? message.agentName ?? chat.agentName;
-  if (!poster || !agentSlug) return;
+  const { agentName: agentSlug, userId } = chat;
+  if (!userId || !agentSlug) return;
   if (worker && (await sessionContinues(project.projectId, worker.sessionId)) === 'continues') {
     // A thread's root only starts the thread's first worker, as its first prompt. A message the worker's
     // first prompt quoted is in it already: a job runs at least once, and a job that started the worker
@@ -727,7 +703,7 @@ async function routeMessage(project: ProjectRow, chat: typeof agentChats.$inferS
   }
   if (create.status === 'succeeded' && create.sessionId) {
     // The create finished but no `thread` run names it: bind it now, then deliver as to any worker.
-    await bindWorkerRun(chat, create.sessionId, root, await rootText(chat.chatId, root, message), { userId: poster, agentSlug });
+    await bindWorkerRun(chat, create.sessionId, root, await rootText(chat.chatId, root, message), userId);
     const bound = await threadWorker(chat.chatId, root);
     if (!bound || bound.sessionId !== create.sessionId) throw new Error('the thread worker run was not bound');
     // Every first prompt quotes its thread's root; a create from before the quoted seq records none.
@@ -740,15 +716,16 @@ async function routeMessage(project: ProjectRow, chat: typeof agentChats.$inferS
     if (message.seq <= create.quotedSeq || (message.messageId === root && create.quotedSeq === 0)) return;
     throw new WorkerStarting();
   }
-  const channel = chat.kind === 'channel' ? await channelFactsOf(chat.chatId, poster) : null;
-  const { prompt, quotedSeq } = await newWorkerPrompt(chat.chatId, message, agentName, channel);
+  // A thread's first worker waits its turn; a thread that had one before keeps its place.
+  if (!worker && !(await threadHasPlace(chat.chatId, root, message.seq))) throw new JobDeferred(THREAD_PLACE_RETRY_MS);
+  const { prompt, quotedSeq } = await newWorkerPrompt(chat.chatId, message, agentName);
   const result = await createThreadWorker({
     project,
     chat,
     root,
     agentName,
     agentSlug,
-    userId: poster,
+    userId,
     title: await rootText(chat.chatId, root, message),
     prompt,
     quotedSeq,
@@ -774,20 +751,18 @@ async function routeMessage(project: ProjectRow, chat: typeof agentChats.$inferS
 /**
  * Create the worker of one thread: a session of the chat's agent, run as the
  * person, that session create marks as the thread's worker (the chat note, a
- * `thread` run). A 1:1 worker is private. A channel worker is `project`: every
- * member who replies drives it, so no member-owned connector account may
- * resolve in it. `prompt` is its first message; `quotedSeq` the
+ * `thread` run). It is private. `prompt` is its first message; `quotedSeq` the
  * highest seq of the thread it quotes.
  */
 export async function createThreadWorker(input: {
   project: ProjectRow;
-  chat: Pick<typeof agentChats.$inferSelect, 'chatId' | 'kind'>;
+  chat: Pick<typeof agentChats.$inferSelect, 'chatId'>;
   root: string;
   /** The agent's display name. */
   agentName: string;
   /** The agent the worker runs (its slug). */
   agentSlug: string;
-  /** The person the worker runs as: the chat's person, or in a channel the person who asked. */
+  /** The person the worker runs as: the chat's person. */
   userId: string;
   title: string;
   prompt: string;
@@ -799,13 +774,13 @@ export async function createThreadWorker(input: {
     project: input.project,
     userId: input.userId,
     requestingPrincipalType: 'human',
-    // `space_id: null`: filed in no channel. `title_source`: the worker is titled after its thread.
+    // `space_id: null`: filed in no Space. `title_source`: the worker is titled after its thread.
     body: { agent_name: input.agentSlug, space_id: null, title_source: input.title.slice(0, 500) },
     metadata: { name: input.agentName, [AGENT_CHAT_AGENT_NAME_KEY]: input.agentName, [AGENT_CHAT_QUOTED_SEQ_KEY]: input.quotedSeq },
     // The chat's id and the thread: session create gives the worker the chat note and records its `thread` run.
     botChatId: input.chat.chatId,
     agentChatThreadRootId: input.root,
-    visibility: input.chat.kind === 'channel' ? 'project' : 'private',
+    visibility: 'private',
     inSession: false,
     callerSessionId: null,
     idempotencyKey: input.idempotencyKey,
@@ -835,14 +810,8 @@ async function deliverToWorker(
   worker: { runId: string; sessionId: string },
 ): Promise<void> {
   const idempotencyKey = `agent-chat:msg:${message.messageId}`;
-  // The turn acts as the person who wrote the reply: in a channel, any member may reply in a thread.
-  const actorUserId = message.userId ?? chat.userId;
+  const actorUserId = chat.userId;
   if (!actorUserId) return;
-  // In a channel anyone may reply: the worker reads who wrote it in a hidden note.
-  const speaker = chat.kind === 'channel' ? ((await displayNameOf(actorUserId)) ?? 'A person') : null;
-  const text = speaker
-    ? `${followUpPrompt(message)}\n\n${hiddenContext(`Platform note: ${neutralizeChatTags(speaker.replace(/\s+/g, ' ').slice(0, 120))} wrote this reply in the channel.`)}`
-    : followUpPrompt(message);
   await enqueueContinueSessionCommand({
     source: BOT_SESSION_SOURCE,
     projectId: project.projectId,
@@ -850,7 +819,7 @@ async function deliverToWorker(
     sessionId: worker.sessionId,
     actorUserId,
     bindTurnIdentity: true,
-    text,
+    text: followUpPrompt(message),
     idempotencyKey,
     delivery: 'steer',
   });
@@ -886,12 +855,13 @@ async function nextTurnQueued(sessionId: string, endedAt: Date): Promise<boolean
  * A thread worker's turn ended (`publishTurnEnd`): its run is no longer
  * working, unless a queued prompt runs next (`promoted`, or a continue
  * command queued, being delivered, or delivered since `endedAt`). A failed
- * turn leaves a notice in its thread. Nothing for any other session. Never
- * throws.
+ * or stopped turn leaves a notice in its thread. `reply`: what the chat holds
+ * for this turn (`settleTurnReply`), which is the report of a task's run.
+ * Nothing for any other session. Never throws.
  */
 export async function settleThreadWorkerTurn(
   sessionId: string,
-  opts: { promoted: boolean; failed: boolean; finalText?: string; turnMessageId?: string | null; endedAt?: Date },
+  opts: { promoted: boolean; failed: boolean; stopped?: boolean; reply?: string; turnMessageId?: string | null; endedAt?: Date },
 ): Promise<ReadyAgentChatTask | null> {
   if (opts.promoted) return null;
   try {
@@ -900,7 +870,7 @@ export async function settleThreadWorkerTurn(
         runId: agentChatRuns.runId,
         chatId: agentChatRuns.chatId,
         threadRootId: agentChatRuns.threadRootId,
-        agentName: sql<string>`coalesce(${agentChatRuns.agentName}, ${agentChats.agentName}, 'The agent')`,
+        agentName: sql<string>`coalesce(${agentChats.agentName}, 'The agent')`,
       })
       .from(agentChatRuns)
       .innerJoin(agentChats, eq(agentChats.chatId, agentChatRuns.chatId))
@@ -909,12 +879,15 @@ export async function settleThreadWorkerTurn(
     if (!run) return null;
     if (await nextTurnQueued(sessionId, opts.endedAt ?? new Date())) return null;
     // The run of a task's thread reaches Ready for review here, with its answer as the report.
-    const ready = await finishAgentChatRun(sessionId, opts.failed ? 'failed' : 'done', { report: opts.finalText ?? '', outputs: [] });
+    const ready = await finishAgentChatRun(sessionId, opts.failed ? 'failed' : 'done', { report: opts.reply ?? '', outputs: [] });
+    await wakeWaitingThreads(run.chatId).catch(warn('waiting threads not woken; they look again themselves', { chat_id: run.chatId }));
+    const turn = opts.turnMessageId ?? `${run.runId}:${Date.now()}`;
+    // Without a turn id a re-sent end could say it twice.
+    if (opts.stopped && opts.turnMessageId && run.threadRootId) await postStoppedNotice(run.chatId, run.threadRootId, sessionId, turn);
     if (opts.failed && run.threadRootId) {
       const [session] = await db.select({ metadata: projectSessions.metadata }).from(projectSessions).where(eq(projectSessions.sessionId, sessionId)).limit(1);
       const named = (session?.metadata as Record<string, unknown> | null)?.[AGENT_CHAT_AGENT_NAME_KEY];
       const agentName = typeof named === 'string' && named ? named : run.agentName;
-      const turn = opts.turnMessageId ?? `${run.runId}:${Date.now()}`;
       await postNotice(run.chatId, run.threadRootId, `turn-failed:${sessionId}:${turn}`, `${agentName} stopped before it finished. Reply to try again.`);
     }
     return ready;
@@ -928,4 +901,3 @@ export async function settleThreadWorkerTurn(
 // thread's start never delays another thread's message.
 const AGENT_CHAT_JOBS_AT_ONCE = 8;
 registerJobHandler(AGENT_CHAT_QUEUE, (job) => routeAgentChatMessage(job), JOB_VISIBILITY_MS, AGENT_CHAT_JOBS_AT_ONCE);
-registerJobHandler(AGENT_CHAT_CHANNEL_QUEUE, (job) => routeAgentChatMessage(job), JOB_VISIBILITY_MS, AGENT_CHAT_JOBS_AT_ONCE);

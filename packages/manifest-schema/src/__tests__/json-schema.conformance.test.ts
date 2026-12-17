@@ -982,7 +982,7 @@ const FIXTURES: Fixture[] = [
     input: swapV3('    primary: true\n', '    primary: true\n    harnesses: {}\n'),
   },
   {
-    name: 'permission.skill rejected',
+    name: 'tool_permissions.skill rejected',
     valid: false,
     input: swapV3('      external_directory: deny', '      skill: allow'),
   },
@@ -1106,7 +1106,7 @@ for (const image of ['', '   ', '\t\n', '\u00a0', 'python:3.12']) {
 }
 // "*" is the canonical "every" value on every grant; `all` stays its alias; both mean allow as a permission action.
 {
-  const PERMISSION = '    permission:\n      bash:\n        "*": allow\n        "git push *": ask\n      external_directory: deny\n';
+  const PERMISSION = '    tool_permissions:\n      bash:\n        "*": allow\n        "git push *": ask\n      external_directory: deny\n';
   const cases: Array<[string, string, string, boolean]> = [
     ['tools "*"', '    tools: all\n', '    tools: "*"\n', true],
     ['tools ["*"]', '    tools: all\n', '    tools: ["*"]\n', true],
@@ -1114,11 +1114,14 @@ for (const image of ['', '   ', '\t\n', '\u00a0', 'python:3.12']) {
     ['tools everything', '    tools: all\n', '    tools: everything\n', false],
     ['skills "*"', '    skills: all\n', '    skills: "*"\n', true],
     ['connectors ["*"]', '    connectors: all\n', '    connectors: ["*"]\n', true],
-    ['permission "*"', PERMISSION, '    permission: "*"\n', true],
-    ['permission all', PERMISSION, '    permission: all\n', true],
-    ['permission rule all', PERMISSION, '    permission:\n      bash: all\n      edit: "*"\n', true],
-    ['permission pattern all', PERMISSION, '    permission:\n      bash:\n        "*": all\n', true],
-    ['permission maybe', PERMISSION, '    permission: maybe\n', false],
+    ['tool_permissions "*"', PERMISSION, '    tool_permissions: "*"\n', true],
+    ['tool_permissions all', PERMISSION, '    tool_permissions: all\n', true],
+    ['tool_permissions rule all', PERMISSION, '    tool_permissions:\n      bash: all\n      edit: "*"\n', true],
+    ['tool_permissions pattern all', PERMISSION, '    tool_permissions:\n      bash:\n        "*": all\n', true],
+    ['tool_permissions maybe', PERMISSION, '    tool_permissions: maybe\n', false],
+    // AD93: the deprecated name still validates, with the same rules.
+    ['permission (deprecated) all', PERMISSION, '    permission: all\n', true],
+    ['permission (deprecated) maybe', PERMISSION, '    permission: maybe\n', false],
   ];
   for (const [name, from, to, valid] of cases) FIXTURES.push({ name: `every-grant: ${name}`, valid, input: swapV3(from, to) });
 }

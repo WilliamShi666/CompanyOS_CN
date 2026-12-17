@@ -1,4 +1,4 @@
-import { KeyIcon, RobotIcon } from '@phosphor-icons/react';
+import { KeyIcon } from '@phosphor-icons/react';
 import { describe, expect, test } from 'bun:test';
 import { IntlTestProvider } from '../../test-utils/intl';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -8,12 +8,13 @@ import {
   SessionOverridesControlContent,
   type SessionOverrideRow,
 } from './session-overrides-control';
+import { AgentIcon } from '../../icons';
 
 const rows = (overrides: Partial<SessionOverrideRow>[] = []): SessionOverrideRow[] => [
   {
     id: 'agent',
     name: 'Agent',
-    icon: RobotIcon,
+    icon: AgentIcon,
     hint: 'Who answers',
     summary: 'Project default',
     description: 'The agent that answers your next prompt.',

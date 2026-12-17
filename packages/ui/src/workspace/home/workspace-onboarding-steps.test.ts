@@ -54,6 +54,8 @@ test('the wizard shows a step only when it has something to do', () => {
   expect(visibleOnboardingSteps({ ...base, current: 'invite' })).toEqual(['profile', 'apps', 'connect', 'invite']);
   // A person who may invite members gets the invite step last.
   expect(visibleOnboardingSteps({ ...base, invite: true })).toEqual(['profile', 'apps', 'connect', 'invite']);
+  expect(visibleOnboardingSteps({ ...base, invite: true, name: true })).toEqual(['profile', 'apps', 'connect', 'invite', 'name']);
+  expect(visibleOnboardingSteps({ ...base, name: true })).toEqual(['profile', 'apps', 'connect', 'name']);
 });
 
 test('the step this browser showed last wins, but never the profile over an answer saved elsewhere', () => {
