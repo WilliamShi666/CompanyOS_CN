@@ -149,7 +149,7 @@ jobs:
 
       - name: Restore the pnpm store
         id: pnpm-store-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-v2-${{ runner.os }}-web-${{ hashFiles('pnpm-lock.yaml') }}
@@ -179,7 +179,7 @@ jobs:
       # newest entry for the same dependencies and lint config.
       - name: Restore ESLint cache
         id: eslint-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/web/.eslintcache
           key: eslint-web-v2-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/web/eslint.config.mjs', 'scripts/eslint/**') }}-${{ github.sha }}
@@ -225,7 +225,7 @@ jobs:
       # went 105s -> 1.549s.
       - name: Restore Turbopack build cache
         id: turbopack-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: apps/web/.next/cache
           key: nextjs-turbopack-v2-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
@@ -375,7 +375,7 @@ jobs:
 
       - name: Restore the pnpm store
         id: pnpm-store-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-v2-${{ runner.os }}-cli-${{ hashFiles('pnpm-lock.yaml') }}
@@ -452,7 +452,7 @@ jobs:
 
       - name: Restore the pnpm store
         id: pnpm-store-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-v2-${{ runner.os }}-selfhost-${{ hashFiles('pnpm-lock.yaml') }}
@@ -555,7 +555,7 @@ jobs:
 
       - name: Restore the pnpm store
         id: pnpm-store-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: pnpm-store-v2-${{ runner.os }}-desktop-${{ hashFiles('pnpm-lock.yaml') }}
@@ -566,7 +566,7 @@ jobs:
       # install, and the Electron zip and AppImage tools electron-builder fetches.
       - name: Restore Electron downloads
         id: electron-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/electron
