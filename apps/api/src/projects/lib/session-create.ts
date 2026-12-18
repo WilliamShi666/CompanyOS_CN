@@ -162,6 +162,7 @@ import {
 } from './sandbox-admission-gate';
 import type { AnalyticsSource } from '../../middleware/analytics-source';
 import { markSessionReachedAtCreate } from '../../drives/session-reach';
+import { withoutAgentViewScope } from '../../drives/own-files';
 /** Every status a failed create answers with. Routes that create a session
  *  declare these, so the published spec lists them. */
 export const SESSION_CREATE_ERROR_STATUSES = [400, 402, 403, 404, 409, 415, 429, 500, 503] as const;
@@ -2453,6 +2454,9 @@ export async function createProjectSession(rawInput: {
   const agent = await resolveSessionAgent({ input, projectId, channelAgents });
   if (agent.error) return { error: agent.error };
   const { loadedAgents, projectDefaultAgent, agentName, platformMetaAgent, repositoryAccess, configVersion } = agent;
+  // AD84: My Kortix acts as its person and sees their whole folder; a create
+  // that named no agent stored the rule's `agent_view` before the agent was known.
+  if (isMyKortixAgentName(agentName)) input = { ...input, metadata: withoutAgentViewScope(input.metadata) };
   const fallbackParentId =
     !parentSession && !explicitParentRow
       ? (normalizeString((input.metadata as Record<string, unknown> | undefined)?.spawned_by_session) ??

@@ -18,20 +18,32 @@
  * - {@link promptFileStillNeeded}: whether a prompt file stays after its
  *   agent's prompt went inline.
  * The split that the switch to on runs is `agent-split-plan.ts`.
+ *
+ * Decision AD91 generalizes the rule to every collection of
+ * `ONE_FILE_COLLECTIONS` (manifest-schema resource-files.ts): a connector,
+ * trigger, app, environment, tool, command or extension a write adds goes to
+ * its own file too ({@link placeEntries}, {@link oneFileWrites}).
  */
 import {
   AGENT_FILES_DIR,
   IMPORTABLE_LIST_KEYS,
   IMPORTABLE_MAP_KEYS,
+  ONE_FILE_COLLECTIONS,
+  ONE_FILE_LIST_COLLECTIONS,
   SLUG_RE,
+  isResourceFileStem,
   isTable,
   normalizeImportPath,
   parseManifestText,
+  resourceFilePath,
+  resourceImportEntry,
   rewriteManifestText,
   serializeManifestObject,
   splitManifestByOrigin,
+  type ImportableKey,
   type ManifestOrigins,
   type ManifestSourceFile,
+  type OneFileCollection,
   type ResolvedManifest,
 } from '@kortix/manifest-schema';
 
@@ -79,8 +91,6 @@ export function sameData(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameData(a[key], b[key]));
 }
 
-const agentNames = (raw: Record<string, unknown>): string[] => (isTable(raw.agents) ? Object.keys(raw.agents) : []);
-
 /**
  * `next` with the import entry `<folder>/` added to the root's `imports`,
  * unless an entry names that folder already. A root with no `imports` gets
@@ -88,26 +98,44 @@ const agentNames = (raw: Record<string, unknown>): string[] => (isTable(raw.agen
  * `default_agent`, …, `imports` in place of the agents it no longer holds.
  */
 export function withFolderImport(rootRaw: Record<string, unknown>, next: Record<string, unknown>, folder: string): Record<string, unknown> {
-  const current = next.imports;
-  const entry = `${folder}/`;
-  if (Array.isArray(current)) {
-    return current.some((value) => normalizeImportPath(value) === folder) ? next : { ...next, imports: [...current, entry] };
+  return withImportEntries(rootRaw, next, [`${folder}/`]);
+}
+
+/**
+ * `next` with each of `entries` (an import path as the root writes it:
+ * `triggers/`, `connectors/<slug>/connector.yaml`) added to the root's
+ * `imports`, in order, unless an entry names that path already. A root with
+ * no `imports` gets the key where its first one-file collection key is
+ * (`agents`, `connectors`, …; else at the end), so the file reads
+ * `default_agent`, …, `imports` in place of the entries it no longer holds.
+ */
+export function withImportEntries(rootRaw: Record<string, unknown>, next: Record<string, unknown>, entries: readonly string[]): Record<string, unknown> {
+  const current = Array.isArray(next.imports) ? next.imports : null;
+  const named = new Set((current ?? []).map((value) => normalizeImportPath(value)));
+  const added: string[] = [];
+  for (const entry of entries) {
+    const path = normalizeImportPath(entry);
+    if (path === null || named.has(path)) continue;
+    named.add(path);
+    added.push(entry);
   }
+  if (current) return added.length === 0 ? next : { ...next, imports: [...current, ...added] };
+  if (added.length === 0) return next;
   const out: Record<string, unknown> = {};
   let placed = false;
   for (const [key, value] of Object.entries(next)) {
     if (key === 'imports') {
-      out.imports = [entry];
+      out.imports = added;
       placed = true;
       continue;
     }
-    if (key === 'agents' && !placed && Object.hasOwn(rootRaw, 'agents')) {
-      out.imports = [entry];
+    if (!placed && (ONE_FILE_COLLECTIONS as readonly string[]).includes(key) && Object.hasOwn(rootRaw, key)) {
+      out.imports = added;
       placed = true;
     }
     out[key] = value;
   }
-  if (!placed) out.imports = [entry];
+  if (!placed) out.imports = added;
   return out;
 }
 
@@ -126,6 +154,9 @@ export interface AgentPlacement {
   removes: string[];
 }
 
+/** Each one-file collection's entries, by id, and the file each goes to. */
+export type EntryTargets = Partial<Record<OneFileCollection, ReadonlyMap<string, string>>>;
+
 /**
  * Place the edited merged document `next` over the files of `resolved`:
  * each agent `targets` names goes to that file (a new file when the tree
@@ -139,31 +170,45 @@ export interface AgentPlacement {
  * `next.imports` is the root's list as it should read before that last step.
  */
 export function placeAgents(resolved: ResolvedManifest, next: Record<string, unknown>, targets: ReadonlyMap<string, string>): AgentPlacement {
+  return placeEntries(resolved, next, { agents: targets });
+}
+
+/**
+ * {@link placeAgents} for every one-file collection (AD91): each entry of
+ * each collection `targets` names goes to that file, and a collection this
+ * placement emptied in a file is dropped from it (a list as an empty map).
+ */
+export function placeEntries(resolved: ResolvedManifest, next: Record<string, unknown>, targets: EntryTargets): AgentPlacement {
   const [root] = resolved.files;
   if (!root) throw new Error('A placement needs the root manifest file');
   const files: ManifestSourceFile[] = [...resolved.files];
   const known = new Set(files.map((file) => file.path));
   const made = new Set<string>();
-  const origins = { ...resolved.origins, agents: { ...resolved.origins.agents } };
-  for (const [name, path] of targets) {
-    origins.agents[name] = path;
-    if (known.has(path)) continue;
-    files.push({ path, raw: {} });
-    known.add(path);
-    made.add(path);
+  const origins = { ...resolved.origins } as ManifestOrigins;
+  for (const [key, byId] of Object.entries(targets) as Array<[OneFileCollection, ReadonlyMap<string, string>]>) {
+    origins[key] = { ...resolved.origins[key] };
+    for (const [id, path] of byId) {
+      origins[key][id] = path;
+      if (known.has(path)) continue;
+      files.push({ path, raw: {} });
+      known.add(path);
+      made.add(path);
+    }
   }
   const [rootPart, ...rest] = splitManifestByOrigin({ raw: resolved.raw, files, origins }, next);
   const readAs = new Map(files.map((file) => [file.path, file]));
-  const dropEmptiedAgents = (raw: Record<string, unknown>, was: Record<string, unknown>) => {
-    if (isTable(raw.agents) && Object.keys(raw.agents).length === 0 && agentNames(was).length > 0) delete raw.agents;
+  const dropEmptied = (raw: Record<string, unknown>, was: Record<string, unknown>) => {
+    for (const key of ONE_FILE_COLLECTIONS) {
+      if (collectionEmptied(raw[key]) && entryIds(was, key).length > 0) delete raw[key];
+    }
   };
   const rootRaw = rootPart!.raw;
-  dropEmptiedAgents(rootRaw, root.raw);
+  dropEmptied(rootRaw, root.raw);
   const placed: PlacedFile[] = [];
   const removes: string[] = [];
   for (const part of rest) {
     const was = readAs.get(part.path)!;
-    dropEmptiedAgents(part.raw, was.raw);
+    dropEmptied(part.raw, was.raw);
     if (!made.has(part.path) && Object.keys(part.raw).length === 0 && Object.keys(was.raw).length > 0) removes.push(part.path);
     else if (made.has(part.path) || !sameData(part.raw, was.raw)) placed.push({ path: part.path, raw: part.raw, ...(was.text !== undefined ? { text: was.text } : {}) });
   }
@@ -183,6 +228,22 @@ export function placeAgents(resolved: ResolvedManifest, next: Record<string, unk
   return { root: rootRaw, rootChanged: !sameData(rootRaw, root.raw), files: placed, removes };
 }
 
+/** A collection value with no entry left: an empty list or an empty map. */
+function collectionEmptied(value: unknown): boolean {
+  return (Array.isArray(value) && value.length === 0) || (isTable(value) && Object.keys(value).length === 0);
+}
+
+/**
+ * The ids of collection `key` in `raw`, in order: a map's keys, a list's
+ * entries' `slug` (an entry with none counts as `''`, so a list of entries
+ * with no slug is not empty).
+ */
+export function entryIds(raw: Record<string, unknown>, key: ImportableKey): string[] {
+  const value = raw[key];
+  if (Array.isArray(value)) return value.map((entry) => (isTable(entry) && typeof entry.slug === 'string' ? entry.slug : ''));
+  return isTable(value) ? Object.keys(value) : [];
+}
+
 /** `raw` written into `text` (comments kept), or rendered whole when there is no text or the edit cannot be proven. */
 export function renderManifestFile(raw: Record<string, unknown>, text: string | undefined): string {
   return (text !== undefined ? rewriteManifestText(text, raw) : null) ?? serializeManifestObject(raw);
@@ -195,7 +256,7 @@ export interface AgentFileWrites {
   deletes: string[];
 }
 
-/** The parts of a `ParsedManifest` {@link agentFileWrites} reads. */
+/** The parts of a `ParsedManifest` {@link oneFileWrites} reads. */
 export interface AgentFileManifest {
   /** The edited merged document. */
   raw: Record<string, unknown>;
@@ -205,38 +266,51 @@ export interface AgentFileManifest {
 
 /**
  * The files one manifest edit saves while `path_access` is on, or null when
- * the edit adds and removes no agent: the writer then saves as with the flag
- * off. `asRead` is the merged document before the edit; `rootContent`
- * renders the root (the writer's comment-keeping serializer).
- * - A new agent goes to `agents/<name>.yaml`; the root gets the import entry
- *   `agents/` when it has none, and changes in nothing else.
- * - A removed agent leaves its file: an imported file left with no key is
+ * the edit adds and removes no entry of a one-file collection
+ * (`ONE_FILE_COLLECTIONS`: agents, connectors, triggers, apps, environments,
+ * tools, commands, extensions): the writer then saves as with the flag off,
+ * each edited entry in the file that declares it. `asRead` is the merged
+ * document before the edit; `rootContent` renders the root (the writer's
+ * comment-keeping serializer).
+ * - A new entry goes to its own file (`agents/<name>.yaml`,
+ *   `triggers/<slug>.yaml`, `connectors/<slug>/connector.yaml`, …: AD67,
+ *   AD91); the root gets the import entry that takes it in
+ *   (`resourceImportEntry`) when it has none, and changes in nothing else.
+ * - A removed entry leaves its file: an imported file left with no key is
  *   removed, with the root's import entry that named only it.
  * - A rename is both: the file of the new name is written, the old one removed.
- * An agent name that is not a file stem stays in the root (the validator
- * refuses such a name anyway). The root is written when it changed, or when
- * no other file is (as with the flag off).
+ * A name that is not a file stem stays in the root (the validator refuses
+ * such a name anyway). The root is written when it changed, or when no other
+ * file is (as with the flag off).
  */
-export function agentFileWrites(
+export function oneFileWrites(
   manifest: AgentFileManifest,
   rootPath: string,
   asRead: Record<string, unknown>,
   rootContent: (raw: Record<string, unknown>) => string,
 ): AgentFileWrites | null {
-  const before = new Set(agentNames(asRead));
-  const after = agentNames(manifest.raw);
-  const added = after.filter((name) => !before.has(name));
-  const removed = [...before].some((name) => !after.includes(name));
-  if (added.length === 0 && !removed) return null;
+  const targets: EntryTargets = {};
+  const imports: string[] = [];
+  let changed = false;
+  for (const key of ONE_FILE_COLLECTIONS) {
+    const before = new Set(entryIds(asRead, key));
+    const after = entryIds(manifest.raw, key);
+    const added = after.filter((id) => !before.has(id));
+    if (added.length > 0 || [...before].some((id) => !after.includes(id))) changed = true;
+    const own = added.filter(isResourceFileStem);
+    if (own.length === 0) continue;
+    targets[key] = new Map(own.map((id) => [id, resourceFilePath(rootPath, key, id)] as const));
+    for (const id of own) imports.push(resourceImportEntry(rootPath, key, id));
+  }
+  if (!changed) return null;
   const resolved: ResolvedManifest = manifest.imports ?? {
     raw: asRead,
     files: [{ path: rootPath, raw: typeof manifest.source === 'string' ? parseManifestText(manifest.source) : asRead }],
     origins: rootOrigins(),
   };
   const rootFile = resolved.files[0]!;
-  const targets = new Map(added.filter(isAgentFileStem).map((name) => [name, agentFilePath(rootPath, name)] as const));
-  const next = targets.size > 0 ? withFolderImport(rootFile.raw, manifest.raw, agentFilesFolder(rootPath)) : manifest.raw;
-  const placement = placeAgents(resolved, next, targets);
+  const next = imports.length > 0 ? withImportEntries(rootFile.raw, manifest.raw, imports) : manifest.raw;
+  const placement = placeEntries(resolved, next, targets);
   const files: AgentFileWrite[] = placement.files.map((file) => ({ path: file.path, content: renderManifestFile(file.raw, file.text) }));
   if (placement.rootChanged || files.length === 0) files.unshift({ path: rootPath, content: rootContent(placement.root) });
   const alsoExpect = resolved.files.slice(1).flatMap((file) => (typeof file.revision === 'string' ? [{ path: file.path, sha: file.revision }] : []));

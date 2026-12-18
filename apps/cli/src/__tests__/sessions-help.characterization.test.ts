@@ -71,10 +71,8 @@ const PINS: Record<string, Pin> = {
 
 /** The group help's sha: bare `sessions`, `<sub> --help` behind the group
  *  guard and the group's own `--help` all print the same bytes. */
-// PR #12798 added space-related session flags to the group help.
-// Phase 2 multi-harness added --harness, --subagent-isolation, search, and read to the group help.
-// The terminal protocol with resume added `shell -- <command>`. `resize` added its line.
-const GROUP_HELP_SHA = '8a53c55bb4e26fa0542dafc59c651d0836e32f62f546419c4044d7d72d11a44b';
+// The group help includes multi-harness options and agent-specific file defaults.
+const GROUP_HELP_SHA = '7ada0524bbc9f3e0e43d87c00cba4186cd93f63cb217630347c0ae492bf5401d';
 
 async function runCli(args: string[]) {
   const env: Record<string, string | undefined> = {

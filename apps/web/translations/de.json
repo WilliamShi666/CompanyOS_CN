@@ -2338,9 +2338,10 @@
     "secrets": {
       "unavailableTitle": "Zugriff auf Geheimnisse nicht verfügbar",
       "unavailableDescription": "Die aktuelle Auswahl der Geheimnisse bleibt unverändert.",
-      "useProjectDefault": "Workspace-Standard verwenden",
+      "useProjectDefault": "Agent-Standard verwenden",
       "empty": "Für diesen Agenten sind keine Geheimnisse verfügbar.",
-      "loading": "Geheimnisse werden geladen…"
+      "loading": "Geheimnisse werden geladen…",
+      "yours": "Deins"
     },
     "connectors": {
       "unavailableTitle": "Zugriff auf Konnektoren nicht verfügbar",
@@ -4409,6 +4410,17 @@
       "trialDescription": "Teammitglieder teilen die Agenten, Skills und das Gedächtnis dieses Workspace. Jede Person erhält eine E-Mail, sobald deine kostenlose Testphase beginnt.",
       "heldMeta": "Erhält eine E-Mail, sobald deine Testphase beginnt",
       "added": "Hinzugefügt"
+    },
+    "name": {
+      "title": "Workspace benennen",
+      "description": "Ihr Team sieht diesen Namen. Sie können ihn später in den Einstellungen ändern.",
+      "label": "Workspace-Name",
+      "saveFailed": "Der Workspace konnte nicht umbenannt werden. {reason}",
+      "validation": {
+        "nameRequired": "Ein Name ist erforderlich",
+        "nameCharacters": "Verwende nur Buchstaben, Zahlen, Leerzeichen, Bindestriche, Unterstriche oder Punkte",
+        "nameTooLong": "Der Name darf höchstens {max} Zeichen lang sein"
+      }
     },
     "finish": {
       "cta": "Workspace öffnen",
@@ -15013,6 +15025,7 @@
       "text765544af41fd": "Workspace erstellen und installieren",
       "text765b240c2900": "Verweigern — nichts gewährt.",
       "text765f388e2ce6": "Welche Tools dieser Agent aufrufen darf. „Erlauben“ führt sie sofort aus, „Fragen“ pausiert für deine Genehmigung, „Verweigern“ blockiert sie.",
+      "textecb48af54c2d": "Welche Tools dieser Agent aufrufen darf. „Erlauben“ führt sie sofort aus, „Nachfragen“ pausiert für deine Genehmigung, „Blockieren“ stoppt sie.",
       "text7673a45d3385": "Geheimnis konnte nicht gelöscht werden",
       "text76768949196e": "Bereich SAML Certificates mit der App Federation Metadata Url",
       "text7689a34422be": "Budget überschritten",
@@ -26381,12 +26394,12 @@
       "colorCustom": "Eigene Farbe",
       "ruleAllow": "Erlauben",
       "ruleAsk": "Fragen",
-      "ruleDeny": "Verweigern",
+      "ruleDeny": "Blockieren",
       "ruleCustom": "Regeln",
-      "approvalTitle": "Freigaberegeln",
+      "approvalTitle": "Tool-Berechtigungen",
       "approvalAsk": "{count, plural, one {# Tool fragt} other {# Tools fragen}} vor der Ausführung.",
-      "approvalDenied": "{list} ist verweigert.",
-      "approvalNone": "Keine Freigaberegeln. Jedes Tool folgt der Standardeinstellung der Laufzeit.",
+      "approvalDenied": "Blockiert: {list}.",
+      "approvalNone": "Keine Regeln. Jedes Tool wird ohne Nachfrage ausgeführt.",
       "editRules": "Regeln bearbeiten",
       "hideRules": "Regeln ausblenden",
       "addConnector": "Connector hinzufügen",
@@ -28942,7 +28955,7 @@
     "emptyProjectExtensions": "Keine Workspace-Erweiterungen. Registriere eine unter extensions in kortix.yaml.",
     "allBut": "Alle außer {count}",
     "allExcept": "Alle außer {list}",
-    "rulesTitle": "Freigaberegeln",
+    "rulesTitle": "Regeln",
     "builtinOn": "{on} of {total} on",
     "toolsAccess": "Werkzeugzugriff für diesen Agenten",
     "emptyProjectTools": "Keine Workspace-Werkzeuge. Registriere eines unter tools in kortix.yaml.",
@@ -31779,9 +31792,6 @@
     "none": "Keine deiner Dateien",
     "choose": "Dateien auswählen…",
     "picked": "{count} ausgewählt",
-    "chipAll": "Deine Dateien: alle",
-    "chipNone": "Deine Dateien: keine",
-    "chipPicked": "Deine Dateien: {count} ausgewählt",
     "pickerTitle": "Deine Dateien auswählen",
     "pickerSessionDescription": "Diese Session sieht nur, was du auswählst. Memory bleibt immer.",
     "pickerAgentDescription": "Sessions, die du mit {agent} startest, sehen nur, was du auswählst. Memory bleibt immer.",
@@ -31800,7 +31810,12 @@
     "retry": "Nochmal versuchen",
     "sectionTitle": "Deine Sessions",
     "rowHelp": "Dein eigener Standard für Sessions, die du startest. Memory bleibt immer.",
-    "savedToast": "Standard gespeichert"
+    "savedToast": "Standard gespeichert",
+    "rowDescription": "Welche deiner eigenen Dateien diese Session sieht. Fest, sobald die Session startet. Memory bleibt immer.",
+    "noneHint": "Nur die eigene Sicht des Agenten",
+    "allHint": "Alles in deinem Ordner",
+    "chooseHint": "Nur die Dateien und Ordner, die du auswählst",
+    "resetDefault": "Auf Agent-Standard zurücksetzen"
   },
   "grantRequests": {
     "title": "{count, plural, one {# Zugriffsanfrage} other {# Zugriffsanfragen}}",

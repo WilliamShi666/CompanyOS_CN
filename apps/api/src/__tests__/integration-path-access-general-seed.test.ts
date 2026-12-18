@@ -29,7 +29,7 @@
  * (WRITER), READER's role held through a team (GROUPED), a service account
  * whose role reads files and writes skills (SA: it keeps the live rule), and
  * My Kortix started by OWNER (BORROWED: a session that acts as its person,
- * capped at read, AD26). Every fixture is synthetic.
+ * at its person's level, AD85). Every fixture is synthetic.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { Workspace } from './helpers/config-volume-write-refusal';
@@ -236,7 +236,8 @@ type Difference = { surface: string; live: unknown; stored: unknown };
  */
 const ownerOrAdminManages = (workflows: boolean, surfaces: 'tree' | 'tree and access' = 'tree and access'): Difference[] => {
   const config = (level: string, agents: string) =>
-    ['/Config/agents', '/Config/kortix.yaml', '/Config/skills', ...(workflows ? ['/Config/workflows'] : [])].map((p) => `${p}:${p === '/Config/agents' ? agents : level}`);
+    // `/Config/connectors`: the switch moved the root's connector into `connectors/<slug>/connector.yaml` (AD91).
+    ['/Config/agents', '/Config/connectors', '/Config/kortix.yaml', '/Config/skills', ...(workflows ? ['/Config/workflows'] : [])].map((p) => `${p}:${p === '/Config/agents' ? agents : level}`);
   const tree: Difference[] = [
     ...(surfaces === 'tree' ? [{ surface: 'tree /', live: [200, ['/Config:write']], stored: [200, ['/Config:manage']] }] : []),
     { surface: 'tree /Config/skills', live: [200, ['/Config/skills/triage:write']], stored: [200, ['/Config/skills/triage:manage']] },
@@ -254,8 +255,8 @@ const ownerOrAdminManages = (workflows: boolean, surfaces: 'tree' | 'tree and ac
  * principal; every other answer equals the live rule's.
  * - OWNER, ADMIN: difference (b).
  * - BORROWED (OWNER's My Kortix): (b) in the tree it lists as its person;
- *   its own level stays capped at read (AD26), so the access view, the
- *   saves and the shares do not change.
+ *   the access view, the saves and the shares do not change (it saves at
+ *   OWNER's level both ways, AD85, and a session never shares).
  * - WRITER: difference (a). The live rule shows `/Config` nothing but
  *   everyone's read on `/Config/agents`, and the skill read and save fail the read
  *   gate (no `project.file.read`); stored, its role's row gives manage on

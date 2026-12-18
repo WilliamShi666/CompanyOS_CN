@@ -58,6 +58,10 @@ const REST = [
   '/Config/triggers',
   '/Config/harnesses/opencode',
   '/Config/.kortix/opencode',
+  // AD91: the resource folders that are not fixed folders.
+  '/Config/app-configs',
+  '/Config/environments',
+  '/Config/extensions',
 ];
 /** `[path, level]` rows sorted as `rowsOf` sorts them. */
 const sorted = (rows: string[][]) => [...rows].sort((a, b) => a[0]!.localeCompare(b[0]!));

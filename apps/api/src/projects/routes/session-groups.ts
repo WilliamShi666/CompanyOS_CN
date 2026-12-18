@@ -54,6 +54,7 @@ import { serializeTabs } from '../lib/project-spaces';
 import { updateSpaceMemory } from '../lib/space-memory-update/service';
 import { canManageGroup, canSeeGroup, canShareGroup, groupMemberAddedAt, groupMemberIds, type GroupViewer } from '../../shared/session-group-access';
 import { groupViewerFor, SPACE_SESSION_PRIVATE } from '../lib/session-group-viewer';
+import { personalSecretRefusal, sessionHoldingPersonOnlySecretsIn } from '../lib/secret-audience';
 import { resolveUserIdentities, type UserIdentity } from '../lib/user-identity';
 import { accountMemberRolesAmong } from '../../iam/membership-read';
 import { workspaceIdParam } from '../../shared/route-params';
@@ -64,6 +65,16 @@ const sessionParams = projectParams.extend({ sessionId: z.string().min(1).max(12
 
 const GROUP_NOT_FOUND = { error: 'No such session group in this workspace.', code: 'group_not_found' } as const;
 const NAME_TAKEN = { error: 'Another group in this workspace already has that name.', code: 'group_name_taken' } as const;
+/**
+ * Whether a Space shares its sessions with a person other than `person`
+ * (drives/session-reach.ts `REACHED_BY_OTHERS`). A change that lets another
+ * person reach a session holding values only its person may read is refused
+ * as sharing the session is (secret-audience.ts `personalSecretRefusal`): an
+ * env var cannot be taken back out of a running box.
+ */
+function spaceReachesOthers(space: { visibility: string; createdBy: string | null }, memberIds: readonly string[], person: string | null): boolean {
+  return space.visibility === 'project' || space.createdBy !== person || memberIds.some((id) => id !== person);
+}
 const INVALID_ICON = {
   error: 'The icon must be one emoji, or a glyph from the icon picker in a preset colour or #rrggbb.',
   code: 'invalid_icon',
@@ -450,7 +461,7 @@ export function registerSessionGroupsRoutes(): void {
       tags: ['sessions'],
       summary: 'Change who sees a session group (Space)',
       description:
-        '`private` with no `member_ids`: only its creator. `private` with ids: its creator and those people (each a member of the account: 400 `not_a_member` otherwise). `project`: everyone in the project. Whoever sees a group sees every session in it and its Files folder. A personal drive leaves the sandbox of each session the change shares first: 409 `PERSONAL_DRIVE_DETACH_FAILED` when one stays, and nothing changes. A session of the group that started a chain of more than 32 sessions: 409 `SESSION_CHAIN_TOO_DEEP`, and nothing changes. Its creator only, also under account session oversight: 403 `group_manage_forbidden`; a session-bound credential: 403 `session_bound_caller`.',
+        '`private` with no `member_ids`: only its creator. `private` with ids: its creator and those people (each a member of the account: 400 `not_a_member` otherwise). `project`: everyone in the project. Whoever sees a group sees every session in it and its Files folder. A personal drive leaves the sandbox of each session the change shares first: 409 `PERSONAL_DRIVE_DETACH_FAILED` when one stays, and nothing changes. A session of the group that started a chain of more than 32 sessions: 409 `SESSION_CHAIN_TOO_DEEP`, and nothing changes. A change that lets another person see the group while one of its sessions holds values only its owner may read (their own secrets, their own value of a secret, or values shared only with them): 409 `PERSONAL_SECRET_REQUIRES_PRIVATE_SESSION`, with `session_id` and `secrets` only for the person who created that session, and nothing changes. Its creator only, also under account session oversight: 403 `group_manage_forbidden`; a session-bound credential: 403 `session_bound_caller`.',
       ...auth,
       request: {
         params: groupParams,
@@ -466,6 +477,14 @@ export function registerSessionGroupsRoutes(): void {
       if (found instanceof Response) return found;
       if (!canShareGroup(found.group, found.viewer)) return c.json(FORBIDDEN_SHARE, 403);
       const input = c.req.valid('json');
+      if (spaceReachesOthers({ visibility: input.visibility, createdBy: found.group.createdBy }, input.member_ids ?? [], found.group.createdBy)) {
+        const held = await sessionHoldingPersonOnlySecretsIn({
+          accountId: loaded.row.accountId,
+          projectId: loaded.row.projectId,
+          scope: { groupId: found.group.groupId, projectId: loaded.row.projectId },
+        });
+        if (held) return c.json(personalSecretRefusal(held, loaded.userId), 409);
+      }
       const result = await setSessionGroupSharing({
         projectId: loaded.row.projectId,
         accountId: loaded.row.accountId,
@@ -523,7 +542,7 @@ export function registerSessionGroupsRoutes(): void {
       'x-kortix-exposure': 'agent',
       tags: ['sessions'],
       summary: 'File a session into a session group',
-      description: '`group_id` files the session into that group of its project (one the caller sees: 404 `group_not_found` otherwise); `null` takes it out of its group. A group shares the sessions in it, so only the session’s owner may file a session that is not visible to the whole project (403 `group_share_forbidden`). The session keeps its `updated_at`, so it keeps its place in the list. A session another session started stays with its parent: 400 `group_child_session`. A session shared beyond its owner (`project` or `restricted`) is not filed into a private group: 409 `space_session_private` (make it private first, or share the group with the workspace). A personal drive leaves the sandbox of the session, and of each session it started, before a group that shares them is written: 409 `PERSONAL_DRIVE_DETACH_FAILED` when one stays, and the session stays where it was. A session that started a chain of more than 32 sessions: 409 `SESSION_CHAIN_TOO_DEEP`, and it stays where it was.',
+      description: '`group_id` files the session into that group of its project (one the caller sees: 404 `group_not_found` otherwise); `null` takes it out of its group. A group shares the sessions in it, so only the session’s owner may file a session that is not visible to the whole project (403 `group_share_forbidden`). The session keeps its `updated_at`, so it keeps its place in the list. A session another session started stays with its parent: 400 `group_child_session`. A session shared beyond its owner (`project` or `restricted`) is not filed into a private group: 409 `space_session_private` (make it private first, or share the group with the workspace). A personal drive leaves the sandbox of the session, and of each session it started, before a group that shares them is written: 409 `PERSONAL_DRIVE_DETACH_FAILED` when one stays, and the session stays where it was. A session that started a chain of more than 32 sessions: 409 `SESSION_CHAIN_TOO_DEEP`, and it stays where it was. A group another person sees, while the session or one it started holds values only its owner may read (their own secrets, their own value of a secret, or values shared only with them): 409 `PERSONAL_SECRET_REQUIRES_PRIVATE_SESSION`, with `session_id` and `secrets` only for the person who created that session, and it stays where it was.',
       ...auth,
       request: {
         params: sessionParams,
@@ -551,6 +570,14 @@ export function registerSessionGroupsRoutes(): void {
         if (!group || !canSeeGroup(group, memberIds, viewer)) return c.json(GROUP_NOT_FOUND, 404);
         // A session of a private Space is private to its owner: a shared one is not filed into one.
         if (group.visibility === 'private' && session.visibility !== 'private') return c.json(SPACE_SESSION_PRIVATE, 409);
+        if (spaceReachesOthers(group, memberIds, session.createdBy)) {
+          const held = await sessionHoldingPersonOnlySecretsIn({
+            accountId: loaded.row.accountId,
+            projectId: loaded.row.projectId,
+            scope: { sessionAndStarted: sessionId, projectId: loaded.row.projectId },
+          });
+          if (held) return c.json(personalSecretRefusal(held, loaded.userId), 409);
+        }
       }
       const result = await setSessionGroup(loaded.row.projectId, sessionId, target);
       if (!result.ok) {

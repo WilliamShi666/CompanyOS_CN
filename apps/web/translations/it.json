@@ -2338,9 +2338,10 @@
     "secrets": {
       "unavailableTitle": "Accesso ai segreti non disponibile",
       "unavailableDescription": "La selezione attuale dei segreti rimane invariata.",
-      "useProjectDefault": "Usa il predefinito del workspace",
+      "useProjectDefault": "Usa il predefinito dell’agente",
       "empty": "Nessun segreto disponibile per questo agente.",
-      "loading": "Caricamento dei segreti…"
+      "loading": "Caricamento dei segreti…",
+      "yours": "Tuo"
     },
     "connectors": {
       "unavailableTitle": "Accesso ai connettori non disponibile",
@@ -4409,6 +4410,17 @@
       "trialDescription": "I colleghi condividono agenti, skill e memoria di questo workspace. Ognuno riceve un'email quando inizia la tua prova gratuita.",
       "heldMeta": "Riceve un'email quando inizia la prova",
       "added": "Aggiunto"
+    },
+    "name": {
+      "title": "Dai un nome al tuo workspace",
+      "description": "Il tuo team vede questo nome. Puoi cambiarlo più tardi nelle impostazioni.",
+      "label": "Nome del workspace",
+      "saveFailed": "Impossibile rinominare il workspace. {reason}",
+      "validation": {
+        "nameRequired": "Il nome è obbligatorio",
+        "nameCharacters": "Usa solo lettere, numeri, spazi, trattini, trattini bassi o punti",
+        "nameTooLong": "Il nome deve contenere al massimo {max} caratteri"
+      }
     },
     "finish": {
       "cta": "Apri il workspace",
@@ -15013,6 +15025,7 @@
       "text765544af41fd": "Crea workspace e installa",
       "text765b240c2900": "Nega — non è stato concesso nulla.",
       "text765f388e2ce6": "Quali strumenti può chiamare questo agente. Consenti lo esegue subito, Chiedi mette in pausa per la tua approvazione, Nega lo blocca.",
+      "textecb48af54c2d": "Quali strumenti può chiamare questo agente. Consenti lo esegue subito, Chiedi mette in pausa per la tua approvazione, Blocca lo ferma.",
       "text7673a45d3385": "Impossibile eliminare il segreto",
       "text76768949196e": "Sezione SAML Certificates con l'App Federation Metadata Url",
       "text7689a34422be": "Budget superato",
@@ -26381,12 +26394,12 @@
       "colorCustom": "Colore personalizzato",
       "ruleAllow": "Consenti",
       "ruleAsk": "Chiedi",
-      "ruleDeny": "Nega",
+      "ruleDeny": "Blocca",
       "ruleCustom": "Regole",
-      "approvalTitle": "Regole di approvazione",
+      "approvalTitle": "Permessi degli strumenti",
       "approvalAsk": "{count, plural, one {# strumento chiede} other {# strumenti chiedono}} prima dell'esecuzione.",
-      "approvalDenied": "{list} è negato.",
-      "approvalNone": "Nessuna regola di approvazione. Ogni strumento segue l'impostazione predefinita dell'ambiente.",
+      "approvalDenied": "Bloccato: {list}.",
+      "approvalNone": "Nessuna regola. Ogni strumento viene eseguito senza chiedere conferma.",
       "editRules": "Modifica regole",
       "hideRules": "Nascondi regole",
       "addConnector": "Aggiungi connettore",
@@ -28942,7 +28955,7 @@
     "emptyProjectExtensions": "Nessuna estensione di workspace. Registrane una sotto extensions in kortix.yaml.",
     "allBut": "Tutti tranne {count}",
     "allExcept": "Tutti tranne {list}",
-    "rulesTitle": "Regole di approvazione",
+    "rulesTitle": "Regole",
     "builtinOn": "{on} of {total} on",
     "toolsAccess": "Accesso agli strumenti per questo agente",
     "emptyProjectTools": "Nessuno strumento del workspace. Registrane uno sotto tools in kortix.yaml.",
@@ -31779,9 +31792,6 @@
     "none": "Nessuno dei tuoi file",
     "choose": "Scegli file…",
     "picked": "{count} scelti",
-    "chipAll": "I tuoi file: tutti",
-    "chipNone": "I tuoi file: nessuno",
-    "chipPicked": "I tuoi file: {count} scelti",
     "pickerTitle": "Scegli i tuoi file",
     "pickerSessionDescription": "Questa sessione vede solo ciò che scegli. Memory resta sempre.",
     "pickerAgentDescription": "Le sessioni che avvii con {agent} vedono solo ciò che scegli. Memory resta sempre.",
@@ -31800,7 +31810,12 @@
     "retry": "Riprova",
     "sectionTitle": "Le tue sessioni",
     "rowHelp": "Il tuo predefinito per le sessioni che avvii. Memory resta sempre.",
-    "savedToast": "Predefinito salvato"
+    "savedToast": "Predefinito salvato",
+    "rowDescription": "Quali dei tuoi file vede questa sessione. Fisso quando la sessione parte. Memory resta sempre.",
+    "noneHint": "Solo la vista propria dell’agente",
+    "allHint": "Tutto nella tua cartella",
+    "chooseHint": "Solo i file e le cartelle che scegli",
+    "resetDefault": "Ripristina il predefinito dell’agente"
   },
   "grantRequests": {
     "title": "{count, plural, one {# richiesta di accesso} other {# richieste di accesso}}",

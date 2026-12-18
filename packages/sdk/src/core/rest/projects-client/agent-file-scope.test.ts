@@ -1,7 +1,7 @@
 // A person's saved file scope per agent, and a session's own (Drive-style
 // Access Plan A5.5, flag `path_access`): which of the person's own files a new
 // session of the agent sees. The default is read and written per agent;
-// `null` removes it (the whole folder again), `[]` is none of the files.
+// `null` is the whole folder (decision AD84: it saves, it no longer removes), `[]` is none of the files.
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { configureKortix } from '../../http/config';
 import { getAgentFileScope, setAgentFileScope, type AgentFileScope } from './agent-file-scope';
@@ -30,7 +30,7 @@ test('getAgentFileScope reads the caller’s default for one agent', async () =>
   expect(calls).toEqual([{ url: 'http://test.local/v1/workspaces/ws-1/agents/writer%20bot/file-scope', method: 'GET', body: undefined }]);
 });
 
-test('setAgentFileScope saves a list, and null removes the default', async () => {
+test('setAgentFileScope saves a list, and null saves the whole folder', async () => {
   answer = saved;
   await setAgentFileScope('ws-1', 'writer bot', ['notes', 'plan.md']);
   await setAgentFileScope('ws-1', 'writer bot', []);

@@ -243,7 +243,7 @@ export const agentYaml = {
   lines: [
     'agents:',
     '  support:',
-    '    permission:',
+    '    tool_permissions:',
     '      bash:',
     '        "*": allow',
     '        "git push *": ask',

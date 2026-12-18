@@ -15,6 +15,7 @@ test('a choice value keeps its wire value while its label is translated', () => 
   const options = {
     rows: [
       { value: 'block', label: 'Block' },
+      { choice: 'block', label: 'Block' },
       { value: 'warn', label: 'Warn only' },
     ],
   };
@@ -26,6 +27,7 @@ test('a choice value keeps its wire value while its label is translated', () => 
   expect(out).toEqual({
     rows: [
       { value: 'block', label: '阻止' },
+      { choice: 'block', label: '阻止' },
       { value: 'warn', label: '仅警告' },
     ],
   });

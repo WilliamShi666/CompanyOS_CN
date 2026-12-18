@@ -93,9 +93,17 @@ function project(metadata: Record<string, unknown>): KortixProject {
   } as unknown as KortixProject;
 }
 
+/** The rename the name step sends; an Error is thrown instead. */
+let renameOutcome: Error | null = null;
+const rename = mock(async (_id: string, input: { name?: string }) => {
+  if (renameOutcome) throw renameOutcome;
+  return { ...project({}), name: input.name } as KortixProject;
+});
+
 const sdk = await import("@kortix/sdk");
 mock.module("@kortix/sdk", () => ({
   ...sdk,
+  updateProject: rename,
   setWorkspaceOnboardingProfile: saveProfile,
   setWorkspaceOnboardingComplete: stamp,
   inviteWorkspaceMember: invite,
@@ -163,7 +171,11 @@ const openCheckout = mock(async () => {
 const signOut = mock(() => {});
 const CHECKOUT = { open: openCheckout, signOut };
 
-async function render(saved: OnboardingProfile = {}, projectId = PROJECT, checkout?: typeof CHECKOUT) {
+async function render(
+  saved: OnboardingProfile = {},
+  projectId = PROJECT,
+  checkout?: typeof CHECKOUT & { askName?: boolean },
+) {
   renderedClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   clients.push(renderedClient);
   await act(async () =>
@@ -181,7 +193,7 @@ async function render(saved: OnboardingProfile = {}, projectId = PROJECT, checko
           <TestUiHost viewerId="synthetic-user">
             <WorkspaceOnboardingWizard
               projectId={projectId}
-              project={{ ...project({ onboarding: saved }), project_id: projectId }}
+              project={{ ...project({ onboarding: saved }), project_id: projectId, name: "Synthetic workspace" }}
               onFinished={onFinished}
               checkout={checkout}
             />
@@ -257,6 +269,8 @@ afterEach(async () => {
   openCheckout.mockClear();
   signOut.mockClear();
   checkoutOpens = [];
+  rename.mockClear();
+  renameOutcome = null;
 });
 afterAll(async () => {
   await act(async () => root.unmount());
@@ -766,6 +780,86 @@ test("with a checkout, the last action goes there: nothing is stamped, and invit
   expect(text()).toContain("ada@example.test");
   await click("Sign out");
   expect(signOut).toHaveBeenCalledTimes(1);
+});
+
+/** The name step's field, the last step before the checkout when the host asks for it. */
+const nameField = () =>
+  document.querySelector<HTMLInputElement>('[data-testid=workspace-onboarding] input[aria-label="Workspace name"]')!;
+const named = () => tracked.filter((entry) => entry.event === "onboarding_workspace_named").map((entry) => entry.properties);
+
+test("askName adds the name step after the invites: a typed name is saved, then the checkout opens", async () => {
+  canInvite = true;
+  await render({ use_case: "sales" }, PROJECT, { ...CHECKOUT, askName: true });
+  expect(progress()).toBe("Step 3 of 6");
+  await click("Continue");
+  expect(heading()).toBe("Invite your team");
+  // The invites are no longer the last step: Continue, not the trial.
+  expect(button("Start free trial")).toBeUndefined();
+  await click("Continue");
+
+  expect(heading()).toBe("Name your workspace");
+  expect(progress()).toBe("Step 6 of 6");
+  expect(tracked.at(-1)).toEqual({ event: "onboarding_step_viewed", properties: { step: "name", position: 6, total: 6 } });
+  // Empty, with the name it has now as the hint: nothing to save yet.
+  expect(nameField().value).toBe("");
+  expect(nameField().placeholder).toBe("Synthetic workspace");
+  expect(button("Start free trial")?.disabled).toBe(true);
+  expect(text()).toContain("A card is required. No charge today.");
+
+  await type(nameField(), "Synthetic/team");
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "Use only letters, numbers, spaces, hyphens, underscores or dots",
+  );
+  expect(button("Start free trial")?.disabled).toBe(true);
+
+  await type(nameField(), "  Synthetic team ");
+  await click("Start free trial");
+  expect(rename.mock.calls).toEqual([[PROJECT, { name: "Synthetic team" }]]);
+  expect(openCheckout).toHaveBeenCalledTimes(1);
+  expect(rename.mock.invocationCallOrder[0]!).toBeLessThan(openCheckout.mock.invocationCallOrder[0]!);
+  expect(named()).toEqual([{ named: true }]);
+  expect(stamp).not.toHaveBeenCalled();
+});
+
+test("Skip on the name step keeps the name: nothing is renamed and the checkout opens", async () => {
+  await render({ use_case: "sales" }, PROJECT, { ...CHECKOUT, askName: true });
+  // No right to invite: the name step follows the apps.
+  expect(progress()).toBe("Step 3 of 5");
+  await click("Continue");
+  expect(heading()).toBe("Name your workspace");
+  await click("Skip for now");
+  expect(rename).not.toHaveBeenCalled();
+  expect(openCheckout).toHaveBeenCalledTimes(1);
+  expect(named()).toEqual([{ named: false }]);
+});
+
+test("a refused rename keeps the name step with the reason, and the checkout does not open", async () => {
+  renameOutcome = new Error("Config write refused");
+  await render({ use_case: "sales" }, PROJECT, { ...CHECKOUT, askName: true });
+  await click("Continue");
+  await type(nameField(), "Synthetic team");
+  await click("Start free trial");
+  expect(heading()).toBe("Name your workspace");
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "Could not rename the workspace. Config write refused",
+  );
+  expect(openCheckout).not.toHaveBeenCalled();
+  expect(named()).toEqual([]);
+
+  renameOutcome = null;
+  await click("Start free trial");
+  expect(openCheckout).toHaveBeenCalledTimes(1);
+  expect(named()).toEqual([{ named: true }]);
+});
+
+test("without askName the setup ends as before: no name step, the invites start the trial", async () => {
+  canInvite = true;
+  await render({ use_case: "sales" }, PROJECT, CHECKOUT);
+  expect(progress()).toBe("Step 3 of 5");
+  await click("Continue");
+  await click("Start free trial");
+  expect(openCheckout).toHaveBeenCalledTimes(1);
+  expect(rename).not.toHaveBeenCalled();
 });
 
 test("no checkout for this workspace after all: the setup ends as usual and the waiting invites go out", async () => {

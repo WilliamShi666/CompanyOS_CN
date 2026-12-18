@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
-import { migrationNamesInRunOrder, planMigrationStatus } from './migration-status';
+import { planMigrationStatus } from './migration-status';
 import type { MigrationLedgerRow } from './migration-ledger-repair';
 import {
   CUSTOM_SYNC_MIGRATION_NAMES,
@@ -14,17 +14,17 @@ import {
   verifyUpstreamSyncCompatArtifacts,
   type UpstreamSyncLedgerAdapter,
 } from './upstream-sync-ledger-compat';
+import {
+  AFTER_SYNC,
+  MIGRATIONS_DIR,
+  ALL_FILE_NAMES,
+  CUSTOM_OLD_DB_NAMES,
+  SYNC_PREFIX,
+  UPSTREAM_OLD_DB_NAMES,
+} from './upstream-sync-test-fixtures';
 
-const MIGRATIONS_DIR = join(import.meta.dir, '..', 'migrations');
 const REPO_ROOT = join(import.meta.dir, '..', '..', '..');
 const CHECK_ORDER_SCRIPT = join(REPO_ROOT, 'scripts', 'check-migration-order.sh');
-
-const ALL_FILE_NAMES = migrationNamesInRunOrder(MIGRATIONS_DIR);
-const CUSTOM_SET = new Set<string>(CUSTOM_SYNC_MIGRATION_NAMES);
-const UPSTREAM_SET = new Set<string>(UPSTREAM_SYNC_MIGRATION_NAMES);
-
-const CUSTOM_OLD_DB_NAMES = ALL_FILE_NAMES.filter((name) => !UPSTREAM_SET.has(name));
-const UPSTREAM_OLD_DB_NAMES = ALL_FILE_NAMES.filter((name) => !CUSTOM_SET.has(name));
 
 const BASE_TIME_MS = Date.parse('2026-12-01T00:00:00.000Z');
 
@@ -118,11 +118,11 @@ function toRows(names: readonly string[]): MigrationLedgerRow[] {
 
 describe('upstream-sync compatibility manifest and checksum guards', () => {
   test('real migrations directory matches exact counts (752 common + 11 custom + 30 upstream = 793)', () => {
-    expect(ALL_FILE_NAMES.length).toBeGreaterThanOrEqual(793);
+    expect(SYNC_PREFIX).toHaveLength(793);
     expect(CUSTOM_SYNC_MIGRATION_NAMES).toHaveLength(11);
     expect(UPSTREAM_SYNC_MIGRATION_NAMES).toHaveLength(30);
-    expect(CUSTOM_OLD_DB_NAMES).toHaveLength(ALL_FILE_NAMES.length - 30);
-    expect(UPSTREAM_OLD_DB_NAMES).toHaveLength(ALL_FILE_NAMES.length - 11);
+    expect(CUSTOM_OLD_DB_NAMES).toHaveLength(763);
+    expect(UPSTREAM_OLD_DB_NAMES).toHaveLength(782);
     expect(() => verifyUpstreamSyncCompatArtifacts(MIGRATIONS_DIR)).not.toThrow();
   });
 
@@ -154,7 +154,7 @@ describe('planUpstreamSyncCompat — pure planner', () => {
       kind: 'noop',
     });
     expect(planUpstreamSyncCompat(toRows(ALL_FILE_NAMES), ALL_FILE_NAMES)).toEqual({ kind: 'noop' });
-    const withFuture = [...ALL_FILE_NAMES, '20261216120000000_future_feature'];
+    const withFuture = [...ALL_FILE_NAMES, '20990101000000000_future_feature'];
     expect(planUpstreamSyncCompat(toRows(ALL_FILE_NAMES), withFuture)).toEqual({ kind: 'noop' });
     expect(planUpstreamSyncCompat(toRows(withFuture), withFuture)).toEqual({ kind: 'noop' });
   });
@@ -227,10 +227,10 @@ describe('planUpstreamSyncCompat — pure planner', () => {
       ).kind,
     ).toBe('unsupported');
 
-    const withFuture = [...ALL_FILE_NAMES, '20261216120000000_future_feature'];
+    const withFuture = [...ALL_FILE_NAMES, '20990101000000000_future_feature'];
     expect(
       planUpstreamSyncCompat(
-        toRows([...CUSTOM_OLD_DB_NAMES, '20261216120000000_future_feature']),
+        toRows([...CUSTOM_OLD_DB_NAMES, '20990101000000000_future_feature']),
         withFuture,
       ).kind,
     ).toBe('unsupported');
@@ -260,7 +260,7 @@ describe('reconcileUpstreamSyncCompatWithAdapter — convergence, retry-safety, 
 
   test('custom old DB acquires 30 upstream migrations and converges identically to a fresh DB', async () => {
     const ledger = new InMemoryLedger(CUSTOM_OLD_DB_NAMES);
-    const future = '20261216120000000_future_feature';
+    const future = '20990101000000000_future_feature';
     const filesWithFuture = [...ALL_FILE_NAMES, future];
 
     const result = await reconcileUpstreamSyncCompatWithAdapter({
@@ -275,10 +275,10 @@ describe('reconcileUpstreamSyncCompatWithAdapter — convergence, retry-safety, 
       applied: [...UPSTREAM_SYNC_MIGRATION_NAMES],
       reordered: true,
     });
-    expect(ledger.namesInLedgerOrder()).toEqual(ALL_FILE_NAMES);
+    expect(ledger.namesInLedgerOrder()).toEqual(SYNC_PREFIX);
     expect(
       planMigrationStatus(filesWithFuture, ledger.namesInLedgerOrder(), { checkOrder: true }),
-    ).toEqual({ pending: [future] });
+    ).toEqual({ pending: [...AFTER_SYNC, future] });
 
     // Second run is an idempotent no-op
     const second = await reconcileUpstreamSyncCompatWithAdapter({
@@ -291,7 +291,7 @@ describe('reconcileUpstreamSyncCompatWithAdapter — convergence, retry-safety, 
 
   test('upstream old DB acquires 11 custom migrations and converges identically to a fresh DB', async () => {
     const ledger = new InMemoryLedger(UPSTREAM_OLD_DB_NAMES);
-    const future = '20261216120000000_future_feature';
+    const future = '20990101000000000_future_feature';
     const filesWithFuture = [...ALL_FILE_NAMES, future];
 
     const result = await reconcileUpstreamSyncCompatWithAdapter({
@@ -306,10 +306,10 @@ describe('reconcileUpstreamSyncCompatWithAdapter — convergence, retry-safety, 
       applied: [...CUSTOM_SYNC_MIGRATION_NAMES],
       reordered: true,
     });
-    expect(ledger.namesInLedgerOrder()).toEqual(ALL_FILE_NAMES);
+    expect(ledger.namesInLedgerOrder()).toEqual(SYNC_PREFIX);
     expect(
       planMigrationStatus(filesWithFuture, ledger.namesInLedgerOrder(), { checkOrder: true }),
-    ).toEqual({ pending: [future] });
+    ).toEqual({ pending: [...AFTER_SYNC, future] });
 
     // Second run is an idempotent no-op
     const second = await reconcileUpstreamSyncCompatWithAdapter({
@@ -346,7 +346,7 @@ describe('reconcileUpstreamSyncCompatWithAdapter — convergence, retry-safety, 
       applied: UPSTREAM_SYNC_MIGRATION_NAMES.slice(5),
       reordered: true,
     });
-    expect(ledger.namesInLedgerOrder()).toEqual(ALL_FILE_NAMES);
+    expect(ledger.namesInLedgerOrder()).toEqual(SYNC_PREFIX);
   });
 
   test('retry-safe after mid-upgrade failure on upstream old DB and after reorder failure', async () => {
@@ -382,7 +382,7 @@ describe('reconcileUpstreamSyncCompatWithAdapter — convergence, retry-safety, 
       applied: [],
       reordered: true,
     });
-    expect(ledger.namesInLedgerOrder()).toEqual(ALL_FILE_NAMES);
+    expect(ledger.namesInLedgerOrder()).toEqual(SYNC_PREFIX);
   });
 
   test('does not mutate ledger on unknown drift (entry 672) and strict status checkOrder rejects it', async () => {
@@ -429,11 +429,11 @@ describe('status and hook consistency with checked upstream-sync compatibility',
   test('planMigrationStatus reports exact pending migrations for custom/upstream old DBs and rejects unknown drift', () => {
     expect(
       planMigrationStatus(ALL_FILE_NAMES, CUSTOM_OLD_DB_NAMES, { checkOrder: true }),
-    ).toEqual({ pending: [...UPSTREAM_SYNC_MIGRATION_NAMES] });
+    ).toEqual({ pending: [...UPSTREAM_SYNC_MIGRATION_NAMES, ...AFTER_SYNC] });
 
     expect(
       planMigrationStatus(ALL_FILE_NAMES, UPSTREAM_OLD_DB_NAMES, { checkOrder: true }),
-    ).toEqual({ pending: [...CUSTOM_SYNC_MIGRATION_NAMES] });
+    ).toEqual({ pending: [...CUSTOM_SYNC_MIGRATION_NAMES, ...AFTER_SYNC] });
 
     const missingDecouple = CUSTOM_OLD_DB_NAMES.filter(
       (name) => name !== '20261210091853000_decouple_gitops_merge_implies',

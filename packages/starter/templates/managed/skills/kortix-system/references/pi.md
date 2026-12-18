@@ -36,11 +36,11 @@ its config from `kortix.yaml` and the files it names.
 
 ## Permissions
 
-`agents.<name>.permission` in `kortix.yaml` decides each call. A key names
-the permission key above, or a tool name; a tool name wins over its key.
+`agents.<name>.tool_permissions` in `kortix.yaml` decides each call. A key
+names the permission key above, or a tool name; a tool name wins over its key.
 
 ```yaml
-permission:
+tool_permissions:
   bash:
     "git push *": ask
     "rm -rf *": deny
@@ -69,8 +69,7 @@ permission:
   key, for the session) or `reject`. A `deny` still wins after `always`.
 - No rule: `allow`. `skill` and `task` are not permission keys: use the
   `skills` and `subagents` grants.
-- `agents.<name>.tools` hides tools; `permission` decides calls to visible
-  ones.
+- `tools` hides tools; `tool_permissions` decides calls to visible ones.
 
 ## Subagents
 
@@ -83,7 +82,7 @@ Arguments: `description`, `prompt`, `subagent_type` (a declared agent) or
   named in the caller's `subagents` grant. pi has no built-in
   `general` or `explore` subagent. An inline agent needs no grant: leave
   `agent` and `task` out of `tools` to stop an agent from delegating.
-- A subagent runs with its own prompt, model and permission. A call must pass both the subagent's rules and the caller's: a `deny` from either wins. A child never gets a tool its caller lacks.
+- A subagent runs with its own prompt, model and tool permissions. A call must pass both the subagent's rules and the caller's: a `deny` from either wins. A child never gets a tool its caller lacks.
 - An inline agent runs as the caller's own agent, with the caller's access: its grant, connectors, secrets, computer type and the channel the caller's chat came from. Its `instructions` are its whole system prompt (at most 4,096 characters in a separate session).
 - Only My Kortix may give an inline agent more: `connectors` and `secrets` in the spec. A person allows that exact list first; the call starts nothing until then and says so, and the decision arrives as a new message. After an allow, the same call starts the colleague with exactly that list.
 - `session: "separate"` (the default) runs the subagent in its own new
@@ -153,7 +152,7 @@ export default function (pi) {
 - A prompt `/<command> <args>` runs the command's handler, not a model turn.
   Sent while the agent works (`kortix sessions chat --queue`, a message to
   your own session), it runs after the running turn ends: end your turn.
-- The agent's permission rules run before any extension `tool_call` hook.
+- The agent's `tool_permissions` run before any extension `tool_call` hook.
 - The session has no pi terminal UI: `ctx.ui` calls do nothing. Use the
   `question` tool.
 - An npm source needs an exact version. A version range fails

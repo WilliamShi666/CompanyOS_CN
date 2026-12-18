@@ -2,19 +2,19 @@
 
 import { ArrowCounterClockwiseIcon } from '@phosphor-icons/react';
 
-import Hint from '../../../primitives/hint';
-import { tabsSegmentedChipClasses, tabsSegmentedTrackClasses } from '../../../primitives/tabs';
-import { cn } from '../../../internal/lib/utils';
-import { useLocalizedUiCatalog } from '../../../i18n/ui-catalog/use-localized-ui-catalog';
+import Hint from '../../primitives/hint';
+import { tabsSegmentedChipClasses, tabsSegmentedTrackClasses } from '../../primitives/tabs';
+import { cn } from '../../internal/lib/utils';
+import { useLocalizedUiCatalog } from '../../i18n/ui-catalog/use-localized-ui-catalog';
 
 import type { ConnectorPolicyAction } from '@kortix/sdk';
-import type { PolicyChoice } from './tool-policy';
-import { POLICY_SEGMENTS } from './tool-policy-labels';
+import type { PolicyChoice } from '../connectors/tools/tool-policy';
+import { POLICY_SEGMENTS } from './allow-ask-block-labels';
 
-// Segment definitions + labels live in `./tool-policy-labels` so this module
+// Segment definitions + labels live in `./allow-ask-block-labels` so this module
 // exports only components (React Fast Refresh).
 
-export interface ToolPolicyControlProps {
+export interface AllowAskBlockControlProps {
   value: PolicyChoice;
   /** Fires with the pressed decision, or `'default'` from Reset. Never for the already-chosen decision. */
   onChange: (choice: PolicyChoice) => void;
@@ -22,10 +22,14 @@ export interface ToolPolicyControlProps {
   label: string;
   /** What the default decides. Lit, softly, while `value` is `'default'`. */
   defaultAction?: ConnectorPolicyAction;
-  /** Says where a default decision comes from: "Default", "Not in role", "Always asks". */
-  defaultNote: string;
+  /**
+   * Says where a default decision comes from: "Default", "Not in role", "Always asks".
+   * Omit it, with `resetLabel`, where a decision is mandatory (a pattern rule):
+   * the control then has no Default and Reset slot.
+   */
+  defaultNote?: string;
   /** The Reset button's label, shown while `value` overrides the default. */
-  resetLabel: string;
+  resetLabel?: string;
   /** Its tooltip and accessible name, e.g. "Reset to default". */
   resetHint?: string;
   /** A write is in flight, or the caller may not write. */
@@ -43,6 +47,12 @@ export interface ToolPolicyControlProps {
 }
 
 /**
+ * The one Allow / Ask / Block control (AD94): a connector's tool rules, the
+ * workspace's approval rules and an agent's tool permissions all use it. An
+ * agent's rules store allow, ask and deny; its editor maps them to these
+ * choices (`agentRuleChoice` in `./tool-rules`). The stored values differ;
+ * the control does not.
+ *
  * The per-tool decision: Allow, Ask or Block, with the decision in force lit.
  *
  * There is no "Inherit" segment. A tool on its default lights what the default
@@ -54,7 +64,7 @@ export interface ToolPolicyControlProps {
  * raised chip. It is not a tablist: each segment is a toggle button with
  * `aria-pressed` (true only for an override).
  */
-export function ToolPolicyControl({
+export function AllowAskBlockControl({
   value,
   onChange,
   label,
@@ -66,7 +76,7 @@ export function ToolPolicyControl({
   lockedReason,
   alwaysAsksReason,
   mixed = false,
-}: ToolPolicyControlProps) {
+}: AllowAskBlockControlProps) {
   // The three decisions; the default is a state of the row, not a fourth segment.
   const policySegments = useLocalizedUiCatalog(POLICY_SEGMENTS).filter((segment) => segment.choice !== 'default');
   const locked = Boolean(lockedReason);
@@ -117,7 +127,7 @@ export function ToolPolicyControl({
 
   // One fixed slot left of the track, so the tracks line up down the list:
   // "Default" while the default decides, Reset while an override does.
-  const slot = (
+  const slot = defaultNote === undefined && resetLabel === undefined ? null : (
     <span className="flex w-28 shrink-0 justify-end">
       {onDefault && !mixed ? (
         <span className="text-muted-foreground truncate text-xs" data-testid="tool-policy-default">
@@ -126,8 +136,8 @@ export function ToolPolicyControl({
       ) : !locked && !disabled ? (
         <button
           type="button"
-          aria-label={resetHint ?? resetLabel}
-          title={resetHint ?? resetLabel}
+          aria-label={resetHint ?? resetLabel ?? ''}
+          title={resetHint ?? resetLabel ?? ''}
           onClick={() => onChange('default')}
           className="text-muted-foreground hover:text-foreground focus-visible:ring-kortix-blue inline-flex items-center gap-1 rounded-md text-xs focus-visible:ring-[0.6px] focus-visible:outline-none"
         >

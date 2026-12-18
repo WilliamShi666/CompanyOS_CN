@@ -74,7 +74,7 @@ const KEEP_KEYS = ['enabled', 'connectors', 'connectors_required', 'secrets', 'a
 /** The agent block keys the conversion reads; every other key is kept as written. */
 const CONVERTED_BLOCK_KEYS = new Set([...KEEP_KEYS, 'file', 'harnesses', 'repository_access', 'workspace', 'disable', 'kortix_cli', 'connectors_personal', 'skills', 'tools']);
 const TOP_LEVEL_ORDER = ['project', 'default_agent', 'runtime', 'imports', 'env', 'sandbox', 'skills', 'tools', 'commands', 'extensions', 'connectors', 'apps', 'policy', 'policies', 'approvals', 'agents', 'triggers'];
-const AGENT_ORDER = [...BEHAVIOR_KEYS, 'prompt_file', 'permission', 'enabled', 'tools', 'skills', 'commands', 'extensions', 'codemode', 'connectors', 'connectors_required', 'secrets', 'apps', 'kortix_permissions', 'sandbox', 'network_egress'];
+const AGENT_ORDER = [...BEHAVIOR_KEYS, 'prompt_file', 'tool_permissions', 'enabled', 'tools', 'skills', 'commands', 'extensions', 'codemode', 'connectors', 'connectors_required', 'secrets', 'apps', 'kortix_permissions', 'sandbox', 'network_egress'];
 const SCHEMA_LINE = '# yaml-language-server: $schema=https://kortix.com/schema/kortix.schema.json';
 
 const table = (value: unknown): Table | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Table) : null);
@@ -469,11 +469,12 @@ function convertAgentBlock(name: string, block: Table, parts: AgentParts, ctx: C
     if (target !== mdPath) changes.push({ path: mdPath, action: 'delete', note: `moved to ${target}` });
   }
   for (const key of BEHAVIOR_KEYS) if (frontmatter[key] !== undefined) next[key] = frontmatter[key];
+  // An OpenCode frontmatter's `permission` is the agent's `tool_permissions` (AD93).
   const permission = frontmatter.permission ?? projectPermission;
   const permissionTable = table(permission);
-  next.permission = permissionTable ? Object.fromEntries(Object.entries(permissionTable).filter(([key]) => key !== 'skill' && key !== 'task')) : permission;
-  if (permissionTable && Object.keys(next.permission as Table).length === 0) next.permission = undefined;
-  if (next.permission === 'allow') next.permission = undefined;
+  next.tool_permissions = permissionTable ? Object.fromEntries(Object.entries(permissionTable).filter(([key]) => key !== 'skill' && key !== 'task')) : permission;
+  if (permissionTable && Object.keys(next.tool_permissions as Table).length === 0) next.tool_permissions = undefined;
+  if (next.tool_permissions === 'allow') next.tool_permissions = undefined;
   for (const key of KEEP_KEYS) if (block[key] !== undefined) next[key] = block[key];
   if (frontmatter.disable === true || block.disable === true) next.enabled = false;
   if (block.kortix_cli !== undefined && next.kortix_permissions === undefined) next.kortix_permissions = block.kortix_cli;

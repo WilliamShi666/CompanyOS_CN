@@ -1,8 +1,10 @@
 /**
  * Which of a person's own files (their folder `/Users/<name>`) a session sees,
- * with `path_access` on (Drive-style Access Plan A6.7, decision AD25): the
- * value the composer sends as `file_scope` and the agent page saves as the
- * person's default (`useSetAgentFileScope`).
+ * with `path_access` on (Drive-style Access Plan A6.7, decisions AD25 and
+ * AD84): the value the session settings menu sends as `file_scope` and the
+ * agent page saves as the person's default (`useSetAgentFileScope`). With no
+ * choice and no saved default a session sees none of them; My Kortix, which
+ * acts as its person, sees all of them.
  *
  * `null` is the whole folder, `[]` none of it, a list the picked paths,
  * relative to the folder (`notes`, `plan.md`). A picked folder covers what is
@@ -60,4 +62,17 @@ export function togglePick(picks: readonly string[], rel: string): string[] {
   if (isMemoryPath(rel)) return [...picks];
   if (picks.includes(rel)) return picks.filter((pick) => pick !== rel);
   return [...picks.filter((pick) => !within(pick, rel)), rel].sort();
+}
+
+/**
+ * The own-files scope a started session runs with, from its metadata
+ * (`file_scope.paths`, stored by the create, decision AD84): `null` the whole
+ * folder (also a session stored without one), `[]` none, else the paths.
+ * The API's `sessionFileScope` reads the same key.
+ */
+export function sessionOwnFileScope(metadata: Record<string, unknown> | null | undefined): FileScope {
+  const raw = metadata?.file_scope;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const paths = (raw as Record<string, unknown>).paths;
+  return Array.isArray(paths) ? paths.filter((path): path is string => typeof path === 'string') : null;
 }

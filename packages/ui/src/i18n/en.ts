@@ -1756,9 +1756,10 @@ const catalog = {
     "secrets": {
       "unavailableTitle": "Secret access is unavailable",
       "unavailableDescription": "The current secret selection stays unchanged.",
-      "useProjectDefault": "Use the workspace default",
+      "useProjectDefault": "Use the agent default",
       "empty": "No secrets are available for this agent.",
-      "loading": "Loading secrets…"
+      "loading": "Loading secrets…",
+      "yours": "Yours"
     },
     "connectors": {
       "unavailableTitle": "Connector access is unavailable",
@@ -2625,6 +2626,17 @@ const catalog = {
       "trialDescription": "Teammates share this workspace's agents, skills and memory. Each one gets an email once your free trial starts.",
       "heldMeta": "Gets an email once your trial starts",
       "added": "Added"
+    },
+    "name": {
+      "title": "Name your workspace",
+      "description": "Your team sees this name. You can change it later in Settings.",
+      "label": "Workspace name",
+      "saveFailed": "Could not rename the workspace. {reason}",
+      "validation": {
+        "nameRequired": "Name is required",
+        "nameCharacters": "Use only letters, numbers, spaces, hyphens, underscores or dots",
+        "nameTooLong": "Name must be {max} characters or fewer"
+      }
     },
     "finish": {
       "cta": "Open workspace",
@@ -4537,6 +4549,7 @@ const catalog = {
       "text764d25f38250": "Workspace · Members",
       "text765b240c2900": "Deny — nothing granted.",
       "text765f388e2ce6": "Which tools this agent may call. Allow runs it straight away, Ask pauses for your approval, Deny blocks it.",
+      "textecb48af54c2d": "Which tools this agent may call. Allow runs it straight away, Ask pauses for your approval, Block stops it.",
       "text7673a45d3385": "Could not delete secret",
       "text7689a34422be": "Budget exceeded",
       "text768b4b146c74": "Read the Markdown representation of a Kortix public page.",
@@ -9569,12 +9582,12 @@ const catalog = {
       "colorCustom": "Custom color",
       "ruleAllow": "Allow",
       "ruleAsk": "Ask",
-      "ruleDeny": "Deny",
+      "ruleDeny": "Block",
       "ruleCustom": "Rules",
-      "approvalTitle": "Approval rules",
-      "approvalAsk": "{count, plural, one {# tool asks} other {# tools ask}} before it runs.",
-      "approvalDenied": "{list} is denied.",
-      "approvalNone": "No approval rules. Every tool follows the runtime default.",
+      "approvalTitle": "Tool permissions",
+      "approvalAsk": "{count, plural, one {# tool asks before it runs.} other {# tools ask before they run.}}",
+      "approvalDenied": "Blocked: {list}.",
+      "approvalNone": "No rules. Every tool runs without asking.",
       "editRules": "Edit rules",
       "hideRules": "Hide rules",
       "addConnector": "Add connector",
@@ -12068,7 +12081,7 @@ const catalog = {
     "emptyProjectExtensions": "No workspace extensions. Register one under extensions in kortix.yaml.",
     "allBut": "All but {count}",
     "allExcept": "All except {list}",
-    "rulesTitle": "Approval rules",
+    "rulesTitle": "Rules",
     "builtinOn": "{on} of {total} on",
     "toolsAccess": "Tool access for this agent",
     "emptyProjectTools": "No workspace tools. Register one under tools in kortix.yaml.",
@@ -14558,9 +14571,6 @@ const catalog = {
     "none": "None of your files",
     "choose": "Choose files…",
     "picked": "{count} picked",
-    "chipAll": "Your files: all",
-    "chipNone": "Your files: none",
-    "chipPicked": "Your files: {count} picked",
     "pickerTitle": "Choose your files",
     "pickerSessionDescription": "This session sees only what you pick. Memory always stays.",
     "pickerAgentDescription": "Sessions you start with {agent} see only what you pick. Memory always stays.",
@@ -14579,7 +14589,12 @@ const catalog = {
     "retry": "Try again",
     "sectionTitle": "Your sessions",
     "rowHelp": "Your own default for sessions you start. Memory always stays.",
-    "savedToast": "Default saved"
+    "savedToast": "Default saved",
+    "rowDescription": "Which of your own files this session sees. Fixed once the session starts. Memory always stays.",
+    "noneHint": "Only the agent's own view",
+    "allHint": "Everything in your folder",
+    "chooseHint": "Only the files and folders you pick",
+    "resetDefault": "Reset to agent default"
   },
   "grantRequests": {
     "title": "{count, plural, one {# access request} other {# access requests}}",

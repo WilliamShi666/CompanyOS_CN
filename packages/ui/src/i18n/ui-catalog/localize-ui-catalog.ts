@@ -41,6 +41,7 @@ const STRUCTURAL_PROPERTIES = new Set([
   'tone',
   'status',
   'value',
+  'choice',
 ]);
 
 export function translateUiCatalogText(

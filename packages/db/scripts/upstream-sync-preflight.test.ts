@@ -1,12 +1,11 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { join } from 'node:path';
 import pg from 'pg';
 import {
   type MigrationLedgerRow,
   migrationLedgerRepairConnectorName,
   planLateAppliedMigrationOrderRepair,
 } from './migration-ledger-repair';
-import { migrationNamesInRunOrder, planMigrationStatus } from './migration-status';
+import { planMigrationStatus } from './migration-status';
 import {
   CUSTOM_SYNC_MIGRATION_NAMES,
   UPSTREAM_SYNC_MIGRATION_NAMES,
@@ -15,14 +14,12 @@ import {
   isAffectedUpstreamSyncFork,
   planUpstreamSyncPreflight,
 } from './upstream-sync-preflight';
-
-const MIGRATIONS_DIR = join(import.meta.dir, '..', 'migrations');
-const ALL_FILE_NAMES = migrationNamesInRunOrder(MIGRATIONS_DIR);
-const CUSTOM_SET = new Set<string>(CUSTOM_SYNC_MIGRATION_NAMES);
-const UPSTREAM_SET = new Set<string>(UPSTREAM_SYNC_MIGRATION_NAMES);
-
-const CUSTOM_OLD_DB_NAMES = ALL_FILE_NAMES.filter((name) => !UPSTREAM_SET.has(name));
-const UPSTREAM_OLD_DB_NAMES = ALL_FILE_NAMES.filter((name) => !CUSTOM_SET.has(name));
+import {
+  ALL_FILE_NAMES,
+  CUSTOM_OLD_DB_NAMES,
+  SYNC_PREFIX,
+  UPSTREAM_OLD_DB_NAMES,
+} from './upstream-sync-test-fixtures';
 
 const MISSING_DECOUPLE_NAME = '20261210091853000_decouple_gitops_merge_implies';
 const CN_E2B_PAIR = [
@@ -203,7 +200,7 @@ describe('planUpstreamSyncPreflight — pure preflight guard', () => {
       kind: 'allow',
     });
 
-    const withFuture = [...ALL_FILE_NAMES, '20261216120000000_future_feature'];
+    const withFuture = [...ALL_FILE_NAMES, '20990101000000000_future_feature'];
     expect(planUpstreamSyncPreflight(toRows(ALL_FILE_NAMES), withFuture)).toEqual({
       kind: 'allow',
     });
@@ -568,11 +565,11 @@ describe('migrate.ts entrypoint — zero writes on unsupported fork refusal', ()
     expect(res.exitCalls).toEqual([]);
     expect(res.writeSql.some((sql) => sql.toLowerCase().startsWith('update'))).toBe(true);
     expect(res.runnerCalls.length).toBeGreaterThan(0);
-    // Converged ledger matches canonical ALL_FILE_NAMES order
+    // The mock records individual repairs, not the subsequent bulk migration run.
     const finalOrder = [...res.ledger]
       .sort((a, b) => a.run_on.getTime() - b.run_on.getTime() || a.id - b.id)
       .map((r) => r.name);
-    expect(finalOrder).toEqual(ALL_FILE_NAMES);
+    expect(finalOrder).toEqual(SYNC_PREFIX);
   });
 
   test('migrate.ts up still runs old pre-sync legacy rename repair without interference', async () => {

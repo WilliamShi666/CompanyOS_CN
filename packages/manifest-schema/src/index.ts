@@ -145,6 +145,25 @@ export {
 
 export { slugifySlug } from './slug';
 export {
+  CONNECTOR_FILE_NAME,
+  ONE_FILE_COLLECTIONS,
+  ONE_FILE_LIST_COLLECTIONS,
+  type OneFileCollection,
+  RESOURCE_COLLECTIONS,
+  type ResourceCollection,
+  RESOURCE_FILE_FOLDERS,
+  RESOURCE_NOUNS,
+  isOwnResourceFile,
+  isResourceFileStem,
+  isResourceImportEntry,
+  manifestRootDir,
+  resourceFileEntry,
+  resourceFilePath,
+  resourceFolderOf,
+  resourceImportCollection,
+  resourceImportEntry,
+} from './resource-files';
+export {
   type LegacyChange,
   type LegacyConversion,
   type LegacyRepo,

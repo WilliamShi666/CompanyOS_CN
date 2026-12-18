@@ -162,7 +162,7 @@ A workspace that already reads a repository with no `kortix.yaml` shows **Copy s
 
 #### Templates
 
-A template is a hand-approved set of agents and triggers. The setup prompt recommends one only when your project fits it; otherwise it sets up a general-purpose workspace. A template's own prompt runs the same setup with that template chosen. By hand, run `kortix templates add <id> --repo <owner/repo>` in the workspace repository, with the code repository named. It writes the template in the workspace layout: its agent in `agents/<name>.md`, its skills in `skills/<name>/`, and `<id>.yaml` and its settings JSON at the root. Then it adds `<id>.yaml` under `imports:` in `kortix.yaml`. Remove a template by deleting those files and the import line.
+A template is a hand-approved set of agents and triggers. The setup prompt recommends one only when your project fits it; otherwise it sets up a general-purpose workspace. A template's own prompt runs the same setup with that template chosen. By hand, run `kortix templates add <id> --repo <owner/repo>` in the workspace repository, with the code repository named. It writes the template in the workspace layout: its agent in `agents/<name>.md`, its skills in `skills/<name>/`, and `<id>.yaml` and its settings JSON at the root. Then it adds `<id>.yaml` under `imports:` in `kortix.yaml`. In a folder whose `kortix.yaml` imports `agents/` or another one-file folder (Drive-style access), each agent, trigger and environment of the template goes into its own file instead, and `<id>.yaml` keeps the rest. Remove a template by deleting those files and the import line.
 
 | Template | `id` | What runs |
 | --- | --- | --- |
@@ -832,7 +832,7 @@ Drive-style access (`path_access`) comes with [config versions](#config-versions
 
 With Drive-style access on, every config file and every Files folder has its own access, as in Google Drive. Agents and people follow the same rule: what nobody shared with you, you do not see.
 
-Config shows in Files as one folder, `/Config`, with the repository's own paths: `/Config/kortix.yaml`, `/Config/agents/<name>.yaml`, `/Config/skills/<name>/SKILL.md`, `/Config/workflows/…`. Files, `kortix config pull`, `kortix config push` and git name each file the same way. `/Config/agents` and `/Config/skills` keep their own role terms (`project.agent.write`, `project.skill.write`); every other path uses `project.file.write`.
+Config shows in Files as one folder, `/Config`, with the repository's own paths: `/Config/kortix.yaml`, `/Config/agents/<name>.yaml`, `/Config/connectors/<slug>/connector.yaml`, `/Config/triggers/<slug>.yaml`, `/Config/skills/<name>/SKILL.md`, `/Config/workflows/…`. Share one connector's folder or one trigger's file to share that one alone. Files, `kortix config pull`, `kortix config push` and git name each file the same way. `/Config/agents` and `/Config/skills` keep their own role terms (`project.agent.write`, `project.skill.write`); every other path uses `project.file.write`.
 
 | Level | What it allows |
 | --- | --- |
@@ -848,8 +848,8 @@ Access to a folder covers everything inside it. The highest level that reaches a
 - **A workspace switched on later** keeps today's access. `/Config` gets the lowest of the three area levels, `/Config/agents` and `/Config/skills` their own level where it is higher, and every other top-level file or folder of the repository the level of the rest. A top-level file or folder made later starts with the level of `/Config`: share it to open it wider. A workspace whose `kortix.yaml` is in a folder (`config/kortix.yaml`) cannot turn Drive-style access on: `409 path_access_root_in_folder`.
 - **`/Config` is a reserved name.** With Drive-style access on, Files refuses a top-level Drive folder that looks like `Config`, in any case: `409 files_reserved_name_taken`. Turning Drive-style access on while the Drive holds one answers the same, and nothing changes. `/Agents/<agent>` is each agent's own Files folder, not config.
 - **A new agent** reads its own file. Share more with it, for example `/Config/skills` at read.
-- **Each agent has its own file**, `agents/<name>.yaml`. A change that declares an agent anywhere else, for example in `kortix.yaml`, answers `422 config_agent_file_invalid`. Taking agents out of `imports:`, or adding them, needs manage on their files, as deleting or creating them does.
-- **A session** works with its agent's access, not with the access of the person who started it. Its computer holds only the files its agent may read. A private session also opens the **My files** folder of its person. My Kortix acts as its person, and reads config at most.
+- **Each agent and each resource has its own file.** An agent is in `agents/<name>.yaml`, a connector in `connectors/<slug>/connector.yaml` (its spec files may sit beside it), a trigger in `triggers/<slug>.yaml`, an App in `app-configs/<slug>.yaml`, and an environment, a tool, a command and an extension in `environments/`, `tools/`, `commands/` and `extensions/`, as `<name>.yaml`. `kortix.yaml` keeps its root keys (`project`, `default_agent`, `skills`, `policies`, …) and `imports:`, which names each folder and each connector file. Turning Drive-style access on moves every entry into its own file in one version, and each new file gets the access `kortix.yaml` gave. A new entry from Kortix, the API or the CLI gets its own file. A change that declares an agent anywhere else answers `422 config_agent_file_invalid`; a connector, trigger, App, environment, tool, command or extension anywhere else answers `422 config_resource_file_invalid`, with the file it belongs in as `belongs_in`. Taking agents out of `imports:`, or adding them, needs manage on their files, as deleting or creating them does. Creating or removing a resource's own file and its `imports:` line asks the right to create or delete that kind of entry (`project.trigger.create`, `project.connector.write`, …), as the entry in `kortix.yaml` did.
+- **A session** works with its agent's access, not with the access of the person who started it. Its computer holds only the files its agent may read. A private session opens none of its person's **My files** unless the person adds them (see [Which of your files a session sees](#which-of-your-files-a-session-sees)). My Kortix acts as its person: it sees all of their files, and it saves config at their level, so a save on a path they write lands directly and a save on a path they only read becomes a suggestion. A session of an agent that is not an activated principal saves config the same way.
 - **You may run an agent whose file nobody shared with you.** You see its name and description. Its configuration answers `403 agent_config_not_shared`, also to a form that edits it.
 - **You give an agent only what you can read.** A change that gives an agent a skill, a prompt file, a tool, an extension or a command you cannot read becomes a suggestion (`skill_not_readable`).
 - **An eval job** runs only agents you may run, on task folders shared with you. `default` is the workspace's default agent when the job starts. A suite whose file or whose `kortix.yaml` is not shared with you answers `404`, and so does a trial of a task folder that is not shared with you. A path that also holds task folders not shared with you answers `403`, unless `task_names` names only tasks you may read. A job of such a suite keeps its status, agents and scores, and says `config_withheld`.
@@ -973,7 +973,7 @@ agents:
     skills: "*"                              # every skill; omitted: no skills
 ```
 
-Every key is optional. No tool call of this agent waits for a person: an omitted `permission` is `allow`. A file with no `agents` runs only the built-in agents it turns on (`builtin_agents`).
+Every key is optional. No tool call of this agent waits for a person: an omitted `tool_permissions` is `allow`. A file with no `agents` runs only the built-in agents it turns on (`builtin_agents`).
 
 ### File and schema
 
@@ -1062,7 +1062,7 @@ A workspace made before this format still works, with no change:
 - a `kortix.yaml` with `kortix_version: 2`;
 - a `kortix.toml` (`kortix_version = 1`) with no `kortix.yaml` beside it.
 
-Kortix reads the file and the files it points at as the format on this page: each agent's `.md` frontmatter becomes the agent's keys, its body the prompt, and the OpenCode `permission` and commands become `permission` and `commands`. The settings that have no place in this format, such as an OpenCode plugin, are listed as warnings. `kortix validate` reports one warning, `fix: legacy-format`, and then validates the converted file.
+Kortix reads the file and the files it points at as the format on this page: each agent's `.md` frontmatter becomes the agent's keys, its body the prompt, and the OpenCode `permission` and commands become `tool_permissions` and `commands`. The settings that have no place in this format, such as an OpenCode plugin, are listed as warnings. `kortix validate` reports one warning, `fix: legacy-format`, and then validates the converted file.
 
 `kortix validate --fix` converts the files for good: it writes `kortix.yaml`, keeps only the prompt in each agent `.md`, and deletes `kortix.toml` and the OpenCode files it replaces. The first change Kortix itself writes to the workspace, such as a new trigger, makes the same conversion in that commit. The other `kortix` commands that edit `kortix.yaml` ask you to run `kortix validate --fix` first.
 
@@ -1077,6 +1077,7 @@ Each row still validates. `kortix validate --fix` writes the replacement with th
 | `legacy-format` | A `kortix_version: 2` file, or a `kortix.toml` | The converted files: run `kortix validate --fix` (see [Older formats](#older-formats)). |
 | `drop-kortix-version` | `kortix_version: 3` | Nothing: delete the line. |
 | `tools-explicit` | An agent without `tools` (it gets every tool) | `tools: "*"`, or the list of tools it needs |
+| `agent-tool-permissions` | An agent's `permission` | `tool_permissions`, with the same value (see [Tool permissions](#tool-permissions)) |
 | `agent-mode-primary` | `mode: primary` | `primary: true` |
 | `agent-mode` | Any other agent `mode` | Delete the line; every agent can be started. |
 | `agent-hidden` | An agent’s `hidden` | Delete the line; only `primary: true` shows an agent up front. |
@@ -1171,7 +1172,7 @@ agents:
     description: Answers help desk tickets.
     primary: true
     prompt_file: agents/support.md
-    permission:
+    tool_permissions:
       bash:
         "*": allow
         "git push *": ask
@@ -1185,7 +1186,7 @@ agents:
   researcher:
     description: Looks up an order's history. Never edits files.
     prompt: You research orders and report what you find. Never edit files.
-    permission:
+    tool_permissions:
       edit: deny
     tools: [read, glob, grep, lookup_order, web_search]
     connectors: [helpdesk]
@@ -1246,7 +1247,7 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 
 - **A grant** is `"*"` (every name), `none` (or `""`), or a list of names. Quote the `*`: a bare `*` is a YAML alias, and `kortix validate` prints the quoted line. `all` is the accepted alias of `"*"`, and a list that contains `"*"` is every name too.
 - **Omitted means none.** An omitted `skills`, `commands`, `extensions`, `connectors`, `secrets`, `apps` or `kortix_permissions` grants nothing.
-- **Three keys are open by default:** `tools` is `"*"` (`kortix validate` warns when an agent omits it), `permission` is `allow`, and `codemode` is `on`.
+- **Three keys are open by default:** `tools` is `"*"` (`kortix validate` warns when an agent omits it), `tool_permissions` is `allow`, and `codemode` is `on`.
 - **No session gets a checkout.** `/workspace` starts empty. An agent that reads or changes the repository runs `kortix workspaces clone`, and needs `project.gitops.read` in `kortix_permissions`.
 - **Names must exist.** A listed skill, command, extension or tool that is not registered or built in is an error.
 - **`secrets` reaches the sandbox.** A granted secret is an environment variable or a network-enforced secret in the agent's sandbox. A network-enforced secret reaches an agent whose `secrets` list names it; `secrets: all` withholds it. My Kortix is the exception: it receives every secret its person can use, network-enforced ones included. Model logins, connector and git credentials stay with Kortix services: the agent's model and connector settings decide their use.
@@ -1301,13 +1302,13 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | `steps` | integer, 1 or more | no limit | Model requests in one run. The request that reaches the limit gets no tools, so the model answers. |
 | `color` | string or `primary`, `secondary`, `accent`, `success`, `warning`, `error`, `info` | — | Accepted. Sessions do not use it. |
 | `options` | map | — | Accepted. Sessions do not use it. |
-| `permission` | `ask`, `allow`, `deny` or map | `allow` | Which tool calls run, ask a person, or never run: `allow`, `ask` or `deny` (`"*"` and `all` also mean `allow`). `skill` belongs to `skills`; `task` is an error: which agents an agent calls is a rule on its Kortix page. See [Permission rules](#permission-rules). |
+| `tool_permissions` | `ask`, `allow`, `deny` or map | `allow` | Which tool calls run, ask a person, or never run: `allow`, `ask` or `deny` (`"*"` and `all` also mean `allow`), for every tool or per tool, with glob patterns per tool. `skill` belongs to `skills`; `task` is an error: which agents an agent calls is a rule on its Kortix page. See [Tool permissions](#tool-permissions). |
 | `prompt` | string | — | The system prompt. Set `prompt` or `prompt_file`, not both. Not with `run`. |
 | `prompt_file` | string | — | A repository path to a `.md` file. The file is the system prompt. A leading `---` frontmatter block is dropped, so an agent file another tool reads (`.claude/agents/<name>.md`) works as is. |
 | `run` | string | — | A program agent: the shell command (`bash -c`) each turn runs instead of a model, once, in the session's sandbox. It runs in the first `repos` path of the agent's environment (else `/workspace`), after its `setup` is done, with the agent's secrets, `KORTIX_TOKEN` and `KORTIX_API_URL` (pass them to `createKortix` from `@kortix/sdk` to act as the agent). Input: the message on stdin, and `{ version, session_id, agent, prompt }` as JSON in the file `$KORTIX_EVENT_PATH`. A trigger that omits `prompt` sends its whole payload as JSON, with its `run.payload` merged in. Reply: stdout, rendered as Markdown (first 256 KiB). A non-zero exit fails the turn with the end of stderr, and the run is not retried. A run past `timeout` (default `30m`) is stopped. Stop ends the command's process group. Excludes `model`, `prompt` and `prompt_file`; model keys have no effect. Needs the `program_agents` feature. |
 | `timeout` | string | `30m` | A program agent's run limit, a duration from `1s` to `6h` (`"30m"`, `"2h"`). A run that is still going is stopped (SIGTERM, then SIGKILL after 5 s) and the turn fails. Only with `run`. |
 | `enabled` | boolean | `true` | `false`: no session starts with the agent, and no agent starts it as a subagent. |
-| `codemode` | `on`, `only`, `off` | `on` | `on`: the model gets every tool plus `codemode`, which runs one JavaScript script that calls the other tools. `only`: `codemode` alone. `off`: no `codemode`. A script's calls follow the agent's `permission`. |
+| `codemode` | `on`, `only`, `off` | `on` | `on`: the model gets every tool plus `codemode`, which runs one JavaScript script that calls the other tools. `only`: `codemode` alone. `off`: no `codemode`. A script's calls follow the agent's `tool_permissions`. |
 | `context` | `record`, `summary` | `record` | What happens when the session's context fills. `record`: the agent continues at once in a fresh context and searches the session's full record, word for word, when it needs a detail; nothing is summarized. `summary`: a model call writes a summary of the conversation and the agent continues from it. |
 | `tools` | grant | `"*"` | The tools the agent may call: built-in tools, Kortix tools and registered tools. `"*"` (quoted; `all` is its alias) is every tool, `none` is none. A list allows only those. `{ exclude: [bash] }` allows every tool but those. |
 | `skills` | grant or map | — | Registered skills and Kortix skills the agent may load. `{ exclude: [...] }` grants every one but those. "*" (every name; alias `all`), "none" (default), a list of names, or `{ exclude: [names] }` for every name but those. |
@@ -1492,12 +1493,12 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 
 {/* generated:kortix-yaml:end */}
 
-### Permission rules
+### Tool permissions
 
-`agents.<name>.permission` decides which tool calls run, wait for a person, or never run. What a person sees when an agent asks is on [Agents](/docs/guide#how-an-agent-asks-before-risky-actions).
+`agents.<name>.tool_permissions` decides which tool calls run, wait for a person, or never run. What a person sees when an agent asks is on [Agents](/docs/guide#how-an-agent-asks-before-risky-actions). The agent page edits it under **Tool permissions**, with one Allow / Ask / Block control per tool; `deny` in the file is **Block** on the page.
 
 ```yaml
-permission:
+tool_permissions:
   bash:
     "*": allow
     "git push *": ask
@@ -1518,7 +1519,8 @@ permission:
 - **A line that does not parse** (an open quote or bracket) asks when the first word of a restricted glob appears in the line. Otherwise `"*"` decides.
 - **Path globs** match the file, relative to `/workspace`. A path outside `/workspace` also answers to `external_directory`. A path rule does not govern `bash`.
 - **Precedence.** The most specific matching rule wins, whatever the key order. The longest pattern is the most specific.
-- `permission.skill` and `permission.task` are errors. Use `skills`; which agents an agent calls is a [rule on its Kortix page](/docs/developers#what-an-agent-may-do-to-other-agents).
+- **Old name.** `permission` is the old name of `tool_permissions` and reads the same, with a warning; `kortix validate --fix` renames it. A block with both keys and different rules is an error, and the agent is off until one key is left.
+- `tool_permissions.skill` and `tool_permissions.task` are errors. Use `skills`; which agents an agent calls is a [rule on its Kortix page](/docs/developers#what-an-agent-may-do-to-other-agents).
 
 ### Connector rules and approvals
 
@@ -1689,11 +1691,11 @@ triggers:
 
 1. A path is relative to the repository root. `..`, an absolute path and a glob are errors. A path that matches no `.yaml` or `.yml` file is an error.
 2. A folder import takes every `.yaml` and `.yml` file below it, at any depth, sorted by path.
-3. An imported file holds only `agents`, `apps`, `commands`, `connectors`, `extensions`, `skills`, `tools`, `triggers` and `imports`. Any other key in it is an error.
+3. An imported file holds only `agents`, `apps`, `commands`, `connectors`, `environments`, `extensions`, `skills`, `tools`, `triggers` and `imports`. Any other key in it is an error.
 4. Imports nest up to 8 levels and 200 files. A cycle is an error. A file reached twice merges once.
 5. One name, one file. A trigger slug, connector slug, agent name, App slug, skill, tool, command or extension declared in two files is an error that names both files.
 6. Entries merge in order: the importing file first, then its imports as listed.
-7. A Kortix edit to an entry rewrites the file that declares it. A new entry goes to `kortix.yaml`. A string of more than one line, such as a prompt, is saved as a literal block (`prompt: |`): each line as typed, no line folded.
+7. A Kortix edit to an entry rewrites the file that declares it. A new entry goes to `kortix.yaml`; with [Drive-style access](#who-can-see-and-change-what) on, to its own file. A string of more than one line, such as a prompt, is saved as a literal block (`prompt: |`): each line as typed, no line folded.
 8. One file per agent: a file at `agents/<name>.yaml` (or `.yml`), beside `kortix.yaml`, holds one agent keyed `<name>` and no other key. The file is the whole agent, its prompt and its permission lines included. A file that breaks this rule gets a warning that names the file and the fix. Agents in `kortix.yaml` stay valid.
 
 ```yaml
@@ -2099,7 +2101,7 @@ When the gateway refuses a prompt, its error is `Image generation failed (<statu
 
 #### Turn image generation off
 
-Turn `image_gen` off for one agent with its `tools` map, or deny it with a permission rule:
+Turn `image_gen` off for one agent with its `tools` map, or deny it with a tool permission:
 
 ```yaml
 agents:
@@ -2107,7 +2109,7 @@ agents:
     tools:
       image_gen: false        # the model does not see the tool
   researcher:
-    permission:
+    tool_permissions:
       image_gen: deny         # the model sees it, every call is denied
 ```
 
@@ -2563,7 +2565,7 @@ The commands below are `kortix sessions <subcommand>`. `kortix sessions --help` 
 | `new … --with-file <path>` | Upload a local file to `/workspace/incoming/<name>` before the prompt goes in. Repeatable. |
 | `new … --label <label>`, `--meta <key>=<value>` | Classify the session. Both are repeatable. |
 | `new … --connector <alias>=<connection-id>` | Bind a connection to the session. Repeatable. `--no-connectors` binds none. |
-| `new … --files <paths>` | With Drive-style access on: the files of your own folder the session sees, comma-separated and repeatable (`--files plan.md,notes/`). `--no-files` gives it none. `--all-files` gives it the whole folder, over a saved default (it sends `file_scope: null`). Pass only one of the three (exit `2`). Without any, your saved default for the agent, or the whole folder. Your `Memory` folder reaches every session. See [Which of your files a session sees](#which-of-your-files-a-session-sees). |
+| `new … --files <paths>` | With Drive-style access on: the files of your own folder the session sees, comma-separated and repeatable (`--files plan.md,notes/`). `--no-files` gives it none. `--all-files` gives it the whole folder, over a saved default (it sends `file_scope: null`). Pass only one of the three (exit `2`). Without any, your saved default for the agent, else none of your files (My Kortix: the whole folder). Your `Memory` folder reaches every session. See [Which of your files a session sees](#which-of-your-files-a-session-sees). |
 | `ls` | List sessions with who started each. `--mine`, `--shared`, `--automated`, `--search <q>`, `--label <label>`, `--children <session_id>`. The list leaves out the sessions you archived and marks a pinned session `(pinned)`. `--pinned` lists only your pinned sessions, `--archived` only your archived ones. `--deleted` lists the deleted sessions you can restore, with their full IDs and the date each one stays restorable. |
 | `pin <session_id>…`, `unpin <session_id>…` | Pin sessions in your own list, or unpin them. Only your list changes. |
 | `archive <session_id>…`, `unarchive <session_id>…` | Take sessions out of your own list, or put them back. Archiving unpins a session and does not stop it. |
@@ -6231,15 +6233,15 @@ Every field is optional. With no input, the session runs the workspace's default
 | `base_ref` | The branch or ref the session branch starts from. Default: the workspace's default branch. |
 | `sandbox_slug` | The sandbox to boot, by its slug in `kortix.yaml`. Default: the agent's sandbox, then the workspace default, then `default`. |
 | `runtime_context`, `connector_bindings`, `inherit_unbound`, `secrets` | Per-customer context, connector accounts and secrets. See [Start sessions for your users](#start-sessions-for-your-users). |
-| `file_scope` | With Drive-style access (`path_access`) on: the files and folders of your own Drive folder the session sees, as paths inside it (`["plan.md", "notes/"]`, at most 100). `[]` gives it none of them, and `null` the whole folder over a saved default. Without the field, it sees your saved default for the agent, or the whole folder. Your `Memory` folder stays in every scope. Off, a list returns `400` `file_scope_unavailable` and `null` changes nothing; a path outside your folder returns `400` `invalid_file_scope`. |
+| `file_scope` | With Drive-style access (`path_access`) on: the files and folders of your own Drive folder the session sees, as paths inside it (`["plan.md", "notes/"]`, at most 100). `[]` gives it none of them, and `null` the whole folder over a saved default. Without the field, it sees your saved default for the agent, else none of your files; My Kortix, which acts as you, sees the whole folder. Your `Memory` folder stays in every scope. Off, a list returns `400` `file_scope_unavailable` and `null` changes nothing; a path outside your folder returns `400` `invalid_file_scope`. |
 
 `require_connectors` is accepted and ignored.
 
 #### Which of your files a session sees
 
-With Drive-style access on, a private session you start sees the files of your own folder its `file_scope` names. Picked folders open as `/drives/me/<folder>`; a picked file arrives as a copy in `/drives/me` when the session starts, and a save of it goes back to Drive as a new version, with the same access check as any Drive write. A copy you delete or rename in the session stays in Drive. The session reads `404` for every other file of your folder; the agent's own folders and shares do not change. Artifacts follow the same scope: the session's token shares only a path it reads, finds none of your artifacts outside its scope (`404`, also in the list), and shares an `index.md` or `index.html` only when it reads the whole folder. An artifact the session published itself stays in its reach, while Files still cuts that folder. Your memory folder, `/Users/<you>/Memory`, is never narrowed: every session you run reads and writes it at `/drives/me/Memory`, with `[]` too, so your personal memory keeps working. In a private channel's thread it is read-only, like the rest of your folder: the channel's rules win. A session of a goal (its owner, its verifier, a successor) also reads and writes that goal's own folder, `/Users/<you>/Goals/<slug>`, whatever its scope; no other session gets it, not the session that started the goal and not a child of a goal session. So a goal that a session with a file scope starts always makes a new folder: a folder already at `Goals/<slug>` counts as taken, and the goal gets the next free name (`<slug>-2`). If Drive storage does not answer, such a create returns `503` `drive_storage_unavailable` and makes no goal. The session stores the scope it got in `metadata.file_scope` (`{ paths, from, goal_folder? }`, `from` is `session`, `default` or `parent`; only the server sets `goal_folder`, on a session of a goal). A session started from inside another session sees at most what the caller sees. This holds for every way a session starts one: a child session, a goal it starts (the goal's owner and verifier sessions), a thread it posts to your chat, a sandbox build fix or an eval it asks for, a trigger it fires or replays, and a trigger run caused by an event it emits. Every request made with a session's own token is cut to that session, whatever route it calls; a Bot chat is the one exception (it is its owner's shared session). A session that no session started (a scheduled run, a channel message, a goal you start) gets your saved default for the agent, or the whole folder. Sharing a session that holds copies of your files is refused (`personal_drive_detach_failed`), and so is a turn of another person in it (`502` `personal_folders_leaving`): copies cannot be taken back out of a session, so start a new one.
+With Drive-style access on, a private session you start sees the files of your own folder its `file_scope` names. Picked folders open as `/drives/me/<folder>`; a picked file arrives as a copy in `/drives/me` when the session starts, and a save of it goes back to Drive as a new version, with the same access check as any Drive write. A copy you delete or rename in the session stays in Drive. The session reads `404` for every other file of your folder; the agent's own folders and shares do not change. Artifacts follow the same scope: the session's token shares only a path it reads, finds none of your artifacts outside its scope (`404`, also in the list), and shares an `index.md` or `index.html` only when it reads the whole folder. An artifact the session published itself stays in its reach, while Files still cuts that folder. Your memory folder, `/Users/<you>/Memory`, is never narrowed: every session you run reads and writes it at `/drives/me/Memory`, with `[]` too, so your personal memory keeps working. In a private channel's thread it is read-only, like the rest of your folder: the channel's rules win. A session of a goal (its owner, its verifier, a successor) also reads and writes that goal's own folder, `/Users/<you>/Goals/<slug>`, whatever its scope; no other session gets it, not the session that started the goal and not a child of a goal session. So a goal that a session with a file scope starts always makes a new folder: a folder already at `Goals/<slug>` counts as taken, and the goal gets the next free name (`<slug>-2`). If Drive storage does not answer, such a create returns `503` `drive_storage_unavailable` and makes no goal. The session stores the scope it got in `metadata.file_scope` (`{ paths, from, goal_folder? }`, `from` is `session`, `default`, `parent` or `agent_view`, the last for a session with no choice and no saved default; only the server sets `goal_folder`, on a session of a goal). A session started from inside another session sees at most what the caller sees. This holds for every way a session starts one: a child session, a goal it starts (the goal's owner and verifier sessions), a thread it posts to your chat, a sandbox build fix or an eval it asks for, a trigger it fires or replays, and a trigger run caused by an event it emits. Every request made with a session's own token is cut to that session, whatever route it calls; a Bot chat is the one exception (it is its owner's shared session). A session that no session started (a scheduled run, a channel message, a goal you start) gets your saved default for the agent, else none of your files (My Kortix: the whole folder). Sharing a session that holds copies of your files is refused (`personal_drive_detach_failed`), and so is a turn of another person in it (`502` `personal_folders_leaving`): copies cannot be taken back out of a session, so start a new one.
 
-Your saved default is per agent and only yours: `GET` and `PUT /v1/workspaces/<workspace_id>/agents/<agent>/file-scope` with `{ "file_scope": ["plan.md"] }`, `[]` for none, or `null` to remove it. A session-bound credential gets `403`; with Drive-style access off, both answer `404`. When you leave the account or a member removes you, your saved defaults in its workspaces are deleted. In the SDK: `kortix.project(id).agentFileScope.get(agent)` and `.set(agent, paths)`; `sessions.create({ file_scope })`. In React (`@kortix/sdk/react`): `useAgentFileScope(projectId, agent)` reads the default and sends no request while `path_access` is off; `useSetAgentFileScope(projectId, agent)` saves it and updates that read at once. The web app shows the same choice as **Your files** in the new-session composer (one session, sent as `file_scope`) and on an agent's **Basics** page (your saved default).
+Your saved default is per agent and only yours: `GET` and `PUT /v1/workspaces/<workspace_id>/agents/<agent>/file-scope` with `{ "file_scope": ["plan.md"] }`, `[]` for none, or `null` for the whole folder. With nothing saved, `GET` answers the rule with `updated_at: null`: `[]`, or `null` for My Kortix. A session-bound credential gets `403`; with Drive-style access off, both answer `404`. When you leave the account or a member removes you, your saved defaults in its workspaces are deleted. In the SDK: `kortix.project(id).agentFileScope.get(agent)` and `.set(agent, paths)`; `sessions.create({ file_scope })`. In React (`@kortix/sdk/react`): `useAgentFileScope(projectId, agent)` reads the default and sends no request while `path_access` is off; `useSetAgentFileScope(projectId, agent)` saves it and updates that read at once. The web app shows the same choice as the **Files** row of the session settings menu (the gear beside the composer) before a session starts: **None of your files**, **All your files** or **Choose files…**, for that session only, sent as `file_scope`. Once the session runs, the row shows its choice read-only. An agent's **Basics** page holds your saved default. My Kortix has no Files row: it always sees all of your files.
 
 Change the name, labels or metadata later:
 
@@ -6717,13 +6719,14 @@ Each field you send replaces its whole previous value. A field you leave out sta
 | --- | --- | --- |
 | `null` | Use the agent's secret grant. | Remove the override and use the workspace defaults. |
 | `[]` / `{}` | No workspace secrets. | No connector account at all, workspace defaults included. |
-| A list / a map | Exactly these secrets, inside the agent's grant. | Exactly these accounts. |
+| A list / a map | Exactly these secrets, inside the agent's grant, plus your own (see below). | Exactly these accounts. |
 
 - `{}` where you meant `null` blocks every connector.
 - A connector change applies on the next connector call.
 - A secret change restarts the runtime when the delivered set changes.
 - A removed secret stops reaching the sandbox. It cannot leave a model context or a process that already read it. Rotate the secret when that matters.
-- A rescope cannot widen past the agent's grant.
+- A rescope cannot widen past the agent's grant, with one exception: your own secrets.
+- **Your own secrets on top of the agent's.** With Drive-style access (`path_access`) on, the person of a private session may list their own secrets outside the agent's grant: a secret with an active personal value of theirs, or a shared value whose audience names them or a group they are in (an owner or admin reaches every narrowed value). A value shared with the whole workspace is not yours: outside the grant it stays `403` `NOT_IN_AGENT_GRANT`. Only that person may add one, never a manager, another member or the session's own token. Only that private session receives it: a shared session, a trigger run and another person's session do not. Sharing a session that holds one answers `409` `PERSONAL_SECRET_REQUIRES_PRIVATE_SESSION`. In the web app, the session settings menu's **Secrets** row lists them after the agent's, marked **Yours**. **Use the agent default** sends the agent's grant without them.
 - Only the session owner or a workspace manager may change the scope. Anyone else gets `403` with no code.
 
 #### Read usage per session
@@ -6779,7 +6782,7 @@ const page = await kortix.billing.sessionCosts.list({
 | Status | Code | Meaning |
 | --- | --- | --- |
 | `400` | `INVALID_SESSION_SCOPE` | The body is malformed, or it has neither field. |
-| `403` | `NOT_IN_AGENT_GRANT` | A secret is outside the agent's grant. |
+| `403` | `NOT_IN_AGENT_GRANT` | A secret is outside the agent's grant, and it is not your own secret in your own private session. |
 | `403` | `NOT_GRANTED_CONNECTOR` | A connector is outside the agent's grant. |
 | `403` | `SECRET_IDENTIFIER_NOT_AVAILABLE` | A secret does not exist, or the session may not use it. |
 | `403` | `CONNECTOR_CONNECTION_NOT_FOUND` / `CONNECTOR_CONNECTION_INACTIVE` | The account is unknown, unusable or inactive. |

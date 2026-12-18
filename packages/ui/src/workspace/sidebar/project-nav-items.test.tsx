@@ -309,11 +309,13 @@ test('kortix_v2_ux on: a Bot row shows one signal (needs-you over unread), never
     { bot_id: 'scout', name: 'Scout', unread: true, needs_you_count: 4, access },
     { bot_id: 'relay', name: 'Relay', unread: true, access },
     { bot_id: 'ledger', name: 'Ledger', needs_you_count: 2, access },
+    { bot_id: 'quiet', name: 'Quiet', access },
   ];
   const host = await mountNav(<ProjectBotsNavItem projectId="p1" />);
   const scout = host.querySelector('a[href="/workspaces/p1/bot/scout"]')!;
   const relay = host.querySelector('a[href="/workspaces/p1/bot/relay"]')!;
   const ledger = host.querySelector('a[href="/workspaces/p1/bot/ledger"]')!;
+  const quiet = host.querySelector('a[href="/workspaces/p1/bot/quiet"]')!;
   expect(scout.querySelector('[role="img"][data-signal="needs_you"]')).not.toBeNull();
   expect(scout.querySelector('[role="img"][aria-label="Unread"]')).toBeNull();
   expect(scout.textContent).not.toContain('4');
@@ -322,6 +324,11 @@ test('kortix_v2_ux on: a Bot row shows one signal (needs-you over unread), never
   expect(ledger.querySelector('[role="img"][data-signal="needs_you"]')).not.toBeNull();
   expect(ledger.textContent).not.toContain('2');
   expect(ledger.textContent).toBe('Ledger');
+  // Needs you wins over unread (#14647): one mark, never the count.
+  expect(scout.querySelectorAll('[role="img"]')).toHaveLength(1);
+  expect(scout.textContent).toBe('Scout');
+  expect(quiet.querySelector('[role="img"]')).toBeNull();
+  expect(quiet.textContent).toBe('Quiet');
 });
 
 test('kortix_v2_ux on: every row shown, no More menu and no Customize sidebar, no Tasks row', async () => {

@@ -1,21 +1,22 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { TooltipProvider } from '../../../primitives/tooltip';
+import { TooltipProvider } from '../../primitives/tooltip';
 
-import { ToolPolicyControl, type ToolPolicyControlProps } from './tool-policy-control';
+import { AllowAskBlockControl, type AllowAskBlockControlProps } from './allow-ask-block-control';
+import { agentRuleAction, agentRuleChoice } from './tool-rules';
 
-const render = (props: Partial<ToolPolicyControlProps>) =>
+const render = (props: Partial<AllowAskBlockControlProps>) =>
   renderToStaticMarkup(
     <TooltipProvider>
-      <ToolPolicyControl value="default" onChange={() => {}} label="Permission for a" defaultNote="Default" resetLabel="Reset to default" {...props} />
+      <AllowAskBlockControl value="default" onChange={() => {}} label="Permission for a" defaultNote="Default" resetLabel="Reset to default" {...props} />
     </TooltipProvider>,
   );
 
 const segment = (markup: string, label: string) =>
   new RegExp(`<button[^>]*>${label}</button>`).exec(markup)?.[0] ?? '';
 
-describe('ToolPolicyControl', () => {
+describe('AllowAskBlockControl', () => {
   test('three decisions, in order; no Inherit or Default segment', () => {
     const markup = render({ defaultAction: 'always_run' });
     const order = ['Allow', 'Ask', 'Block'].map((l) => markup.indexOf(`>${l}</button>`));
@@ -67,5 +68,32 @@ describe('ToolPolicyControl', () => {
     const markup = render({ value: 'block', lockedReason: 'A workspace rule decides this' });
     for (const label of ['Allow', 'Ask', 'Block']) expect(segment(markup, label)).toContain('disabled=""');
     expect(markup).not.toContain('Reset to default');
+  });
+});
+
+describe('AllowAskBlockControl without a default (a pattern rule)', () => {
+  test('no Default note and no Reset slot; the chosen decision is pressed', () => {
+    const markup = renderToStaticMarkup(
+      <TooltipProvider>
+        <AllowAskBlockControl value="block" onChange={() => {}} label="rm -rf * — action" />
+      </TooltipProvider>,
+    );
+    expect(markup).not.toContain('data-testid="tool-policy-default"');
+    expect(markup).not.toContain('w-28');
+    expect(markup.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(segment(markup, 'Block')).toContain('text-destructive');
+  });
+});
+
+describe('agent rules on the control (AD94)', () => {
+  test('allow, ask and deny map to Allow, Ask and Block and back; unset is the default', () => {
+    expect([agentRuleChoice('allow'), agentRuleChoice('ask'), agentRuleChoice('deny'), agentRuleChoice(undefined)]).toEqual([
+      'always_run',
+      'require_approval',
+      'block',
+      'default',
+    ]);
+    for (const action of ['allow', 'ask', 'deny'] as const) expect(agentRuleAction(agentRuleChoice(action))).toBe(action);
+    expect(agentRuleAction('default')).toBeUndefined();
   });
 });

@@ -2338,9 +2338,10 @@
     "secrets": {
       "unavailableTitle": "无法访问密钥",
       "unavailableDescription": "当前密钥选择保持不变。",
-      "useProjectDefault": "使用工作区默认设置",
+      "useProjectDefault": "使用智能体默认设置",
       "empty": "此智能体没有可用的密钥。",
-      "loading": "正在加载密钥…"
+      "loading": "正在加载密钥…",
+      "yours": "你的"
     },
     "connectors": {
       "unavailableTitle": "无法访问连接器",
@@ -4363,6 +4364,17 @@
       "trialDescription": "队友共享此工作区的智能体、技能 (Skill) 和记忆。免费试用开始后，每人都会收到邮件。",
       "heldMeta": "试用开始后会收到邮件",
       "added": "已添加"
+    },
+    "name": {
+      "title": "为工作区命名",
+      "description": "你的团队会看到这个名称。之后可以在设置中更改。",
+      "label": "工作区名称",
+      "saveFailed": "无法重命名工作区。{reason}",
+      "validation": {
+        "nameRequired": "名称为必填项",
+        "nameCharacters": "只能使用字母、数字、空格、连字符、下划线或点",
+        "nameTooLong": "名称不得超过 {max} 个字符"
+      }
     },
     "finish": {
       "cta": "打开工作区",
@@ -14967,6 +14979,7 @@
       "text765544af41fd": "创建工作区并安装",
       "text765b240c2900": "拒绝 — 未授予任何权限。",
       "text765f388e2ce6": "此智能体可以调用的工具。允许会立即运行，询问会暂停并等待您的批准，拒绝会阻止调用。",
+      "textecb48af54c2d": "此代理可以调用的工具。允许会立即运行，询问会暂停并等待您的批准，阻止会停止调用。",
       "text7673a45d3385": "无法删除秘密",
       "text76768949196e": "包含 App Federation Metadata Url 的 SAML Certificates 区域",
       "text7689a34422be": "已超出预算",
@@ -26380,12 +26393,12 @@
       "colorCustom": "自定义颜色",
       "ruleAllow": "允许",
       "ruleAsk": "询问",
-      "ruleDeny": "拒绝",
+      "ruleDeny": "阻止",
       "ruleCustom": "规则",
-      "approvalTitle": "审批规则",
+      "approvalTitle": "工具权限",
       "approvalAsk": "{count, plural, other {# 个工具}}在运行前会询问。",
-      "approvalDenied": "{list} 被拒绝。",
-      "approvalNone": "没有审批规则。每个工具都遵循运行时默认设置。",
+      "approvalDenied": "已阻止：{list}",
+      "approvalNone": "没有规则。每个工具都无需询问即可运行。",
       "editRules": "编辑规则",
       "hideRules": "隐藏规则",
       "addConnector": "添加连接器",
@@ -27967,7 +27980,7 @@
     "emptyProjectExtensions": "没有工作区扩展。请在 kortix.yaml 的 extensions 下注册。",
     "allBut": "除 {count} 项外全部",
     "allExcept": "除 {list} 外全部",
-    "rulesTitle": "审批规则",
+    "rulesTitle": "规则",
     "builtinOn": "已开启 {on}/{total}",
     "toolsAccess": "此智能体的工具访问权限",
     "emptyProjectTools": "没有工作区工具。请在 kortix.yaml 的 tools 下注册。",
@@ -31779,9 +31792,6 @@
     "none": "不使用你的文件",
     "choose": "选择文件…",
     "picked": "已选 {count} 项",
-    "chipAll": "你的文件：全部",
-    "chipNone": "你的文件：无",
-    "chipPicked": "你的文件：已选 {count} 项",
     "pickerTitle": "选择你的文件",
     "pickerSessionDescription": "此会话只能看到你选择的内容。Memory 始终保留。",
     "pickerAgentDescription": "你用 {agent} 启动的会话只能看到你选择的内容。Memory 始终保留。",
@@ -31800,7 +31810,12 @@
     "retry": "重试",
     "sectionTitle": "你的会话",
     "rowHelp": "你自己启动的会话的默认值。Memory 始终保留。",
-    "savedToast": "默认值已保存"
+    "savedToast": "默认值已保存",
+    "rowDescription": "此会话可以看到你的哪些文件。会话开始后固定。Memory 始终保留。",
+    "noneHint": "仅智能体自己的视图",
+    "allHint": "你文件夹中的全部内容",
+    "chooseHint": "仅你选择的文件和文件夹",
+    "resetDefault": "恢复为智能体默认设置"
   },
   "grantRequests": {
     "title": "{count, plural, other {# 个访问请求}}",

@@ -13,12 +13,14 @@
  * fixture is synthetic.
  */
 import { expect, spyOn } from 'bun:test';
+import type { ResourceCollection } from '@kortix/manifest-schema';
 import type { Workspace } from './config-volume-write-refusal';
 
 const { call } = await import('./config-volume-write-refusal');
 const { fakePlatinum } = await import('./fake-config-volume');
 const { heldChangeFixtures } = await import('./held-change-fixtures');
 const { KORTIX_AGENTS_RULE_ENTRY } = await import('./agent-boundary-rule');
+const { resourceFilePath, resourceImportEntry } = await import('@kortix/manifest-schema');
 const { browserSession } = await import('./browser-session');
 const { and, eq, sql } = await import('drizzle-orm');
 const { changeRequests, platformUserRoles, projects } = await import('@kortix/db');
@@ -55,6 +57,16 @@ for (const [name, list] of Object.entries(LISTS)) {
   CONFIG[`agents/${name}.yaml`] = agentFile(name, list);
   CONFIG[`agents/${name}-edit.yaml`] = agentFile(`${name}-edit`, [], 'Before.');
   CONFIG[`agents/${name}-rm.yaml`] = agentFile(`${name}-rm`, [], 'Removed next.');
+}
+
+/**
+ * Decision AD91: `root` and the file that declares entry `id` of `key` in its
+ * own file, the root importing it. `entryText` is the entry as it sits under
+ * the collection key (`  - slug: x\n    …` for a list, `  x:\n    …` for a map).
+ */
+export function inOwnFile(root: string, key: ResourceCollection, id: string, entryText: string): Record<string, string> {
+  const line = `  - ${resourceImportEntry('kortix.yaml', key, id)}\n`;
+  return { 'kortix.yaml': root.includes(line) ? root : root.replace('  - agents/\n', `  - agents/\n${line}`), [resourceFilePath('kortix.yaml', key, id)]: `${key}:\n${entryText}` };
 }
 
 /** A change one agent sends. */

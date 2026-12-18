@@ -9,7 +9,7 @@
  * sanctioned way to move commits onto another branch and the merge writes that
  * branch SERVER-side, never passing through the proxy at all.
  */
-import { normalizeTriggerEntry, parseManifestText } from '@kortix/manifest-schema';
+import { normalizeImportPath, normalizeTriggerEntry, parseManifestText, resourceImportCollection, type OneFileCollection } from '@kortix/manifest-schema';
 import { isMap, isScalar, parseDocument } from 'yaml';
 import {
   CAPABILITY_EVENTS,
@@ -201,6 +201,59 @@ function onlyAgentFolderImport(before: unknown, after: unknown, entry: string): 
 }
 
 /**
+ * The section action of one one-file import entry (AD91) added or removed:
+ * what creating or deleting an entry of its collection asks. Triggers ask
+ * create to add the folder and delete to drop it, as their entries do.
+ */
+const ONE_FILE_IMPORT_ACTION: Readonly<Record<OneFileCollection, { add: string; remove: string }>> = {
+  agents: { add: 'project.agent.write', remove: 'project.agent.write' },
+  connectors: { add: 'project.connector.write', remove: 'project.connector.write' },
+  triggers: { add: 'project.trigger.create', remove: 'project.trigger.delete' },
+  apps: { add: 'project.app.write', remove: 'project.app.write' },
+  environments: { add: 'project.sandbox.write', remove: 'project.sandbox.write' },
+  tools: { add: 'project.agent.write', remove: 'project.agent.write' },
+  commands: { add: 'project.command.write', remove: 'project.command.write' },
+  extensions: { add: 'project.agent.write', remove: 'project.agent.write' },
+};
+
+/**
+ * `path_access` on (AD91): the actions an `imports` change asks when every
+ * entry it adds or removes is a one-file import entry (`triggers/`,
+ * `connectors/<slug>/connector.yaml`, …; manifest-schema
+ * `resourceImportCollection`) and every other entry stays, in order: the
+ * action of each such entry's collection ({@link ONE_FILE_IMPORT_ACTION}).
+ * Null for any other `imports` change, and for one that adds and removes no
+ * entry. The files an added or removed entry covers take their own path
+ * rights in the write decision (apply-change.ts `redeclared`).
+ */
+function oneFileImportActions(before: unknown, after: unknown, manifestPath: string): string[] | null {
+  const list = (value: unknown): unknown[] | null => (value === undefined || value === null ? [] : Array.isArray(value) ? value : null);
+  const [was, now] = [list(before), list(after)];
+  if (!was || !now) return null;
+  const collection = (value: unknown) => {
+    const entry = normalizeImportPath(value);
+    return entry === null ? null : resourceImportCollection(manifestPath, entry);
+  };
+  if (canonicalJson(was.filter((v) => collection(v) === null)) !== canonicalJson(now.filter((v) => collection(v) === null))) return null;
+  const counted = (values: unknown[]) => {
+    const out = new Map<string, number>();
+    for (const v of values) if (collection(v) !== null) out.set(canonicalJson(v), (out.get(canonicalJson(v)) ?? 0) + 1);
+    return out;
+  };
+  const [had, has] = [counted(was), counted(now)];
+  const actions = new Set<string>();
+  for (const value of new Set([...was, ...now])) {
+    const key = collection(value);
+    if (key === null) continue;
+    const diff = (has.get(canonicalJson(value)) ?? 0) - (had.get(canonicalJson(value)) ?? 0);
+    if (diff > 0) actions.add(ONE_FILE_IMPORT_ACTION[key].add);
+    if (diff < 0) actions.add(ONE_FILE_IMPORT_ACTION[key].remove);
+  }
+  // A change that adds and removes no entry (a reorder) is no collection's: it asks settings.write.
+  return actions.size > 0 ? [...actions] : null;
+}
+
+/**
  * Which of `MANIFEST_WRITE_ACTIONS` moving the manifest from `baseText` to
  * `headText` needs. Compared on parsed values, so formatting and key order do
  * not count. `null` = no manifest on that side. A side that does not parse
@@ -213,6 +266,12 @@ function onlyAgentFolderImport(before: unknown, after: unknown, entry: string): 
  * it removes drops it (projects/agent-files.ts). The files that entry imports
  * take their own rights (the `agents` folder, and each section they change).
  * Any other `imports` change needs `project.settings.write`.
+ *
+ * With `ownFile` (`path_access` on, AD91), an `imports` change that only
+ * adds or removes one-file import entries (`triggers/`,
+ * `connectors/<slug>/connector.yaml`, …) asks the action of each entry's
+ * collection ({@link oneFileImportActions}), as creating or deleting such an
+ * entry does: a writer that creates the first trigger adds `triggers/`.
  *
  * `ownFile` (Drive-style Access Plan A3.1, `path_access` on): the agents
  * each side declares in their own file (`agents/<name>.yaml` beside the
@@ -252,6 +311,11 @@ export function requiredManifestActions(
     if (canonicalJson(before[section]) === canonicalJson(after[section])) continue;
     if (section === 'imports' && onlyAgentFolderImport(before.imports, after.imports, agentFolderEntry)) {
       required.add(SECTION_ACTION.get('agents')!);
+      continue;
+    }
+    const oneFile = section === 'imports' && ownFile ? oneFileImportActions(before.imports, after.imports, manifestPath || 'kortix.yaml') : null;
+    if (oneFile) {
+      for (const action of oneFile) required.add(action);
       continue;
     }
     required.add(SECTION_ACTION.get(section) ?? UNLISTED_SECTION_ACTION);

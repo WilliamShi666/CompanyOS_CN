@@ -198,8 +198,10 @@ describe('M5: the switch moves the access rows into the agents\' files', () => {
     expect(alpha.policy_sets).toEqual({ [CRM]: { description: "Alpha's own rules.", policies: [{ match: 'send_*', action: 'block' }] } });
     expect(blockOf(w, 'beta').policy_sets).toEqual({ kortix: 'careful' });
     expect(blockOf(w, 'beta').accounts).toBeUndefined();
-    const root = parseManifestText(fileAt(w, 'kortix.yaml')!);
-    const crmEntry = (root.connectors as Array<Record<string, unknown>>).find((c) => c.slug === CRM)!;
+    // AD91: the connector moved into its own file in the same version; the root declares none.
+    expect(parseManifestText(fileAt(w, 'kortix.yaml')!).connectors).toBeUndefined();
+    const own = parseManifestText(fileAt(w, `connectors/${CRM}/connector.yaml`)!);
+    const crmEntry = (own.connectors as Array<Record<string, unknown>>).find((c) => c.slug === CRM)!;
     expect(Object.keys(crmEntry.policy_sets as object)).toEqual(['read-only']);
     for (const id of [shared, personal]) expect(JSON.stringify([...volumeOf(w).get(headOf(w))!.values()].map(text))).not.toContain(id);
 

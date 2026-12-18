@@ -53,18 +53,18 @@ const HEARD_FROM_ICONS: Record<HeardFrom, Icon> = {
 
 const QUESTIONS = ['heard_from', 'use_case'] as const;
 
-/** The wizard's own count, plus the question only this screen asks. */
-const stepTotal = () => ASKED_BEFORE + onboardingStepCount();
+/** The wizard's own count, plus the question only this screen asks. `askName`: the wizard ends on the name step. */
+const stepTotal = (askName: boolean) => ASKED_BEFORE + onboardingStepCount(askName);
 
 /**
  * Open the new workspace's setup on the step after the questions: answered or
  * skipped, the use case was asked once. Its bar is kept too, so this screen's
  * own frame stands until the wizard is up (`OnboardingCover`).
  */
-export function continueSetupIn(projectId: string): void {
+export function continueSetupIn(projectId: string, askName: boolean): void {
   rememberDraftStep(projectId, stepAfterProfile(readOnboardingChat()), {
     current: QUESTIONS.length,
-    total: stepTotal(),
+    total: stepTotal(askName),
     asked: ASKED_BEFORE,
     signOut: true,
   });
@@ -84,10 +84,13 @@ export function continueSetupIn(projectId: string): void {
 export function SignupQuestions({
   creating,
   phase,
+  askName,
   onFirstAnswer,
   onDone,
 }: {
   creating: boolean;
+  /** The wizard will end on the name step: the step bar counts it. */
+  askName: boolean;
   /** The latest provisioning phase the create streamed. */
   phase: ProvisionPhase | null;
   onFirstAnswer: () => void;
@@ -99,7 +102,7 @@ export function SignupQuestions({
   const [answers, setAnswers] = useState<SignupAnswers>(readSignupAnswers);
   const [index, setIndex] = useState(answers.heard_from ? 1 : 0);
   const question = QUESTIONS[index]!;
-  const [total] = useState(stepTotal);
+  const total = stepTotal(askName);
 
   const answer = (given: SignupAnswers) => {
     const next = { ...answers, ...given };

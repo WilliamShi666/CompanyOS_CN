@@ -134,8 +134,9 @@ async function configReadVerdict(actor: Actor, projectId: string, request: Confi
  * decide each path after the gate, and a read the level opened filters every
  * path by level (`fileRead: false`). With the flag off (read from `row`, no
  * query), or for a request that names no path, the gate answers as before.
- * Only a person counts: a session never reaches its person's grants, and an
- * agent keeps its own read right. Only where IAM refused for the role
+ * Only a person counts, and a session that acts as its person (My Kortix,
+ * AD85) at the person's rule and general access: it never reaches its
+ * person's grants (AD12), and an agent keeps its own read right. Only where IAM refused for the role
  * (`project_role_insufficient`), and only for a credential with no key scope
  * (a browser login, an unscoped PAT): a workspace key whose scope leaves the
  * read out, or any other refusal, answers as before.

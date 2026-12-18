@@ -873,8 +873,8 @@ export function AgentEditor({
                     rules={
                       <EditorSectionStyleProvider value="panel">
                         <ToolsSection
-                          permission={editor.oc.permission}
-                          onChange={(next) => editor.setOc('permission', next)}
+                          permission={editor.oc.tool_permissions}
+                          onChange={(next) => editor.setOc('tool_permissions', next)}
                           title={tCapabilities('rulesTitle')}
                         />
                       </EditorSectionStyleProvider>

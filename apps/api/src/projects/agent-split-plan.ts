@@ -16,10 +16,20 @@
  *   a root instruction file, or it is under `skills/`
  *   (`promptFileStillNeeded`). A prompt file that does not exist, or holds no prompt, stays
  *   `prompt_file` (the agent compiles off before and after);
- * - the root's `imports` with the entry `agents/` (added once). An imported
- *   file left with no key is removed, with the root's entry that named only
- *   it. Every key that is not an agent stays in its file; the root keeps its
- *   comments (`rewriteManifestText`).
+ * - every connector, trigger, app, environment, tool, command and extension
+ *   (decision AD91) in its own file (manifest-schema `resourceFilePath`):
+ *   `connectors/<slug>/connector.yaml`, `triggers/<slug>.yaml`,
+ *   `app-configs/<slug>.yaml`, `environments/<name>.yaml`, `tools/<name>.yaml`,
+ *   `commands/<name>.yaml`, `extensions/<name>.yaml`. An entry alone in its
+ *   own file spelled `.yml` keeps it. Each move is listed (`moves`): the
+ *   switch gives each new file the config grants of the file the entry left
+ *   (`resource-split-grants.ts`);
+ * - the root's `imports` with the entry `agents/` and each one-file entry
+ *   (`triggers/`, `connectors/<slug>/connector.yaml`, …; added once). An
+ *   imported file left with no key is removed, with the root's entry that
+ *   named only it. Every root key (`default_agent`, `project`, `env`,
+ *   `policies`, `skills`, …) stays in the root; the root keeps its comments
+ *   (`rewriteManifestText`).
  *
  * The plan refuses, and nothing is saved (`AgentSplitRefusal`):
  * - 409 `agent_split_no_manifest`: the version has no manifest;
@@ -28,9 +38,12 @@
  * - 409 `agent_split_manifest_invalid`: the manifest or an import does not read;
  * - 409 `agent_name_not_file_stem`: an agent name the manifest's name rule
  *   (`SLUG_RE`) refuses, so no file name is invented for it;
- * - 409 `agent_split_path_taken`: the agent folder holds a YAML file the
- *   manifest does not import. The split would overwrite it, or the new
- *   `agents/` import would take it in;
+ * - 409 `resource_name_not_file_stem`: the same for any other entry, and a
+ *   list entry with no `slug`;
+ * - 409 `agent_split_path_taken`: the agent folder, or a folder a one-file
+ *   import names, holds a YAML file the manifest does not import (or one
+ *   stands at a connector's own file). The split would overwrite it, or the
+ *   new import would take it in;
  * - 413 `agent_split_too_large`: the manifest and its imports would hold more
  *   than `YAML_TEXT_MAX_CHARS` characters with the prompts inline;
  * - 422 `agent_split_invalid`: the tree after the split does not read
@@ -54,32 +67,54 @@
  */
 import {
   ManifestImportError,
+  ONE_FILE_LIST_COLLECTIONS,
+  RESOURCE_COLLECTIONS,
+  RESOURCE_NOUNS,
   YAML_TEXT_MAX_CHARS,
   frontmatterBody,
   hasManifestImports,
+  isResourceFileStem,
   isTable,
   legacyFormatOf,
   parseManifestText,
   resolveManifestImportsSync,
+  resourceFilePath,
+  resourceFolderOf,
+  resourceImportEntry,
   safeAgentFile,
   usableManifest,
   validateManifest,
   type ManifestImportReaderSync,
+  type OneFileCollection,
   type ResolvedManifest,
+  type ResourceCollection,
 } from '@kortix/manifest-schema';
 import { changedAccess, effectiveAccess, moveAccessIntoAgents, type AccessMove, type SplitAccessInput } from './agent-split-access';
-import { agentFilePath, agentFilesFolder, isAgentFileStem, placeAgents, promptFileStillNeeded, renderManifestFile, sameData, withFolderImport, type AgentFileWrite } from './agent-files';
+import { agentFilePath, agentFilesFolder, entryIds, isAgentFileStem, placeEntries, promptFileStillNeeded, renderManifestFile, sameData, withImportEntries, type AgentFileWrite, type EntryTargets } from './agent-files';
 import { configReferences, referencePath } from './config-source/config-paths';
 import { compileAgentConfig } from './lib/compile-agent-config';
 
-/** The message of the version the split saves. */
+/** The message of the version the split saves when it moves agents only. */
 export const AGENT_SPLIT_MESSAGE = 'Move each agent into its own file';
+/** The message of the version the split saves when it moves any other resource (AD91). */
+export const RESOURCE_SPLIT_MESSAGE = 'Move each agent, connector, trigger and other resource into its own file';
+
+/** One entry the split moves out of the file that declared it (AD91): the switch copies that file's config grants to its new file. */
+export interface ResourceMove {
+  key: ResourceCollection;
+  id: string;
+  /** The file that declared it before. */
+  from: string;
+  /** Its own file after. */
+  to: string;
+}
 
 export type AgentSplitCode =
   | 'agent_split_no_manifest'
   | 'agent_split_legacy_manifest'
   | 'agent_split_manifest_invalid'
   | 'agent_name_not_file_stem'
+  | 'resource_name_not_file_stem'
   | 'agent_split_path_taken'
   | 'agent_split_too_large'
   | 'agent_split_invalid'
@@ -108,6 +143,8 @@ export interface AgentSplitInput {
   prompts: ReadonlyMap<string, string>;
   /** The project's access rows (M5). Absent: the plan moves no access. */
   access?: SplitAccessInput;
+  /** Every path under the one-file folders but the agent folder (AD91): where the moved entries' grants stand (`resource-split-grants.ts`). */
+  held?: readonly string[];
 }
 
 /** What the access move did: rows now in YAML, rows of undeclared agents, and the own sets that went inline. */
@@ -121,6 +158,10 @@ export type AgentSplitPlan =
       removes: string[];
       /** Every agent, now each in its file. */
       agents: string[];
+      /** Every other entry the split moved into its own file (AD91). */
+      moves: ResourceMove[];
+      /** The version's message: {@link AGENT_SPLIT_MESSAGE}, or {@link RESOURCE_SPLIT_MESSAGE} when it moves more than agents. */
+      message: string;
       /** The agents whose `prompt_file` went inline. */
       inlined: string[];
       /** Prompt files that went inline and stay (still named, or an instruction file). */
@@ -171,6 +212,14 @@ function readBefore(input: AgentSplitInput): { resolved: ResolvedManifest; names
   if (agents !== undefined && agents !== null && !isTable(agents)) {
     return refused(409, 'agent_split_manifest_invalid', `\`agents\` in ${input.rootPath} is not a map of agent name to agent. Fix it, then turn path_access on again.`);
   }
+  for (const key of RESOURCE_COLLECTIONS) {
+    const value = resolved.raw[key];
+    if (value === undefined || value === null) continue;
+    const list = ONE_FILE_LIST_COLLECTIONS.has(key);
+    if (list ? !Array.isArray(value) : !isTable(value)) {
+      return refused(409, 'agent_split_manifest_invalid', `\`${key}\` in ${input.rootPath} is not ${list ? 'a list' : 'a map'}. Fix it, then turn path_access on again.`);
+    }
+  }
   return { resolved, names: isTable(agents) ? Object.keys(agents) : [] };
 }
 
@@ -205,7 +254,8 @@ function renderRoot(raw: Record<string, unknown>, text: string): string {
 interface Drafted {
   before: ResolvedManifest;
   names: string[];
-  targets: ReadonlyMap<string, string>;
+  targets: EntryTargets;
+  moves: ResourceMove[];
   written: AgentFileWrite[];
   removes: string[];
   inlined: string[];
@@ -213,29 +263,58 @@ interface Drafted {
   access: AgentSplitAccessSummary | undefined;
 }
 
+/** The entries of each collection besides agents, by id, in order (AD91). An entry with no slug counts as `''`. */
+function resourceEntries(raw: Record<string, unknown>): Array<[ResourceCollection, string[]]> {
+  return RESOURCE_COLLECTIONS.map((key) => [key, entryIds(raw, key)] as [ResourceCollection, string[]]).filter(([, ids]) => ids.length > 0);
+}
+
+/**
+ * The YAML files a one-file import would take in that the root does not
+ * import yet: under `agents/` and each folder a folder entry imports
+ * (`triggers/`, …), and at each connector's own file. The split would
+ * overwrite them, or the new import would read them as manifest files.
+ */
+function takenPaths(input: AgentSplitInput, resolved: ResolvedManifest, connectorFiles: readonly string[]): string[] {
+  const imported = new Set(resolved.files.map((file) => file.path));
+  const folders = [agentFilesFolder(input.rootPath), ...RESOURCE_COLLECTIONS.filter((key) => key !== 'connectors').map((key) => resourceFolderOf(input.rootPath, key))];
+  const connectors = new Set(connectorFiles);
+  return [...input.files.keys()].filter(
+    (path) => !imported.has(path) && /\.ya?ml$/i.test(path) && (folders.some((folder) => path.startsWith(`${folder}/`)) || connectors.has(path)),
+  );
+}
+
 /** Plan the split of `input`; see the header. */
 export function planAgentSplit(input: AgentSplitInput): AgentSplitPlan {
   const read = readBefore(input);
   if ('status' in read) return read;
   const { resolved, names } = read;
-  if (names.length === 0) return { status: 'unchanged', agents: 0 };
+  const others = resourceEntries(resolved.raw);
+  if (names.length === 0 && others.length === 0) return { status: 'unchanged', agents: 0 };
   const bad = names.filter((name) => !isAgentFileStem(name));
   if (bad.length > 0) {
     return refused(409, 'agent_name_not_file_stem', `${bad.length} agent name(s) cannot be a file name (lowercase letters, digits, "-" and "_" only): ${bad.slice(0, 5).join(', ')}. Rename them, then turn path_access on again.`, {
       agents: bad.slice(0, 50),
     });
   }
+  // AD91: every other entry needs a name that can be its file's.
+  const unnamed = others.flatMap(([key, ids]) => ids.filter((id) => !isResourceFileStem(id)).map((id) => `${key}: ${id === '' ? '(no slug)' : id}`));
+  if (unnamed.length > 0) {
+    return refused(409, 'resource_name_not_file_stem', `${unnamed.length} entr${unnamed.length === 1 ? 'y has' : 'ies have'} no name that can be a file name (lowercase letters, digits, "-" and "_" only): ${unnamed.slice(0, 5).join(', ')}. Name or rename them, then turn path_access on again.`, {
+      entries: unnamed.slice(0, 50),
+    });
+  }
   const folder = agentFilesFolder(input.rootPath);
-  const imported = new Set(resolved.files.map((file) => file.path));
-  const taken = [...input.files.keys()].filter((path) => path.startsWith(`${folder}/`) && /\.ya?ml$/i.test(path) && !imported.has(path));
+  const connectorFiles = others.flatMap(([key, ids]) => (key === 'connectors' ? ids.map((id) => resourceFilePath(input.rootPath, key, id)) : []));
+  const taken = takenPaths(input, resolved, connectorFiles);
   if (taken.length > 0) {
-    return refused(409, 'agent_split_path_taken', `${folder}/ holds ${taken.length} YAML file(s) ${input.rootPath} does not import: ${taken.slice(0, 5).join(', ')}. Move or import them, then turn path_access on again.`, {
+    const where = names.length > 0 && others.length === 0 ? `${folder}/` : 'The one-file folders';
+    return refused(409, 'agent_split_path_taken', `${where} hold${where.endsWith('/') ? 's' : ''} ${taken.length} YAML file(s) ${input.rootPath} does not import: ${taken.slice(0, 5).join(', ')}. Move or import them, then turn path_access on again.`, {
       paths: taken.slice(0, 50),
     });
   }
-  const prompted = inlinePrompts(resolved.raw.agents as Record<string, unknown>, input.prompts);
+  const prompted = names.length > 0 ? inlinePrompts(resolved.raw.agents as Record<string, unknown>, input.prompts) : { agents: undefined, inlined: [], files: [] };
   const { inlined, files: promptFiles } = prompted;
-  const moved = input.access ? moveAccessIntoAgents(prompted.agents, resolved.raw.connectors, input.access) : null;
+  const moved = input.access && prompted.agents ? moveAccessIntoAgents(prompted.agents, resolved.raw.connectors, input.access) : null;
   if (moved && !moved.ok) {
     const rows = moved.refusals.slice(0, 50);
     const named = rows.slice(0, 5).map((row) => `${row.agent} on ${row.connector} (${row.reason})`).join(', ');
@@ -248,15 +327,42 @@ export function planAgentSplit(input: AgentSplitInput): AgentSplitPlan {
   }
   const agents = moved ? moved.move.agents : prompted.agents;
   const access: AgentSplitAccessSummary | undefined = moved ? { moved: moved.move.moved, skipped: moved.move.skipped, inlined: moved.move.inlined } : undefined;
-  const targets = new Map(
+  const targets: EntryTargets = {};
+  const agentTargets = new Map(
     names.map((name) => {
       const yml = `${folder}/${name}.yml`;
       return [name, resolved.origins.agents[name] === yml ? yml : agentFilePath(input.rootPath, name)] as const;
     }),
   );
+  if (agentTargets.size > 0) targets.agents = agentTargets;
+  const imports: string[] = names.length > 0 ? [`${folder}/`] : [];
+  const moves: ResourceMove[] = [];
+  const reused: string[] = [];
+  for (const [key, ids] of others) {
+    const byId = new Map<string, string>();
+    for (const id of ids) {
+      const own = resourceFilePath(input.rootPath, key, id);
+      // An entry alone in its own file spelled `.yml` keeps that file.
+      const from = resolved.origins[key][id] ?? input.rootPath;
+      const to = from === own.replace(/\.yaml$/, '.yml') ? from : own;
+      // A file already at the own path of an entry that moves holds other config: the entry would take its grants.
+      if (from !== to && input.files.has(to)) reused.push(to);
+      byId.set(id, to);
+      imports.push(resourceImportEntry(input.rootPath, key, id));
+      if (from !== to) moves.push({ key, id, from, to });
+    }
+    targets[key] = byId;
+  }
+  if (reused.length > 0) {
+    // AD91: config grants stand on paths (`resource-split-grants.ts`), so a moved entry never takes over a file that is there.
+    return refused(409, 'agent_split_path_taken', `${reused.length} file(s) at the own file of an entry that moves already hold other config: ${reused.slice(0, 5).join(', ')}. The entry would take the grants of that file. Move or rename them, then turn path_access on again.`, {
+      paths: reused.slice(0, 50),
+    });
+  }
   const rootText = input.files.get(input.rootPath)!;
-  const next = withFolderImport(resolved.files[0]!.raw, { ...resolved.raw, agents, ...(moved?.move.inlined.length ? { connectors: moved.move.connectors } : {}) }, folder);
-  const placement = placeAgents(resolved, next, targets);
+  const merged = { ...resolved.raw, ...(agents ? { agents } : {}), ...(moved?.move.inlined.length ? { connectors: moved.move.connectors } : {}) };
+  const next = withImportEntries(resolved.files[0]!.raw, merged, imports);
+  const placement = placeEntries(resolved, next, targets);
   const written: AgentFileWrite[] = [];
   if (placement.rootChanged) written.push({ path: input.rootPath, content: renderRoot(placement.root, rootText) });
   for (const file of placement.files) {
@@ -268,7 +374,7 @@ export function planAgentSplit(input: AgentSplitInput): AgentSplitPlan {
     const changes = input.access ? accessChanges(resolved.raw, resolved.raw, input.access) : null;
     return changes ?? { status: 'unchanged', agents: names.length, ...(access ? { access } : {}) };
   }
-  return checkedSplit(input, { before: resolved, names, targets, written, removes: placement.removes, inlined, promptFiles, access });
+  return checkedSplit(input, { before: resolved, names, targets, written, removes: placement.removes, inlined, promptFiles, access, moves });
 }
 
 /** The tree after the draft: read again, its prompt files decided, and its compile compared with the one before. */
@@ -276,7 +382,7 @@ function checkedSplit(input: AgentSplitInput, draft: Drafted): AgentSplitPlan {
   const after = new Map(input.files);
   for (const path of draft.removes) after.delete(path);
   for (const file of draft.written) after.set(file.path, file.content);
-  const chars = importedChars(input.rootPath, draft.before, after, new Set(draft.removes));
+  const chars = importedChars(input.rootPath, draft.before, after, new Set(draft.removes), draft.written);
   if (chars > YAML_TEXT_MAX_CHARS) {
     return refused(413, 'agent_split_too_large', `With every prompt inline, ${input.rootPath} and its imports would hold ${chars.toLocaleString('en-US')} characters, more than the ${YAML_TEXT_MAX_CHARS.toLocaleString('en-US')} Kortix reads. Shorten the longest prompts, then turn path_access on again.`, {
       chars,
@@ -289,9 +395,13 @@ function checkedSplit(input: AgentSplitInput, draft: Drafted): AgentSplitPlan {
   } catch (err) {
     return refused(422, 'agent_split_invalid', `After the split, ${input.rootPath} would not read: ${message(err)}. Nothing was saved.`);
   }
-  const misplaced = draft.names.filter((name) => resolved.origins.agents[name] !== draft.targets.get(name));
+  const misplaced = draft.names.filter((name) => resolved.origins.agents[name] !== draft.targets.agents?.get(name));
   if (misplaced.length > 0) {
     return refused(422, 'agent_split_invalid', `After the split, ${misplaced.length} agent(s) would not be in their own file: ${misplaced.slice(0, 5).join(', ')}. Nothing was saved.`, { agents: misplaced.slice(0, 50) });
+  }
+  const strays = RESOURCE_COLLECTIONS.flatMap((key) => [...(draft.targets[key] ?? new Map<string, string>())].filter(([id, path]) => resolved.origins[key][id] !== path).map(([id]) => `${RESOURCE_NOUNS[key]} ${id}`));
+  if (strays.length > 0) {
+    return refused(422, 'agent_split_invalid', `After the split, ${strays.length} entr${strays.length === 1 ? 'y' : 'ies'} would not be in their own file: ${strays.slice(0, 5).join(', ')}. Nothing was saved.`, { entries: strays.slice(0, 50) });
   }
   const named = configReferences(resolved.raw, resolved.files.slice(1).map((file) => file.path));
   const kept = new Set<string>();
@@ -315,6 +425,8 @@ function checkedSplit(input: AgentSplitInput, draft: Drafted): AgentSplitPlan {
     files: draft.written,
     removes: [...draft.removes, ...promptRemoves],
     agents: draft.names,
+    moves: draft.moves,
+    message: draft.moves.length > 0 ? RESOURCE_SPLIT_MESSAGE : AGENT_SPLIT_MESSAGE,
     inlined: draft.inlined,
     keptPromptFiles: [...kept],
     etagUnchanged: beforeSet === afterSet,
@@ -335,11 +447,17 @@ function accessChanges(beforeRaw: Record<string, unknown>, afterRaw: Record<stri
   });
 }
 
-/** The characters of the root and every YAML file it imports after the split: the files it imported before that stay, and every YAML file under the agent folder. */
-function importedChars(rootPath: string, before: ResolvedManifest, after: ReadonlyMap<string, string>, removed: ReadonlySet<string>): number {
-  const folder = `${agentFilesFolder(rootPath)}/`;
+/**
+ * The characters of the root and every YAML file it imports after the split:
+ * the files it imported before that stay, every YAML file under the agent
+ * folder and each folder a one-file import names, and each file the split
+ * writes (a connector's own file).
+ */
+function importedChars(rootPath: string, before: ResolvedManifest, after: ReadonlyMap<string, string>, removed: ReadonlySet<string>, written: readonly AgentFileWrite[]): number {
+  const folders = [agentFilesFolder(rootPath), ...RESOURCE_COLLECTIONS.filter((key) => key !== 'connectors').map((key) => resourceFolderOf(rootPath, key))].map((f) => `${f}/`);
   const paths = new Set(before.files.slice(1).map((file) => file.path).filter((path) => !removed.has(path)));
-  for (const path of after.keys()) if (path.startsWith(folder) && /\.ya?ml$/i.test(path)) paths.add(path);
+  for (const file of written) if (file.path !== rootPath) paths.add(file.path);
+  for (const path of after.keys()) if (folders.some((folder) => path.startsWith(folder)) && /\.ya?ml$/i.test(path)) paths.add(path);
   let chars = after.get(rootPath)?.length ?? 0;
   for (const path of paths) chars += after.get(path)?.length ?? 0;
   return chars;

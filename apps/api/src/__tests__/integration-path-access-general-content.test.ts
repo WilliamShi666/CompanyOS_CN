@@ -25,7 +25,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import type { Workspace } from './helpers/config-volume-write-refusal';
 
-const { CONFIG, LISTS, pathAccessSeedWorld } = await import('./helpers/path-access-seed-world');
+const { CONFIG, LISTS, inOwnFile, pathAccessSeedWorld } = await import('./helpers/path-access-seed-world');
 const { call } = await import('./helpers/config-volume-write-refusal');
 const { personWithId } = await import('./helpers/path-access-fixtures');
 const { upsertResourceGrant } = await import('../iam');
@@ -231,7 +231,8 @@ const KEY_CASES: Array<[key: string, edit: (root: string) => string, path: strin
   ["a command's prompt_file", (root) => `${root}commands:\n  ship:\n    description: Synthetic.\n    prompt_file: memory/notes.md\n`, 'memory/notes.md'],
   ['a tool', (root) => `${root}tools:\n  lookup: apps/site/x.ts\n`, 'apps/site/x.ts'],
   ["an environment's dockerfile", (root) => `${root}environments:\n  base:\n    dockerfile: memory/base.containerfile\n`, 'memory/base.containerfile'],
-  ["a connector's spec", (root) => root.replace('connectors:\n', 'connectors:\n  - slug: synthetic-crm\n    provider: openapi\n    spec: memory/crm.json\n'), 'memory/crm.json'],
+  // After the switch the root declares no connector (AD91): the path check answers before the file check.
+  ["a connector's spec", (root) => section(root, 'connectors', '  - slug: synthetic-crm\n    provider: openapi\n    spec: memory/crm.json\n'), 'memory/crm.json'],
   ["an extension's pi path", (root) => section(root, 'extensions', '  audit:\n    pi: memory/ext.ts\n'), 'memory/ext.ts'],
   ["an extension's pi source (the map form)", (root) => section(root, 'extensions', '  bundle:\n    pi:\n      source: apps/site/ext\n'), 'apps/site/ext'],
   ["an eval suite's config", (root) => section(root, 'evals', '  nightly:\n    config: memory/job.yaml\n'), 'memory/job.yaml'],
@@ -342,7 +343,7 @@ const NESTED_BASE: Record<string, string> = {
 /** One change per field a config file names a path with (A4.9), each naming content; the content path. */
 const NESTED_CASES: Array<[field: string, change: (root: string) => Record<string, string>, path: string]> = [
   ["an eval suite's job file", (root) => ({ 'kortix.yaml': section(root, 'evals', '  nightly:\n    config: evals/job.yaml\n'), 'evals/job.yaml': 'tasks:\n  - memory/tasks\n' }), 'memory/tasks'],
-  ["a Postman spec's definition file", (root) => ({ 'kortix.yaml': root.replace('connectors:\n', 'connectors:\n  - slug: synthetic-pm\n    provider: postman\n    spec: .postman/api\n') }), 'memory/api.yaml'],
+  ["a Postman spec's definition file", (root) => inOwnFile(root, 'connectors', 'synthetic-pm', '  - slug: synthetic-pm\n    provider: postman\n    spec: .postman/api\n'), 'memory/api.yaml'],
   ["a tool module's import", (root) => ({ 'kortix.yaml': section(root, 'tools', '  lookup: tools/lookup.ts\n'), 'tools/lookup.ts': "import { helper } from '../memory/helper.ts';\nexport default async function lookup() {\n  return helper;\n}\n" }), 'memory/helper.ts'],
 ];
 const changeOf = (w: Workspace, files: Record<string, string>, message: string) =>
@@ -364,7 +365,7 @@ describe('AD49 inside the files the config names (A4.9)', () => {
     const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE, 'tools/helper.ts': 'export const helper = 1;\n' });
     const root = fx.fileAtHead(w, 'kortix.yaml')!;
     const r = await changeOf(w, {
-      'kortix.yaml': section(section(root, 'tools', '  lookup: tools/lookup.ts\n'), 'evals', '  nightly:\n    config: evals/job.yaml\n'),
+      ...inOwnFile(section(root, 'evals', '  nightly:\n    config: evals/job.yaml\n'), 'tools', 'lookup', '  lookup: tools/lookup.ts\n'),
       'tools/lookup.ts': "import { helper } from './helper.ts';\nexport default async function lookup() {\n  return helper;\n}\n",
       'evals/job.yaml': 'tasks:\n  - evals/tasks\n',
     }, 'synthetic: name config inside');
@@ -502,11 +503,11 @@ describe('the switch refuses only a real declaration of content, naming each pat
 
 describe('the text of a command the config runs is no boundary (decision AD54)', () => {
   /** The root with one environment whose one setup step is `command`. */
-  const setupStep = (root: string, command: string) => section(root, 'environments', `  base:\n    image: ubuntu:24.04\n    setup:\n      - ${JSON.stringify(command)}\n`);
+  const setupStep = (root: string, command: string) => inOwnFile(root, 'environments', 'base', `  base:\n    image: ubuntu:24.04\n    setup:\n      - ${JSON.stringify(command)}\n`);
 
   test.each([
     ["a program agent's run", () => ({ 'agents/prog.yaml': programAgent('prog', 'bash memory/run.sh') })],
-    ["an environment's setup step", (root: string) => ({ 'kortix.yaml': setupStep(root, 'cd /drives/team && bash -c "cat $PWD/memory/run.sh"') })],
+    ["an environment's setup step", (root: string) => setupStep(root, 'cd /drives/team && bash -c "cat $PWD/memory/run.sh"')],
   ] as Array<[string, (root: string) => Record<string, string>]>)('after the switch, %s that names workspace content saves (200): the box runs it under its own view', async (_field, change) => {
     const w = await workspaceAt('seeded', { ...CONFIG, ...CONTENT, ...NESTED_BASE });
     const r = await changeOf(w, change(fx.fileAtHead(w, 'kortix.yaml')!), 'synthetic: a command names content');
@@ -605,7 +606,8 @@ describe('Strix rounds 3 and 4 on the AD49 module checks (A4.9)', () => {
     expect(fx.headOf(w)).toBe(head);
     const saved = await changeOf(
       w,
-      { 'kortix.yaml': root, 'tools/lookup/index.ts': 'export default 1;\n', 'tools/other.ts': "import '../memory/helper.ts';\n" },
+      // The tool in its own file (AD91), as a save asks with path_access on.
+      { ...inOwnFile(fx.fileAtHead(w, 'kortix.yaml')!, 'tools', 'lookup', '  lookup: tools/lookup/index.ts\n'), 'tools/lookup/index.ts': 'export default 1;\n', 'tools/other.ts': "import '../memory/helper.ts';\n" },
       'synthetic: a helper beside the tool folder',
     );
     expect([saved.status, saved.body.status, saved.body.code ?? null]).toEqual([200, 'applied', null]);

@@ -1,13 +1,13 @@
-import type { PolicyChoice } from './tool-policy';
+import type { PolicyChoice } from '../connectors/tools/tool-policy';
 
 /**
  * The four permission segments and their labels.
  *
- * A `.ts` sibling of `tool-policy-control.tsx` rather than two more exports on
+ * A `.ts` sibling of `allow-ask-block-control.tsx` rather than two more exports on
  * it: React Fast Refresh only hot-swaps a module whose every export is a
- * component, so these constants sitting beside `ToolPolicyControl` made every
- * edit to the control reload the whole page. `connector-tools.tsx` reads them
- * too, and now does so without pulling the control's component graph.
+ * component, so these constants sitting beside `AllowAskBlockControl` made every
+ * edit to the control reload the whole page. `connector-advanced-tools.tsx` reads them
+ * too, and does so without pulling the control's component graph.
  */
 
 export interface PolicySegment {

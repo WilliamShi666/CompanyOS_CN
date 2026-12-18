@@ -123,7 +123,7 @@ const TABLES = [
     rows: (table) => rows(agent, '', table),
     see: {
       model: 'See [Models](/docs/guide#models).',
-      permission: 'See [Permission rules](#permission-rules).',
+      tool_permissions: 'See [Tool permissions](#tool-permissions).',
       policy_sets: 'See [Connector rules and approvals](#connector-rules-and-approvals).',
       kortix_permissions: 'See [Agents](/docs/guide#agents).',
     },

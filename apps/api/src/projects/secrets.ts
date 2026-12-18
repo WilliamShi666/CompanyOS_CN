@@ -15,6 +15,7 @@ import {
   filterSecretRowsByAudience,
   NO_SUBJECT,
   secretAudienceSubject,
+  sessionReachedByOthers,
   type SecretAudienceSubject,
   type SecretReach,
 } from './lib/secret-audience';
@@ -101,7 +102,7 @@ export async function writeSharedProjectSecret(input: {
 
 /** Rows that are not website logins. A login's value is JSON with a password
  *  in it: only the browser consumer reads it, never a generic secret map. */
-function notBrowserLogin() {
+export function notBrowserLogin() {
   return or(isNull(projectSecrets.consumer), ne(projectSecrets.consumer, 'browser'));
 }
 
@@ -293,6 +294,10 @@ export interface ResolvedProjectSecret {
    *  `person`, through its `agent`, or `open` to everyone. Ranks in that order
    *  among values of the same KEY. */
   audience?: SecretReach;
+  /** The value is the launching person's own (`PUT …/secrets/:name/personal`),
+   *  not the shared one: only that person may use it (secret-audience.ts
+   *  `sessionPersonOnlyPlaintextSecrets`). */
+  ownValue?: true;
 }
 
 /**
@@ -379,6 +384,7 @@ export async function listResolvedProjectSecrets(
       egressPolicy: policyRow.egressPolicy ?? null,
       handlePrefix: policyRow.handlePrefix ?? null,
       audience: policyRow.audience,
+      ...(chosen === slot.personal ? { ownValue: true as const } : {}),
     });
   }
   return out;
@@ -562,10 +568,13 @@ export async function listProjectSecretsSnapshotForUser(
   );
   connectorRead.catch(() => undefined);
   // A narrowed value enters the box only for the on-behalf-of human of a
-  // PRIVATE session. No session = values shared with everyone only.
+  // PRIVATE session no other person reaches. No session = values shared with
+  // everyone only. A person's own value enters no session another person
+  // reaches either (a Space, a starter, the reach mark: secret-audience.ts).
+  const person = userId && sessionId && (await sessionReachedByOthers(sessionId)) ? null : userId;
   const rows = await listResolvedProjectSecrets(
     projectId,
-    userId,
+    person,
     sessionId ? () => secretAudienceSubject({ projectId, sessionId }) : NO_SUBJECT,
   );
   const boundConnectorIdentifiers = new Set(

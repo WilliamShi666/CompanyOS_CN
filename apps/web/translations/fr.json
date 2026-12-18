@@ -2338,9 +2338,10 @@
     "secrets": {
       "unavailableTitle": "Accès aux secrets indisponible",
       "unavailableDescription": "La sélection actuelle des secrets reste inchangée.",
-      "useProjectDefault": "Utiliser le secret par défaut de l’espace de travail",
+      "useProjectDefault": "Utiliser le réglage par défaut de l’agent",
       "empty": "Aucun secret n’est disponible pour cet agent.",
-      "loading": "Chargement des secrets…"
+      "loading": "Chargement des secrets…",
+      "yours": "À vous"
     },
     "connectors": {
       "unavailableTitle": "Accès aux connecteurs indisponible",
@@ -4409,6 +4410,17 @@
       "trialDescription": "Vos collègues partagent les agents, les skills et la mémoire de ce workspace. Chacun reçoit un e-mail dès que votre essai gratuit commence.",
       "heldMeta": "Reçoit un e-mail dès que votre essai commence",
       "added": "Ajouté"
+    },
+    "name": {
+      "title": "Nommez votre workspace",
+      "description": "Votre équipe voit ce nom. Vous pourrez le modifier plus tard dans les paramètres.",
+      "label": "Nom du workspace",
+      "saveFailed": "Impossible de renommer le workspace. {reason}",
+      "validation": {
+        "nameRequired": "Le nom est obligatoire",
+        "nameCharacters": "Utilisez uniquement des lettres, des chiffres, des espaces, des tirets, des tirets bas ou des points",
+        "nameTooLong": "Le nom doit comporter au maximum {max} caractères"
+      }
     },
     "finish": {
       "cta": "Ouvrir le workspace",
@@ -15013,6 +15025,7 @@
       "text765544af41fd": "Créer l’espace de travail et installer",
       "text765b240c2900": "Refuser — rien n’est autorisé.",
       "text765f388e2ce6": "Outils que cet agent peut appeler. Autoriser l’exécute immédiatement, Demander suspend l’action jusqu’à votre approbation, Refuser la bloque.",
+      "textecb48af54c2d": "Outils que cet agent peut appeler. Autoriser l’exécute immédiatement, Demander suspend l’action jusqu’à votre approbation, Bloquer l’arrête.",
       "text7673a45d3385": "Impossible de supprimer le secret",
       "text76768949196e": "Section SAML Certificates avec l’App Federation Metadata Url",
       "text7689a34422be": "Budget dépassé",
@@ -26381,12 +26394,12 @@
       "colorCustom": "Couleur personnalisée",
       "ruleAllow": "Autoriser",
       "ruleAsk": "Demander",
-      "ruleDeny": "Refuser",
+      "ruleDeny": "Bloquer",
       "ruleCustom": "Règles",
-      "approvalTitle": "Règles d'approbation",
+      "approvalTitle": "Autorisations des outils",
       "approvalAsk": "{count, plural, one {# outil demande} other {# outils demandent}} avant de s'exécuter.",
-      "approvalDenied": "{list} est refusé.",
-      "approvalNone": "Aucune règle d'approbation. Chaque outil suit le réglage par défaut de l'environnement.",
+      "approvalDenied": "Bloqué : {list}.",
+      "approvalNone": "Aucune règle. Chaque outil s’exécute sans demander.",
       "editRules": "Modifier les règles",
       "hideRules": "Masquer les règles",
       "addConnector": "Ajouter un connecteur",
@@ -28942,7 +28955,7 @@
     "emptyProjectExtensions": "Aucune extension d’espace de travail. Enregistrez-en une sous extensions dans kortix.yaml.",
     "allBut": "Tous sauf {count}",
     "allExcept": "Tous sauf {list}",
-    "rulesTitle": "Règles d'approbation",
+    "rulesTitle": "Règles",
     "builtinOn": "{on} of {total} on",
     "toolsAccess": "Accès aux outils pour cet agent",
     "emptyProjectTools": "Aucun outil dans l’espace de travail. Ajoutez-en un sous tools dans kortix.yaml.",
@@ -31779,9 +31792,6 @@
     "none": "Aucun de vos fichiers",
     "choose": "Choisir des fichiers…",
     "picked": "{count} choisis",
-    "chipAll": "Vos fichiers : tous",
-    "chipNone": "Vos fichiers : aucun",
-    "chipPicked": "Vos fichiers : {count} choisis",
     "pickerTitle": "Choisir vos fichiers",
     "pickerSessionDescription": "Cette session ne voit que ce que vous choisissez. Memory reste toujours.",
     "pickerAgentDescription": "Les sessions que vous lancez avec {agent} ne voient que ce que vous choisissez. Memory reste toujours.",
@@ -31800,7 +31810,12 @@
     "retry": "Réessayer",
     "sectionTitle": "Vos sessions",
     "rowHelp": "Votre propre réglage par défaut pour les sessions que vous lancez. Memory reste toujours.",
-    "savedToast": "Défaut enregistré"
+    "savedToast": "Défaut enregistré",
+    "rowDescription": "Les fichiers à vous que cette session voit. Fixé au démarrage de la session. Memory reste toujours.",
+    "noneHint": "Seulement la vue propre de l’agent",
+    "allHint": "Tout votre dossier",
+    "chooseHint": "Seulement les fichiers et dossiers choisis",
+    "resetDefault": "Revenir au réglage de l’agent"
   },
   "grantRequests": {
     "title": "{count, plural, one {# demande d'accès} other {# demandes d'accès}}",

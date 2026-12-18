@@ -36,9 +36,9 @@ describe('renderAuthEmail zh localization', () => {
     if (actionType !== 'reauthentication') {
       expect(email.html).toContain(actionUrl.replace(/&/g, '&amp;'));
       expect(email.text).toContain(actionUrl);
-    }
-
-    if (actionType === 'signup' || actionType === 'magiclink' || actionType === 'reauthentication') {
+      expect(email.html).not.toContain(token);
+      expect(email.text).not.toContain(token);
+    } else {
       expect(email.html).toContain(token);
       expect(email.text).toContain(token);
     }
@@ -52,7 +52,7 @@ describe('renderAuthEmail zh localization', () => {
     process.env.KORTIX_DEFAULT_LOCALE = 'zh';
     const zh = renderAuthEmail({ actionType: 'magiclink', actionUrl: 'https://auth.example.test/verify', token: '123456' });
     expect(zh.subject).toBe('你的 Kortix 登录链接');
-    expect(zh.text).toContain('123456');
+    expect(zh.text).not.toContain('123456');
     expect(zh.text).toContain('https://auth.example.test/verify');
   });
 

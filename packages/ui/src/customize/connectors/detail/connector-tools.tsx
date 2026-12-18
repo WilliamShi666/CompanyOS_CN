@@ -71,7 +71,7 @@ import {
 } from '../tools/tool-policy';
 import { agentBlockFile, connectorPoliciesKey, isAgentOwnStoredSet, supportsPolicySets } from '../tools/policy-sets';
 import { groupByKortixTopic } from '../tools/kortix-topics';
-import { ToolPolicyControl } from '../tools/tool-policy-control';
+import { AllowAskBlockControl } from '../../shared/allow-ask-block-control';
 import { CatalogNoMatch } from '../../shared/catalog/catalog-empty-state';
 import { UiLink as Link } from '../../../providers/ui-provider';
 import { rulesHref } from '../connector-routes';
@@ -710,7 +710,7 @@ export function ConnectorTools({
                     {groupNote ? <span className="text-muted-foreground truncate text-xs font-normal">{groupNote}</span> : null}
                   </Button>
                 </DisclosureTrigger>
-                <ToolPolicyControl
+                <AllowAskBlockControl
                   label={t('toolsGroupControl', { group: group.label })}
                   value={groupChoice}
                   mixed={choices.size > 1}
@@ -771,7 +771,7 @@ export function ConnectorTools({
 
                           </div>
                         </div>
-                        <ToolPolicyControl
+                        <AllowAskBlockControl
                           label={tI18nComplete('textb34f1e3c1569', {
                             value0: row.path ?? row.title,
                           })}

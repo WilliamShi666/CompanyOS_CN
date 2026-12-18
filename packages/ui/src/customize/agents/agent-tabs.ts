@@ -151,7 +151,7 @@ export const YAML_KEY_ROW = {
   tools: 'tools',
   codemode: 'tools',
   context: 'tools',
-  permission: 'tools',
+  tool_permissions: 'tools',
   skills: 'skills',
   // Deprecated: which agents this one calls is a rule in its Agents view.
   subagents: 'agents',
@@ -175,6 +175,8 @@ const WIRE_KEY: Record<string, string> = {
   connectors_personal: 'connectors_required',
   // The deprecated wire name of `environment` (a template slug is the environment of that name).
   sandbox: 'environment',
+  // The old name of `tool_permissions` (AD93).
+  'behavior.permission': 'tool_permissions',
 };
 
 function fields(block: Record<string, unknown>): Map<string, string> {
@@ -433,7 +435,7 @@ export const YAML_KEY_EDITOR_ROW = {
   tools: 'tools',
   codemode: 'tools',
   context: 'tools',
-  permission: 'tools',
+  tool_permissions: 'tools',
   skills: 'skills',
   commands: 'commands',
   extensions: 'extensions',

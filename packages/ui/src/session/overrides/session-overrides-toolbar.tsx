@@ -48,6 +48,8 @@ import { SessionOverridesControl, type SessionOverrideRow } from './session-over
 import { useProviderPoolEditingState } from './provider-pool-draft-context';
 import { effectiveProviderPools, updateProviderPoolDraft, type ProviderPoolDrafts } from './provider-pool-draft';
 import { useChatInputOverridesStore } from '../composer/chat-input/chat-input-overrides';
+import { useFileScopeText } from '../../files/drives/file-scope-menu';
+import { sessionOwnFileScope } from '../../files/drives/own-file-scope';
 
 // The pooled-key editors read the full LLM provider catalog (`packages/ui/src/internal/lib/llm-providers`
 // → the bundled models.dev snapshot). They render only when the user opens the
@@ -102,6 +104,12 @@ export interface SessionOverridesToolbarProps {
    * a real editor instead of the read-only summary.
    */
   sandboxSlot?: SessionOverrideSlot;
+  /**
+   * Pre-create only (flag `path_access`, decision AD84): which of the
+   * person's own files the session about to start sees. A started session
+   * shows its choice read-only in the Files row instead.
+   */
+  filesSlot?: SessionOverrideSlot;
 }
 
 function activeScopeSignature(scope: SessionScope | undefined): string {
@@ -257,12 +265,19 @@ export function SessionOverridesToolbar({
   onProviderSecretPoolsChange,
   sandbox,
   sandboxSlot,
+  filesSlot,
 }: SessionOverridesToolbarProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tPooled = useTranslations('pooledSecrets');
   const tScope = useTranslations('sessionScope');
   const drivesEnabled = useFeatureFlag(projectId, 'drives').enabled;
+  // Flag `path_access` (decisions AD84, AD97): the Files row carries the
+  // person's own files, a private session offers its person's own secrets on
+  // top of the agent's, and the Provider keys row leaves this menu.
+  const pathAccess = useFeatureFlag(projectId, 'path_access').enabled;
   const tDrives = useTranslations('drives');
+  const tFileScope = useTranslations('fileScope');
+  const fileScopeText = useFileScopeText();
   // Drives mount when the sandbox is created: an unsent session has none.
   const sessionDrives = useSessionDrives(projectId, drivesEnabled ? sessionId : undefined);
   const providerPools = useSessionProviderSecretPools(projectId, sessionId);
@@ -280,11 +295,22 @@ export function SessionOverridesToolbar({
   // its row says the viewer manages it.
   const sessionRow = useProjectSession(projectId, sessionId, { enabled: !!sessionId }).data;
   const managesSession = !sessionId || sessionRow?.can_manage_lifecycle === true;
+  // AD97: only the person of a private session may add their own secrets to
+  // it (the API refuses everyone else with `NOT_IN_AGENT_GRANT`). A session
+  // not started yet is offered none: a space can file it as shared.
+  const ownSecrets = pathAccess && !!sessionId && sessionRow?.is_owner === true && sessionRow.visibility === 'private';
   const { scope, catalog, catalogError, saveScope, isLoading, isScopeLoading } = useSessionScope({
     projectId,
     sessionId,
     agentName,
+    ownSecrets,
   });
+  // AD84: the own files a started session runs with, from its metadata.
+  const sessionMetadata = sessionRow?.metadata;
+  const sessionOwnFiles = useMemo(
+    () => (pathAccess && sessionMetadata ? sessionOwnFileScope(sessionMetadata) : undefined),
+    [pathAccess, sessionMetadata],
+  );
   const committedDraftRef = useRef(onCommittedDraft);
   useEffect(() => {
     committedDraftRef.current = onCommittedDraft;
@@ -427,11 +453,25 @@ export function SessionOverridesToolbar({
     // card it showed. Credentials are not a session-minting decision: the agent
     // may use every account it is entitled to and names one at call time
     // (`kortix connectors call --account`, `accounts` to see them).
-    if (managesSession && (!secretsDenied || (!!sessionId && providerPools.data?.can_edit === true))) list.push(providerKeysRow(projectId, sessionId,
+    // AD97: with `path_access` on the Provider keys row leaves the menu.
+    if (!pathAccess && managesSession && (!secretsDenied || (!!sessionId && providerPools.data?.can_edit === true))) list.push(providerKeysRow(projectId, sessionId,
       providerPoolDraft, providerDrafts, providerPools.isError, providerPools.isLoading,
       saving, onProviderDraftChange, onProviderSecretPoolsChange, tPooled));
     list.push(sandboxRow(sandboxSlot, sandbox, tI18nComplete));
-    if (sessionId && drivesEnabled) {
+    if (!sessionId && filesSlot) {
+      list.push({
+        id: 'files',
+        name: tDrives('sessionFilesName'),
+        icon: FolderIcon,
+        hint: tDrives('sessionFilesHint'),
+        summary: filesSlot.summary,
+        overridden: filesSlot.overridden,
+        description: filesSlot.description ?? tFileScope('rowDescription'),
+        editor: filesSlot.control,
+        onReset: filesSlot.onReset,
+        resetLabel: filesSlot.resetLabel,
+      });
+    } else if (sessionId && drivesEnabled) {
       list.push({
         id: 'files',
         name: tDrives('sessionFilesName'),
@@ -440,7 +480,19 @@ export function SessionOverridesToolbar({
         summary: tDrives('sessionChipLabel', { count: sessionDrives.data?.drives.length ?? 0 }),
         description: tDrives('sessionFilesDescription'),
         readOnly: true,
-        editor: <SessionDrivesList projectId={projectId} sessionId={sessionId} />,
+        editor: (
+          <div className="flex flex-col gap-3">
+            {sessionOwnFiles !== undefined ? (
+              <dl className="text-sm">
+                <div className="border-border flex items-center justify-between gap-3 border-b py-2">
+                  <dt className="text-muted-foreground text-xs">{tFileScope('label')}</dt>
+                  <dd className="text-foreground truncate text-xs">{fileScopeText.value(sessionOwnFiles)}</dd>
+                </div>
+              </dl>
+            ) : null}
+            <SessionDrivesList projectId={projectId} sessionId={sessionId} />
+          </div>
+        ),
       });
     }
     return list;
@@ -464,6 +516,11 @@ export function SessionOverridesToolbar({
     sessionId,
     sandbox,
     sandboxSlot,
+    filesSlot,
+    pathAccess,
+    sessionOwnFiles,
+    fileScopeText,
+    tFileScope,
     drivesEnabled,
     sessionDrives.data?.drives.length,
     tDrives,

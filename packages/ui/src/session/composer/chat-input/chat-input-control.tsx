@@ -84,7 +84,7 @@ const PANEL_WIDTH = 'w-[min(37rem,calc(100vw-1.5rem))]';
 const MORE_ROW = '__more';
 
 /** The extra rows, in the order the list shows them. */
-const EXTRA_ORDER = ['connectors', 'secrets', 'provider-keys', 'sandbox'];
+const EXTRA_ORDER = ['connectors', 'secrets', 'files', 'provider-keys', 'sandbox'];
 
 
 export type ChatInputRowId = 'agent' | 'model' | 'effort' | (string & {});
@@ -368,6 +368,10 @@ export function ChatInputControl({
     } else if (row.id === 'sandbox') {
       item.name = t('chatInputMachine');
       item.description = t('chatInputMachineDescription');
+    } else if (row.id === 'files') {
+      // Your files (AD84): the value names what the session will see, its
+      // default included ("None of your files"), not "Agent default".
+      item.value = row.summary;
     }
     items.push(item);
   }

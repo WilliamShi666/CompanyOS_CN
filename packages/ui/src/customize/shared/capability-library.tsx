@@ -302,7 +302,7 @@ export function CapabilityLibrary({
   const cardRows = railCard
     ? [...project, ...builtin].map((row) =>
         view === 'tools' && agent
-          ? { ...row, control: row.checked ? ruleLabel(toolRule(agent.editor.oc.permission, row.id)) : '—' }
+          ? { ...row, control: row.checked ? ruleLabel(toolRule(agent.editor.oc.tool_permissions, row.id)) : '—' }
           : row,
       )
     : [];

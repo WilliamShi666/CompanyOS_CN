@@ -9,6 +9,7 @@ import {
   listConnectors,
   setWorkspaceOnboardingComplete,
   setWorkspaceOnboardingProfile,
+  updateProject,
   type AdminConnector,
   type DiscoverConnectorDetail,
   type KortixProject,
@@ -86,6 +87,7 @@ import {
   type OnboardingChat,
   type OnboardingStep,
 } from "./workspace-onboarding-steps";
+import { validateWorkspaceName, workspaceNameMessage } from "../new/workspace-name";
 
 /**
  * The guided setup of a new workspace, before its first chat: who the team is,
@@ -102,6 +104,8 @@ import {
  * With `checkout` the workspace opens only after the host's own checkout (the
  * signup trial): the last action goes there instead of stamping, invites wait
  * for it, and the host stamps the workspace when the person comes back paid.
+ * With `checkout.askName` the last step, right before the checkout, asks for
+ * the workspace's name (`NameStep`).
  *
  * Completion is workspace-wide: the stamp ends the wizard for every member.
  * Answers already saved resume the wizard on any device; this browser also
@@ -173,6 +177,7 @@ function WorkspaceOnboardingWizardState({
     current: step,
     chat,
     invite: canInvite && !solo,
+    name: checkout?.askName === true,
   });
   const index = steps.indexOf(step);
   // One event per step shown: the last one a person sent is where they left.
@@ -288,8 +293,15 @@ function WorkspaceOnboardingWizardState({
           onNext={index < steps.length - 1 ? next : undefined}
           nextPending={invitePermission.isLoading}
         />
+      ) : step === "invite" ? (
+        <InviteStep
+          projectId={projectId}
+          finish={finish}
+          hold={Boolean(checkout)}
+          onNext={index < steps.length - 1 ? next : undefined}
+        />
       ) : (
-        <InviteStep projectId={projectId} finish={finish} hold={Boolean(checkout)} />
+        <NameStep projectId={projectId} name={project.name} finish={finish} />
       )}
     </OnboardingFrame>
   );
@@ -299,10 +311,12 @@ function WorkspaceOnboardingWizardState({
  * The host's checkout the setup ends on. `open` goes there, or answers false
  * when there is none for this workspace: the setup then ends as usual.
  * `signOut` is the way out for a person who does not want to continue.
+ * `askName`: the last step asks for the workspace's name before the checkout.
  */
 export type OnboardingCheckout = {
   open: () => Promise<boolean>;
   signOut: () => void;
+  askName?: boolean;
 };
 
 /** The stored chat never changes while the wizard is open. */
@@ -1050,7 +1064,18 @@ function FinishActions({ finish, disabled = false }: { finish: FinishView; disab
  * `hold`: nobody is emailed yet; the browser keeps the list until the trial
  * has started (`sendHeldInvites`).
  */
-function InviteStep({ projectId, finish, hold }: { projectId: string; finish: FinishView; hold: boolean }) {
+function InviteStep({
+  projectId,
+  finish,
+  hold,
+  onNext,
+}: {
+  projectId: string;
+  finish: FinishView;
+  hold: boolean;
+  /** A step follows this one: Continue goes there instead of finishing. */
+  onNext?: () => void;
+}) {
   const t = useTranslations("workspaceOnboarding");
   const [draft, setDraft] = useState("");
   const [sent, setSent] = useState<string[]>(() => (hold ? readHeldInvites(projectId) : []));
@@ -1151,7 +1176,114 @@ function InviteStep({ projectId, finish, hold }: { projectId: string; finish: Fi
           ))}
         </ul>
       ) : null}
-      <FinishActions finish={finish} />
+      {onNext ? (
+        <StepActions>
+          <Button
+            type="button"
+            size="lg"
+            className="hit-area-y-1 w-full gap-1.5"
+            disabled={sending || finish.busy}
+            onClick={onNext}
+          >
+            {t("continue")}
+            <ArrowRightIcon className="size-4 shrink-0" />
+          </Button>
+        </StepActions>
+      ) : (
+        <FinishActions finish={finish} />
+      )}
+    </>
+  );
+}
+
+/**
+ * The workspace's name, asked right before the checkout. The field starts
+ * empty, with the name the workspace has now as its placeholder. A typed name
+ * is saved (`PATCH /workspaces/:id`, the same rename as Settings) before the
+ * checkout opens; Skip keeps the name it has. Either way the step reports
+ * once, `onboarding_workspace_named` with `named`, and never the name itself.
+ */
+function NameStep({ projectId, name, finish }: { projectId: string; name: string; finish: FinishView }) {
+  const t = useTranslations("workspaceOnboarding");
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState("");
+  const [touched, setTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const result = validateWorkspaceName(draft);
+  // An empty field is not an error here: Skip is the way past it.
+  const message = draft.trim()
+    ? workspaceNameMessage(result, touched, (key, vars) => t(`name.${key}`, vars))
+    : null;
+  const busy = saving || finish.busy;
+
+  const go = async (named: boolean) => {
+    if (busy) return;
+    if (named) {
+      if (!result.ok) return;
+      setSaving(true);
+      setError(null);
+      try {
+        // The same name sent again renames nothing: a retry after a failed checkout is safe.
+        const updated = await updateProject(projectId, { name: result.name });
+        await queryClient.cancelQueries({ queryKey: qk.project.summary(projectId) });
+        queryClient.setQueryData(qk.project.summary(projectId), updated);
+      } catch (cause) {
+        setError(t("name.saveFailed", { reason: errorText(cause) }));
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
+    track("onboarding_workspace_named", { named });
+    await finish.run();
+  };
+
+  return (
+    <>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void go(true);
+        }}
+      >
+        <Input
+          type="text"
+          autoFocus
+          autoComplete="off"
+          aria-label={t("name.label")}
+          aria-invalid={message || error ? true : undefined}
+          aria-describedby={message || error ? "workspace-onboarding-name-error" : undefined}
+          placeholder={name}
+          value={draft}
+          disabled={busy}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            if (error) setError(null);
+          }}
+          onBlur={() => setTouched(true)}
+        />
+        {message || error ? (
+          <p id="workspace-onboarding-name-error" role="alert" className="text-kortix-red mt-2 text-xs">
+            {message ?? error}
+          </p>
+        ) : null}
+        <StepActions>
+          <Button
+            type="submit"
+            size="lg"
+            className="hit-area-y-1 w-full gap-1.5"
+            disabled={busy || !result.ok}
+            aria-busy={busy || undefined}
+          >
+            {busy ? <SessionDotMatrix size={14} className="shrink-0" /> : null}
+            {finish.label}
+            {busy ? null : <ArrowRightIcon className="size-4 shrink-0" />}
+          </Button>
+          {finish.note ? <p className="text-muted-foreground text-center text-xs">{finish.note}</p> : null}
+          <SkipButton disabled={busy} onClick={() => void go(false)} />
+        </StepActions>
+      </form>
     </>
   );
 }
