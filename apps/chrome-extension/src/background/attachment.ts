@@ -146,7 +146,7 @@ export class Attachment {
 
   // ─── tab groups ────────────────────────────────────────────────────────────
 
-  private groupTitle() { return `Kortix · ${this.rec.sessionTitle}`.slice(0, 48); }
+  private groupTitle() { return `Orgentics · ${this.rec.sessionTitle}`.slice(0, 48); }
 
   /**
    * The tab belongs to this session from now on. The tab group is decoration:

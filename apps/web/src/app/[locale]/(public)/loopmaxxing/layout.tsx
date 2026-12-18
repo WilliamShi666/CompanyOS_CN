@@ -28,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
     openGraph: {
       type: 'website',
       url,
-      siteName: 'Loopmaxxing by Kortix',
+      siteName: 'Loopmaxxing by Orgentics',
       title: LOOPMAXXING_TITLE,
       description: LOOPMAXXING_DESCRIPTION,
       locale: 'en_US',
@@ -36,7 +36,7 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     twitter: {
       card: 'summary_large_image',
-      site: '@kortix',
+      site: '@orgentics',
       title: LOOPMAXXING_TITLE,
       description: LOOPMAXXING_DESCRIPTION,
       images: [LOOPMAXXING_OG_IMAGE.url],

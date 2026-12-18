@@ -522,7 +522,7 @@ describe('setup polish stays fixed', () => {
   });
 
   test("Entra's post-Save test popup is preempted", () => {
-    expect(guidesSource).toContain('Test single sign-on with Kortix?');
+    expect(guidesSource).toContain('Test single sign-on with Orgentics?');
   });
 
   test('every Entra SSO console step carries a breadcrumb', () => {

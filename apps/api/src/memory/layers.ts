@@ -73,7 +73,7 @@ export class MemoryError extends Error {
 export const notFound = () => new MemoryError(404, 'memory_not_found', 'Memory not found.');
 
 /** The `mykortix` layer's name, as the Memory screen shows it. */
-export const MY_KORTIX_DISPLAY_NAME = 'My Kortix';
+export const MY_KORTIX_DISPLAY_NAME = 'My Orgentics';
 
 /** The layer key of workspace memory: the project folder's `Memory/` (flag `config_volume`). */
 export const WORKSPACE_MEMORY_LAYER_KEY = 'company';

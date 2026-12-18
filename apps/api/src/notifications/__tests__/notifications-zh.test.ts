@@ -58,7 +58,7 @@ describe('notification emails & KIND_LABELS in zh', () => {
       locale: 'zh',
     });
     expect(email.subject).toContain('5');
-    expect(email.subject).toContain('Kortix');
+    expect(email.subject).toContain('Orgentics');
     expect(/[\u4e00-\u9fff]/.test(email.subject)).toBe(true);
     expect(email.text).toContain(`${KIND_LABELS_ZH.question}: 部署确认`);
     expect(email.text).toContain('4');

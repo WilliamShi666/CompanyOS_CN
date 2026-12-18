@@ -14,7 +14,7 @@ describe('agentDisplayName', () => {
     expect(agentDisplayName('session_reviewer', '   ')).toBe('Session reviewer');
   });
 
-  test('My Kortix keeps its name whatever the title says', () => {
-    expect(agentDisplayName('mykortix', 'Something else')).toBe('My Kortix');
+  test('My Orgentics keeps its name whatever the title says', () => {
+    expect(agentDisplayName('mykortix', 'Something else')).toBe('My Orgentics');
   });
 });

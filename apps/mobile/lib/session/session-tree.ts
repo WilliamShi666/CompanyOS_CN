@@ -166,7 +166,7 @@ export function sessionStarter(session: ProjectSession, viewerId: string | null 
   if (core.type === 'member') {
     return { type: 'member', label: core.isViewer ? 'You' : core.label?.trim() || 'Member', icon: null };
   }
-  const label = core.label?.trim() || core.id || 'Kortix';
+  const label = core.label?.trim() || core.id || 'Orgentics';
   switch (core.type) {
     case 'trigger': {
       const source = typeof session.metadata?.source === 'string' ? session.metadata.source : '';

@@ -121,7 +121,7 @@ export function TeamsChannelMock() {
                 </p>
                 <p className="text-foreground">
                   <span className="font-semibold text-(--teams-brand)">
-                    Kortix
+                    Orgentics
                   </span>{' '}
                   {tI18nComplete.raw('text5df6373cf99f')}
                 </p>
@@ -133,7 +133,7 @@ export function TeamsChannelMock() {
               </span>
               <div className="min-w-0 text-sm">
                 <p className="flex items-baseline gap-2">
-                  <span className="text-foreground font-semibold">Kortix</span>
+                  <span className="text-foreground font-semibold">Orgentics</span>
                   <span className="text-muted-foreground text-xs tabular-nums">{tI18nComplete.raw('text92dca4f34a6f')}</span>
                 </p>
                 <p className="text-foreground text-pretty">

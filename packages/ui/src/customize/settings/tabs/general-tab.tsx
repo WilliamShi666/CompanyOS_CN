@@ -58,7 +58,7 @@ export const DELETE_WORKSPACE_CONSEQUENCES = [
   // workspaces/lifecycle.ts closeWorkspace: a live Stripe subscription is set
   // to cancel at period end; a restore reactivates it.
   'A paid plan is set to cancel at the end of its billing period; restoring the workspace keeps it',
-  'After 14 days, its sessions, files, and Kortix-managed repository are erased',
+  'After 14 days, its sessions, files, and Orgentics-managed repository are erased',
 ] as const;
 
 /** Stated because it is true and because its absence would be read as a

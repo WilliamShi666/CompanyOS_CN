@@ -375,7 +375,7 @@ export function useManagedProvider(projectId: string | null): LlmProviderEntry {
       }));
     return {
       id: 'kortix',
-      label: 'Kortix',
+      label: 'Orgentics',
       envVars: [],
       authRequirement: { methods: [] },
       helpUrl: null,

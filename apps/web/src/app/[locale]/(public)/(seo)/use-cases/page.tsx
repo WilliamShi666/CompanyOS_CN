@@ -21,24 +21,24 @@ export async function generateMetadata(): Promise<Metadata> {
     title,
     description,
     keywords: [
-      'Kortix use cases',
+      'Orgentics use cases',
       'AI agent case studies',
-      'CompanyOS',
+      'Orgentics',
       'AI workforce',
       'loop engineering',
       'agent automation',
     ],
     openGraph: {
       type: 'website',
-      title: `Kortix ${title}`,
+      title: `Orgentics ${title}`,
       description,
       url: URL,
-      siteName: 'Kortix',
+      siteName: 'Orgentics',
       images: [{ url: `${siteMetadata.url}/banner.png` }],
     },
     twitter: {
       card: 'summary_large_image',
-      title: `Kortix ${title}`,
+      title: `Orgentics ${title}`,
       description,
       images: [`${siteMetadata.url}/banner.png`],
     },
@@ -62,7 +62,7 @@ export default async function UseCasesIndexPage() {
     url: URL,
     publisher: {
       '@type': 'Organization',
-      name: 'Kortix',
+      name: 'Orgentics',
       logo: { '@type': 'ImageObject', url: `${siteMetadata.url}/favicon.svg` },
     },
     mainEntity: {
@@ -85,7 +85,7 @@ export default async function UseCasesIndexPage() {
       <PageHero
         title="Use cases."
         titleMuted="Outcomes agents deliver, for every team."
-        sub={`${useCases.length} jobs Kortix agents run end to end, each on its own cloud computer, with the tools your team already uses and a person approving what matters.`}
+        sub={`${useCases.length} jobs Orgentics agents run end to end, each on its own cloud computer, with the tools your team already uses and a person approving what matters.`}
         actions={
           <>
             <MarketingButton size="md" className="hit-area-y-1" asChild>

@@ -461,7 +461,7 @@ function CatalogAppPage({ projectId, appSegment }: { projectId: string; appSegme
   // The Provider cell follows the primary way to connect: the app itself for
   // its API/MCP server, the partner for a managed way.
   const managedBy =
-    primary?.kind === 'composio' ? 'Composio' : primary?.kind === 'kortix' ? 'Kortix' : null;
+    primary?.kind === 'composio' ? 'Composio' : primary?.kind === 'kortix' ? 'Orgentics' : null;
   if (primary)
     infoCells.push({
       key: 'provider',

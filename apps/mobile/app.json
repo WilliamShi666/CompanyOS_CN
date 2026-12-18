@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Kortix",
+    "name": "Orgentics",
     "slug": "kortix",
     "version": "1.6.118",
     "orientation": "portrait",
@@ -23,10 +23,10 @@
       ],
       "infoPlist": {
         "UIViewControllerBasedStatusBarAppearance": false,
-        "NSCameraUsageDescription": "Kortix needs camera access so you can attach photos to a session.",
-        "NSPhotoLibraryUsageDescription": "Kortix needs access to your photo library so you can attach images to a session.",
-        "NSMicrophoneUsageDescription": "Kortix uses the microphone when you dictate a message and when you record a video to attach to a session.",
-        "NSUserTrackingUsageDescription": "Kortix uses analytics to improve your experience and understand how features are used. For example, we track which AI features are most helpful so we can make the app better for everyone."
+        "NSCameraUsageDescription": "Orgentics needs camera access so you can attach photos to a session.",
+        "NSPhotoLibraryUsageDescription": "Orgentics needs access to your photo library so you can attach images to a session.",
+        "NSMicrophoneUsageDescription": "Orgentics uses the microphone when you dictate a message and when you record a video to attach to a session.",
+        "NSUserTrackingUsageDescription": "Orgentics uses analytics to improve your experience and understand how features are used. For example, we track which AI features are most helpful so we can make the app better for everyone."
       },
       "appleTeamId": "T8G9J33433",
       "privacyManifests": {
@@ -153,15 +153,15 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Kortix needs camera access so you can attach photos to a session.",
-          "photosPermission": "Kortix needs access to your photo library so you can attach images to a session.",
-          "microphonePermission": "Kortix uses the microphone when you dictate a message and when you record a video to attach to a session."
+          "cameraPermission": "Orgentics needs camera access so you can attach photos to a session.",
+          "photosPermission": "Orgentics needs access to your photo library so you can attach images to a session.",
+          "microphonePermission": "Orgentics uses the microphone when you dictate a message and when you record a video to attach to a session."
         }
       ],
       [
         "expo-tracking-transparency",
         {
-          "userTrackingPermission": "Kortix uses analytics to improve your experience and understand how features are used. For example, we track which AI features are most helpful so we can make the app better for everyone."
+          "userTrackingPermission": "Orgentics uses analytics to improve your experience and understand how features are used. For example, we track which AI features are most helpful so we can make the app better for everyone."
         }
       ],
       [
@@ -176,7 +176,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Kortix uses the microphone when you dictate a message and when you record a video to attach to a session."
+          "microphonePermission": "Orgentics uses the microphone when you dictate a message and when you record a video to attach to a session."
         }
       ],
       "expo-font",

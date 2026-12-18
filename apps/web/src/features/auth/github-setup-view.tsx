@@ -239,7 +239,7 @@ function getHeading(
     case 'select':
       return 'Select a GitHub account';
     case 'empty':
-      return 'Install the Kortix App';
+      return 'Install the Orgentics App';
     case 'saving':
       return 'Linking GitHub';
     case 'done':

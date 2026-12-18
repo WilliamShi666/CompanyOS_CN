@@ -36,7 +36,7 @@ export const MEGA_MENUS: MegaMenu[] = [
     // blocks open their Guide sections.
     groups: [
       {
-        title: 'The CompanyOS',
+        title: 'Orgentics',
         links: [
           { label: 'Multiplayer AI', href: '/multiplayer' },
           { label: 'Company as code', href: '/framework' },
@@ -100,7 +100,7 @@ export const MEGA_MENUS: MegaMenu[] = [
         ],
       },
       {
-        title: 'Get Kortix',
+        title: 'Get Orgentics',
         links: [
           { label: 'Download', href: '/download' },
         ],
@@ -120,7 +120,7 @@ export const MEGA_MENUS: MegaMenu[] = [
 
 const PRODUCT_MENU_KEYS: Readonly<Record<string, string>> = {
   Product: 'menu.product',
-  'The CompanyOS': 'menu.theCompanyOs',
+  Orgentics: 'menu.theCompanyOs',
   'Multiplayer AI': 'menu.multiplayerAi',
   'Company as code': 'menu.companyAsCode',
   'Sovereign and open': 'menu.sovereignAndOpen',
@@ -151,7 +151,7 @@ const PRODUCT_MENU_KEYS: Readonly<Record<string, string>> = {
   'Case studies': 'menu.caseStudies',
   Blog: 'menu.blog',
   Changelog: 'menu.changelog',
-  'Get Kortix': 'menu.getKortix',
+  'Get Orgentics': 'menu.getKortix',
   Download: 'menu.download',
   Company: 'menu.company',
   About: 'menu.about',
@@ -175,7 +175,7 @@ type MegaMenuPanelProps = {
   stars?: string | null;
 };
 
-const REPO = 'kortix-ai/CompanyOS';
+const REPO = 'WilliamShi666/Orgentics';
 const REPO_URL = `https://github.com/${REPO}`;
 
 /**

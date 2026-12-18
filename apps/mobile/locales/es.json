@@ -122,7 +122,7 @@
     "guest": {
       "label": "Invitado",
       "title": "Browse Without\nan Account",
-      "description": "Try Kortix with limited features. No signup required!",
+      "description": "Try Orgentics with limited features. No signup required!",
       "continue": "Continue as Guest",
       "signUp": "Sign Up Instead",
       "agreement": "By continuing, you agree to our",
@@ -140,7 +140,7 @@
     "resetFailed": "No pudimos enviar el email. Intenta de nuevo.",
     "passwordsDontMatch": "Las contraseñas no coinciden",
     "passwordTooShort": "La contraseña debe tener al menos 8 caracteres",
-    "welcomeTitle": "Contrata Kortix para",
+    "welcomeTitle": "Contrata Orgentics para",
     "rotatingPhrases": {
       "presentations": "presentaciones",
       "writing": "redacción",
@@ -233,12 +233,12 @@
     "useEmailCode": "Usar código por correo",
     "deployment": {
       "title": "Instancia autoalojada",
-      "savedReopen": "Guardado. Cierra y vuelve a abrir Kortix para conectar.",
+      "savedReopen": "Guardado. Cierra y vuelve a abrir Orgentics para conectar.",
       "instanceUrl": "URL de la instancia",
       "connecting": "Conectando…",
       "connect": "Conectar",
       "switching": "Cambiando…",
-      "useCloud": "Usar Kortix Cloud"
+      "useCloud": "Usar Orgentics Cloud"
     },
     "couldNotSendLink": "No se pudo enviar el enlace.",
     "newLinkSent": "Nuevo enlace enviado.",
@@ -248,12 +248,12 @@
     "useEmailLink": "Usar enlace por correo"
   },
   "onboarding": {
-    "welcome": "Descubre lo que Kortix puede hacer",
+    "welcome": "Descubre lo que Orgentics puede hacer",
     "welcomeSubtitle": "Tu asistente IA que toma acción",
     "skip": "Saltar",
     "next": "Siguiente",
     "getStarted": "Comenzar",
-    "kortixComputer": "Kortix Computer",
+    "kortixComputer": "Orgentics Computer",
     "ready": "Listo",
     "examples": {
       "presentations": {
@@ -375,8 +375,8 @@
   },
   "chat": {
     "newChat": "Nuevo Chat",
-    "placeholder": "Dale a Kortix una tarea...",
-    "inputPlaceholder": "Pregúntale a Kortix cualquier cosa...",
+    "placeholder": "Dale a Orgentics una tarea...",
+    "inputPlaceholder": "Pregúntale a Orgentics cualquier cosa...",
     "recording": "Grabando...",
     "cancelRecording": "Cancelar grabación",
     "stopRecording": "Detener grabación",
@@ -389,7 +389,7 @@
     "rateThisResult": "Califica este resultado",
     "feedbackHelpsImprove": "Tu comentario nos ayuda a mejorar",
     "additionalFeedbackOptional": "Comentario adicional (opcional)",
-    "helpKortixImprove": "Ayuda a Kortix a mejorar con mi comentario",
+    "helpKortixImprove": "Ayuda a Orgentics a mejorar con mi comentario",
     "submit": "Enviar",
     "submitting": "Enviando...",
     "suggestedFollowUps": "Sugerencias de seguimiento",
@@ -404,7 +404,7 @@
     "newWorker": "Nuevo Worker",
     "myWorkers": "Mis Workers",
     "searchAgents": "Buscar workers",
-    "defaultAgent": "Kortix",
+    "defaultAgent": "Orgentics",
     "defaultDescription": "IA para todo tipo de tareas",
     "superWorker": "Super Worker",
     "coder": "Coder",
@@ -619,8 +619,8 @@
   "billing": {
     "loadingPaywall": "Cargando planes...",
     "checkoutUnavailable": "Checkout móvil no disponible",
-    "checkoutUnavailableMessage": "Para suscribirte a un plan, visita kortix.com en la web.",
-    "goToWeb": "Ir a kortix.com",
+    "checkoutUnavailableMessage": "Para suscribirte a un plan, visita orgentics.ai en la web.",
+    "goToWeb": "Ir a orgentics.ai",
     "billingStatus": "Estado de Facturación",
     "loading": "Cargando información de facturación...",
     "error": "Error al cargar información de facturación",
@@ -648,8 +648,8 @@
     "choosePackageBoost": "Elige un paquete y aumenta tu saldo de créditos",
     "title": "Facturación",
     "cancelsOn": "Se cancela el",
-    "manageOnWeb": "Gestionar en kortix.com",
-    "openWebFailed": "No se pudo abrir kortix.com. Inténtalo de nuevo.",
+    "manageOnWeb": "Gestionar en orgentics.ai",
+    "openWebFailed": "No se pudo abrir orgentics.ai. Inténtalo de nuevo.",
     "planName": "Plan {{plan}}",
     "credits": "Créditos",
     "plan": "Plan"
@@ -674,12 +674,12 @@
   "beta": {
     "title": "Funciones Beta",
     "webSupportTitle": "Totalmente Compatible en Web",
-    "webSupportDescription": "Disponible en Kortix.com. Próximamente en móvil—aún en desarrollo aquí.",
-    "visitKortix": "Visitar Kortix.com",
+    "webSupportDescription": "Disponible en orgentics.ai. Próximamente en móvil—aún en desarrollo aquí.",
+    "visitKortix": "Visitar orgentics.ai",
     "advancedFeatures": "Funciones Avanzadas",
     "mobileBeta": "Beta Móvil",
     "pleaseNote": "Ten en Cuenta",
-    "mobileWarning": "En desarrollo en móvil y puede tener problemas. Para la mejor experiencia, usa Kortix.com."
+    "mobileWarning": "En desarrollo en móvil y puede tener problemas. Para la mejor experiencia, usa orgentics.ai."
   },
   "accountDeletion": {
     "title": "Eliminar Cuenta",
@@ -734,7 +734,7 @@
     "mode": "Modo"
   },
   "placeholders": {
-    "default": "Dale a Kortix una tarea...",
+    "default": "Dale a Orgentics una tarea...",
     "search": "Buscar...",
     "searchConversations": "Buscar chats",
     "searchAgents": "Buscar workers",
@@ -1396,7 +1396,7 @@
     }
   },
   "upgrade": {
-    "creditsPlan": "Kortix Credits",
+    "creditsPlan": "Orgentics Credits",
     "pickAmount": "Elige en la web cualquier importe mensual. Miembros ilimitados comparten un único fondo de créditos.",
     "includes": "Incluye",
     "notNow": "Ahora no",
@@ -1459,8 +1459,8 @@
   },
   "updateRequired": {
     "title": "Actualización necesaria",
-    "body": "Esta versión de Kortix ya no es compatible. Actualiza la app para continuar.",
-    "bodyNoStore": "Esta versión de Kortix ya no es compatible. Actualiza la app desde App Store o Google Play para continuar.",
+    "body": "Esta versión de Orgentics ya no es compatible. Actualiza la app para continuar.",
+    "bodyNoStore": "Esta versión de Orgentics ya no es compatible. Actualiza la app desde App Store o Google Play para continuar.",
     "button": "Actualizar"
   },
   "invites": {
@@ -1536,9 +1536,9 @@
     "create": "Crear espacio de trabajo",
     "newWorkspace": "Nuevo espacio de trabajo",
     "createTitle": "Crea un espacio de trabajo",
-    "createBody": "Un espacio de trabajo es donde tu empresa trabaja con Kortix: personas, agentes y todo lo que crean.",
+    "createBody": "Un espacio de trabajo es donde tu empresa trabaja con Orgentics: personas, agentes y todo lo que crean.",
     "createOnWebTitle": "Crear un espacio de trabajo en la web",
-    "createOnWebLine": "Los espacios de trabajo se crean en kortix.com.",
+    "createOnWebLine": "Los espacios de trabajo se crean en orgentics.ai.",
     "invitedHint": "¿Te invitaron? Abre el enlace de invitación de tu correo, o pide a un administrador que invite a {{email}}.",
     "yours": "Tu espacio de trabajo",
     "openNamed": "Abrir {{workspace}}",
@@ -1572,7 +1572,7 @@
     "billingAndMembers": "Facturación y miembros",
     "access": "Acceso al workspace",
     "management": "Administración",
-    "onWeb": "En kortix.com",
+    "onWeb": "En orgentics.ai",
     "members": "Miembros",
     "git": "Git",
     "auditLog": "Registro de auditoría",
@@ -1586,7 +1586,7 @@
     "startFailure": {
       "sessionTitle": "Tu sesión ha terminado",
       "sessionBody": "Vuelve a iniciar sesión para continuar.",
-      "unreachableTitle": "No se puede conectar con Kortix",
+      "unreachableTitle": "No se puede conectar con Orgentics",
       "unreachableBody": "Comprueba tu conexión y vuelve a intentarlo.",
       "serverTitle": "No se pudo abrir tu espacio de trabajo",
       "serverBody": "Vuelve a intentarlo o abre otro espacio de trabajo.",
@@ -1600,7 +1600,7 @@
     "setUp": "Configurar",
     "archiveAction": "Archivar",
     "heardFrom": {
-      "title": "¿Cómo conociste Kortix?",
+      "title": "¿Cómo conociste Orgentics?",
       "google_search": "Búsqueda en Google",
       "ai_assistant": "Asistente de IA",
       "friend_or_colleague": "Un amigo o colega",
@@ -1736,7 +1736,7 @@
     "saveFailed": "No se pudo guardar el dictado. Tu grabación se conserva.",
     "didntCatch": "No se pudo entender.",
     "stopped": "Dictado detenido. Inténtalo de nuevo.",
-    "micUnavailable": "Kortix no puede usar el micrófono",
+    "micUnavailable": "Orgentics no puede usar el micrófono",
     "micPermissionHint": "Permite el micrófono en Ajustes para dictar.",
     "micInUse": "Otra app está usando el micrófono."
   },
@@ -2274,7 +2274,7 @@
         "governed_manifest": "Cambia lo que un agente puede hacer o iniciar por su cuenta",
         "grant_change": "Cambia lo que un agente tiene permitido hacer",
         "secret_found": "Contiene una contraseña o una clave",
-        "scan_incomplete": "Kortix no pudo terminar su revisión de seguridad",
+        "scan_incomplete": "Orgentics no pudo terminar su revisión de seguridad",
         "steers_agent": "Cambia las instrucciones de un agente",
         "runs_code": "Cambia código que se ejecuta",
         "config": "Cambia la configuración",
@@ -2283,7 +2283,7 @@
         "deletes_files_other": "Elimina {{count}} archivos",
         "large_one": "Cambio grande: {{count}} archivo",
         "large_other": "Cambio grande: {{count}} archivos",
-        "unknown_type": "Tiene un tipo de archivo que Kortix no evalúa"
+        "unknown_type": "Tiene un tipo de archivo que Orgentics no evalúa"
       },
       "blocked": {
         "conflict_one": "Edita el mismo archivo que un cambio más reciente",
@@ -2293,7 +2293,7 @@
       }
     },
     "undo": "Deshacer",
-    "reopenFailed": "Kortix no pudo reabrir este cambio. Sigue descartado.",
+    "reopenFailed": "Orgentics no pudo reabrir este cambio. Sigue descartado.",
     "actionFailed": "La acción no terminó. No cambió nada.",
     "mergeError": {
       "conflict_one": "Este cambio y uno más reciente editan el mismo archivo. No se fusionó nada.",
@@ -2307,11 +2307,11 @@
       "headGone": "La copia del agente de este cambio ya no existe. No se fusionó nada.",
       "secret": "Este cambio contiene una contraseña o una clave. No se fusionó nada.",
       "manifestInvalid": "Este cambio rompe kortix.yaml. No se fusionó nada.",
-      "governanceUnverified": "Kortix no pudo comprobar qué permite este cambio a los agentes. No se fusionó nada.",
+      "governanceUnverified": "Orgentics no pudo comprobar qué permite este cambio a los agentes. No se fusionó nada.",
       "selfMerge": "Un agente no puede fusionar su propio cambio. No se fusionó nada.",
       "repoDisconnected": "El repositorio del espacio de trabajo está desconectado. No se fusionó nada.",
       "pushRejected": "El servidor del repositorio rechazó el cambio. No se fusionó nada.",
-      "gitUnavailable": "Kortix no pudo conectar con el repositorio. No se fusionó nada. Inténtalo de nuevo.",
+      "gitUnavailable": "Orgentics no pudo conectar con el repositorio. No se fusionó nada. Inténtalo de nuevo.",
       "failed": "La fusión falló. No se fusionó nada.",
       "riskNotLow": "Este cambio ya no es de riesgo bajo. No se fusionó nada.",
       "forbidden": "No tienes permiso para fusionar aquí. No se fusionó nada.",
@@ -2366,7 +2366,7 @@
         "setByPerson": "Establecido por una persona"
       },
       "riskRefused": {
-        "notRated": "Kortix aún no ha calificado este cambio. Inténtalo de nuevo en un momento.",
+        "notRated": "Orgentics aún no ha calificado este cambio. Inténtalo de nuevo en un momento.",
         "highReason": "Este cambio afecta a secretos, permisos o configuración. Su riesgo no se puede bajar.",
         "notContent": "Solo se puede bajar el riesgo de un cambio en documentos, tablas o imágenes.",
         "headMoved": "El agente actualizó este cambio. Ábrelo de nuevo.",
@@ -2520,7 +2520,7 @@
     "detailsGroup": "Detalles",
     "managementGroup": "Gestión",
     "workspaceAccess": "Acceso al espacio de trabajo",
-    "moreOnWeb": "Más en kortix.com",
+    "moreOnWeb": "Más en orgentics.ai",
     "name": "Nombre",
     "namePlaceholder": "Nombre del espacio de trabajo",
     "nameUpdated": "Nombre actualizado",
@@ -2545,16 +2545,16 @@
     "alreadyCollaboratorDesc": "@{{username}} ya tiene acceso a este repositorio.",
     "acceptsOnGithubDesc": "@{{username}} debe aceptarla en GitHub para obtener acceso.",
     "unableToAddCollaborator": "No se pudo añadir al colaborador",
-    "kortixOwnsRepoHint": "Kortix es propietario de este repositorio. Añade un usuario de GitHub como colaborador para que pueda clonar, explorar y trabajar directamente en github.com.",
+    "kortixOwnsRepoHint": "Orgentics es propietario de este repositorio. Añade un usuario de GitHub como colaborador para que pueda clonar, explorar y trabajar directamente en github.com.",
     "canEdit": "Puede editar",
     "canView": "Puede ver",
     "connectorsHandoffTitle": "Personalizar en la aplicación web",
-    "connectorsHandoffLine": "Los conectores se configuran en kortix.com."
+    "connectorsHandoffLine": "Los conectores se configuran en orgentics.ai."
   },
   "session": {
     "attach": {
       "cameraAccessOff": "El acceso a la cámara está desactivado",
-      "cameraAccessDesc": "Activa la Cámara para Kortix en Ajustes para hacer una foto.",
+      "cameraAccessDesc": "Activa la Cámara para Orgentics en Ajustes para hacer una foto.",
       "openSettings": "Abrir Ajustes",
       "sources": {
         "camera": {
@@ -2579,8 +2579,8 @@
     "connectProvider": {
       "connectedToast": "Proveedor conectado",
       "title": "Conectar un proveedor de modelos",
-      "body": "Añade un proveedor en kortix.com. Volverás aquí cuando termines.",
-      "action": "Continuar a kortix.com"
+      "body": "Añade un proveedor en orgentics.ai. Volverás aquí cuando termines.",
+      "action": "Continuar a orgentics.ai"
     },
     "drawerRow": {
       "startedBy": "iniciada por {{name}}",
@@ -2667,7 +2667,7 @@
       "shared": "Compartidas",
       "automated": "Automatizadas",
       "couldNotLoad": "No se pudieron cargar las sesiones",
-      "kortixDidntRespond": "Kortix no respondió. Tus sesiones están a salvo.",
+      "kortixDidntRespond": "Orgentics no respondió. Tus sesiones están a salvo.",
       "noSessionsYet": "Aún no hay sesiones",
       "reviewPendingA11y": "Revisión, {{count}} pendiente(s)",
       "needsYou": "Requiere tu atención",
@@ -2697,7 +2697,7 @@
       "notSent": "No enviado",
       "paused": "En pausa",
       "readAtNextStep": "Se leerá en el siguiente paso",
-      "disconnectedReason": "Esta sesión perdió su conexión con Kortix. Inicia una nueva sesión para continuar.",
+      "disconnectedReason": "Esta sesión perdió su conexión con Orgentics. Inicia una nueva sesión para continuar.",
       "steerFallback": {
         "unsupported": "Espera a este turno. Esta sesión no puede recibir mensajes a mitad de turno.",
         "not_prompter": "Espera a este turno. Otro miembro lo inició.",
@@ -3058,8 +3058,8 @@
       "subject": "Asunto",
       "channel": "Canal",
       "untitledSession": "Sesión sin título",
-      "sessionSentBy": "Sesión de Kortix · enviado por {{agent}}",
-      "sessionSourceSubtitle": "Sesión de Kortix",
+      "sessionSentBy": "Sesión de Orgentics · enviado por {{agent}}",
+      "sessionSourceSubtitle": "Sesión de Orgentics",
       "agent": "Agente",
       "sessionId": "ID de sesión",
       "openSession": "Abrir sesión",

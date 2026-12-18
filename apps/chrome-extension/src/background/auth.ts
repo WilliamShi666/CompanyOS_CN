@@ -69,7 +69,7 @@ export async function startSignIn(apiUrl: string | undefined, tabId?: number): P
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        client_name: 'Kortix in Chrome',
+        client_name: 'Orgentics in Chrome',
         redirect_uris: [back],
         token_endpoint_auth_method: 'none',
         grant_types: ['authorization_code', 'refresh_token'],

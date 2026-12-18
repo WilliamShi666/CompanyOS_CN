@@ -228,8 +228,8 @@ function renderCaptureEmail(item: NotificationEmailItem, locale: SupportedLocale
   const isZh = locale === 'zh';
   const cta = { url: absoluteAppUrl(item.url), label: isZh ? '打开设备' : 'Open devices' };
   const note = isZh
-    ? '你收到此邮件是因为你负责管理此账号的 Kortix Capture。'
-    : 'You get this email because you manage Kortix Capture for this account.';
+    ? '你收到此邮件是因为你负责管理此账号的 Orgentics Capture。'
+    : 'You get this email because you manage Orgentics Capture for this account.';
   if (item.kind === 'capture_device_down') {
     return message({
       locale,
@@ -281,7 +281,7 @@ export function renderNotificationDigestEmail(input: {
     .join('');
   return message({
     locale,
-    subject: isZh ? `在 Kortix 中查看 ${total} 条未读通知` : `Review ${total} unread ${noun} in Kortix`,
+    subject: isZh ? `在 Orgentics 中查看 ${total} 条未读通知` : `Review ${total} unread ${noun} in Orgentics`,
     title: isZh ? `${total} 条未读通知` : `${total} unread ${noun}`,
     lead: {
       text: isZh
@@ -297,7 +297,7 @@ export function renderNotificationDigestEmail(input: {
         ...(moreLine ? [moreLine] : []),
       ],
     },
-    cta: { url: absoluteAppUrl('/workspaces'), label: isZh ? '打开 Kortix' : 'Open Kortix' },
+    cta: { url: absoluteAppUrl('/workspaces'), label: isZh ? '打开 Orgentics' : 'Open Orgentics' },
     note: isZh
       ? '你收到此邮件是因为你有未读的提问、失败的会话或共享通知。'
       : 'You get this email for unread questions, failed sessions and shares.',

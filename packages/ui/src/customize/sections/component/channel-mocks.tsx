@@ -70,7 +70,7 @@ export function EmailThreadMock() {
             <span className="bg-background flex size-5 items-center justify-center rounded-md border">
               <Kortix className="size-3" />
             </span>
-            <span className="text-foreground font-semibold">Kortix</span>
+            <span className="text-foreground font-semibold">Orgentics</span>
             <span className="text-muted-foreground text-xs">{t('mockEmailReplied')}</span>
           </p>
           <p className="text-foreground text-pretty">{t('mockEmailReply')}</p>
@@ -90,7 +90,7 @@ export function TelegramChatMock() {
           <Kortix className="size-3.5 text-(--telegram-on-accent)" />
         </span>
         <div className="min-w-0">
-          <p className="text-foreground text-sm font-semibold">Kortix</p>
+          <p className="text-foreground text-sm font-semibold">Orgentics</p>
           <p className="text-muted-foreground text-xs">{t('mockTelegramBot')}</p>
         </div>
       </div>
@@ -111,7 +111,7 @@ export function TelegramChatMock() {
 }
 
 /** The bot as a Discord mention: the product name, never translated. */
-const DISCORD_BOT_MENTION = '@Kortix';
+const DISCORD_BOT_MENTION = '@Orgentics';
 
 /**
  * A Discord thread started from a mention: Maya asks in `#launch`, the agent
@@ -146,7 +146,7 @@ export function DiscordThreadMock() {
             <Kortix className="size-3.5 text-(--discord-on-accent)" />
           </span>
           <div className="min-w-0 space-y-0.5">
-            <p className="text-foreground font-semibold">Kortix</p>
+            <p className="text-foreground font-semibold">Orgentics</p>
             <p className="text-foreground text-pretty">{t('mockDiscordReply')}</p>
           </div>
         </div>
@@ -165,7 +165,7 @@ export function FeishuChatMock() {
           <Kortix className="size-3.5 text-(--feishu-on-accent)" />
         </span>
         <div className="min-w-0">
-          <p className="text-foreground text-sm font-semibold">Kortix</p>
+          <p className="text-foreground text-sm font-semibold">Orgentics</p>
           <p className="text-muted-foreground text-xs">{t('mockFeishuBot')}</p>
         </div>
       </div>
@@ -195,7 +195,7 @@ export function DingTalkChatMock() {
           <Kortix className="size-3.5 text-(--dingtalk-on-accent)" />
         </span>
         <div className="min-w-0">
-          <p className="text-foreground text-sm font-semibold">Kortix</p>
+          <p className="text-foreground text-sm font-semibold">Orgentics</p>
           <p className="text-muted-foreground text-xs">{t('mockDingtalkBot')}</p>
         </div>
       </div>
@@ -225,7 +225,7 @@ export function WeComChatMock() {
           <Kortix className="size-3.5 text-(--wecom-on-accent)" />
         </span>
         <div className="min-w-0">
-          <p className="text-foreground text-sm font-semibold">Kortix</p>
+          <p className="text-foreground text-sm font-semibold">Orgentics</p>
           <p className="text-muted-foreground text-xs">{t('mockWecomBot')}</p>
         </div>
       </div>

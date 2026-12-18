@@ -85,11 +85,11 @@ describe('composerModelList — the SDK list from /model-picker', () => {
 });
 
 describe('modelPickerOptions — groups and rows in web order', () => {
-  test('Kortix first, known providers in table order, unknown last by label; rows by name', () => {
+  test('Orgentics first, known providers in table order, unknown last by label; rows by name', () => {
     const options = modelPickerOptions(composerModelList(gateway), null);
     expect(options.map((o) => [o.group, o.label])).toEqual([
-      ['Kortix', 'DeepSeek V4.1 Flash'],
-      ['Kortix', 'Kimi K3 2.8T'],
+      ['Orgentics', 'DeepSeek V4.1 Flash'],
+      ['Orgentics', 'Kimi K3 2.8T'],
       ['Anthropic', 'Claude Sonnet 5'],
       ['ChatGPT subscription', 'GPT-5.5'],
       ['ChatGPT subscription', 'GPT-6 Astra'],

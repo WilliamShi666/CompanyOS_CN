@@ -47,7 +47,7 @@ import { SLIDE_H, SLIDE_W } from './deck-view';
 import { DeckStageContext } from './deck-context';
 
 /** The name Kortix replies carry. */
-export const KORTIX_AUTHOR = 'Kortix';
+export const KORTIX_AUTHOR = 'Orgentics';
 
 /** The signed-in person as a comment author. */
 function useAuthor() {

@@ -125,7 +125,7 @@ const STATIC_SECTIONS: readonly ProjectSettingsSection[] = [
     // section shows the template's recipe and the record of each time Kortix
     // built a machine from it.
     description:
-      'The recipe for the machine a session runs on, and the record of every time Kortix prepared one.',
+      'The recipe for the machine a session runs on, and the record of every time Orgentics prepared one.',
     docsHref: '/docs/developers#environments',
     gate: 'sandbox',
   },

@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Kortix CompanyOS",
-  "short_name": "Kortix",
-  "description": "Open-source CompanyOS: your agents, skills, memory, and connectors in one repo you own. Any model. Self-host or cloud.",
+  "name": "Orgentics",
+  "short_name": "Orgentics",
+  "description": "Open-source Orgentics: your agents, skills, memory, and connectors in one repo you own. Any model. Self-host or cloud.",
   "start_url": "/",
   "display": "standalone",
   "display_override": ["standalone", "minimal-ui", "browser"],
@@ -23,14 +23,14 @@
       "sizes": "1440x900",
       "type": "image/png",
       "form_factor": "wide",
-      "label": "The Kortix workspace on desktop: sessions and the composer."
+      "label": "The Orgentics workspace on desktop: sessions and the composer."
     },
     {
       "src": "/screenshots/workspace-narrow.png",
       "sizes": "390x844",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "The Kortix workspace on a phone, installable from the browser menu."
+      "label": "The Orgentics workspace on a phone, installable from the browser menu."
     }
   ],
   "categories": ["productivity", "utilities", "business"],

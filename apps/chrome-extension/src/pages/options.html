@@ -1,25 +1,25 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title data-i18n="optionsTitle">Kortix in Chrome settings</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="pages.css"></head>
+<title data-i18n="optionsTitle">Orgentics in Chrome settings</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="pages.css"></head>
 <body class="options">
 <main class="opt">
-  <svg class="symbol" viewBox="0 0 30 25" fill="currentColor" aria-hidden="true"><path d="M25.5614 24.916H29.8268C29.8268 19.6306 26.9378 15.0039 22.6171 12.4587C26.9377 9.91355 29.8267 5.28685 29.8267 0.00146484H25.5613C25.5613 5.00287 21.8906 9.18692 17.0654 10.1679V0.00146484H12.8005V10.1679C7.9526 9.20401 4.3046 5.0186 4.3046 0.00146484H0.0391572C0.0391572 5.28685 2.92822 9.91355 7.24884 12.4587C2.92818 15.0039 0.0390625 19.6306 0.0390625 24.916H4.30451C4.30451 19.8989 7.95259 15.7135 12.8005 14.7496V24.9206H17.0654V14.7496C21.9133 15.7134 25.5614 19.8989 25.5614 24.916Z"/></svg>
-  <h1 data-i18n="optionsTitle">Kortix in Chrome settings</h1>
+  <svg class="symbol" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" aria-label="Orgentics"><path d="M7.63 23.46A50 50 0 0 1 99.94 47.58A31.42 31.42 0 0 0 70.23 33.59A26.05 26.05 0 0 0 24.96 57.19A22.06 22.06 0 0 1 7.63 23.46Z" fill="currentColor"/><path d="M92.37 76.54A50 50 0 0 1 0.06 52.42A31.42 31.42 0 0 0 29.77 66.41A26.05 26.05 0 0 0 75.04 42.81A22.06 22.06 0 0 1 92.37 76.54Z" fill="currentColor"/></svg>
+  <h1 data-i18n="optionsTitle">Orgentics in Chrome settings</h1>
   <section id="out" hidden>
     <p data-i18n="optionsConnectPrompt">Connect this browser to change its settings.</p>
-    <button id="connect" class="primary" data-i18n="welcomeConnectBtn">Connect to Kortix</button>
+    <button id="connect" class="primary" data-i18n="welcomeConnectBtn">Connect to Orgentics</button>
   </section>
   <div id="in" hidden>
     <section aria-labelledby="h-browser"><h2 id="h-browser" data-i18n="optionsSectionBrowser">This browser</h2>
       <div class="item">
         <div><div class="strong" id="bname"></div>
           <div class="sub"><span class="dot" id="dot"></span><span id="state" data-i18n="optionsOffline">Offline</span><span id="server-row" hidden></span></div></div>
-        <a id="manage" href="#" target="_blank" rel="noreferrer" data-i18n="optionsManageInKortix">Manage in Kortix</a>
+        <a id="manage" href="#" target="_blank" rel="noreferrer" data-i18n="optionsManageInKortix">Manage in Orgentics</a>
       </div>
     </section>
     <section aria-labelledby="h-perm"><h2 id="h-perm" data-i18n="optionsSectionPermissions">Permissions</h2>
       <div class="item">
-        <div><div class="strong" data-i18n="accessLabel">Access</div><div class="sub" data-i18n="optionsAccessDesc">What Kortix agents may do in this browser.</div></div>
+        <div><div class="strong" data-i18n="accessLabel">Access</div><div class="sub" data-i18n="optionsAccessDesc">What Orgentics agents may do in this browser.</div></div>
         <div class="seg" id="mode"><button type="button" data-v="always" data-i18n="accessAlways">Without asking</button><button type="button" data-v="ask" data-i18n="accessAsk">Ask first</button><button type="button" data-v="off" data-i18n="accessOff">Off</button></div>
       </div>
       <div class="item">
@@ -35,9 +35,9 @@
     </section>
     <section aria-labelledby="h-account"><h2 id="h-account" data-i18n="optionsSectionAccount">Account</h2>
       <div class="item"><span data-i18n="optionsSignedInAs">Signed in as</span><span class="strong" id="email"></span></div>
-      <div class="item"><span data-i18n="optionsSignOutLabel">Sign out of Kortix in this browser</span><button id="signout" data-i18n="optionsSignOut">Sign out</button></div>
+      <div class="item"><span data-i18n="optionsSignOutLabel">Sign out of Orgentics in this browser</span><button id="signout" data-i18n="optionsSignOut">Sign out</button></div>
       <div class="item">
-        <div><div class="strong" data-i18n="optionsDisconnectLabel">Disconnect this browser</div><div class="sub" data-i18n="optionsDisconnectDesc">Removes it from your Kortix account. Agents lose access at once.</div></div>
+        <div><div class="strong" data-i18n="optionsDisconnectLabel">Disconnect this browser</div><div class="sub" data-i18n="optionsDisconnectDesc">Removes it from your Orgentics account. Agents lose access at once.</div></div>
         <button id="disconnect" class="danger" data-i18n="optionsDisconnectLabel">Disconnect this browser</button>
         <span class="confirm" id="confirm" hidden><button id="cancel" data-i18n="optionsCancel">Cancel</button><button id="really" class="danger solid" data-i18n="optionsDisconnectConfirm">Disconnect</button></span>
       </div>

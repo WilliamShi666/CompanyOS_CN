@@ -258,7 +258,7 @@ const EXPOSURE_PRESENTATIONS: Record<SecretExposure, SecretDeliveryPresentation>
   enforced: {
     label: 'Enforce at the network',
     description:
-      'The sandbox holds a handle. Kortix substitutes the real value only on requests to the approved hosts.',
+      'The sandbox holds a handle. Orgentics substitutes the real value only on requests to the approved hosts.',
     tone: 'secondary',
   },
   disabled: {
@@ -267,7 +267,7 @@ const EXPOSURE_PRESENTATIONS: Record<SecretExposure, SecretDeliveryPresentation>
     // `bg-accent` (surface-1) sits one hairline off the page surface and reads
     // as bare text. `info` is the design system's neutral badge — a muted fill
     // plus a border in both themes — de-emphasized but unmistakably a pill.
-    description: 'Stored securely, but delivered to no session and no Kortix service.',
+    description: 'Stored securely, but delivered to no session and no Orgentics service.',
     tone: 'info',
   },
 };
@@ -284,7 +284,7 @@ const ASSIGNED_USAGE_PRESENTATIONS: Record<
 > = {
   llm_gateway: {
     label: 'LLM gateway',
-    description: 'Spent by the Kortix model gateway. It never enters the sandbox.',
+    description: 'Spent by the Orgentics model gateway. It never enters the sandbox.',
     tone: 'secondary',
   },
   connector: {

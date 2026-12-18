@@ -153,7 +153,7 @@ describe('checkDeployment', () => {
       'https://kortix.example.com/api/runtime-config': { status: 404, body: 'not found' },
     });
     const result = await checkDeployment(ORIGIN, fetchImpl);
-    expect(result).toEqual({ ok: false, error: 'kortix.example.com is not a Kortix instance (HTTP 404).' });
+    expect(result).toEqual({ ok: false, error: 'kortix.example.com is not an Orgentics instance (HTTP 404).' });
   });
 
   test('an older API (no client config) is refused with a pointer to the web URL', async () => {
@@ -164,7 +164,7 @@ describe('checkDeployment', () => {
     });
     expect(await checkDeployment('api.kortix.example.com', fetchImpl)).toEqual({
       ok: false,
-      error: 'api.kortix.example.com runs an older Kortix API. Enter the web URL, or update the instance.',
+      error: 'api.kortix.example.com runs an older Orgentics API. Enter the web URL, or update the instance.',
     });
   });
 

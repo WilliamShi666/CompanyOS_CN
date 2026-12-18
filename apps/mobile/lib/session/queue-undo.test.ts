@@ -84,7 +84,7 @@ describe('queueRowCaption', () => {
     );
     expect(
       queueRowCaption({ state: 'failed', last_error: "this session's computer cannot reach the API. Start a new session" }),
-    ).toBe('Not sent · This session lost its connection to Kortix. Start a new session to continue.');
+    ).toBe('Not sent · This session lost its connection to Orgentics. Start a new session to continue.');
   });
 });
 

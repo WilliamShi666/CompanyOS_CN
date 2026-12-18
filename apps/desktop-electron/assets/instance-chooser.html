@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';" />
-    <title>Kortix</title>
+    <title>Orgentics</title>
     <style>
       /* Kortix tokens: .agents/skills/kortix-brand/references/visual/tokens.css. The CSP
          blocks web fonts, so Roobert applies only where installed; the system stack follows. */
@@ -146,7 +146,7 @@
         <p class="sub" id="subtitle"></p>
       </header>
       <fieldset>
-        <legend id="legend">Kortix instance</legend>
+        <legend id="legend">Orgentics instance</legend>
         <div class="option">
           <label class="option-head">
             <input type="radio" name="instance" value="default" id="opt-default" checked />
@@ -161,14 +161,14 @@
             <input type="radio" name="instance" value="custom" id="opt-custom" />
             <span class="option-text">
               <span class="option-title" id="self-hosted-title">Self-hosted</span>
-              <span class="option-detail" id="self-hosted-detail">A Kortix instance your team runs</span>
+              <span class="option-detail" id="self-hosted-detail">An Orgentics instance your team runs</span>
             </span>
           </label>
           <input
             id="url"
             type="text"
             inputmode="url"
-            placeholder="https://kortix.your-company.com"
+            placeholder="https://orgentics.your-company.com"
             autocapitalize="off"
             spellcheck="false"
             aria-label="Self-hosted instance URL"
@@ -197,16 +197,16 @@
       //   retry          label the primary "Try Again" while the current choice is selected
       const MODES = {
         setup: (init, s) => ({
-          title: s['instance.setupTitle'] || 'Connect to Kortix',
-          subtitle: s['instance.setupSubtitle'] || 'Use Kortix Cloud, or connect to a Kortix instance your team hosts.',
+          title: s['instance.setupTitle'] || 'Connect to Orgentics',
+          subtitle: s['instance.setupSubtitle'] || 'Use Orgentics Cloud, or connect to an Orgentics instance your team hosts.',
           hint: format(s['instance.setupHint'] || 'You can change this later in {menuPath}.', { menuPath: init.menuPath }),
           secondary: 'quit',
           closeOnEscape: false,
           retry: false,
         }),
         change: (_init, s) => ({
-          title: s['instance.changeTitle'] || 'Change Kortix instance',
-          subtitle: s['instance.changeSubtitle'] || 'Kortix reloads on the instance you choose.',
+          title: s['instance.changeTitle'] || 'Change Orgentics instance',
+          subtitle: s['instance.changeSubtitle'] || 'Orgentics reloads on the instance you choose.',
           hint: '',
           secondary: 'cancel',
           closeOnEscape: true,

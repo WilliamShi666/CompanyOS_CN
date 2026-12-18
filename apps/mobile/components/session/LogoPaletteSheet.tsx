@@ -49,7 +49,7 @@ export const LogoPaletteSheet = React.forwardRef<SheetRef>((_props, ref) => {
   return (
     <KortixBottomSheetModal
       ref={modalRef}
-      title="Kortix"
+      title="Orgentics"
       enableDynamicSizing
       maxDynamicContentSize={Math.floor(height * 0.5)}
       enablePanDownToClose

@@ -324,7 +324,7 @@ function triggerChatPrompt(agentName: string | null): string {
   return (
     `I want to set up a trigger that starts the "${agentName}" agent in this workspace and ` +
     '[describe what it should do and when]. Ask me anything that is still unclear, then create it ' +
-    'with the Kortix CLI and show me the result.'
+    'with the Orgentics CLI and show me the result.'
   );
 }
 

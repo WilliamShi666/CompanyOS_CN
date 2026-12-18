@@ -98,23 +98,23 @@ export function renderAccountInviteEmail(opts: InviteEmailInput): { subject: str
   const workspaceName = opts.projectName || opts.accountName;
 
   if (isZh) {
-    const note = `此邀请发送至 ${opts.email}。请使用该邮箱登录；如果你还没有 Kortix 账号，请使用该邮箱注册，加入后该工作区将显示在你的工作区列表中。如果你并不期待此邀请，可以忽略此邮件。`;
-    const title = `加入 Kortix 上的 ${workspaceName}`;
+    const note = `此邀请发送至 ${opts.email}。请使用该邮箱登录；如果你还没有 Orgentics 账号，请使用该邮箱注册，加入后该工作区将显示在你的工作区列表中。如果你并不期待此邀请，可以忽略此邮件。`;
+    const title = `加入 Orgentics 上的 ${workspaceName}`;
     const body = `
       <p style="${S.p}">
-        <span style="${S.strong}">${escapeHtml(inviter)}</span> 邀请你加入 Kortix 上的 <span style="${S.strong}">${escapeHtml(workspaceName)}</span> 工作区。
+        <span style="${S.strong}">${escapeHtml(inviter)}</span> 邀请你加入 Orgentics 上的 <span style="${S.strong}">${escapeHtml(workspaceName)}</span> 工作区。
       </p>
       ${roleChip}
       ${actionButton(url, '查看邀请')}
       <p style="${S.smallNote}">${escapeHtml(note)}</p>
     `;
     return {
-      subject: `你受邀加入 Kortix 上的「${workspaceName}」`,
+      subject: `你受邀加入 Orgentics 上的「${workspaceName}」`,
       html: renderEmail({ title, body }),
       text: renderText({
         title,
         paragraphs: [
-          `${inviter} 邀请你加入 Kortix 上的 ${workspaceName} 工作区。`,
+          `${inviter} 邀请你加入 Orgentics 上的 ${workspaceName} 工作区。`,
           ...(role ? [`角色：${role}`] : []),
         ],
         cta: { url, label: '查看邀请' },
@@ -128,11 +128,11 @@ export function renderAccountInviteEmail(opts: InviteEmailInput): { subject: str
 
   // Accepting requires the invited address (email_matches_caller), so say which
   // one. Brand voice 5.5: one closing note, ending with the ignore line.
-  const note = `This invitation is for ${opts.email}. Sign in with that address, or sign up with it if you don't have a Kortix account yet — it will appear in your workspaces. If you were not expecting this invitation, you can ignore this email.`;
+  const note = `This invitation is for ${opts.email}. Sign in with that address, or sign up with it if you don't have an Orgentics account yet — it will appear in your workspaces. If you were not expecting this invitation, you can ignore this email.`;
 
   const body = `
     <p style="${S.p}">
-      ${inviterLine} to join ${target} on Kortix.
+      ${inviterLine} to join ${target} on Orgentics.
     </p>
     ${roleChip}
     ${actionButton(url, 'Review invite')}
@@ -142,19 +142,19 @@ export function renderAccountInviteEmail(opts: InviteEmailInput): { subject: str
   const subjectTarget = `join "${workspaceName}"`;
 
   const html = renderEmail({
-    title: `Join ${workspaceName} on Kortix`,
+    title: `Join ${workspaceName} on Orgentics`,
     body,
   });
 
   const targetText = `the ${workspaceName} workspace`;
 
   return {
-    subject: `You're invited to ${subjectTarget} on Kortix`,
+    subject: `You're invited to ${subjectTarget} on Orgentics`,
     html,
     text: renderText({
-      title: `Join ${workspaceName} on Kortix`,
+      title: `Join ${workspaceName} on Orgentics`,
       paragraphs: [
-        `${inviter} invited you to join ${targetText} on Kortix.`,
+        `${inviter} invited you to join ${targetText} on Orgentics.`,
         ...(role ? [`Role: ${role}`] : []),
       ],
       cta: { url, label: 'Review invite' },
@@ -182,12 +182,12 @@ export function renderProjectAddedEmail(opts: ProjectAddedEmailInput): { subject
   const isZh = resolveUserLocale({ explicitLocale: opts.locale }) === 'zh';
 
   if (isZh) {
-    const title = `在 Kortix 上打开 ${opts.projectName}`;
+    const title = `在 Orgentics 上打开 ${opts.projectName}`;
     const roleLabel = formatRoleLabel(opts.role, true) ?? opts.role;
     const lead = `${opts.inviterEmail || '工作区管理员'} 已将你作为${roleLabel}加入 ${opts.projectName} 工作区。`;
     const note = `此访问权限面向 ${opts.email}。请使用该邮箱登录以打开工作区。你已拥有访问权限，无需接受邀请。如果你并不期待此权限，请联系工作区管理员。`;
     return {
-      subject: `在 Kortix 上打开「${opts.projectName}」`,
+      subject: `在 Orgentics 上打开「${opts.projectName}」`,
       html: renderEmail({
         title,
         body: `<p style="${S.p}">${escapeHtml(lead)}</p>${actionButton(url, '打开工作区')}<p style="${S.smallNote}">${escapeHtml(note)}</p>`,
@@ -196,11 +196,11 @@ export function renderProjectAddedEmail(opts: ProjectAddedEmailInput): { subject
     };
   }
 
-  const title = `Open ${opts.projectName} on Kortix`;
+  const title = `Open ${opts.projectName} on Orgentics`;
   const lead = `${opts.inviterEmail || 'A workspace manager'} added you to the ${opts.projectName} workspace as ${opts.role}.`;
   const note = `This access is for ${opts.email}. Sign in with that address to open the workspace. You already have access; no invitation acceptance is required. If you were not expecting this access, contact a workspace admin.`;
   return {
-    subject: `Open "${opts.projectName}" on Kortix`,
+    subject: `Open "${opts.projectName}" on Orgentics`,
     html: renderEmail({
       title,
       body: `<p style="${S.p}">${escapeHtml(lead)}</p>${actionButton(url, 'Open workspace')}<p style="${S.smallNote}">${escapeHtml(note)}</p>`,
@@ -224,7 +224,7 @@ export async function sendProjectAccessRequestEmail(opts: AccessRequestEmailInpu
 
 export function renderProjectAccessRequestEmail(opts: AccessRequestEmailInput): { subject: string; html: string; text: string } {
   const isZh = resolveUserLocale({ explicitLocale: opts.locale }) === 'zh';
-  const projectName = opts.projectName?.trim() || (isZh ? 'Kortix 工作区' : 'a Kortix workspace');
+  const projectName = opts.projectName?.trim() || (isZh ? 'Orgentics 工作区' : 'an Orgentics workspace');
   const message = opts.message?.trim();
 
   if (isZh) {

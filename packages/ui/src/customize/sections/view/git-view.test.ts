@@ -31,8 +31,8 @@ const source = readFileSync(join(import.meta.dir, 'git-view.tsx'), 'utf8');
 const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 test('formats the live Code Storage provider identifier', () => {
-  expect(providerLabel('code-storage')).toBe('Kortix Code Storage');
-  expect(providerLabel('code_storage')).toBe('Kortix Code Storage');
+  expect(providerLabel('code-storage')).toBe('Orgentics Code Storage');
+  expect(providerLabel('code_storage')).toBe('Orgentics Code Storage');
 });
 
 test('only links repository providers with a human web page', () => {
@@ -47,7 +47,7 @@ test('states the provider as a sentence, and says Code Storage is stored not hos
   expect(providerSentence('gitlab')).toBe('Hosted on GitLab.');
   // Code Storage is Kortix's own storage, not a third-party host the user has
   // an account with — "Hosted on" would send them looking for a login.
-  expect(providerSentence('code-storage')).toBe('Stored in Kortix Code Storage.');
+  expect(providerSentence('code-storage')).toBe('Stored in Orgentics Code Storage.');
 });
 
 test('never echoes a raw connection status enum at the user', () => {
@@ -334,7 +334,7 @@ test('the own-Git-client row reads "plain git" as whole sentences, with git as c
     git_origin_url: 'https://example.test/v1/git/project-1.git',
   } as unknown as Parameters<typeof OwnGitClient>[0]['project'];
   const html = renderToStaticMarkup(createElement(OwnGitClient, { project }));
-  expect(html).toContain('Clone with plain <code class="font-mono">git</code> instead of the Kortix command line.');
+  expect(html).toContain('Clone with plain <code class="font-mono">git</code> instead of the Orgentics command line.');
   const text = html.replace(/<[^>]+>/g, '');
   expect(text).toContain('plain git instead');
   expect(text).not.toContain('plaingit');

@@ -5,7 +5,7 @@ import { languageAlternates, localePath, metaDescription, requestLocale } from '
 import { getTranslations } from '@/i18n/get-translations';
 
 const DESCRIPTION =
-  'Kortix is building the open-source CompanyOS. A company owns all of it — every agent, all of their data, every skill, every connector, the memory, the whole configuration, on their own infrastructure.';
+  'Orgentics is building the open-source operating system for your company. A company owns all of it — every agent, all of their data, every skill, every connector, the memory, the whole configuration, on their own infrastructure.';
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations('hardcodedUi.i18nComplete');
@@ -16,7 +16,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title,
     description,
     keywords:
-      'Kortix, about Kortix, Kortix CompanyOS open-source CompanyOS, company operating system, AI agents, self-hosted AI agents',
+      'Orgentics, about Orgentics, open-source operating system for your company, company operating system, AI agents, self-hosted AI agents',
     openGraph: {
       title: socialTitle,
       description,

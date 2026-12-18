@@ -104,10 +104,10 @@ export const CATEGORY_TEXT: Record<'critical' | 'warning', string> = {
 };
 
 export const CATEGORY_CAUSE: Record<string, string> = {
-  quota: 'Kortix’s image storage was full. Kortix frees space on its own. Retry in a few minutes.',
+  quota: 'Orgentics’s image storage was full. Orgentics frees space on its own. Retry in a few minutes.',
   dockerfile: 'A step in the project’s Dockerfile did not finish.',
   git: 'The build could not read the project’s repository. Its access may have expired.',
-  tunnel: 'The sandbox could not reach Kortix while it was being built.',
+  tunnel: 'The sandbox could not reach Orgentics while it was being built.',
   provider: 'The sandbox provider refused the build. This is usually temporary.',
   timeout: 'The build ran past its time limit and was stopped.',
   runtime: 'The build finished, but without the agent it needs to run.',

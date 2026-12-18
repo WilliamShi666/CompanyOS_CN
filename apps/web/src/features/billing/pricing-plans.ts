@@ -66,7 +66,7 @@ export const PRICING_PLANS: PricingPlan[] = [
     name: 'Free trial',
     price: '$0',
     unit: 'for 7 days',
-    note: 'Try Kortix for 7 days. A card is required.',
+    note: 'Try Orgentics for 7 days. A card is required.',
     features: [
       '500 credits for 7 days',
       'No charge today. Then $50 a month on Credits',

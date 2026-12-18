@@ -344,16 +344,16 @@ function SessionSourcePill({
     <SourcePill
       mark={<KortixLogo size={12} color={logoColor} />}
       sheetMark={<KortixLogo size={22} color={logoColor} />}
-      source="Kortix"
+      source="Orgentics"
       sender={author.agent || name}
       title={name}
       subtitle={
         author.agent
           ? t('session.turn.sessionSentBy', {
-              defaultValue: 'Kortix session · sent by {{agent}}',
+              defaultValue: 'Orgentics session · sent by {{agent}}',
               agent: author.agent,
             })
-          : t('session.turn.sessionSourceSubtitle', 'Kortix session')
+          : t('session.turn.sessionSourceSubtitle', 'Orgentics session')
       }
       rows={[
         { label: t('session.turn.agent', 'Agent'), value: author.agent },

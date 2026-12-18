@@ -38,7 +38,7 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
       title: entry.title,
       description: entry.description,
       url,
-      siteName: 'Kortix',
+      siteName: 'Orgentics',
       publishedTime: entry.date,
       modifiedTime: entry.updated ?? entry.date,
       authors: [author.name],
@@ -123,7 +123,7 @@ export default async function BlogPostPage(props: PageProps) {
         author: { '@type': 'Person', name: author.name },
         publisher: {
           '@type': 'Organization',
-          name: 'Kortix',
+          name: 'Orgentics',
           logo: { '@type': 'ImageObject', url: `${siteMetadata.url}/favicon.svg` },
         },
         image: entry.cover ? `${siteMetadata.url}${entry.cover}` : `${siteMetadata.url}/banner.png`,

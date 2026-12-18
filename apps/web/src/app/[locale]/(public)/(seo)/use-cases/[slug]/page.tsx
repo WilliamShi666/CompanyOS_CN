@@ -99,7 +99,7 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
       title: data.title,
       description,
       url,
-      siteName: 'Kortix',
+      siteName: 'Orgentics',
       publishedTime: data.date,
       modifiedTime: data.date,
       authors: [author.name],
@@ -151,7 +151,7 @@ export default async function UseCasePage(props: PageProps) {
         author: { '@type': 'Person', name: author.name },
         publisher: {
           '@type': 'Organization',
-          name: 'Kortix',
+          name: 'Orgentics',
           logo: { '@type': 'ImageObject', url: `${siteMetadata.url}/favicon.svg` },
         },
         image: data.cover ? `${siteMetadata.url}${data.cover}` : `${siteMetadata.url}/banner.png`,

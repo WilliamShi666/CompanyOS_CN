@@ -58,14 +58,14 @@ function SessionAuthorLabel({ author }: { author: Extract<SessionMessageAuthor, 
   return (
     <SourcePill
       mark={<KortixLogo variant="icon" size={12} className="shrink-0" />}
-      source="Kortix"
+      source="Orgentics"
       sender={author.agent || sessionName}
       // A `ses_…` id is ~30 mono characters: the default card truncates it.
       cardClassName={author.session_id ? 'w-96' : undefined}
       card={
         <SourceCard
           mark={<KortixLogo variant="icon" size={14} className="shrink-0" />}
-          title="Kortix"
+          title="Orgentics"
           rows={[
             {
               label: tI18nComplete('text6959b4159575'),

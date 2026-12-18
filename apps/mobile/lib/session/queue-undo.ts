@@ -126,7 +126,7 @@ export function queueRowCaption(
   return prompt.delivery === 'steer' ? qtr(t, 'session.queue.readAtNextStep', 'Read at next step') : null;
 }
 
-const DISCONNECTED_REASON = 'This session lost its connection to Kortix. Start a new session to continue.';
+const DISCONNECTED_REASON = 'This session lost its connection to Orgentics. Start a new session to continue.';
 
 /** The queue row's action: "Try again" re-runs a row the server failed (the
  *  thread's "Not sent · Try again"), "Send now" sends a waiting one next. */

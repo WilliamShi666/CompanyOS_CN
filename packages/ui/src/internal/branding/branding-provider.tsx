@@ -253,9 +253,11 @@ function BrandingDocumentEffect({ branding }: { branding: AccountBranding | null
     if (typeof document === 'undefined' || !appName) return;
     const rewrite = () => {
       const current = document.title;
-      if (!current.includes('Kortix')) return;
+      if (!/\b(?:Orgentics|Kortix)\b/.test(current)) return;
       const next =
-        current === siteMetadata.title ? appName : current.replace(/\bKortix(?: CompanyOS)?\b/g, appName);
+        current === siteMetadata.title
+          ? appName
+          : current.replace(/\b(?:Orgentics|Kortix(?: CompanyOS)?)\b/g, appName);
       if (next !== current) document.title = next;
     };
     rewrite();

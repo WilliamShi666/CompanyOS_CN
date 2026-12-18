@@ -28,7 +28,7 @@ export const REMAINING_UI_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   "New connector event": 'text85a6c98e5584',
   "Search connector events": 'text165d9237c163',
   "No connector events yet": 'texta9caf7909165',
-  "Have an agent run when one of your Kortix Apps emits an event.": 'text451ef98453d2',
+  "Have an agent run when one of your Orgentics Apps emits an event.": 'text451ef98453d2',
   "App event": 'text5441e7146193',
   "New App event": 'text064694999e1f',
   "Search App events": 'text1934aa0740bb',
@@ -233,8 +233,8 @@ export const REMAINING_UI_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   Errors: 'textcb702378f315',
   Europe: 'texte595f45dc6c9',
   'Every action, human or agent, is written down — on every plan.': 'text02d887f458d5',
-  'Every Kortix release, straight from the source.': 'text526c3dafbee8',
-  'Every Kortix release, straight from the source. New features, fixes, and improvements — versioned and dated.':
+  'Every Orgentics release, straight from the source.': 'text526c3dafbee8',
+  'Every Orgentics release, straight from the source. New features, fixes, and improvements — versioned and dated.':
     'text3efe2d7294ba',
   'Every member of this workspace': 'text7b9908a3c44a',
   'Every member of this workspace.': 'text78fc0a25db23',
@@ -310,11 +310,11 @@ export const REMAINING_UI_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   'Kortix — Presentations': 'textd84b8be91e7b',
   'Kortix API documentation': 'text7b3c138b383d',
   'Kortix API health': 'text6170d1002071',
-  'Kortix Changelog': 'text1e2baba1cb9b',
+  'Orgentics Changelog': 'text1e2baba1cb9b',
   'Kortix Gateway': 'text88099e99f545',
   'Kortix OpenAPI document': 'texte84ccb2c62c8',
   'Kortix Public Content': 'textcc9a80a16e3c',
-  'Kortix API': 'textae145ed161d9',
+  'Orgentics API': 'textae145ed161d9',
   'Kortix permissions': 'text8f12a6e05e6d',
   'kortix-ai/kortix · since Mon': 'textc4736485c745',
   Latency: 'texte0e7d293043c',
@@ -492,7 +492,7 @@ export const REMAINING_UI_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
     'texte2cc5cc46d8e',
   'Start a session anywhere and pick up where you left off.': 'text3c481db9e3e6',
   'start an agent session': 'textf4d3cad9353c',
-  'Steps and thinking stream live while Kortix works': 'text9014b90b5360',
+  'Steps and thinking stream live while Orgentics works': 'text9014b90b5360',
   'Steps and thinking stream live while Kortix works.': 'textdf4e2990214a',
   Stopped: 'text1a4f630ac1b6',
   'Store encrypted values and control where each value can be used.': 'text6bae6cd973f1',
@@ -818,7 +818,7 @@ export const REMAINING_UI_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   'The newest provisioning failures, with the class the API assigned them.': 'text9bd290d1b0ce',
   'The production support entrypoint. Every number below is live — the overview polls every 15 seconds.':
     'text211be77ddd51',
-  'The recipe for the machine a session runs on, and the record of every time Kortix prepared one.':
+  'The recipe for the machine a session runs on, and the record of every time Orgentics prepared one.':
     'text2c063e7ab5f6',
   'The repository this workspace runs from, and who can reach it.': 'texte0d7209f4c07',
   'The same numbers the charts below encode as colour, as text.': 'text7055405b8f29',

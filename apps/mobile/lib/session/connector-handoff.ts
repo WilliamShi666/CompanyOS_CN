@@ -126,7 +126,7 @@ export function connectorHandoffCopy(
 ): { title: string; body: string; action: string } {
   return {
     title: projectName ? `Connect ${providerLabel} to ${projectName}` : `Connect ${providerLabel}`,
-    body: `You sign in on ${providerLabel} in the browser, then come back to this chat. Kortix never sees your password.`,
+    body: `You sign in on ${providerLabel} in the browser, then come back to this chat. Orgentics never sees your password.`,
     action: `Continue to ${providerLabel}`,
   };
 }

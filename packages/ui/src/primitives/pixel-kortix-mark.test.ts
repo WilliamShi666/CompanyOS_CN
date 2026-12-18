@@ -11,15 +11,11 @@ describe('pixel Kortix mark', () => {
     }
   });
 
-  // The Kortix symbol is symmetric on both axes. A typo in one cell breaks
-  // that, and it is invisible in review because the rows are just strings.
-  test('mirrors left to right', () => {
-    for (const row of PIXEL_KORTIX_ROWS) {
-      expect<string>(row).toBe([...row].reverse().join(''));
-    }
-  });
-
-  test('mirrors top to bottom', () => {
-    expect([...PIXEL_KORTIX_ROWS].reverse()).toEqual([...PIXEL_KORTIX_ROWS]);
+  // The Orgentics Taiji symbol is 180-degree rotationally symmetric. A typo in
+  // one cell breaks that, and it is invisible in review because the rows are
+  // just strings.
+  test('is 180-degree rotationally symmetric', () => {
+    const rotated = [...PIXEL_KORTIX_ROWS].reverse().map((row) => [...row].reverse().join(''));
+    expect(rotated).toEqual([...PIXEL_KORTIX_ROWS]);
   });
 });

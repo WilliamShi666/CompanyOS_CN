@@ -26,7 +26,25 @@ const EXEMPT_UNTRANSLATED_NAMESPACE_RE =
 
 // Exact technical/brand/acronym/placeholder UI tokens allowed to stay identical to English.
 const ALLOWED_IDENTICAL_VALUES = new Set([
-  // Kortix & partner brands / product names
+  // Orgentics & Kortix & partner brands / product names
+  'Orgentics',
+  'My Orgentics',
+  'Orgentics Cloud',
+  'Orgentics Computer',
+  'Orgentics Capture',
+  'Orgentics Capture API',
+  'Orgentics Vault',
+  'Orgentics Toolbox',
+  'Orgentics Agent',
+  'Orgentics Agentic Payments',
+  'Orgentics AI',
+  'Particle Mark — Orgentics',
+  'Orgentics — {value0}',
+  'Orgentics {mode}: {step}',
+  'Orgentics :',
+  '@Orgentics',
+  'WilliamShi666/Orgentics',
+  'github.com/WilliamShi666/Orgentics',
   'Kortix',
   'My Kortix',
   'Kortix Cloud',

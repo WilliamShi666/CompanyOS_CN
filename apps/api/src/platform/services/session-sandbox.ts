@@ -310,7 +310,7 @@ function myKortixServiceAccount(opts: { accountId: string; projectId: string }):
     accountId: opts.accountId,
     projectId: opts.projectId,
     agentName: MY_KORTIX_AGENT_NAME,
-    displayName: 'My Kortix',
+    displayName: 'My Orgentics',
   }).catch((err: unknown) => {
     logger.warn('[session-sandbox] failed to ensure the My Kortix service account', {
       projectId: opts.projectId,

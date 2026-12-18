@@ -46,7 +46,7 @@ const COPY = {
   title: 'Connect {app}',
   titleToProject: 'Connect {app} to {project}',
   connectedTitle: '{app} connected',
-  description: 'You sign in on {app} in a new window. Kortix never sees your password.',
+  description: 'You sign in on {app} in a new window. Orgentics never sees your password.',
   connectedDescription: 'The agent can use {app} now and continues on its own.',
   waiting: 'Finish signing in to {app} in the window that opened.',
   connectedAs: 'Connected as {account}',

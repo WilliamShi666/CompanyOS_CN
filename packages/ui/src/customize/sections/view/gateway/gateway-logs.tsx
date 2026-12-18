@@ -614,9 +614,9 @@ const LogRow = memo(
 function billedByLabel(billingMode: string | null, provider: string): string {
   switch (billingMode) {
     case 'credits':
-      return 'Kortix credits';
+      return 'Orgentics credits';
     case 'platform-fee':
-      return `your ${provider} key + Kortix fee`;
+      return `your ${provider} key + Orgentics fee`;
     case 'none':
       return `your ${provider} key`;
     default:

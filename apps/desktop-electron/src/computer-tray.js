@@ -422,10 +422,10 @@ function setupComputer(deps) {
     open: () => deps.openMainWindow(),
     pause: () => void pause().then(reportFailure('computer.tray.actionPause')),
     resume: () => void resume().then(reportFailure('computer.tray.actionResume')),
-    setMode: (mode) => void setAccess({ mode }).catch((e) => dialog.showErrorBox('Kortix', String(e))),
-    revoke: () => void setAccess({ revoke: true }).catch((e) => dialog.showErrorBox('Kortix', String(e))),
-    toggleKeepAwake: () => void setAccess({ keepAwake: !status?.access?.keepAwake }).catch((e) => dialog.showErrorBox('Kortix', String(e))),
-    logs: () => void openLogs().catch((e) => dialog.showErrorBox('Kortix', String(e))),
+    setMode: (mode) => void setAccess({ mode }).catch((e) => dialog.showErrorBox('Orgentics', String(e))),
+    revoke: () => void setAccess({ revoke: true }).catch((e) => dialog.showErrorBox('Orgentics', String(e))),
+    toggleKeepAwake: () => void setAccess({ keepAwake: !status?.access?.keepAwake }).catch((e) => dialog.showErrorBox('Orgentics', String(e))),
+    logs: () => void openLogs().catch((e) => dialog.showErrorBox('Orgentics', String(e))),
     toggleLogin: () => {
       const next = !app.getLoginItemSettings().openAtLogin;
       app.setLoginItemSettings({ openAtLogin: next });
@@ -498,7 +498,7 @@ function setupComputer(deps) {
       if (process.platform !== 'darwin') tray.on('click', actions.open);
     }
     lastTraySignature = signature;
-    tray.setToolTip(`Kortix — ${computer.statusLabel(status, locale)}`);
+    tray.setToolTip(`Orgentics — ${computer.statusLabel(status, locale)}`);
     tray.setContextMenu(
       Menu.buildFromTemplate(
         computer.trayMenuTemplate(

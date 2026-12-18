@@ -97,7 +97,7 @@ describe('public navigation zh localization', () => {
     expect(html).toContain('定价');
     expect(html).toContain('登录');
     expect(html).toContain('开始使用');
-    expect(html).toContain('aria-label="Kortix 首页"');
+    expect(html).toContain('aria-label="Orgentics 首页"');
     expect(html).toContain('aria-label="打开菜单"');
 
     // ProductMenu panels in Chinese with locked glossary terms
@@ -112,7 +112,7 @@ describe('public navigation zh localization', () => {
     expect(html).toContain('计算机');
     expect(html).toContain('模型');
     expect(html).toContain('合规性');
-    expect(html).toContain('Kortix 完全开源');
+    expect(html).toContain('Orgentics 完全开源');
     expect(html).toContain('在 GitHub 上查看');
 
     // Explicit LanguageSwitcher present in Navbar
@@ -120,7 +120,7 @@ describe('public navigation zh localization', () => {
     expect(html).toContain('中文');
 
     // No raw English leaks for localized nav items
-    expect(html).not.toContain('Kortix is open source');
+    expect(html).not.toContain('Orgentics is open source');
     expect(html).not.toContain('View on GitHub');
     expect(html).not.toContain('>Get started<');
   });
@@ -132,7 +132,7 @@ describe('public navigation zh localization', () => {
     expect(html).toContain('即刻开启，部署在我们的云端或你的基础设施中。');
     expect(html).toContain('免费开始');
     expect(html).toContain('联系销售');
-    expect(html).toContain('aria-label="Kortix 首页"');
+    expect(html).toContain('aria-label="Orgentics 首页"');
     expect(html).toContain('aria-label="页脚"');
 
     // Footer link sections

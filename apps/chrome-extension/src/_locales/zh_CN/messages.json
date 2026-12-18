@@ -1,14 +1,14 @@
 {
   "extName": {
-    "message": "Kortix",
+    "message": "Orgentics",
     "description": "Extension display name."
   },
   "extDescription": {
-    "message": "让 Kortix 智能体在你的注视下使用此浏览器。",
+    "message": "让 Orgentics 智能体在你的注视下使用此浏览器。",
     "description": "Extension description in manifest."
   },
   "cmdOpenKortix": {
-    "message": "打开 Kortix",
+    "message": "打开 Orgentics",
     "description": "Command description for opening the Kortix side panel."
   },
   "cmdStopAgents": {
@@ -16,7 +16,7 @@
     "description": "Command description for stopping all active agents in the browser."
   },
   "overlayLabelIdle": {
-    "message": "Kortix",
+    "message": "Orgentics",
     "description": "Cursor chip label when idle."
   },
   "overlayLabelTyping": {
@@ -28,7 +28,7 @@
     "description": "Cursor chip label while scrolling."
   },
   "overlayAriaLabel": {
-    "message": "Kortix",
+    "message": "Orgentics",
     "description": "ARIA label for the overlay control bar."
   },
   "overlayStop": {
@@ -40,7 +40,7 @@
     "description": "Overlay Stop button tooltip."
   },
   "overlayWorking": {
-    "message": "Kortix 正在运行",
+    "message": "Orgentics 正在运行",
     "description": "Overlay bar status while agent is active."
   },
   "overlayPaused": {
@@ -56,23 +56,23 @@
     "description": "Overlay resume button label."
   },
   "ctxMenuAskSelection": {
-    "message": "向 Kortix 询问选中内容",
+    "message": "向 Orgentics 询问选中内容",
     "description": "Context menu item for selected text."
   },
   "ctxMenuAskPage": {
-    "message": "向 Kortix 询问此页面",
+    "message": "向 Orgentics 询问此页面",
     "description": "Context menu item for the current page."
   },
   "actionTitleOnline": {
-    "message": "Kortix",
+    "message": "Orgentics",
     "description": "Toolbar icon tooltip when online."
   },
   "actionTitleOffline": {
-    "message": "Kortix（离线）",
+    "message": "Orgentics（离线）",
     "description": "Toolbar icon tooltip when offline."
   },
   "errSignInFirst": {
-    "message": "请先登录 Kortix。",
+    "message": "请先登录 Orgentics。",
     "description": "Error when API is called while signed out."
   },
   "errRequestFailed": {
@@ -83,11 +83,11 @@
     }
   },
   "errKortixNoAnswer": {
-    "message": "已登录，但 Kortix 未响应。请重试。",
+    "message": "已登录，但 Orgentics 未响应。请重试。",
     "description": "Error when control socket does not answer after sign-in."
   },
   "errNoSessionReturned": {
-    "message": "Kortix 未返回会话。",
+    "message": "Orgentics 未返回会话。",
     "description": "Error when panel-session fails to return tokenHash."
   },
   "errUnknownMessage": {
@@ -118,7 +118,7 @@
     }
   },
   "errHostNoChrome": {
-    "message": "$1 尚未启用 Kortix in Chrome。",
+    "message": "$1 尚未启用 Orgentics in Chrome。",
     "description": "Error when server returns 404 for chrome connections.",
     "placeholders": {
       "1": { "content": "$1", "example": "kortix.com" }
@@ -163,11 +163,11 @@
     "description": "Fallback display name for the browser."
   },
   "welcomeTitle": {
-    "message": "Kortix in Chrome",
+    "message": "Orgentics in Chrome",
     "description": "Welcome page title."
   },
   "welcomeHeading": {
-    "message": "让 Kortix 使用此浏览器",
+    "message": "让 Orgentics 使用此浏览器",
     "description": "Welcome start heading."
   },
   "welcomeLede": {
@@ -183,7 +183,7 @@
     "description": "Preview tab name Inbox."
   },
   "welcomePreviewGroup": {
-    "message": "Kortix · 查看我的收件箱",
+    "message": "Orgentics · 查看我的收件箱",
     "description": "Preview tab group title."
   },
   "welcomePreviewOrders": {
@@ -191,7 +191,7 @@
     "description": "Preview tab name Orders."
   },
   "welcomePreviewWorking": {
-    "message": "Kortix 正在运行",
+    "message": "Orgentics 正在运行",
     "description": "Preview bar text."
   },
   "welcomePreviewTakeOver": {
@@ -207,7 +207,7 @@
     "description": "Bullet 1 prefix."
   },
   "welcomePoint1Brand": {
-    "message": "Kortix",
+    "message": "Orgentics",
     "description": "Bullet 1 brand highlight."
   },
   "welcomePoint1Suffix": {
@@ -239,7 +239,7 @@
     "description": "Bullet 3 text."
   },
   "welcomeServerLabel": {
-    "message": "Kortix 服务器",
+    "message": "Orgentics 服务器",
     "description": "Server dropdown label on dev builds."
   },
   "welcomeApiUrlLabel": {
@@ -255,7 +255,7 @@
     "description": "Custom server option in dropdown."
   },
   "welcomeConnectBtn": {
-    "message": "连接到 Kortix",
+    "message": "连接到 Orgentics",
     "description": "Connect CTA button label."
   },
   "welcomeConnectingBtn": {
@@ -267,11 +267,11 @@
     "description": "Connect button state while completing OAuth."
   },
   "welcomeErrEnterApiUrl": {
-    "message": "请输入你的 Kortix 服务器 API URL。",
+    "message": "请输入你的 Orgentics 服务器 API URL。",
     "description": "Validation message when custom API URL is empty."
   },
   "welcomeSetupHeading": {
-    "message": "设置 Kortix in Chrome",
+    "message": "设置 Orgentics in Chrome",
     "description": "Welcome setup step heading."
   },
   "welcomeSetupLede": {
@@ -335,7 +335,7 @@
     "description": "Welcome done heading."
   },
   "welcomeDoneLedeSuffix": {
-    "message": " 现已显示在 Kortix 中。你可以让任意会话使用它，例如：",
+    "message": " 现已显示在 Orgentics 中。你可以让任意会话使用它，例如：",
     "description": "Welcome done lede after browser name."
   },
   "welcomeDoneExample": {
@@ -343,7 +343,7 @@
     "description": "Welcome done example prompt."
   },
   "welcomeDoneStep1Before": {
-    "message": "点击工具栏中的 Kortix 图标打开侧边栏，或按 ",
+    "message": "点击工具栏中的 Orgentics 图标打开侧边栏，或按 ",
     "description": "Welcome done step 1 before shortcut."
   },
   "welcomeDoneStep1After": {
@@ -355,7 +355,7 @@
     "description": "Welcome done step 2 before settings path."
   },
   "welcomeDoneStep2Bold": {
-    "message": "设置 → Kortix in Chrome",
+    "message": "设置 → Orgentics in Chrome",
     "description": "Welcome done step 2 bold settings path."
   },
   "welcomeDoneStep2After": {
@@ -363,11 +363,11 @@
     "description": "Welcome done step 2 ending punctuation."
   },
   "welcomeDoneOpenBtn": {
-    "message": "打开 Kortix in Chrome 设置",
+    "message": "打开 Orgentics in Chrome 设置",
     "description": "Welcome done CTA button."
   },
   "optionsTitle": {
-    "message": "Kortix in Chrome 设置",
+    "message": "Orgentics in Chrome 设置",
     "description": "Options page title and H1."
   },
   "optionsConnectPrompt": {
@@ -387,7 +387,7 @@
     "description": "Browser status: Offline."
   },
   "optionsManageInKortix": {
-    "message": "在 Kortix 中管理",
+    "message": "在 Orgentics 中管理",
     "description": "Link to manage browser in Kortix web app."
   },
   "optionsSectionPermissions": {
@@ -395,7 +395,7 @@
     "description": "Options permissions section heading."
   },
   "optionsAccessDesc": {
-    "message": "允许 Kortix 智能体在此浏览器中执行的操作。",
+    "message": "允许 Orgentics 智能体在此浏览器中执行的操作。",
     "description": "Options access description."
   },
   "optionsTabsDesc": {
@@ -431,7 +431,7 @@
     "description": "Account email label."
   },
   "optionsSignOutLabel": {
-    "message": "在此浏览器中退出登录 Kortix",
+    "message": "在此浏览器中退出登录 Orgentics",
     "description": "Sign out row label."
   },
   "optionsSignOut": {
@@ -443,7 +443,7 @@
     "description": "Disconnect row title."
   },
   "optionsDisconnectDesc": {
-    "message": "从你的 Kortix 账号中移除此浏览器。智能体将立即失去访问权限。",
+    "message": "从你的 Orgentics 账号中移除此浏览器。智能体将立即失去访问权限。",
     "description": "Disconnect row description."
   },
   "optionsCancel": {
@@ -455,7 +455,7 @@
     "description": "Confirm disconnect button."
   },
   "sidepanelOutDesc": {
-    "message": "连接此浏览器，让 Kortix 智能体在你的注视下使用它。",
+    "message": "连接此浏览器，让 Orgentics 智能体在你的注视下使用它。",
     "description": "Side panel signed-out description."
   },
   "sidepanelNewChat": {
@@ -463,7 +463,7 @@
     "description": "Side panel new chat button label."
   },
   "sidepanelOpenInKortix": {
-    "message": "在 Kortix 中打开",
+    "message": "在 Orgentics 中打开",
     "description": "Side panel Open in Kortix button."
   },
   "sidepanelMore": {
@@ -517,15 +517,15 @@
     }
   },
   "consentTitle": {
-    "message": "允许 Kortix",
+    "message": "允许 Orgentics",
     "description": "Consent dialog window title."
   },
   "consentHeadingDefault": {
-    "message": "允许 Kortix 使用此浏览器吗？",
+    "message": "允许 Orgentics 使用此浏览器吗？",
     "description": "Consent dialog fallback heading."
   },
   "consentHeadingChrome": {
-    "message": "允许 Kortix 使用 $1 吗？",
+    "message": "允许 Orgentics 使用 $1 吗？",
     "description": "Consent dialog heading with browser name.",
     "placeholders": {
       "1": { "content": "$1", "example": "My Chrome" }
@@ -540,7 +540,7 @@
     }
   },
   "consentExplain": {
-    "message": "它可以在 Kortix 标签页组中打开标签页、读取页面、点击和输入。你可以随时停止。",
+    "message": "它可以在 Orgentics 标签页组中打开标签页、读取页面、点击和输入。你可以随时停止。",
     "description": "Consent dialog capability explanation."
   },
   "consentDeny": {

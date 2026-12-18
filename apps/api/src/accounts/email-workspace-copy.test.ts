@@ -15,10 +15,10 @@ describe('workspace emails', () => {
       inviteId: '00000000-0000-4000-8000-000000000001',
       role: 'manager',
     });
-    expect(out.text).toContain('owner@example.test invited you to join the Synthetic Workspace workspace on Kortix.');
+    expect(out.text).toContain('owner@example.test invited you to join the Synthetic Workspace workspace on Orgentics.');
     expect(out.text).toContain('Role: Manager');
     expect(out.text).toContain('it will appear in your workspaces.');
-    expect(out.subject).toBe('You\'re invited to join "Synthetic Workspace" on Kortix');
+    expect(out.subject).toBe('You\'re invited to join "Synthetic Workspace" on Orgentics');
     for (const body of [out.text, out.html]) {
       expect(body).not.toMatch(/\bteam\b|\baccounts list\b|\bproject\b/i);
     }
@@ -33,7 +33,7 @@ describe('workspace emails', () => {
       role: 'member',
       projectName: 'Synthetic Workspace',
     });
-    expect(out.text).toContain('invited you to join the Synthetic Workspace workspace on Kortix.');
+    expect(out.text).toContain('invited you to join the Synthetic Workspace workspace on Orgentics.');
     expect(out.text).toContain('Role: Member');
     expect(out.text).not.toMatch(/\bproject\b/i);
   });
@@ -58,7 +58,7 @@ describe('workspace emails', () => {
       requesterEmail: 'requester@example.test',
       reviewUrl: 'https://app.example.test/review',
     });
-    expect(out.text).toContain('requested access to a Kortix workspace.');
+    expect(out.text).toContain('requested access to an Orgentics workspace.');
     expect(out.text).toContain('Workspace admins and managers can approve or decline this in Workspace settings → Members.');
     expect(out.text).not.toMatch(/\bproject\b/i);
   });

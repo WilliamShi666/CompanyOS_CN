@@ -108,21 +108,21 @@
     "dontHaveAccount": "还没账号？",
     "tapToContinue": "点击继续",
     "drawer": {
-      "defaultTitle": "欢迎使用 Kortix CompanyOS",
-      "defaultMessage": "开源的 CompanyOS。",
-      "signInToChat": "欢迎使用 Kortix CompanyOS",
-      "signInToChatMessage": "开源的 CompanyOS。",
-      "signUpUnlock": "欢迎使用 Kortix CompanyOS",
-      "signUpUnlockMessage": "开源的 CompanyOS。",
-      "welcomeBack": "欢迎使用 Kortix CompanyOS",
-      "welcomeBackMessage": "开源的 CompanyOS。",
+      "defaultTitle": "欢迎使用 Orgentics",
+      "defaultMessage": "开源的企业级 AI 操作系统。",
+      "signInToChat": "欢迎使用 Orgentics",
+      "signInToChatMessage": "开源的企业级 AI 操作系统。",
+      "signUpUnlock": "欢迎使用 Orgentics",
+      "signUpUnlockMessage": "开源的企业级 AI 操作系统。",
+      "welcomeBack": "欢迎使用 Orgentics",
+      "welcomeBackMessage": "开源的企业级 AI 操作系统。",
       "signUpToContinue": "注册以继续",
       "signUpToContinueMessage": "请注册或登录以创建和选择智能体、连接应用等更多功能"
     },
     "guest": {
       "label": "访客",
       "title": "无需账号\n即可浏览",
-      "description": "免注册体验 Kortix 部分功能！",
+      "description": "免注册体验 Orgentics 部分功能！",
       "continue": "以访客身份继续",
       "signUp": "去注册",
       "agreement": "继续即表示你同意我们的",
@@ -140,7 +140,7 @@
     "resetFailed": "发送失败，请重试",
     "passwordsDontMatch": "密码不匹配",
     "passwordTooShort": "密码至少需要8个字符",
-    "welcomeTitle": "雇用 Kortix 来",
+    "welcomeTitle": "雇用 Orgentics 来",
     "rotatingPhrases": {
       "presentations": "做演示",
       "writing": "写作",
@@ -233,12 +233,12 @@
     "useEmailCode": "使用邮箱验证码",
     "deployment": {
       "title": "自托管实例",
-      "savedReopen": "已保存。请关闭并重新打开 Kortix 以连接。",
+      "savedReopen": "已保存。请关闭并重新打开 Orgentics 以连接。",
       "instanceUrl": "实例地址",
       "connecting": "正在连接…",
       "connect": "连接",
       "switching": "正在切换…",
-      "useCloud": "使用 Kortix Cloud"
+      "useCloud": "使用 Orgentics 云端"
     },
     "couldNotSendLink": "无法发送登录链接。",
     "newLinkSent": "已发送新链接。",
@@ -248,12 +248,12 @@
     "useEmailLink": "使用邮箱链接登录"
   },
   "onboarding": {
-    "welcome": "看看Kortix能做什么",
+    "welcome": "看看Orgentics能做什么",
     "welcomeSubtitle": "您的AI助手会采取行动",
     "skip": "跳过",
     "next": "下一步",
     "getStarted": "开始使用",
-    "kortixComputer": "Kortix Computer",
+    "kortixComputer": "Orgentics Computer",
     "ready": "就绪",
     "examples": {
       "presentations": {
@@ -375,8 +375,8 @@
   },
   "chat": {
     "newChat": "新对话",
-    "placeholder": "给 Kortix 一个任务...",
-    "inputPlaceholder": "向 Kortix 提问任何问题...",
+    "placeholder": "给 Orgentics 一个任务...",
+    "inputPlaceholder": "向 Orgentics 提问任何问题...",
     "recording": "录音中...",
     "cancelRecording": "取消录音",
     "stopRecording": "停止录音",
@@ -389,7 +389,7 @@
     "rateThisResult": "评价此结果",
     "feedbackHelpsImprove": "您的反馈帮助我们改进",
     "additionalFeedbackOptional": "附加反馈（可选）",
-    "helpKortixImprove": "帮助 Kortix 通过我的反馈改进",
+    "helpKortixImprove": "帮助 Orgentics 通过我的反馈改进",
     "submit": "提交",
     "submitting": "提交中...",
     "suggestedFollowUps": "建议的后续问题",
@@ -404,7 +404,7 @@
     "newWorker": "新建智能体",
     "myWorkers": "我的智能体",
     "searchAgents": "搜索智能体",
-    "defaultAgent": "Kortix",
+    "defaultAgent": "Orgentics",
     "defaultDescription": "适用于所有任务的通用 AI",
     "superWorker": "超级智能体",
     "coder": "代码助手",
@@ -613,8 +613,8 @@
   "billing": {
     "loadingPaywall": "加载套餐中...",
     "checkoutUnavailable": "移动端结账不可用",
-    "checkoutUnavailableMessage": "要订阅套餐，请在网页上访问 kortix.com。",
-    "goToWeb": "前往 kortix.com",
+    "checkoutUnavailableMessage": "要订阅套餐，请在网页上访问 orgentics.ai。",
+    "goToWeb": "前往 orgentics.ai",
     "billingStatus": "账单状态",
     "loading": "加载账单信息中...",
     "error": "加载账单信息失败",
@@ -642,8 +642,8 @@
     "choosePackageBoost": "选择一个包来提升你的积分余额",
     "title": "账单",
     "cancelsOn": "取消日期",
-    "manageOnWeb": "在 kortix.com 管理",
-    "openWebFailed": "无法打开 kortix.com，请重试。",
+    "manageOnWeb": "在 orgentics.ai 管理",
+    "openWebFailed": "无法打开 orgentics.ai，请重试。",
     "planName": "{{plan}} 套餐",
     "credits": "积分",
     "plan": "套餐"
@@ -668,12 +668,12 @@
   "beta": {
     "title": "测试功能",
     "webSupportTitle": "网页版完全支持",
-    "webSupportDescription": "可在 Kortix.com 使用。即将登陆移动端—移动端仍在开发中。",
-    "visitKortix": "访问 Kortix.com",
+    "webSupportDescription": "可在 orgentics.ai 使用。即将登陆移动端—移动端仍在开发中。",
+    "visitKortix": "访问 orgentics.ai",
     "advancedFeatures": "高级功能",
     "mobileBeta": "移动端测试版",
     "pleaseNote": "注意事项",
-    "mobileWarning": "移动端仍在开发中，可能存在问题。为了获得最佳体验，请使用 Kortix.com。"
+    "mobileWarning": "移动端仍在开发中，可能存在问题。为了获得最佳体验，请使用 orgentics.ai。"
   },
   "accountDeletion": {
     "title": "删除账户",
@@ -728,7 +728,7 @@
     "mode": "模式"
   },
   "placeholders": {
-    "default": "给 Kortix 一个任务...",
+    "default": "给 Orgentics 一个任务...",
     "search": "搜索...",
     "searchConversations": "搜索对话",
     "searchAgents": "搜索智能体",
@@ -1396,7 +1396,7 @@
     }
   },
   "upgrade": {
-    "creditsPlan": "Kortix 积分",
+    "creditsPlan": "Orgentics 积分",
     "pickAmount": "在网页上选择任意月度金额。不限成员数量，共用同一个积分池。",
     "includes": "包含",
     "notNow": "以后再说",
@@ -1459,8 +1459,8 @@
   },
   "updateRequired": {
     "title": "需要更新",
-    "body": "此版本的 Kortix 已不再受支持。请更新应用以继续使用。",
-    "bodyNoStore": "此版本的 Kortix 已不再受支持。请从 App Store 或 Google Play 更新应用以继续使用。",
+    "body": "此版本的 Orgentics 已不再受支持。请更新应用以继续使用。",
+    "bodyNoStore": "此版本的 Orgentics 已不再受支持。请从 App Store 或 Google Play 更新应用以继续使用。",
     "button": "更新"
   },
   "invites": {
@@ -1536,9 +1536,9 @@
     "create": "创建工作区",
     "newWorkspace": "新建工作区",
     "createTitle": "创建工作区",
-    "createBody": "工作区是你的公司使用 Kortix 工作的地方：成员、智能体以及他们创建的一切。",
+    "createBody": "工作区是你的公司使用 Orgentics 工作的地方：成员、智能体以及他们创建的一切。",
     "createOnWebTitle": "在网页上创建工作区",
-    "createOnWebLine": "工作区在 kortix.com 上创建。",
+    "createOnWebLine": "工作区在 orgentics.ai 上创建。",
     "invitedHint": "收到邀请了吗？打开邮件中的邀请链接，或请管理员邀请 {{email}}。",
     "yours": "你的工作区",
     "openNamed": "打开 {{workspace}}",
@@ -1572,7 +1572,7 @@
     "billingAndMembers": "账单和成员",
     "access": "工作区访问",
     "management": "管理",
-    "onWeb": "在 kortix.com 上",
+    "onWeb": "在 orgentics.ai 上",
     "members": "成员",
     "git": "Git",
     "auditLog": "审计日志",
@@ -1586,7 +1586,7 @@
     "startFailure": {
       "sessionTitle": "你的会话已结束",
       "sessionBody": "请重新登录以继续。",
-      "unreachableTitle": "无法连接到 Kortix",
+      "unreachableTitle": "无法连接到 Orgentics",
       "unreachableBody": "请检查网络连接，然后重试。",
       "serverTitle": "无法打开你的工作区",
       "serverBody": "请重试，或打开其他工作区。",
@@ -1600,7 +1600,7 @@
     "setUp": "去设置",
     "archiveAction": "归档",
     "heardFrom": {
-      "title": "你是从哪里了解到 Kortix 的？",
+      "title": "你是从哪里了解到 Orgentics 的？",
       "google_search": "Google 搜索",
       "ai_assistant": "AI 助手",
       "friend_or_colleague": "朋友或同事",
@@ -1736,7 +1736,7 @@
     "saveFailed": "无法保存听写内容，你的录音已保留。",
     "didntCatch": "没有听清。",
     "stopped": "听写已停止，请重试。",
-    "micUnavailable": "Kortix 无法使用麦克风",
+    "micUnavailable": "Orgentics 无法使用麦克风",
     "micPermissionHint": "请在“设置”中允许使用麦克风以进行语音听写。",
     "micInUse": "麦克风正被其他应用占用。"
   },
@@ -2274,7 +2274,7 @@
         "governed_manifest": "更改智能体可自行执行或启动的内容",
         "grant_change": "更改智能体被允许执行的操作",
         "secret_found": "包含密码或密钥",
-        "scan_incomplete": "Kortix 未能完成安全检查",
+        "scan_incomplete": "Orgentics 未能完成安全检查",
         "steers_agent": "更改智能体的指令",
         "runs_code": "更改会运行的代码",
         "config": "更改配置",
@@ -2283,7 +2283,7 @@
         "deletes_files_other": "删除 {{count}} 个文件",
         "large_one": "大型更改：{{count}} 个文件",
         "large_other": "大型更改：{{count}} 个文件",
-        "unknown_type": "包含 Kortix 不评级的文件类型"
+        "unknown_type": "包含 Orgentics 不评级的文件类型"
       },
       "blocked": {
         "conflict_one": "与较新的更改编辑了相同的文件",
@@ -2293,7 +2293,7 @@
       }
     },
     "undo": "撤销",
-    "reopenFailed": "Kortix 无法重新打开此更改。它仍处于已忽略状态。",
+    "reopenFailed": "Orgentics 无法重新打开此更改。它仍处于已忽略状态。",
     "actionFailed": "操作未完成。没有任何更改。",
     "mergeError": {
       "conflict_one": "此更改与较新的更改编辑了相同的文件。未合并任何内容。",
@@ -2307,11 +2307,11 @@
       "headGone": "智能体的此更改副本已不存在。未合并任何内容。",
       "secret": "此更改包含密码或密钥。未合并任何内容。",
       "manifestInvalid": "此更改会破坏 kortix.yaml。未合并任何内容。",
-      "governanceUnverified": "Kortix 无法检查此更改允许智能体做什么。未合并任何内容。",
+      "governanceUnverified": "Orgentics 无法检查此更改允许智能体做什么。未合并任何内容。",
       "selfMerge": "智能体不能合并自己的更改。未合并任何内容。",
       "repoDisconnected": "工作区的仓库已断开连接。未合并任何内容。",
       "pushRejected": "仓库托管方拒绝了此更改。未合并任何内容。",
-      "gitUnavailable": "Kortix 无法连接到仓库。未合并任何内容。请重试。",
+      "gitUnavailable": "Orgentics 无法连接到仓库。未合并任何内容。请重试。",
       "failed": "合并失败。未合并任何内容。",
       "riskNotLow": "此更改已不再是低风险。未合并任何内容。",
       "forbidden": "你没有在此合并的权限。未合并任何内容。",
@@ -2366,7 +2366,7 @@
         "setByPerson": "由某人设置"
       },
       "riskRefused": {
-        "notRated": "Kortix 尚未评估此变更。请稍后重试。",
+        "notRated": "Orgentics 尚未评估此变更。请稍后重试。",
         "highReason": "此变更涉及密钥、权限或配置。无法降低其风险。",
         "notContent": "只有文档、表格或图片的变更才能降低风险。",
         "headMoved": "智能体更新了此变更。请重新打开。",
@@ -2520,7 +2520,7 @@
     "detailsGroup": "详细信息",
     "managementGroup": "管理",
     "workspaceAccess": "工作区访问权限",
-    "moreOnWeb": "在 kortix.com 上查看更多",
+    "moreOnWeb": "在 orgentics.ai 上查看更多",
     "name": "名称",
     "namePlaceholder": "工作区名称",
     "nameUpdated": "名称已更新",
@@ -2545,16 +2545,16 @@
     "alreadyCollaboratorDesc": "@{{username}} 已拥有此仓库的访问权限。",
     "acceptsOnGithubDesc": "@{{username}} 在 GitHub 上接受邀请后即可获得权限。",
     "unableToAddCollaborator": "无法添加协作者",
-    "kortixOwnsRepoHint": "此仓库归 Kortix 所有。添加 GitHub 用户作为协作者后，他们可直接通过 github.com 克隆、浏览和协作。",
+    "kortixOwnsRepoHint": "此仓库归 Orgentics 所有。添加 GitHub 用户作为协作者后，他们可直接通过 github.com 克隆、浏览和协作。",
     "canEdit": "可编辑",
     "canView": "可查看",
     "connectorsHandoffTitle": "在网页端中自定义",
-    "connectorsHandoffLine": "连接器需在 kortix.com 上设置。"
+    "connectorsHandoffLine": "连接器需在 orgentics.ai 上设置。"
   },
   "session": {
     "attach": {
       "cameraAccessOff": "相机权限已关闭",
-      "cameraAccessDesc": "请在“设置”中为 Kortix 开启相机权限以拍照。",
+      "cameraAccessDesc": "请在“设置”中为 Orgentics 开启相机权限以拍照。",
       "openSettings": "打开设置",
       "sources": {
         "camera": {
@@ -2579,8 +2579,8 @@
     "connectProvider": {
       "connectedToast": "模型提供商已连接",
       "title": "连接模型提供商",
-      "body": "在 kortix.com 上添加提供商，完成后将返回此处。",
-      "action": "前往 kortix.com"
+      "body": "在 orgentics.ai 上添加提供商，完成后将返回此处。",
+      "action": "前往 orgentics.ai"
     },
     "drawerRow": {
       "startedBy": "由 {{name}} 发起",
@@ -2667,7 +2667,7 @@
       "shared": "已共享",
       "automated": "自动运行",
       "couldNotLoad": "无法加载会话",
-      "kortixDidntRespond": "Kortix 未响应，你的会话数据是安全的。",
+      "kortixDidntRespond": "Orgentics 未响应，你的会话数据是安全的。",
       "noSessionsYet": "暂无会话",
       "reviewPendingA11y": "审批，{{count}} 项待处理",
       "needsYou": "待你处理",
@@ -2697,7 +2697,7 @@
       "notSent": "未发送",
       "paused": "已暂停",
       "readAtNextStep": "将在下一步读取",
-      "disconnectedReason": "此会话与 Kortix 断开连接，请发起新会话以继续。",
+      "disconnectedReason": "此会话与 Orgentics 断开连接，请发起新会话以继续。",
       "steerFallback": {
         "unsupported": "等待本轮完成。此会话暂不支持在执行中途插入消息。",
         "not_prompter": "等待本轮完成。本轮由其他成员发起。",
@@ -3058,8 +3058,8 @@
       "subject": "主题",
       "channel": "渠道",
       "untitledSession": "未命名会话",
-      "sessionSentBy": "Kortix 会话 · 由 {{agent}} 发送",
-      "sessionSourceSubtitle": "Kortix 会话",
+      "sessionSentBy": "Orgentics 会话 · 由 {{agent}} 发送",
+      "sessionSourceSubtitle": "Orgentics 会话",
       "agent": "智能体",
       "sessionId": "会话 ID",
       "openSession": "打开会话",

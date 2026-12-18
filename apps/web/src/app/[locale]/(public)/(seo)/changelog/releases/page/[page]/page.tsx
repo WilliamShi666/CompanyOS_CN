@@ -23,7 +23,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const url = `${CANONICAL_ORIGIN}${changelogPageHref(page ?? 1)}`;
   const tI18nComplete = await getTranslations('hardcodedUi.i18nComplete');
   const { description, alt } = localizeUiCatalog(
-    { description: 'Every Kortix release, straight from the source.', alt: 'Kortix Changelog' },
+    { description: 'Every Orgentics release, straight from the source.', alt: 'Orgentics Changelog' },
     tI18nComplete,
     REMAINING_UI_TRANSLATION_KEYS,
   );
@@ -31,10 +31,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title,
     description,
     openGraph: {
-      title: `Kortix ${title}`,
+      title: `Orgentics ${title}`,
       description,
       url,
-      siteName: 'Kortix',
+      siteName: 'Orgentics',
       type: 'website',
       images: [{ url: '/banner.png', width: 1200, height: 630, alt }],
     },

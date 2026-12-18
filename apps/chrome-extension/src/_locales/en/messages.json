@@ -1,14 +1,14 @@
 {
   "extName": {
-    "message": "Kortix",
+    "message": "Orgentics",
     "description": "Extension display name."
   },
   "extDescription": {
-    "message": "Let Kortix agents use this browser, with you watching.",
+    "message": "Let Orgentics agents use this browser, with you watching.",
     "description": "Extension description in manifest."
   },
   "cmdOpenKortix": {
-    "message": "Open Kortix",
+    "message": "Open Orgentics",
     "description": "Command description for opening the Kortix side panel."
   },
   "cmdStopAgents": {
@@ -16,7 +16,7 @@
     "description": "Command description for stopping all active agents in the browser."
   },
   "overlayLabelIdle": {
-    "message": "Kortix",
+    "message": "Orgentics",
     "description": "Cursor chip label when idle."
   },
   "overlayLabelTyping": {
@@ -28,7 +28,7 @@
     "description": "Cursor chip label while scrolling."
   },
   "overlayAriaLabel": {
-    "message": "Kortix",
+    "message": "Orgentics",
     "description": "ARIA label for the overlay control bar."
   },
   "overlayStop": {
@@ -40,7 +40,7 @@
     "description": "Overlay Stop button tooltip."
   },
   "overlayWorking": {
-    "message": "Kortix is working",
+    "message": "Orgentics is working",
     "description": "Overlay bar status while agent is active."
   },
   "overlayPaused": {
@@ -56,23 +56,23 @@
     "description": "Overlay resume button label."
   },
   "ctxMenuAskSelection": {
-    "message": "Ask Kortix about this selection",
+    "message": "Ask Orgentics about this selection",
     "description": "Context menu item for selected text."
   },
   "ctxMenuAskPage": {
-    "message": "Ask Kortix about this page",
+    "message": "Ask Orgentics about this page",
     "description": "Context menu item for the current page."
   },
   "actionTitleOnline": {
-    "message": "Kortix",
+    "message": "Orgentics",
     "description": "Toolbar icon tooltip when online."
   },
   "actionTitleOffline": {
-    "message": "Kortix (offline)",
+    "message": "Orgentics (offline)",
     "description": "Toolbar icon tooltip when offline."
   },
   "errSignInFirst": {
-    "message": "Sign in to Kortix first.",
+    "message": "Sign in to Orgentics first.",
     "description": "Error when API is called while signed out."
   },
   "errRequestFailed": {
@@ -83,11 +83,11 @@
     }
   },
   "errKortixNoAnswer": {
-    "message": "Signed in, but Kortix did not answer. Try again.",
+    "message": "Signed in, but Orgentics did not answer. Try again.",
     "description": "Error when control socket does not answer after sign-in."
   },
   "errNoSessionReturned": {
-    "message": "Kortix did not return a session.",
+    "message": "Orgentics did not return a session.",
     "description": "Error when panel-session fails to return tokenHash."
   },
   "errUnknownMessage": {
@@ -118,7 +118,7 @@
     }
   },
   "errHostNoChrome": {
-    "message": "$1 does not have Kortix in Chrome yet.",
+    "message": "$1 does not have Orgentics in Chrome yet.",
     "description": "Error when server returns 404 for chrome connections.",
     "placeholders": {
       "1": { "content": "$1", "example": "kortix.com" }
@@ -163,11 +163,11 @@
     "description": "Fallback display name for the browser."
   },
   "welcomeTitle": {
-    "message": "Kortix in Chrome",
+    "message": "Orgentics in Chrome",
     "description": "Welcome page title."
   },
   "welcomeHeading": {
-    "message": "Let Kortix use this browser",
+    "message": "Let Orgentics use this browser",
     "description": "Welcome start heading."
   },
   "welcomeLede": {
@@ -183,7 +183,7 @@
     "description": "Preview tab name Inbox."
   },
   "welcomePreviewGroup": {
-    "message": "Kortix · Review my inbox",
+    "message": "Orgentics · Review my inbox",
     "description": "Preview tab group title."
   },
   "welcomePreviewOrders": {
@@ -191,7 +191,7 @@
     "description": "Preview tab name Orders."
   },
   "welcomePreviewWorking": {
-    "message": "Kortix is working",
+    "message": "Orgentics is working",
     "description": "Preview bar text."
   },
   "welcomePreviewTakeOver": {
@@ -207,7 +207,7 @@
     "description": "Bullet 1 prefix."
   },
   "welcomePoint1Brand": {
-    "message": "Kortix",
+    "message": "Orgentics",
     "description": "Bullet 1 brand highlight."
   },
   "welcomePoint1Suffix": {
@@ -239,7 +239,7 @@
     "description": "Bullet 3 text."
   },
   "welcomeServerLabel": {
-    "message": "Kortix server",
+    "message": "Orgentics server",
     "description": "Server dropdown label on dev builds."
   },
   "welcomeApiUrlLabel": {
@@ -255,7 +255,7 @@
     "description": "Custom server option in dropdown."
   },
   "welcomeConnectBtn": {
-    "message": "Connect to Kortix",
+    "message": "Connect to Orgentics",
     "description": "Connect CTA button label."
   },
   "welcomeConnectingBtn": {
@@ -267,11 +267,11 @@
     "description": "Connect button state while completing OAuth."
   },
   "welcomeErrEnterApiUrl": {
-    "message": "Enter the API URL of your Kortix server.",
+    "message": "Enter the API URL of your Orgentics server.",
     "description": "Validation message when custom API URL is empty."
   },
   "welcomeSetupHeading": {
-    "message": "Set up Kortix in Chrome",
+    "message": "Set up Orgentics in Chrome",
     "description": "Welcome setup step heading."
   },
   "welcomeSetupLede": {
@@ -335,7 +335,7 @@
     "description": "Welcome done heading."
   },
   "welcomeDoneLedeSuffix": {
-    "message": " now appears in Kortix. Ask any session to use it, for example:",
+    "message": " now appears in Orgentics. Ask any session to use it, for example:",
     "description": "Welcome done lede after browser name."
   },
   "welcomeDoneExample": {
@@ -343,7 +343,7 @@
     "description": "Welcome done example prompt."
   },
   "welcomeDoneStep1Before": {
-    "message": "Open the side panel from the Kortix icon in the toolbar, or press ",
+    "message": "Open the side panel from the Orgentics icon in the toolbar, or press ",
     "description": "Welcome done step 1 before shortcut."
   },
   "welcomeDoneStep1After": {
@@ -355,7 +355,7 @@
     "description": "Welcome done step 2 before settings path."
   },
   "welcomeDoneStep2Bold": {
-    "message": "Settings → Kortix in Chrome",
+    "message": "Settings → Orgentics in Chrome",
     "description": "Welcome done step 2 bold settings path."
   },
   "welcomeDoneStep2After": {
@@ -363,11 +363,11 @@
     "description": "Welcome done step 2 ending punctuation."
   },
   "welcomeDoneOpenBtn": {
-    "message": "Open Kortix in Chrome settings",
+    "message": "Open Orgentics in Chrome settings",
     "description": "Welcome done CTA button."
   },
   "optionsTitle": {
-    "message": "Kortix in Chrome settings",
+    "message": "Orgentics in Chrome settings",
     "description": "Options page title and H1."
   },
   "optionsConnectPrompt": {
@@ -387,7 +387,7 @@
     "description": "Browser status: Offline."
   },
   "optionsManageInKortix": {
-    "message": "Manage in Kortix",
+    "message": "Manage in Orgentics",
     "description": "Link to manage browser in Kortix web app."
   },
   "optionsSectionPermissions": {
@@ -395,7 +395,7 @@
     "description": "Options permissions section heading."
   },
   "optionsAccessDesc": {
-    "message": "What Kortix agents may do in this browser.",
+    "message": "What Orgentics agents may do in this browser.",
     "description": "Options access description."
   },
   "optionsTabsDesc": {
@@ -431,7 +431,7 @@
     "description": "Account email label."
   },
   "optionsSignOutLabel": {
-    "message": "Sign out of Kortix in this browser",
+    "message": "Sign out of Orgentics in this browser",
     "description": "Sign out row label."
   },
   "optionsSignOut": {
@@ -443,7 +443,7 @@
     "description": "Disconnect row title."
   },
   "optionsDisconnectDesc": {
-    "message": "Removes it from your Kortix account. Agents lose access at once.",
+    "message": "Removes it from your Orgentics account. Agents lose access at once.",
     "description": "Disconnect row description."
   },
   "optionsCancel": {
@@ -455,7 +455,7 @@
     "description": "Confirm disconnect button."
   },
   "sidepanelOutDesc": {
-    "message": "Connect this browser so Kortix agents can use it, with you watching.",
+    "message": "Connect this browser so Orgentics agents can use it, with you watching.",
     "description": "Side panel signed-out description."
   },
   "sidepanelNewChat": {
@@ -463,7 +463,7 @@
     "description": "Side panel new chat button label."
   },
   "sidepanelOpenInKortix": {
-    "message": "Open in Kortix",
+    "message": "Open in Orgentics",
     "description": "Side panel Open in Kortix button."
   },
   "sidepanelMore": {
@@ -517,15 +517,15 @@
     }
   },
   "consentTitle": {
-    "message": "Allow Kortix",
+    "message": "Allow Orgentics",
     "description": "Consent dialog window title."
   },
   "consentHeadingDefault": {
-    "message": "Let Kortix use this browser?",
+    "message": "Let Orgentics use this browser?",
     "description": "Consent dialog fallback heading."
   },
   "consentHeadingChrome": {
-    "message": "Let Kortix use $1?",
+    "message": "Let Orgentics use $1?",
     "description": "Consent dialog heading with browser name.",
     "placeholders": {
       "1": { "content": "$1", "example": "My Chrome" }
@@ -540,7 +540,7 @@
     }
   },
   "consentExplain": {
-    "message": "It can open tabs in a Kortix tab group, read pages, click and type. You can stop it at any time.",
+    "message": "It can open tabs in an Orgentics tab group, read pages, click and type. You can stop it at any time.",
     "description": "Consent dialog capability explanation."
   },
   "consentDeny": {

@@ -64,7 +64,7 @@ const AREA_COPY: Record<string, { label: string; hint?: string; note?: string }>
     hint: 'Branches, change requests, and the review inbox.',
     note: 'Push also grants Files, Customize and Triggers edit, because a push rewrites them.',
   },
-  apps: { label: 'Apps', hint: 'Kortix Apps and what their public hostname serves.' },
+  apps: { label: 'Apps', hint: 'Orgentics Apps and what their public hostname serves.' },
   artifacts: { label: 'Artifacts', hint: 'Shared docs and pages. Edit includes public links.' },
   spend: { label: 'Spend & gateway', hint: 'Model spend, request logs, budgets and BYOK keys.' },
   members: { label: 'Members', hint: 'Who has access.' },

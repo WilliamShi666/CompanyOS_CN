@@ -111,14 +111,21 @@ export function SystemFaultView({
         <header className="fault-header">
           <svg
             className="fault-logo"
-            width="26"
-            height="22"
-            viewBox="0 0 30 25"
-            fill="white"
+            width="24"
+            height="24"
+            viewBox="0 0 100 100"
+            fill="none"
             xmlns="http://www.w3.org/2000/svg"
             aria-hidden="true"
           >
-            <path d="M25.56 24.92H29.83C29.83 19.63 26.94 15 22.62 12.46C26.94 9.91 29.83 5.29 29.83 0H25.56C25.56 5 21.89 9.19 17.07 10.17V0H12.8V10.17C7.95 9.2 4.3 5.02 4.3 0H0.04C0.04 5.29 2.93 9.91 7.25 12.46C2.93 15 0.04 19.63 0.04 24.92H4.3C4.3 19.9 7.95 15.71 12.8 14.75V24.92H17.07V14.75C21.91 15.71 25.56 19.9 25.56 24.92Z" />
+            <path
+              d="M7.63 23.46A50 50 0 0 1 99.94 47.58A31.42 31.42 0 0 0 70.23 33.59A26.05 26.05 0 0 0 24.96 57.19A22.06 22.06 0 0 1 7.63 23.46Z"
+              fill="white"
+            />
+            <path
+              d="M92.37 76.54A50 50 0 0 1 0.06 52.42A31.42 31.42 0 0 0 29.77 66.41A26.05 26.05 0 0 0 75.04 42.81A22.06 22.06 0 0 1 92.37 76.54Z"
+              fill="white"
+            />
           </svg>
           <h1 className="fault-title">
             {tI18nHardcoded.raw('autoComponentsCommonSystemFaultJsxTextSystemFault1e929d97')}

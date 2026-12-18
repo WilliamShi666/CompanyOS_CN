@@ -1,6 +1,6 @@
 /** Deterministic contracts enforced by public-content.test.ts. */
 export const SEO_COVERAGE_MANIFEST = {
-  canonicalOrigin: 'https://kortix.com',
+  canonicalOrigin: 'https://orgentics.ai',
   machineRoutes: ['/llms.txt', '/llms-full.txt', '/api/ai'],
   markdownFamilies: ['marketing', 'docs', 'use-case'],
   requiredMarkdownHeaders: {

@@ -101,7 +101,7 @@ test('buildMobileBounceHtml keeps a state-validated callback safe without an aut
       'kortix://auth/callback?mobile_callback=1&amp;code=abc123&amp;state=native-state',
     ),
   );
-  assert.ok(html.includes('Open Kortix'));
+  assert.ok(html.includes('Open Orgentics'));
 });
 
 // CASA ADA 2.1.1: session tokens never ride a query, not even the deep link's.

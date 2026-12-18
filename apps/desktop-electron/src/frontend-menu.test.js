@@ -27,9 +27,9 @@ describe('frontendMenuLabel', () => {
 });
 
 describe('buildFrontendMenu — production build', () => {
-  it('exposes one Change Kortix Instance item, not a preset submenu', () => {
+  it('exposes one Change Orgentics Instance item, not a preset submenu', () => {
     const menu = buildFrontendMenu({ channel: 'stable', ...handlers() });
-    expect(menu.label).toBe('Change Kortix Instance…');
+    expect(menu.label).toBe('Change Orgentics Instance…');
     expect(menu.id).toBe('kx-change-instance');
     expect(menu.submenu).toBeUndefined();
   });
@@ -50,7 +50,7 @@ describe('buildFrontendMenu — production build', () => {
       for (const child of item.submenu || []) collect(child);
     };
     collect(buildFrontendMenu({ channel: 'stable', ...handlers() }));
-    expect(labels).toEqual(['Change Kortix Instance…']);
+    expect(labels).toEqual(['Change Orgentics Instance…']);
     for (const preset of [
       'Production (kortix.com)',
       'Dev (dev.kortix.com)',

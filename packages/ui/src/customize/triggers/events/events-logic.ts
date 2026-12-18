@@ -82,7 +82,7 @@ const CHANNELS = new Set(['slack', 'teams', 'telegram', 'discord', 'email', 'wha
 export function eventProducer(event: Pick<WorkspaceEvent, 'source' | 'actor'>, viewerId: string | null | undefined): EventProducer {
   const [kind, ...rest] = event.source.split(':');
   const id = rest.join(':');
-  if (event.source === 'kortix') return { kind: 'kortix', label: 'Kortix' };
+  if (event.source === 'kortix') return { kind: 'kortix', label: 'Orgentics' };
   if (kind === 'person') return { kind: viewerId && id === viewerId ? 'you' : 'person', label: '' };
   if (kind === 'session') return { kind: 'session', label: id.slice(0, 8) };
   if (kind === 'app') return { kind: 'app', label: id };

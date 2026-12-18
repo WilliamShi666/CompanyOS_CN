@@ -159,7 +159,7 @@ export function AgentKortixView({
   const rulesEditor = (editorPart: 'agents' | 'operations' | undefined) =>
     rulesHidden ? (
       <p className="text-muted-foreground text-sm text-pretty" data-testid="agent-rules-hidden">
-        {tI18nComplete.raw('textdb7d057a2f68')} {kortix?.name ?? 'Kortix'} {tI18nComplete.raw('text24984f203fd7')}
+        {tI18nComplete.raw('textdb7d057a2f68')} {kortix?.name ?? 'Orgentics'} {tI18nComplete.raw('text24984f203fd7')}
       </p>
     ) : rulesFailed ? (
       <ErrorState
@@ -182,7 +182,7 @@ export function AgentKortixView({
       <ConnectorTools
         projectId={projectId}
         connector={kortix}
-        displayName={kortix.name ?? 'Kortix'}
+        displayName={kortix.name ?? 'Orgentics'}
         canWrite={canEditRules}
         onChanged={() => void connectors.refetch()}
         agent={{

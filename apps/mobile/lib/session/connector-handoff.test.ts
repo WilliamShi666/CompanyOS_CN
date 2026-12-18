@@ -166,7 +166,7 @@ describe('connectorHandoffCopy', () => {
   test('names the provider in the title, the body, and the action', () => {
     expect(connectorHandoffCopy('Gmail')).toEqual({
       title: 'Connect Gmail',
-      body: 'You sign in on Gmail in the browser, then come back to this chat. Kortix never sees your password.',
+      body: 'You sign in on Gmail in the browser, then come back to this chat. Orgentics never sees your password.',
       action: 'Continue to Gmail',
     });
   });

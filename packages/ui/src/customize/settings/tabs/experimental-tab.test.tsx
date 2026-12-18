@@ -194,7 +194,7 @@ describe('ExperimentalTabView', () => {
   test('an operator_only flag shows "Managed by Kortix" and a disabled, checked switch even for a manager', () => {
     const managed: FeatureFlagView = { ...experimentalFeature, key: 'session_log', name: 'Session log', enabled: true, overridden: true, operator_only: true };
     const out = renderToStaticMarkup(<ExperimentalTabView features={[managed]} canManage />);
-    expect(out).toContain('Managed by Kortix');
+    expect(out).toContain('Managed by Orgentics');
     expect(out).not.toContain('Overridden for this workspace');
     expect(out).toMatch(/role="switch"[^>]*aria-checked="true"[^>]*\sdisabled=""|role="switch"[^>]*\sdisabled=""[^>]*aria-checked="true"/);
     // An ordinary flag beside it stays writable.

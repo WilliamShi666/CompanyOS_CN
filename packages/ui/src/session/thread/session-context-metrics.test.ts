@@ -200,7 +200,7 @@ describe('getSessionContextMetrics', () => {
   test('gateway model without a provider field keeps the synthetic kortix label', () => {
     const msg = assistant({ model: kortix, usage: positiveTokens() });
     const metrics = getSessionContextMetrics(thread([msg]), providersOf('kortix', { 'claude-x': { name: 'Claude X' } }), freeLookup);
-    expect(metrics.context?.providerLabel).toBe('Kortix');
+    expect(metrics.context?.providerLabel).toBe('Orgentics');
   });
 
   test('known provider id maps through PROVIDER_LABELS without a providers list', () => {

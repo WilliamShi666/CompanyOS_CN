@@ -94,7 +94,7 @@ export const siteConfig = {
     ] as NavLink[],
   },
   hero: {
-    description: 'Kortix CompanyOS – the open-source operating system for your company.',
+    description: 'Orgentics – the open-source operating system for your company.',
   },
   footerLinks: [
     {
@@ -109,7 +109,7 @@ export const siteConfig = {
       links: [
         { id: 7, title: 'Documentation', url: '/docs' },
         { id: 8, title: 'Discord', url: 'https://discord.com/invite/RvFhXUdZ9H' },
-        { id: 9, title: 'GitHub', url: 'https://github.com/kortix-ai/CompanyOS' },
+        { id: 9, title: 'GitHub', url: 'https://github.com/WilliamShi666/Orgentics' },
       ],
     },
     {
@@ -117,7 +117,7 @@ export const siteConfig = {
       links: [
         { id: 10, title: 'Privacy Policy', url: '/legal?tab=privacy' },
         { id: 11, title: 'Terms of Service', url: '/legal/terms' },
-        { id: 12, title: 'License', url: 'https://github.com/kortix-ai/CompanyOS/blob/dev/LICENSE' },
+        { id: 12, title: 'License', url: 'https://github.com/WilliamShi666/Orgentics/blob/dev/LICENSE' },
       ],
     },
   ],

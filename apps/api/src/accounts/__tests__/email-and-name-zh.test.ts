@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 describe('account invite & workspace emails in zh', () => {
-  test('renderAccountInviteEmail renders Simplified Chinese and preserves invite URL & Kortix brand', () => {
+  test('renderAccountInviteEmail renders Simplified Chinese and preserves invite URL & Orgentics brand', () => {
     const out = renderAccountInviteEmail({
       email: 'invitee@example.test',
       accountName: '研发团队',
@@ -21,7 +21,7 @@ describe('account invite & workspace emails in zh', () => {
     });
 
     expect(out.subject).toContain('研发团队');
-    expect(out.subject).toContain('Kortix');
+    expect(out.subject).toContain('Orgentics');
     expect(/[\u4e00-\u9fff]/.test(out.subject)).toBe(true);
     expect(out.text).toContain('工作区');
     expect(out.text).toContain('经理');
@@ -51,7 +51,7 @@ describe('account invite & workspace emails in zh', () => {
       locale: 'en',
       inviterLocale: 'zh',
     });
-    expect(overridden.subject).toBe('You\'re invited to join "Acme" on Kortix');
+    expect(overridden.subject).toBe('You\'re invited to join "Acme" on Orgentics');
   });
 
   test('renderProjectAddedEmail and renderProjectAccessRequestEmail support zh', () => {

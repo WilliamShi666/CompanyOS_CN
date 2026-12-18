@@ -213,7 +213,7 @@ export default function NewProjectScreen() {
             <Text variant="muted" className="text-base leading-6" lineBreakStrategyIOS="standard">
               {t(
                 'workspace.createBody',
-                'A workspace is where your company works with Kortix: people, agents and everything they make.'
+                'A workspace is where your company works with Orgentics: people, agents and everything they make.'
               )}
             </Text>
           </View>

@@ -113,7 +113,7 @@ export function describeSource(
 ): { label: string; icon: PhosphorIcon; mono: boolean } {
   if (template.source === 'platform')
     return {
-      label: labels.platform ?? 'Kortix platform',
+      label: labels.platform ?? 'Orgentics platform',
       icon: ShippingContainerIcon,
       mono: false,
     };
@@ -155,7 +155,7 @@ export function describeBase(
     };
   return {
     label: labels.baseImage ?? 'Base image',
-    value: labels.kortixDefault ?? 'Kortix default',
+    value: labels.kortixDefault ?? 'Orgentics default',
     icon: CubeIcon,
     mono: false,
   };

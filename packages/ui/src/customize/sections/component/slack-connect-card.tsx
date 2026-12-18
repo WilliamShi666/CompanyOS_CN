@@ -122,7 +122,7 @@ export function SlackChannelMock() {
             </span>
             <div className="min-w-0 text-sm">
               <p className="flex items-baseline gap-2">
-                <span className="text-foreground font-semibold">Kortix</span>
+                <span className="text-foreground font-semibold">Orgentics</span>
                 <span className="bg-muted text-muted-foreground rounded-xs px-1 text-xs font-semibold">
                   APP
                 </span>

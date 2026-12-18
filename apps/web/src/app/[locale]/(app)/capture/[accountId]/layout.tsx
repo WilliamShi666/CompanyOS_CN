@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { CaptureAreaShell } from '@/features/capture/area/capture-area-shell';
 
 export const metadata: Metadata = {
-  title: { absolute: 'Kortix Capture', template: '%s · Kortix Capture' },
+  title: { absolute: 'Orgentics Capture', template: '%s · Orgentics Capture' },
   robots: { index: false, follow: false },
 };
 

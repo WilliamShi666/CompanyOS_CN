@@ -72,7 +72,7 @@ describe('Slack agent persona', () => {
 
   test('a persona is the agent display name, as the web app shows it; none for a blank one', () => {
     expect(slackPersonaFor(' research ')?.username).toBe('Research');
-    expect(slackPersonaFor('mykortix')?.username).toBe('My Kortix');
+    expect(slackPersonaFor('mykortix')?.username).toBe('My Orgentics');
     expect(slackPersonaFor('session-reviewer')?.username).toBe('Session reviewer');
     expect(slackPersonaFor('')).toBeNull();
     expect(slackPersonaFor(null)).toBeNull();

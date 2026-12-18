@@ -141,7 +141,7 @@ describe('browser-level methods', () => {
   });
   test('unknown method -> -32601', async () => {
     const r = await f.call('1', 'Fetch.enable');
-    expect(r.error).toEqual({ code: -32601, message: 'Fetch.enable is not available in Kortix in Chrome' });
+    expect(r.error).toEqual({ code: -32601, message: 'Fetch.enable is not available in Orgentics in Chrome' });
   });
 });
 
@@ -539,7 +539,7 @@ describe('a tab Chrome refuses to debug', () => {
     for (const m of ['Page.enable', 'Runtime.evaluate', 'Page.captureScreenshot']) {
       const r = await f.call('1', m, {}, sid);
       expect(r.error.code).toBe(-32000);
-      expect(r.error.message).toMatch(/Chrome does not let Kortix control this tab/);
+      expect(r.error.message).toMatch(/Chrome does not let Orgentics control this tab/);
       expect(r.error.message).not.toContain('a.test');
     }
     expect(f.sends).toEqual([]);

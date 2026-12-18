@@ -31,7 +31,7 @@ export const FALLBACK_EVENT_SOURCES: readonly WorkspaceEventSource[] = [
   {
     kind: 'kortix',
     connector: null,
-    title: 'Kortix',
+    title: 'Orgentics',
     events: KORTIX_EVENT_CATALOG.map((entry) => ({
       type: entry.type,
       title: entry.type,

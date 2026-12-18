@@ -831,7 +831,7 @@ export function GitHubAppSetupCard() {
  *  read as the same panel rather than two unrelated blocks. */
 function CardHeading({
   badges,
-  description = 'Every Kortix project is a git repository the server creates and pushes to on your behalf.',
+  description = 'Every Orgentics project is a git repository the server creates and pushes to on your behalf.',
   action,
 }: {
   badges?: React.ReactNode;

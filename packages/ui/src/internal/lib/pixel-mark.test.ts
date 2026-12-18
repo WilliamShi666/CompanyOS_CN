@@ -15,15 +15,15 @@ describe('pixelMark', () => {
     });
   });
 
-  test('My Kortix (slug meta) wears the 12 x 10 pixel Kortix symbol on the brand tile', () => {
+  test('My Orgentics (slug meta) wears the 12 x 10 pixel Taiji symbol on the brand tile', () => {
     const mark = pixelMark('meta');
     expect(mark).toMatchObject({ width: 12, height: 10, tone: { name: 'brand' } });
     expect(mark.grid.map((row) => row.map((on) => (on ? 'x' : ' ')).join(''))).toEqual(
       PIXEL_KORTIX_ROWS.map((row) => row.replace(/[#+]/g, 'x')),
     );
     // Solid cells and dithered curve cells are separate paths.
-    expect(mark.path.startsWith('M0 0h2v1h-2z')).toBe(true);
-    expect(mark.ditherPath.startsWith('M0 2h1v1h-1z')).toBe(true);
+    expect(mark.path.startsWith('M4 0h4v1h-4z')).toBe(true);
+    expect(mark.ditherPath.startsWith('M3 0h1v1h-1z')).toBe(true);
   });
 
   test('every mark is mirrored and passes the gate', () => {

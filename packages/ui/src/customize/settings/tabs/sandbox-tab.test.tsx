@@ -353,7 +353,7 @@ describe('template card readability', () => {
   });
 
   test('the source tag reads as plain English, not a raw enum', () => {
-    expect(describeSource(template({ source: 'platform' }), 'kortix.yaml').label).toBe('Kortix platform');
+    expect(describeSource(template({ source: 'platform' }), 'kortix.yaml').label).toBe('Orgentics platform');
     expect(describeSource(template({ source: 'ui' }), 'kortix.yaml').label).toBe('This dashboard');
     expect(describeSource(template({ source: 'toml' }), 'kortix.yaml')).toMatchObject({
       label: 'kortix.yaml',
@@ -383,7 +383,7 @@ describe('template card readability', () => {
     // Neither declared — still a sentence, never an empty cell.
     expect(
       describeBase(template({ has_image: false, image: null, has_dockerfile: false })),
-    ).toMatchObject({ label: 'Base image', value: 'Kortix default', mono: false });
+    ).toMatchObject({ label: 'Base image', value: 'Orgentics default', mono: false });
   });
 
   test('the spec grid is five single-track cells with no spans', () => {

@@ -30,8 +30,8 @@ describe('renderAuthEmail zh localization', () => {
     expect(/[\u4e00-\u9fff]/.test(email.subject)).toBe(true);
     expect(/[\u4e00-\u9fff]/.test(email.html)).toBe(true);
     expect(/[\u4e00-\u9fff]/.test(email.text)).toBe(true);
-    expect(email.html).toContain('Kortix');
-    expect(email.text).toContain('Kortix');
+    expect(email.html).toContain('Orgentics');
+    expect(email.text).toContain('Orgentics');
 
     if (actionType !== 'reauthentication') {
       expect(email.html).toContain(actionUrl.replace(/&/g, '&amp;'));
@@ -47,11 +47,11 @@ describe('renderAuthEmail zh localization', () => {
   test('defaults to en when locale and KORTIX_DEFAULT_LOCALE are unset, and respects KORTIX_DEFAULT_LOCALE=zh', () => {
     delete process.env.KORTIX_DEFAULT_LOCALE;
     const en = renderAuthEmail({ actionType: 'magiclink', actionUrl: 'https://auth.example.test/verify', token: '123456' });
-    expect(en.subject).toBe('Your Kortix sign-in link');
+    expect(en.subject).toBe('Your Orgentics sign-in link');
 
     process.env.KORTIX_DEFAULT_LOCALE = 'zh';
     const zh = renderAuthEmail({ actionType: 'magiclink', actionUrl: 'https://auth.example.test/verify', token: '123456' });
-    expect(zh.subject).toBe('你的 Kortix 登录链接');
+    expect(zh.subject).toBe('你的 Orgentics 登录链接');
     expect(zh.text).not.toContain('123456');
     expect(zh.text).toContain('https://auth.example.test/verify');
   });

@@ -317,7 +317,7 @@ export async function ensureSessionTokenAgents(input: { accountId: string; sessi
       accountId: input.accountId,
       projectId: row.projectId,
       agentName: myKortix ? MY_KORTIX_AGENT_NAME : named,
-      ...(myKortix ? { displayName: 'My Kortix' } : {}),
+      ...(myKortix ? { displayName: 'My Orgentics' } : {}),
     });
     await db
       .update(accountTokens)

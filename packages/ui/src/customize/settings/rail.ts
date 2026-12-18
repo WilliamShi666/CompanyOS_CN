@@ -94,7 +94,7 @@ const STATIC_GROUPS: readonly RailGroupDefinition[] = [
       },
       {
         tab: 'chrome',
-        label: 'Kortix in Chrome',
+        label: 'Orgentics in Chrome',
         description: 'Your sessions use Chrome with your logins. You see every step.',
         docsHref: '/docs/connect/chrome',
         // Monochrome like its neighbours; `ChromeRailIcon` takes only `className`.
@@ -117,7 +117,7 @@ const STATIC_GROUPS: readonly RailGroupDefinition[] = [
         tab: 'mcp',
         label: 'MCP',
         description:
-          'Use Kortix from Claude, Claude Code, Cursor, Codex, or any MCP client. You sign in once. Nothing to install.',
+          'Use Orgentics from Claude, Claude Code, Cursor, Codex, or any MCP client. You sign in once. Nothing to install.',
         docsHref: '/docs/guide#other-ai-tools-mcp',
         icon: Mcp,
       },
@@ -168,7 +168,7 @@ export const RETIRED_RAIL_ITEMS: readonly RailItem[] = [
     // template's recipe and the record of each time Kortix built a
     // machine from it.
     description:
-      'The recipe for the machine a session runs on, and the record of every time Kortix prepared one.',
+      'The recipe for the machine a session runs on, and the record of every time Orgentics prepared one.',
     docsHref: '/docs/developers#environments',
     icon: Container,
   },

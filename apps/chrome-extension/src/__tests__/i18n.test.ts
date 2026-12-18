@@ -115,7 +115,7 @@ describe('chrome-extension manifest & _locales integrity', () => {
 describe('chrome-extension i18n helper & data-i18n hydration', () => {
   test('t() resolves chrome.i18n.getMessage when available and falls back cleanly in tests', () => {
     delete (globalThis as { chrome?: unknown }).chrome;
-    expect(t('overlayWorking')).toBe('Kortix is working');
+    expect(t('overlayWorking')).toBe('Orgentics is working');
     expect(t('sidepanelSignInAs', ['alice@example.com'])).toBe('Sign in as alice@example.com');
 
     const zh = readCatalog('zh_CN');
@@ -130,7 +130,7 @@ describe('chrome-extension i18n helper & data-i18n hydration', () => {
         },
       },
     };
-    expect(t('overlayWorking')).toBe('Kortix 正在运行');
+    expect(t('overlayWorking')).toBe('Orgentics 正在运行');
     expect(t('sidepanelSignInAs', ['alice@example.com'])).toBe('以 alice@example.com 登录');
   });
 

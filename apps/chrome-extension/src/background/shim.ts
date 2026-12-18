@@ -62,7 +62,7 @@ const PAUSED_MSG = 'The user took over this tab. Wait for them, then retry.';
 const REFUSED = /^Cannot (access|attach)/;
 /** What the client reads for a refused tab. Never Chrome's raw text: it can name the page URL. */
 const refusal = (chromeMessage: string) =>
-  `Chrome does not let Kortix control this tab${/chrome-extension:/.test(chromeMessage) ? ': it shows content from another extension' : ''}. Use another tab.`;
+  `Chrome does not let Orgentics control this tab${/chrome-extension:/.test(chromeMessage) ? ': it shows content from another extension' : ''}. Use another tab.`;
 const CHROME_CONTEXT = 'kortix';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -190,7 +190,7 @@ export class Shim {
         return { targetInfo: info };
       }
       default:
-        throw new CdpError(-32601, `${method} is not available in Kortix in Chrome`);
+        throw new CdpError(-32601, `${method} is not available in Orgentics in Chrome`);
     }
   }
 

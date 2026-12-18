@@ -931,7 +931,7 @@ export const menuRegistry: MenuItemDef[] = [
   {
     // Kortix Capture is its own area: devices, install and its organization settings live under /capture.
     id: 'capture',
-    label: 'Kortix Capture',
+    label: 'Orgentics Capture',
     icon: MonitorIcon,
     group: 'navigation',
     showIn: ['commandPalette'],
@@ -1254,13 +1254,13 @@ export const menuRegistry: MenuItemDef[] = [
   },
   {
     id: 'theme-light',
-    label: 'Kortix Light Theme',
+    label: 'Orgentics Light Theme',
     icon: Sun,
     group: 'theme',
     showIn: ['commandPalette'],
     kind: 'theme',
     themeValue: 'light',
-    keywords: 'theme kortix light mode default bright day',
+    keywords: 'theme orgentics kortix light mode default bright day',
   },
   {
     id: 'theme-pure-light',
@@ -1274,13 +1274,13 @@ export const menuRegistry: MenuItemDef[] = [
   },
   {
     id: 'theme-dark',
-    label: 'Kortix Dark Theme',
+    label: 'Orgentics Dark Theme',
     icon: Moon,
     group: 'theme',
     showIn: ['commandPalette'],
     kind: 'theme',
     themeValue: 'dark',
-    keywords: 'theme kortix dark mode default night',
+    keywords: 'theme orgentics kortix dark mode default night',
   },
   {
     id: 'theme-pure-dark',

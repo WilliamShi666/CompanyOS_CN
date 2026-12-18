@@ -124,7 +124,7 @@ export function buildKortixManagedProvider(
   if (models.length === 0) return null;
   return {
     id: 'kortix',
-    label: kortix.name || 'Kortix',
+    label: kortix.name || 'Orgentics',
     envVars: [],
     authRequirement: { methods: [] },
     helpUrl: null,

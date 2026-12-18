@@ -194,7 +194,7 @@ export function ModelPickerPanel({
 
   const tabLabel = (id: PickerTabId) => {
     if (id === 'favorites') return t('favorites');
-    if (id === 'kortix') return 'Kortix';
+    if (id === 'kortix') return 'Orgentics';
     if (id === 'chatgpt') return 'ChatGPT';
     if (id === 'claude-agent') return 'Claude';
     const sample = browseModels.find((m) => pickerTabOf(m) === id);

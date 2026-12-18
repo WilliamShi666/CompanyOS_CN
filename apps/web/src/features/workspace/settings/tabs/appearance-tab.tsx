@@ -129,7 +129,7 @@ interface AppearanceTabCopy {
 
 export const DEFAULT_APPEARANCE_TAB_COPY: AppearanceTabCopy = {
   theme: 'Theme',
-  themeDescription: 'Choose how Kortix looks on this device.',
+  themeDescription: 'Choose how Orgentics looks on this device.',
   conversationDensity: 'Conversation density',
   conversationDensityDescription:
     'How much detail the agent shows in the conversation while it works.',
@@ -150,7 +150,7 @@ export const DEFAULT_APPEARANCE_TAB_COPY: AppearanceTabCopy = {
     pureDark: 'Pure dark',
   },
   themeGroups: {
-    kortix: 'Kortix',
+    kortix: 'Orgentics',
     lightThemes: 'Light themes',
     darkThemes: 'Dark themes',
   },

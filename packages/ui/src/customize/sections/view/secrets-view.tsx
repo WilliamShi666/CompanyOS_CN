@@ -635,7 +635,7 @@ function SecretsAccessInfo() {
 }
 
 function statusLabel(row: SecretRow): string {
-  if (row.system) return row.configured ? 'Managed by Kortix' : 'Not set';
+  if (row.system) return row.configured ? 'Managed by Orgentics' : 'Not set';
   return row.configured ? 'Set' : 'Not set';
 }
 

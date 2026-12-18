@@ -102,7 +102,7 @@ export function ChromeMock({ className }: { className?: string }) {
               <span className="absolute top-full right-1 -mt-0.5 flex flex-col items-end">
                 <CursorIcon weight="fill" className="text-kortix-base size-4" />
                 <span className="bg-popover -mt-0.5 rounded-full border px-1.5 py-0.5 text-xs font-normal">
-                  Kortix
+                  Orgentics
                 </span>
               </span>
             </span>

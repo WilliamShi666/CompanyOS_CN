@@ -63,7 +63,7 @@ export const AGENT_CONFIG_SECTIONS = [
   { key: 'apps', label: 'Apps', group: 'Access' },
   { key: 'channels', label: 'Channels', group: 'Access' },
   { key: 'drives', label: 'Drives', group: 'Access' },
-  { key: 'actions', label: 'Kortix API', group: 'Access' },
+  { key: 'actions', label: 'Orgentics API', group: 'Access' },
   { key: 'model', label: 'Model', group: 'Runtime' },
   { key: 'workspace', label: 'Workspace', group: 'Runtime' },
 ] as const satisfies readonly { key: string; label: string; group: AgentConfigSectionGroup }[];

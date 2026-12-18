@@ -230,11 +230,11 @@ export const VIEWER_SCOPE_COPY: Record<AppViewerTokenScope, { label: string; des
   off: { label: 'Shares nothing', desc: 'The App never learns who opened it' },
   identity: {
     label: 'Knows who is signed in',
-    desc: "The App sees the viewer's Kortix id, email and groups",
+    desc: "The App sees the viewer's Orgentics id, email and groups",
   },
   api: {
-    label: 'Acts as them in Kortix',
-    desc: 'Also calls the Kortix API, limited by their own role',
+    label: 'Acts as them in Orgentics',
+    desc: 'Also calls the Orgentics API, limited by their own role',
   },
 };
 

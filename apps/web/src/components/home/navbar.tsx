@@ -699,7 +699,7 @@ export function Navbar({ solidAtTop = false }: { solidAtTop?: boolean } = {}) {
                 })),
                 {
                   id: 'kortix',
-                  label: 'Kortix',
+                  label: 'Orgentics',
                   links: [
                     { label: tHardcodedUi.raw('componentsHomeNavbar.home'), href: '/' },
                     ...plainLinks,

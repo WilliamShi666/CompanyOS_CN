@@ -71,7 +71,7 @@ const BOARD_STARTER = (title: string) => `<!doctype html>
 <body>
 <main>
   <h1>${title.replace(/[<>&]/g, '')}</h1>
-  <p>An artboard is an HTML page. Ask Kortix to design it, or edit its file.</p>
+  <p>An artboard is an HTML page. Ask Orgentics to design it, or edit its file.</p>
 </main>
 </body>
 </html>

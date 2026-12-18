@@ -130,7 +130,7 @@
     "openEmailApp": "Open email app",
     "goToSignIn": "Go to sign in",
     "verifyEmailInstructions": "Click the link in the email to verify your account, then sign in.",
-    "welcomeTitle": "Hire Kortix for",
+    "welcomeTitle": "Hire Orgentics for",
     "rotatingPhrases": {
       "presentations": "presentations",
       "writing": "writing",
@@ -155,21 +155,21 @@
       "passwordTooShort": "Password must be at least 8 characters"
     },
     "drawer": {
-      "defaultTitle": "Welcome to Kortix CompanyOS",
-      "defaultMessage": "The open-source CompanyOS.",
-      "signInToChat": "Welcome to Kortix CompanyOS",
-      "signInToChatMessage": "The open-source CompanyOS.",
-      "signUpUnlock": "Welcome to Kortix CompanyOS",
-      "signUpUnlockMessage": "The open-source CompanyOS.",
-      "welcomeBack": "Welcome to Kortix CompanyOS",
-      "welcomeBackMessage": "The open-source CompanyOS.",
+      "defaultTitle": "Welcome to Orgentics",
+      "defaultMessage": "The open-source operating system for your company.",
+      "signInToChat": "Welcome to Orgentics",
+      "signInToChatMessage": "The open-source operating system for your company.",
+      "signUpUnlock": "Welcome to Orgentics",
+      "signUpUnlockMessage": "The open-source operating system for your company.",
+      "welcomeBack": "Welcome to Orgentics",
+      "welcomeBackMessage": "The open-source operating system for your company.",
       "signUpToContinue": "Sign up to continue",
       "signUpToContinueMessage": "Please sign up or sign in to create and select workers, connect apps and much more"
     },
     "guest": {
       "label": "Guest",
       "title": "Browse Without\nan Account",
-      "description": "Try Kortix with limited features. No signup required!",
+      "description": "Try Orgentics with limited features. No signup required!",
       "continue": "Continue as Guest",
       "signUp": "Sign Up Instead",
       "agreement": "By continuing, you agree to our",
@@ -233,12 +233,12 @@
     "useEmailCode": "Use email code",
     "deployment": {
       "title": "Self-hosted instance",
-      "savedReopen": "Saved. Close and reopen Kortix to connect.",
+      "savedReopen": "Saved. Close and reopen Orgentics to connect.",
       "instanceUrl": "Instance URL",
       "connecting": "Connecting…",
       "connect": "Connect",
       "switching": "Switching…",
-      "useCloud": "Use Kortix Cloud"
+      "useCloud": "Use Orgentics Cloud"
     },
     "couldNotSendLink": "Could not send the link.",
     "newLinkSent": "New link sent.",
@@ -248,12 +248,12 @@
     "useEmailLink": "Use email link"
   },
   "onboarding": {
-    "welcome": "See what Kortix can do",
+    "welcome": "See what Orgentics can do",
     "welcomeSubtitle": "Your AI assistant that takes action",
     "skip": "Skip",
     "next": "Next",
     "getStarted": "Get Started",
-    "kortixComputer": "Kortix Computer",
+    "kortixComputer": "Orgentics Computer",
     "ready": "Ready",
     "examples": {
       "presentations": {
@@ -375,8 +375,8 @@
   },
   "chat": {
     "newChat": "New Chat",
-    "placeholder": "Give Kortix a task...",
-    "inputPlaceholder": "Ask Kortix anything...",
+    "placeholder": "Give Orgentics a task...",
+    "inputPlaceholder": "Ask Orgentics anything...",
     "recording": "Recording...",
     "cancelRecording": "Cancel recording",
     "stopRecording": "Stop recording",
@@ -389,7 +389,7 @@
     "rateThisResult": "Rate this result",
     "feedbackHelpsImprove": "Your feedback helps us improve",
     "additionalFeedbackOptional": "Additional feedback (optional)",
-    "helpKortixImprove": "Help Kortix improve with my feedback",
+    "helpKortixImprove": "Help Orgentics improve with my feedback",
     "submit": "Submit",
     "submitting": "Submitting...",
     "suggestedFollowUps": "Suggested follow-ups",
@@ -410,7 +410,7 @@
     "newWorker": "New Worker",
     "myWorkers": "My Workers",
     "searchAgents": "Search workers",
-    "defaultAgent": "Kortix",
+    "defaultAgent": "Orgentics",
     "defaultDescription": "General purpose AI for all tasks",
     "superWorker": "Super Worker",
     "coder": "Coder",
@@ -628,7 +628,7 @@
     "mode": "Mode"
   },
   "placeholders": {
-    "default": "Give Kortix a task...",
+    "default": "Give Orgentics a task...",
     "search": "Search...",
     "searchConversations": "Search chats",
     "searchAgents": "Search workers",
@@ -662,8 +662,8 @@
   "billing": {
     "loadingPaywall": "Loading plans...",
     "checkoutUnavailable": "Mobile checkout not available",
-    "checkoutUnavailableMessage": "To subscribe to a plan, please visit kortix.com on the web.",
-    "goToWeb": "Go to kortix.com",
+    "checkoutUnavailableMessage": "To subscribe to a plan, please visit orgentics.ai on the web.",
+    "goToWeb": "Go to orgentics.ai",
     "billingStatus": "Billing Status",
     "loading": "Loading billing information...",
     "error": "Failed to load billing information",
@@ -691,8 +691,8 @@
     "choosePackageBoost": "Choose a package and boost your credit balance",
     "title": "Billing",
     "cancelsOn": "Cancels on",
-    "manageOnWeb": "Manage on kortix.com",
-    "openWebFailed": "Could not open kortix.com. Try again.",
+    "manageOnWeb": "Manage on orgentics.ai",
+    "openWebFailed": "Could not open orgentics.ai. Try again.",
     "planName": "{{plan}} plan",
     "credits": "Credits",
     "plan": "Plan"
@@ -717,12 +717,12 @@
   "beta": {
     "title": "Beta Features",
     "webSupportTitle": "Fully Supported on Web",
-    "webSupportDescription": "Available on Kortix.com. Coming to mobile soon—still work-in-progress here.",
-    "visitKortix": "Visit Kortix.com",
+    "webSupportDescription": "Available on orgentics.ai. Coming to mobile soon—still work-in-progress here.",
+    "visitKortix": "Visit orgentics.ai",
     "advancedFeatures": "Advanced Features",
     "mobileBeta": "Mobile Beta",
     "pleaseNote": "Please Note",
-    "mobileWarning": "Work-in-progress on mobile and may have issues. For the best experience, use Kortix.com."
+    "mobileWarning": "Work-in-progress on mobile and may have issues. For the best experience, use orgentics.ai."
   },
   "accountDeletion": {
     "title": "Delete account",
@@ -1396,7 +1396,7 @@
     }
   },
   "upgrade": {
-    "creditsPlan": "Kortix Credits",
+    "creditsPlan": "Orgentics Credits",
     "pickAmount": "Pick any monthly amount on the web. Unlimited members share one credit pool.",
     "includes": "Includes",
     "notNow": "Not now",
@@ -1459,8 +1459,8 @@
   },
   "updateRequired": {
     "title": "Update required",
-    "body": "This version of Kortix is no longer supported. Update the app to continue.",
-    "bodyNoStore": "This version of Kortix is no longer supported. Update the app from the App Store or Google Play to continue.",
+    "body": "This version of Orgentics is no longer supported. Update the app to continue.",
+    "bodyNoStore": "This version of Orgentics is no longer supported. Update the app from the App Store or Google Play to continue.",
     "button": "Update"
   },
   "invites": {
@@ -1536,9 +1536,9 @@
     "create": "Create workspace",
     "newWorkspace": "New workspace",
     "createTitle": "Create a workspace",
-    "createBody": "A workspace is where your company works with Kortix: people, agents and everything they make.",
+    "createBody": "A workspace is where your company works with Orgentics: people, agents and everything they make.",
     "createOnWebTitle": "Create a workspace on the web",
-    "createOnWebLine": "Workspaces are created on kortix.com.",
+    "createOnWebLine": "Workspaces are created on orgentics.ai.",
     "invitedHint": "Invited? Open the invite link from your email, or ask an admin to invite {{email}}.",
     "yours": "Your workspace",
     "openNamed": "Open {{workspace}}",
@@ -1572,7 +1572,7 @@
     "billingAndMembers": "Billing and members",
     "access": "Workspace access",
     "management": "Management",
-    "onWeb": "On kortix.com",
+    "onWeb": "On orgentics.ai",
     "members": "Members",
     "git": "Git",
     "auditLog": "Audit log",
@@ -1586,7 +1586,7 @@
     "startFailure": {
       "sessionTitle": "Your session has ended",
       "sessionBody": "Sign in again to continue.",
-      "unreachableTitle": "Can't reach Kortix",
+      "unreachableTitle": "Can't reach Orgentics",
       "unreachableBody": "Check your connection, then try again.",
       "serverTitle": "Could not open your workspace",
       "serverBody": "Try again, or open another workspace.",
@@ -1600,7 +1600,7 @@
     "setUp": "Set up",
     "archiveAction": "Archive",
     "heardFrom": {
-      "title": "How did you hear about Kortix?",
+      "title": "How did you hear about Orgentics?",
       "google_search": "Google search",
       "ai_assistant": "AI assistant",
       "friend_or_colleague": "Friend or colleague",
@@ -1736,7 +1736,7 @@
     "saveFailed": "Could not save the dictated words. Your recording is kept.",
     "didntCatch": "Didn't catch that.",
     "stopped": "Dictation stopped. Try again.",
-    "micUnavailable": "Kortix cannot use the microphone",
+    "micUnavailable": "Orgentics cannot use the microphone",
     "micPermissionHint": "Allow the microphone in Settings to dictate.",
     "micInUse": "The microphone is in use by another app."
   },
@@ -2274,7 +2274,7 @@
         "governed_manifest": "Changes what an agent may do or start on its own",
         "grant_change": "Changes what an agent is allowed to do",
         "secret_found": "Contains a password or key",
-        "scan_incomplete": "Kortix could not finish its safety check",
+        "scan_incomplete": "Orgentics could not finish its safety check",
         "steers_agent": "Changes an agent's instructions",
         "runs_code": "Changes code that runs",
         "config": "Changes configuration",
@@ -2283,7 +2283,7 @@
         "deletes_files_other": "Deletes {{count}} files",
         "large_one": "Large change: {{count}} file",
         "large_other": "Large change: {{count}} files",
-        "unknown_type": "Has a file type Kortix does not rate"
+        "unknown_type": "Has a file type Orgentics does not rate"
       },
       "blocked": {
         "conflict_one": "Edits the same file as a newer change",
@@ -2293,7 +2293,7 @@
       }
     },
     "undo": "Undo",
-    "reopenFailed": "Kortix could not reopen this change. It stays dismissed.",
+    "reopenFailed": "Orgentics could not reopen this change. It stays dismissed.",
     "actionFailed": "The action did not finish. Nothing changed.",
     "mergeError": {
       "conflict_one": "This change and a newer one edit the same file. Nothing was merged.",
@@ -2307,11 +2307,11 @@
       "headGone": "The agent's copy of this change no longer exists. Nothing was merged.",
       "secret": "This change contains a password or key. Nothing was merged.",
       "manifestInvalid": "This change breaks kortix.yaml. Nothing was merged.",
-      "governanceUnverified": "Kortix could not check what this change lets agents do. Nothing was merged.",
+      "governanceUnverified": "Orgentics could not check what this change lets agents do. Nothing was merged.",
       "selfMerge": "An agent cannot merge its own change. Nothing was merged.",
       "repoDisconnected": "The workspace's repository is disconnected. Nothing was merged.",
       "pushRejected": "The repository host refused the change. Nothing was merged.",
-      "gitUnavailable": "Kortix could not reach the repository. Nothing was merged. Try again.",
+      "gitUnavailable": "Orgentics could not reach the repository. Nothing was merged. Try again.",
       "failed": "The merge failed. Nothing was merged.",
       "riskNotLow": "This change is no longer low risk. Nothing was merged.",
       "forbidden": "You do not have permission to merge here. Nothing was merged.",
@@ -2366,7 +2366,7 @@
         "setByPerson": "Set by a person"
       },
       "riskRefused": {
-        "notRated": "Kortix has not rated this change yet. Try again in a moment.",
+        "notRated": "Orgentics has not rated this change yet. Try again in a moment.",
         "highReason": "This change touches secrets, permissions or configuration. Its risk cannot be lowered.",
         "notContent": "Only a change to documents, tables or images can be lowered.",
         "headMoved": "The agent updated this change. Open it again.",
@@ -2520,7 +2520,7 @@
     "detailsGroup": "Details",
     "managementGroup": "Management",
     "workspaceAccess": "Workspace access",
-    "moreOnWeb": "More on kortix.com",
+    "moreOnWeb": "More on orgentics.ai",
     "name": "Name",
     "namePlaceholder": "Workspace name",
     "nameUpdated": "Name updated",
@@ -2545,16 +2545,16 @@
     "alreadyCollaboratorDesc": "@{{username}} already has access to this repo.",
     "acceptsOnGithubDesc": "@{{username}} accepts it on GitHub to get access.",
     "unableToAddCollaborator": "Unable to add the collaborator",
-    "kortixOwnsRepoHint": "Kortix owns this repo. Add a GitHub user as a collaborator so they can clone, browse, and work on it directly on github.com.",
+    "kortixOwnsRepoHint": "Orgentics owns this repo. Add a GitHub user as a collaborator so they can clone, browse, and work on it directly on github.com.",
     "canEdit": "Can edit",
     "canView": "Can view",
     "connectorsHandoffTitle": "Customize in the web app",
-    "connectorsHandoffLine": "Connectors are set up on kortix.com."
+    "connectorsHandoffLine": "Connectors are set up on orgentics.ai."
   },
   "session": {
     "attach": {
       "cameraAccessOff": "Camera access is off",
-      "cameraAccessDesc": "Turn on Camera for Kortix in Settings to take a photo.",
+      "cameraAccessDesc": "Turn on Camera for Orgentics in Settings to take a photo.",
       "openSettings": "Open Settings",
       "sources": {
         "camera": {
@@ -2579,8 +2579,8 @@
     "connectProvider": {
       "connectedToast": "Provider connected",
       "title": "Connect a model provider",
-      "body": "Add a provider on kortix.com. You come back here when you're done.",
-      "action": "Continue to kortix.com"
+      "body": "Add a provider on orgentics.ai. You come back here when you're done.",
+      "action": "Continue to orgentics.ai"
     },
     "drawerRow": {
       "startedBy": "started by {{name}}",
@@ -2667,7 +2667,7 @@
       "shared": "Shared",
       "automated": "Automated",
       "couldNotLoad": "Couldn't load sessions",
-      "kortixDidntRespond": "Kortix didn't respond. Your sessions are safe.",
+      "kortixDidntRespond": "Orgentics didn't respond. Your sessions are safe.",
       "noSessionsYet": "No sessions yet",
       "reviewPendingA11y": "Review, {{count}} pending",
       "needsYou": "Needs you",
@@ -2697,7 +2697,7 @@
       "notSent": "Not sent",
       "paused": "Paused",
       "readAtNextStep": "Read at next step",
-      "disconnectedReason": "This session lost its connection to Kortix. Start a new session to continue.",
+      "disconnectedReason": "This session lost its connection to Orgentics. Start a new session to continue.",
       "steerFallback": {
         "unsupported": "Waits for this turn. This session cannot take messages mid-turn.",
         "not_prompter": "Waits for this turn. Another member started it.",
@@ -3058,8 +3058,8 @@
       "subject": "Subject",
       "channel": "Channel",
       "untitledSession": "Untitled session",
-      "sessionSentBy": "Kortix session · sent by {{agent}}",
-      "sessionSourceSubtitle": "Kortix session",
+      "sessionSentBy": "Orgentics session · sent by {{agent}}",
+      "sessionSourceSubtitle": "Orgentics session",
       "agent": "Agent",
       "sessionId": "Session ID",
       "openSession": "Open session",

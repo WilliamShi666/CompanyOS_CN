@@ -73,7 +73,7 @@ afterAll(async () => {
 describe('the mykortix layer', () => {
   test('is the viewer’s own folder: Priya’s and Sam’s are two folders; no Drive storage is 403 feature_disabled', async () => {
     const priya = await myKortixLayer(project, person(PRIYA));
-    expect(priya).toMatchObject({ key: 'mykortix', scope: 'dm', spaceId: null, name: 'My Kortix', root: `${priyaFolder}/Memory/mykortix`, agentFolder: null, canWrite: true });
+    expect(priya).toMatchObject({ key: 'mykortix', scope: 'dm', spaceId: null, name: 'My Orgentics', root: `${priyaFolder}/Memory/mykortix`, agentFolder: null, canWrite: true });
     const sam = await myKortixLayer(project, person(SAM));
     expect(sam.root).not.toBe(priya.root);
     expect(sam.root.endsWith('/Memory/mykortix')).toBe(true);

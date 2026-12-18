@@ -70,7 +70,7 @@ function hostOf(url: string): string {
 /** What the user typed → the deployment origin. Mirrors apps/desktop-electron instance-rules.js. */
 export function normalizeDeploymentUrl(raw: unknown): { ok: true; origin: string } | { ok: false; error: string } {
   const input = typeof raw === 'string' ? raw.trim() : '';
-  if (!input) return { ok: false, error: 'Enter the URL of your Kortix instance.' };
+  if (!input) return { ok: false, error: 'Enter the URL of your Orgentics instance.' };
 
   // `localhost:3000` parses as the scheme `localhost:`; a host:port prefix is a bare host.
   const isHostPort = /^[^\s/:]+:\d+(?:[/?#]|$)/.test(input);
@@ -129,7 +129,7 @@ export function parseRuntimeConfig(
   origin: string
 ): { ok: true; deployment: Deployment } | { ok: false; error: string } {
   const host = hostOf(origin);
-  const notKortix = { ok: false as const, error: `${host} is not a Kortix instance.` };
+  const notKortix = { ok: false as const, error: `${host} is not an Orgentics instance.` };
   const match = RUNTIME_CONFIG.exec(script);
   if (!match) return notKortix;
   let env: Record<string, unknown>;
@@ -216,8 +216,8 @@ async function readApiConfig(origin: string, webStatus: number, fetchImpl: Fetch
     return {
       ok: false,
       error: isApi
-        ? `${host} runs an older Kortix API. Enter the web URL, or update the instance.`
-        : `${host} is not a Kortix instance (HTTP ${webStatus}).`,
+        ? `${host} runs an older Orgentics API. Enter the web URL, or update the instance.`
+        : `${host} is not an Orgentics instance (HTTP ${webStatus}).`,
     };
   }
 

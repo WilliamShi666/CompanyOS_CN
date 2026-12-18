@@ -91,9 +91,9 @@ describe('pickerGroupLabel — THE actual display-name bug fix', () => {
     expect(pickerGroupLabel(pickerGroupId(m), m)).toBe('OpenAI');
   });
 
-  test('labels the managed group "Kortix" (correctly, since it really is Kortix)', () => {
+  test('labels the managed group "Orgentics" (correctly, since it really is managed)', () => {
     const m = model({ providerID: 'kortix', modelID: 'claude-opus-4.8' });
-    expect(pickerGroupLabel(pickerGroupId(m), m)).toBe('Kortix');
+    expect(pickerGroupLabel(pickerGroupId(m), m)).toBe('Orgentics');
   });
 
   test('falls back to the raw providerName for a truly unrecognized provider id', () => {

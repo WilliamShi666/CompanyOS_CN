@@ -13,24 +13,24 @@ import { cn } from '@kortix/ui';
 
 const TITLE = 'Blog';
 const DESCRIPTION =
-  'Field notes on building, running, and governing AI agents that do real work — from the team building the Kortix command center.';
+  'Field notes on building, running, and governing AI agents that do real work — from the team building the Orgentics command center.';
 const URL = `${siteMetadata.url}/blog`;
 
 export const metadata: Metadata = {
   title: TITLE,
   description: DESCRIPTION,
-  keywords: ['Kortix blog', 'AI agents', 'AI command center', 'AI workforce', 'agent automation'],
+  keywords: ['Orgentics blog', 'AI agents', 'AI command center', 'AI workforce', 'agent automation'],
   openGraph: {
     type: 'website',
-    title: `Kortix ${TITLE}`,
+    title: `Orgentics ${TITLE}`,
     description: DESCRIPTION,
     url: URL,
-    siteName: 'Kortix',
+    siteName: 'Orgentics',
     images: [{ url: `${siteMetadata.url}/banner.png` }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: `Kortix ${TITLE}`,
+    title: `Orgentics ${TITLE}`,
     description: DESCRIPTION,
     images: [`${siteMetadata.url}/banner.png`],
   },
@@ -54,12 +54,12 @@ export default async function BlogIndexPage() {
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'Blog',
-    name: 'Kortix Blog',
+    name: 'Orgentics Blog',
     description: DESCRIPTION,
     url: URL,
     publisher: {
       '@type': 'Organization',
-      name: 'Kortix',
+      name: 'Orgentics',
       logo: { '@type': 'ImageObject', url: `${siteMetadata.url}/favicon.svg` },
     },
     blogPost: posts.map((post) => ({

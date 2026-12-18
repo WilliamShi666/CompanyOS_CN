@@ -136,7 +136,7 @@ describe('desktop-electron menus, tray, context menu, quick-entry & rules in zh'
       onReset: noop,
       onForgetPassword: noop,
     });
-    expect(frontendMenu.label).toBe('更改 Kortix 实例…');
+    expect(frontendMenu.label).toBe('更改 Orgentics 实例…');
     expect(frontendMenuLabel('dev', 'zh')).toBe('前端 URL');
 
     const menu = buildAppMenuTemplate({
@@ -169,12 +169,12 @@ describe('desktop-electron menus, tray, context menu, quick-entry & rules in zh'
     };
     expect(computer.statusLabel(status, 'zh')).toBe('电脑已连接');
     const tray = computer.trayMenuTemplate(status, { openAtLogin: true, loginItemSupported: true, now: Date.parse('2030-01-01T12:00:00.000Z'), locale: 'zh' }, actions);
-    expect(tray.find((i) => i.id === 'open').label).toBe('打开 Kortix');
+    expect(tray.find((i) => i.id === 'open').label).toBe('打开 Orgentics');
     expect(tray.find((i) => i.id === 'revoke').label).toBe('立即撤销');
-    expect(tray.find((i) => i.id === 'quit').label).toBe('退出 Kortix（您的电脑将保持连接）');
+    expect(tray.find((i) => i.id === 'quit').label).toBe('退出 Orgentics（您的电脑将保持连接）');
 
     const prompt = computer.accessPrompt({ capability: 'shell' }, 'Studio', 'zh');
-    expect(prompt.title).toBe('允许 Kortix 使用 Studio 吗？');
+    expect(prompt.title).toBe('允许 Orgentics 使用 Studio 吗？');
     expect(prompt.detail).toContain('智能体');
     expect(prompt.buttons).toEqual(['允许 24 小时', '允许 1 小时', '拒绝']);
 
@@ -220,8 +220,8 @@ describe('desktop-electron menus, tray, context menu, quick-entry & rules in zh'
     expect(items[0].label).toBe('新会话');
     expect(items[1].statusText).toBe('运行中');
 
-    expect(normalizeInstanceUrl('', 'zh').error).toBe('请输入您的 Kortix 实例 URL。');
-    expect(describeDefaultInstance('https://kortix.com/workspaces', 'zh').title).toBe('Kortix 云端');
+    expect(normalizeInstanceUrl('', 'zh').error).toBe('请输入您的 Orgentics 实例 URL。');
+    expect(describeDefaultInstance('https://kortix.com/workspaces', 'zh').title).toBe('Orgentics 云端');
     expect(explainNetError('kortix.com', 'ERR_INTERNET_DISCONNECTED', 'zh')).toBe('此电脑已离线。');
   });
 

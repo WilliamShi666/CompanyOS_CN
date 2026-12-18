@@ -405,7 +405,7 @@ function createSplash(restored = restoredWindowState()) {
     show: true,
     hasShadow: true,
     backgroundColor: currentBackgroundColor(),
-    title: 'Kortix CompanyOS',
+    title: 'Orgentics',
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
   const locale = getLocale();
@@ -440,7 +440,7 @@ function createMainWindow(restored = restoredWindowState()) {
     minHeight: MIN_HEIGHT,
     show: false, // revealed on ready-to-show (splash covers the gap)
     backgroundColor: currentBackgroundColor(),
-    title: 'Kortix CompanyOS',
+    title: 'Orgentics',
     // macOS: hidden title bar, traffic lights centered in the title-bar band
     // the web app's first row shares with them. The band height and every
     // offset derived from it live in ONE table (window-chrome.js →

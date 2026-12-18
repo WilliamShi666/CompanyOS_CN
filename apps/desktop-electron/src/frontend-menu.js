@@ -24,7 +24,7 @@ const PRESET_DEV = 'https://dev.kortix.com/workspaces';
 const PRESET_LOCAL = 'http://localhost:3000/workspaces';
 
 const DEV_MENU_LABEL = 'Frontend URL';
-const PRODUCTION_MENU_LABEL = 'Change Kortix Instance…';
+const PRODUCTION_MENU_LABEL = 'Change Orgentics Instance…';
 
 /** The top-level menu label for the build's channel. */
 function frontendMenuLabel(channel, locale = 'en') {

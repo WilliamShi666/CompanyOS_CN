@@ -13,7 +13,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!data) notFound();
   const { week } = data;
   const url = `${CANONICAL_ORIGIN}/changelog/${week.slug}`;
-  const description = `What shipped in Kortix that week: ${week.counts.new} new features, ${week.counts.improved} improvements and ${week.counts.fixed} fixes.`;
+  const description = `What shipped in Orgentics that week: ${week.counts.new} new features, ${week.counts.improved} improvements and ${week.counts.fixed} fixes.`;
   return {
     title: week.headline,
     description,
@@ -21,7 +21,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       title: week.headline,
       description,
       url,
-      siteName: 'Kortix',
+      siteName: 'Orgentics',
       type: 'article',
       publishedTime: week.start,
       images: [week.media?.cover ?? { url: '/banner.png', width: 1200, height: 630, alt: week.headline }],

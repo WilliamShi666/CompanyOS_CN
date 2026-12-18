@@ -46,7 +46,7 @@ const upToDate = {
   type: 'info',
   buttons: ['OK'],
   title: 'You’re up to date',
-  message: 'Kortix 1.2.3 is the latest version.',
+  message: 'Orgentics 1.2.3 is the latest version.',
 };
 
 describe('update dialogs', () => {
@@ -95,9 +95,9 @@ describe('update dialogs', () => {
       defaultId: 0,
       cancelId: 1,
       title: 'Update ready',
-      message: 'Kortix 1.2.4 is ready to install.',
+      message: 'Orgentics 1.2.4 is ready to install.',
       detail:
-        'Restart Kortix to finish updating. It only takes a moment — your work lives on the web, so nothing is lost.',
+        'Restart Orgentics to finish updating. It only takes a moment — your work lives on the web, so nothing is lost.',
     };
     mainWindow = destroyedWindow;
     autoUpdater.emit('update-downloaded', { version: '1.2.4' });
@@ -109,7 +109,7 @@ describe('update dialogs', () => {
     mainWindow = liveWindow;
     answer = 0;
     checkForUpdatesInteractive();
-    expect(boxes[1]).toEqual([liveWindow, { ...ready, message: 'A Kortix update is ready to install.' }]);
+    expect(boxes[1]).toEqual([liveWindow, { ...ready, message: 'An Orgentics update is ready to install.' }]);
     await new Promise(setImmediate);
     await new Promise(setImmediate);
     expect(autoUpdater.quitAndInstall).toHaveBeenCalledTimes(1);

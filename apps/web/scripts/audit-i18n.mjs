@@ -280,6 +280,7 @@ const allowedLiteralValues = new Set([
   'link',
   'off',
   'on',
+  'Orgentics',
   'Kortix',
   'Plain',
   'Slack',
@@ -316,6 +317,7 @@ const allowedLiteralValues = new Set([
   'mail.example.com',
   '&lt;',
   '&gt;',
+  'Orgentics Agent',
   'Kortix Agent',
   // Channels (#10893): a rule-set slug example a user types verbatim, the sample
   // sender's name in the email channel mock, and a class list on a tiptap key

@@ -13,19 +13,19 @@ export async function generateMetadata(): Promise<Metadata> {
     {
       title: 'Release history',
       description:
-        'Every Kortix release, straight from the source. New features, fixes, and improvements — versioned and dated.',
+        'Every Orgentics release, straight from the source. New features, fixes, and improvements — versioned and dated.',
       openGraph: {
-        title: 'Kortix Release history',
-        description: 'Every Kortix release, straight from the source.',
+        title: 'Orgentics Release history',
+        description: 'Every Orgentics release, straight from the source.',
         url: `${CANONICAL_ORIGIN}/changelog/releases`,
-        siteName: 'Kortix',
+        siteName: 'Orgentics',
         type: 'website' as const,
-        images: [{ url: '/banner.png', width: 1200, height: 630, alt: 'Kortix Changelog' }],
+        images: [{ url: '/banner.png', width: 1200, height: 630, alt: 'Orgentics Changelog' }],
       },
       twitter: {
         card: 'summary_large_image' as const,
-        title: 'Kortix Release history',
-        description: 'Every Kortix release, straight from the source.',
+        title: 'Orgentics Release history',
+        description: 'Every Orgentics release, straight from the source.',
         images: ['/banner.png'],
       },
       alternates: { canonical: `${CANONICAL_ORIGIN}/changelog/releases` },

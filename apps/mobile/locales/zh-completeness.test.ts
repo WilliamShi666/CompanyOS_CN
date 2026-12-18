@@ -55,6 +55,9 @@ const EQUAL_TO_EN_ALLOWLIST = new Set([
 ]);
 
 const NON_TRANSLATABLE_ENGLISH_TOKENS = new Set([
+  'Orgentics',
+  'orgentics',
+  'ai',
   'Kortix',
   'CompanyOS',
   'My',

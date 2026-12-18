@@ -157,21 +157,21 @@ describe('access control: the agent CLI applies it, this app asks (A1, A4, A5, X
   test('the prompt names the machine, what the agent wants, and the whole scope of a grant; 1 hour is the default', () => {
     const prompt = computer.accessPrompt({ capability: 'shell', method: 'shell.exec' }, 'Studio');
     expect(prompt).toMatchObject({
-      title: 'Allow Kortix to use Studio?',
-      message: 'Allow Kortix to use Studio?',
+      title: 'Allow Orgentics to use Studio?',
+      message: 'Allow Orgentics to use Studio?',
       buttons: ['Allow for 24 hours', 'Allow for 1 hour', 'Deny'],
       defaultId: 1,
       cancelId: 2,
     });
     expect(prompt.detail).toStartWith('An agent wants to use the shell.');
-    expect(prompt.detail).toContain('any Kortix agent that can reach this computer use its files, the shell, and the screen and keyboard');
+    expect(prompt.detail).toContain('any Orgentics agent that can reach this computer use its files, the shell, and the screen and keyboard');
     expect(computer.accessPrompt({ capability: 'filesystem' }, 'Studio').detail).toContain('use files');
     expect(computer.accessPrompt({ capability: 'desktop' }, 'Studio').detail).toContain('the screen and keyboard');
   });
 
   test('a wider access asked for through Kortix names what it allows; Cancel is the default', () => {
     const always = computer.widenPrompt({ mode: 'always' }, 'Studio');
-    expect(always).toMatchObject({ title: 'Allow Kortix to use Studio?', buttons: ['Allow', 'Cancel'], defaultId: 1, cancelId: 1 });
+    expect(always).toMatchObject({ title: 'Allow Orgentics to use Studio?', buttons: ['Allow', 'Cancel'], defaultId: 1, cancelId: 1 });
     expect(always.detail).toContain('every agent call without asking you first');
     expect(always.detail).toContain('Allow it only if that was you');
     expect(computer.widenPrompt({ grantMinutes: 60 }, 'Studio').detail).toContain('for the next 1 hour');
@@ -306,14 +306,14 @@ describe('tray', () => {
     const items = computer.trayMenuTemplate(online, opts, actions);
     expect(items.filter((item) => item.id).map((item) => item.label)).toEqual([
       'Computer connected',
-      'Open Kortix',
+      'Open Orgentics',
       'Access',
       'Keep this computer awake while plugged in',
       'Pause computer access',
       'Show logs',
       'Open at login',
       'Disconnect this computer…',
-      'Quit Kortix (your computer stays connected)',
+      'Quit Orgentics (your computer stays connected)',
     ]);
     const modes = items.find((item) => item.id === 'access').submenu;
     expect(modes.map((item) => [item.label, item.checked])).toEqual([
@@ -340,12 +340,12 @@ describe('tray', () => {
     expect(items.find((item) => item.id === 'pause').label).toBe('Resume computer access');
     expect(items.find((item) => item.id === 'login')).toBeUndefined();
     expect(items.find((item) => item.id === 'keepAwake')).toMatchObject({ label: 'Keep awake: not available on Windows yet', enabled: false });
-    expect(items.find((item) => item.id === 'quit').label).toBe('Quit Kortix');
+    expect(items.find((item) => item.id === 'quit').label).toBe('Quit Orgentics');
   });
 
   test('a refused credential reads as Needs reconnect', () => {
     expect(computer.statusLabel({ ...online, status: 'rejected', state: 'rejected' })).toBe('Computer needs to reconnect');
-    expect(computer.statusLabel({ ...online, status: 'standby', state: 'standby' })).toBe('Computer in use by another Kortix app or terminal');
+    expect(computer.statusLabel({ ...online, status: 'standby', state: 'standby' })).toBe('Computer in use by another Orgentics app or terminal');
   });
 
   test('stays in the tray after the last window closes only while paired', () => {

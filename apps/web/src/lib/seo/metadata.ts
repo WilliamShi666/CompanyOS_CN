@@ -38,8 +38,8 @@ export function socialMetadata(
       card: 'summary_large_image',
       title,
       description,
-      site: '@kortix',
-      creator: '@kortix',
+      site: '@orgentics',
+      creator: '@orgentics',
       images: [image.url],
     },
   } satisfies Pick<Metadata, 'openGraph' | 'twitter'>;

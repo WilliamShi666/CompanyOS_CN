@@ -53,7 +53,7 @@ function find(items, predicate) {
 }
 
 /** The app-level actions the macOS app menu offers. */
-const APP_ACTIONS = ['About', 'Settings…', 'Check for Updates…', 'Change Kortix Instance…', 'Quit'];
+const APP_ACTIONS = ['About', 'Settings…', 'Check for Updates…', 'Change Orgentics Instance…', 'Quit'];
 
 function appMenuActions(menu) {
   return menu[0].submenu.map((item) => {
@@ -71,7 +71,7 @@ describe('application menu: macOS', () => {
       '  Settings…',
       '  Check for Updates…',
       '  -',
-      '  Change Kortix Instance…',
+      '  Change Orgentics Instance…',
       '  -',
       '  services',
       '  -',
@@ -186,7 +186,7 @@ for (const platform of ['win32', 'linux']) {
       const flat = shape(template(platform).menu).map((s) => s.trim());
       expect(flat.filter((s) => s === 'Settings…')).toHaveLength(1);
       expect(flat.filter((s) => s === 'Check for Updates…')).toHaveLength(1);
-      expect(flat.filter((s) => s === 'Change Kortix Instance…')).toHaveLength(1);
+      expect(flat.filter((s) => s === 'Change Orgentics Instance…')).toHaveLength(1);
       for (const macOnly of ['services', 'hide', 'hideOthers', 'unhide']) expect(flat).not.toContain(macOnly);
     });
 

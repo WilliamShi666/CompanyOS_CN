@@ -117,7 +117,7 @@ const NAMES = {
   manifest: "kortix.yaml",
   push: "git push",
   /** The name the agent posts under in a chat app, and Slack's mark on a bot. */
-  bot: "Kortix",
+  bot: "Orgentics",
   app: "APP",
   company: "Acme",
 } as const;

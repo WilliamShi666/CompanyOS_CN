@@ -6,7 +6,7 @@ export type WayKind = DiscoverConnectorVariant['kind'];
 const LABELS: Record<WayKind, string> = {
   mcp: 'MCP',
   composio: 'Composio',
-  kortix: 'Kortix',
+  kortix: 'Orgentics',
   openapi: 'REST API',
   graphql: 'GraphQL',
   postman: 'Postman',

@@ -190,7 +190,7 @@ test('a loaded list with a workspace keeps the approve form', () => {
   directory = { failed: false, loading: false, openable: ONE_WORKSPACE };
   const renderer = renderPage();
   const text = textOf(renderer);
-  expect(text).toContain('Authorize Kortix CLI');
+  expect(text).toContain('Authorize Orgentics CLI');
   expect(text).toContain('Login code');
   expect(findButtonWithText(renderer, 'Try again')).toBeNull();
 });

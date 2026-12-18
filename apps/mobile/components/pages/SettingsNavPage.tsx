@@ -270,7 +270,7 @@ function AddCollaboratorSheet({ projectId, modalRef }: { projectId: string; moda
           <Text variant="muted">
             {t(
               'settingsNav.kortixOwnsRepoHint',
-              'Kortix owns this repo. Add a GitHub user as a collaborator so they can clone, browse, and work on it directly on github.com.',
+              'Orgentics owns this repo. Add a GitHub user as a collaborator so they can clone, browse, and work on it directly on github.com.',
             )}
           </Text>
           <SheetTextInput
@@ -568,7 +568,7 @@ export function SettingsNavPage({
                     }}
                   />
                 ))}
-                <SettingsRow icon={Globe} label={t('settingsNav.moreOnWeb', 'More on kortix.com')} external onPress={openCustomizeOnWeb} />
+                <SettingsRow icon={Globe} label={t('settingsNav.moreOnWeb', 'More on orgentics.ai')} external onPress={openCustomizeOnWeb} />
               </SettingsGroup>
               ) : null}
 
@@ -634,7 +634,7 @@ export function SettingsNavPage({
       <WebHandoffSheet
         ref={connectorsHandoffRef}
         title={t('settingsNav.connectorsHandoffTitle', 'Customize in the web app')}
-        line={t('settingsNav.connectorsHandoffLine', 'Connectors are set up on kortix.com.')}
+        line={t('settingsNav.connectorsHandoffLine', 'Connectors are set up on orgentics.ai.')}
         run={runConnectorsHandoff}
       />
       {project ? (

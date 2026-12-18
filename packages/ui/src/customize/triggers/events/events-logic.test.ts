@@ -70,7 +70,7 @@ describe('who produced an event', () => {
     expect(of('person:u2')).toEqual({ kind: 'person', label: '' });
     expect(of('session:0123456789abcdef')).toEqual({ kind: 'session', label: '01234567' });
     expect(of('app:crm')).toEqual({ kind: 'app', label: 'crm' });
-    expect(of('kortix')).toEqual({ kind: 'kortix', label: 'Kortix' });
+    expect(of('kortix')).toEqual({ kind: 'kortix', label: 'Orgentics' });
     expect(of('slack:T123')).toEqual({ kind: 'channel', label: 'slack' });
     expect(of('something')).toEqual({ kind: 'other', label: 'something' });
   });

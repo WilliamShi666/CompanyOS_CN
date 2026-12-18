@@ -118,7 +118,7 @@
     "guest": {
       "label": "ゲスト",
       "title": "Browse Without\nan Account",
-      "description": "Try Kortix with limited features. No signup required!",
+      "description": "Try Orgentics with limited features. No signup required!",
       "continue": "Continue as Guest",
       "signUp": "Sign Up Instead",
       "agreement": "By continuing, you agree to our",
@@ -135,7 +135,7 @@
     "logIn": "ログイン",
     "passwordsDontMatch": "パスワードが一致しません",
     "passwordTooShort": "パスワードは8文字以上必要です",
-    "welcomeTitle": "Kortixを雇って",
+    "welcomeTitle": "Orgenticsを雇って",
     "rotatingPhrases": {
       "presentations": "プレゼン",
       "writing": "文書作成",
@@ -233,12 +233,12 @@
     "useEmailCode": "メールコードを使う",
     "deployment": {
       "title": "セルフホストインスタンス",
-      "savedReopen": "保存しました。接続するには Kortix を一度閉じて開き直してください。",
+      "savedReopen": "保存しました。接続するには Orgentics を一度閉じて開き直してください。",
       "instanceUrl": "インスタンス URL",
       "connecting": "接続中…",
       "connect": "接続",
       "switching": "切り替え中…",
-      "useCloud": "Kortix Cloud を使う"
+      "useCloud": "Orgentics Cloud を使う"
     },
     "couldNotSendLink": "リンクを送信できませんでした。",
     "newLinkSent": "新しいリンクを送信しました。",
@@ -248,12 +248,12 @@
     "useEmailLink": "メールリンクを使う"
   },
   "onboarding": {
-    "welcome": "Kortixができることを見る",
+    "welcome": "Orgenticsができることを見る",
     "welcomeSubtitle": "行動するAIアシスタント",
     "skip": "スキップ",
     "next": "次へ",
     "getStarted": "始める",
-    "kortixComputer": "Kortix Computer",
+    "kortixComputer": "Orgentics Computer",
     "ready": "準備完了",
     "examples": {
       "presentations": {
@@ -375,8 +375,8 @@
   },
   "chat": {
     "newChat": "新しいチャット",
-    "placeholder": "Kortixにタスクを...",
-    "inputPlaceholder": "Kortixに何でも聞いて...",
+    "placeholder": "Orgenticsにタスクを...",
+    "inputPlaceholder": "Orgenticsに何でも聞いて...",
     "recording": "録音中...",
     "cancelRecording": "録音キャンセル",
     "stopRecording": "録音停止",
@@ -389,7 +389,7 @@
     "rateThisResult": "この結果を評価",
     "feedbackHelpsImprove": "フィードバックは改善に役立ちます",
     "additionalFeedbackOptional": "追加のフィードバック（任意）",
-    "helpKortixImprove": "フィードバックでKortixの改善にご協力ください",
+    "helpKortixImprove": "フィードバックでOrgenticsの改善にご協力ください",
     "submit": "送信",
     "submitting": "送信中...",
     "suggestedFollowUps": "提案されたフォローアップ",
@@ -404,7 +404,7 @@
     "newWorker": "新しいWorker",
     "myWorkers": "マイWorkers",
     "searchAgents": "Worker検索",
-    "defaultAgent": "Kortix",
+    "defaultAgent": "Orgentics",
     "defaultDescription": "すべてのタスクに対応する汎用AI",
     "superWorker": "Super Worker",
     "coder": "Coder",
@@ -613,8 +613,8 @@
   "billing": {
     "loadingPaywall": "プランを読み込み中...",
     "checkoutUnavailable": "モバイル決済は利用できません",
-    "checkoutUnavailableMessage": "プランに登録するには、ウェブでkortix.comにアクセスしてください。",
-    "goToWeb": "kortix.comに移動",
+    "checkoutUnavailableMessage": "プランに登録するには、ウェブでorgentics.aiにアクセスしてください。",
+    "goToWeb": "orgentics.aiに移動",
     "billingStatus": "請求ステータス",
     "loading": "請求情報を読み込み中...",
     "error": "請求情報の読み込みに失敗しました",
@@ -642,8 +642,8 @@
     "choosePackageBoost": "パッケージを選んでクレジット残高を增やそう",
     "title": "請求",
     "cancelsOn": "終了日",
-    "manageOnWeb": "kortix.comで管理",
-    "openWebFailed": "kortix.comを開けませんでした。もう一度お試しください。",
+    "manageOnWeb": "orgentics.aiで管理",
+    "openWebFailed": "orgentics.aiを開けませんでした。もう一度お試しください。",
     "planName": "{{plan}} プラン",
     "credits": "クレジット",
     "plan": "プラン"
@@ -668,12 +668,12 @@
   "beta": {
     "title": "ベータ機能",
     "webSupportTitle": "Web版で完全サポート",
-    "webSupportDescription": "Kortix.comで利用可能。モバイル版は近日公開予定—こちらではまだ開発中です。",
-    "visitKortix": "Kortix.comを訪問",
+    "webSupportDescription": "orgentics.aiで利用可能。モバイル版は近日公開予定—こちらではまだ開発中です。",
+    "visitKortix": "orgentics.aiを訪問",
     "advancedFeatures": "高度な機能",
     "mobileBeta": "モバイルベータ",
     "pleaseNote": "注意事項",
-    "mobileWarning": "モバイル版は開発中で問題が発生する可能性があります。最良の体験のため、Kortix.comをご利用ください。"
+    "mobileWarning": "モバイル版は開発中で問題が発生する可能性があります。最良の体験のため、orgentics.aiをご利用ください。"
   },
   "accountDeletion": {
     "title": "アカウント削除",
@@ -728,7 +728,7 @@
     "mode": "モード"
   },
   "placeholders": {
-    "default": "Kortixにタスクを...",
+    "default": "Orgenticsにタスクを...",
     "search": "検索...",
     "searchConversations": "チャット検索",
     "searchAgents": "Worker検索",
@@ -1396,7 +1396,7 @@
     }
   },
   "upgrade": {
-    "creditsPlan": "Kortix Credits",
+    "creditsPlan": "Orgentics Credits",
     "pickAmount": "月額は Web で自由に選べます。メンバーは無制限で、1つのクレジットプールを共有します。",
     "includes": "含まれるもの",
     "notNow": "後で",
@@ -1459,8 +1459,8 @@
   },
   "updateRequired": {
     "title": "アップデートが必要です",
-    "body": "このバージョンのKortixはサポートが終了しました。続けるにはアプリを更新してください。",
-    "bodyNoStore": "このバージョンのKortixはサポートが終了しました。続けるにはApp StoreまたはGoogle Playからアプリを更新してください。",
+    "body": "このバージョンのOrgenticsはサポートが終了しました。続けるにはアプリを更新してください。",
+    "bodyNoStore": "このバージョンのOrgenticsはサポートが終了しました。続けるにはApp StoreまたはGoogle Playからアプリを更新してください。",
     "button": "アップデート"
   },
   "invites": {
@@ -1536,9 +1536,9 @@
     "create": "ワークスペースを作成",
     "newWorkspace": "新しいワークスペース",
     "createTitle": "ワークスペースを作成",
-    "createBody": "ワークスペースは、会社が Kortix で働く場所です。メンバー、エージェント、そして彼らが作るすべてがここにあります。",
+    "createBody": "ワークスペースは、会社が Orgentics で働く場所です。メンバー、エージェント、そして彼らが作るすべてがここにあります。",
     "createOnWebTitle": "ウェブでワークスペースを作成",
-    "createOnWebLine": "ワークスペースは kortix.com で作成します。",
+    "createOnWebLine": "ワークスペースは orgentics.ai で作成します。",
     "invitedHint": "招待されましたか？メールの招待リンクを開くか、管理者に {{email}} を招待するよう依頼してください。",
     "yours": "あなたのワークスペース",
     "openNamed": "{{workspace}} を開く",
@@ -1572,7 +1572,7 @@
     "billingAndMembers": "請求とメンバー",
     "access": "ワークスペースへのアクセス",
     "management": "管理",
-    "onWeb": "kortix.com で",
+    "onWeb": "orgentics.ai で",
     "members": "メンバー",
     "git": "Git",
     "auditLog": "監査ログ",
@@ -1586,7 +1586,7 @@
     "startFailure": {
       "sessionTitle": "セッションが終了しました",
       "sessionBody": "続けるには、もう一度サインインしてください。",
-      "unreachableTitle": "Kortix に接続できません",
+      "unreachableTitle": "Orgentics に接続できません",
       "unreachableBody": "接続を確認してから、もう一度お試しください。",
       "serverTitle": "ワークスペースを開けませんでした",
       "serverBody": "もう一度お試しいただくか、別のワークスペースを開いてください。",
@@ -1600,7 +1600,7 @@
     "setUp": "設定",
     "archiveAction": "アーカイブ",
     "heardFrom": {
-      "title": "Kortix をどこで知りましたか？",
+      "title": "Orgentics をどこで知りましたか？",
       "google_search": "Google 検索",
       "ai_assistant": "AIアシスタント",
       "friend_or_colleague": "友人・同僚",
@@ -1736,7 +1736,7 @@
     "saveFailed": "音声入力の内容を保存できませんでした。録音は保持されています。",
     "didntCatch": "聞き取れませんでした。",
     "stopped": "音声入力が停止しました。もう一度お試しください。",
-    "micUnavailable": "Kortix はマイクを使用できません",
+    "micUnavailable": "Orgentics はマイクを使用できません",
     "micPermissionHint": "音声入力するには設定でマイクを許可してください。",
     "micInUse": "マイクは別のアプリで使用中です。"
   },
@@ -2274,7 +2274,7 @@
         "governed_manifest": "エージェントが自分で実行・開始できる内容を変更します",
         "grant_change": "エージェントに許可された操作を変更します",
         "secret_found": "パスワードまたはキーが含まれています",
-        "scan_incomplete": "Kortix は安全チェックを完了できませんでした",
+        "scan_incomplete": "Orgentics は安全チェックを完了できませんでした",
         "steers_agent": "エージェントの指示を変更します",
         "runs_code": "実行されるコードを変更します",
         "config": "設定を変更します",
@@ -2283,7 +2283,7 @@
         "deletes_files_other": "{{count}} 個のファイルを削除します",
         "large_one": "大きな変更: {{count}} 個のファイル",
         "large_other": "大きな変更: {{count}} 個のファイル",
-        "unknown_type": "Kortix が評価しないファイル形式が含まれています"
+        "unknown_type": "Orgentics が評価しないファイル形式が含まれています"
       },
       "blocked": {
         "conflict_one": "新しい変更と同じファイルを編集しています",
@@ -2293,7 +2293,7 @@
       }
     },
     "undo": "元に戻す",
-    "reopenFailed": "Kortix はこの変更を再度開けませんでした。却下されたままです。",
+    "reopenFailed": "Orgentics はこの変更を再度開けませんでした。却下されたままです。",
     "actionFailed": "操作は完了しませんでした。何も変更されていません。",
     "mergeError": {
       "conflict_one": "この変更と新しい変更が同じファイルを編集しています。何もマージされていません。",
@@ -2307,11 +2307,11 @@
       "headGone": "この変更のエージェント側のコピーはもう存在しません。何もマージされていません。",
       "secret": "この変更にはパスワードまたはキーが含まれています。何もマージされていません。",
       "manifestInvalid": "この変更は kortix.yaml を壊します。何もマージされていません。",
-      "governanceUnverified": "Kortix はこの変更がエージェントに許可する内容を確認できませんでした。何もマージされていません。",
+      "governanceUnverified": "Orgentics はこの変更がエージェントに許可する内容を確認できませんでした。何もマージされていません。",
       "selfMerge": "エージェントは自分の変更をマージできません。何もマージされていません。",
       "repoDisconnected": "ワークスペースのリポジトリが切断されています。何もマージされていません。",
       "pushRejected": "リポジトリのホストが変更を拒否しました。何もマージされていません。",
-      "gitUnavailable": "Kortix はリポジトリに接続できませんでした。何もマージされていません。もう一度お試しください。",
+      "gitUnavailable": "Orgentics はリポジトリに接続できませんでした。何もマージされていません。もう一度お試しください。",
       "failed": "マージに失敗しました。何もマージされていません。",
       "riskNotLow": "この変更はもう低リスクではありません。何もマージされていません。",
       "forbidden": "ここでマージする権限がありません。何もマージされていません。",
@@ -2366,7 +2366,7 @@
         "setByPerson": "人が設定"
       },
       "riskRefused": {
-        "notRated": "Kortix はまだこの変更を評価していません。少し待ってからもう一度お試しください。",
+        "notRated": "Orgentics はまだこの変更を評価していません。少し待ってからもう一度お試しください。",
         "highReason": "この変更はシークレット、権限、または設定に関わります。リスクを下げることはできません。",
         "notContent": "リスクを下げられるのは、ドキュメント、表、画像の変更だけです。",
         "headMoved": "エージェントがこの変更を更新しました。もう一度開いてください。",
@@ -2520,7 +2520,7 @@
     "detailsGroup": "詳細",
     "managementGroup": "管理",
     "workspaceAccess": "ワークスペースアクセス",
-    "moreOnWeb": "kortix.com でさらに表示",
+    "moreOnWeb": "orgentics.ai でさらに表示",
     "name": "名前",
     "namePlaceholder": "ワークスペース名",
     "nameUpdated": "名前を更新しました",
@@ -2545,16 +2545,16 @@
     "alreadyCollaboratorDesc": "@{{username}} にはすでにこのリポジトリへのアクセス権があります。",
     "acceptsOnGithubDesc": "@{{username}} が GitHub で承認するとアクセス権が付与されます。",
     "unableToAddCollaborator": "コラボレーターを追加できませんでした",
-    "kortixOwnsRepoHint": "このリポジトリは Kortix が所有しています。GitHub ユーザーをコラボレーターとして追加すると、github.com 上で直接クローン・閲覧・作業できるようになります。",
+    "kortixOwnsRepoHint": "このリポジトリは Orgentics が所有しています。GitHub ユーザーをコラボレーターとして追加すると、github.com 上で直接クローン・閲覧・作業できるようになります。",
     "canEdit": "編集可能",
     "canView": "閲覧のみ",
     "connectorsHandoffTitle": "Web アプリでカスタマイズ",
-    "connectorsHandoffLine": "コネクタは kortix.com で設定します。"
+    "connectorsHandoffLine": "コネクタは orgentics.ai で設定します。"
   },
   "session": {
     "attach": {
       "cameraAccessOff": "カメラへのアクセスがオフです",
-      "cameraAccessDesc": "写真を撮影するには、設定で Kortix のカメラアクセスをオンにしてください。",
+      "cameraAccessDesc": "写真を撮影するには、設定で Orgentics のカメラアクセスをオンにしてください。",
       "openSettings": "設定を開く",
       "sources": {
         "camera": {
@@ -2579,8 +2579,8 @@
     "connectProvider": {
       "connectedToast": "プロバイダーを接続しました",
       "title": "モデルプロバイダーを接続",
-      "body": "kortix.com でプロバイダーを追加すると、完了後にここへ戻ります。",
-      "action": "kortix.com へ進む"
+      "body": "orgentics.ai でプロバイダーを追加すると、完了後にここへ戻ります。",
+      "action": "orgentics.ai へ進む"
     },
     "drawerRow": {
       "startedBy": "{{name}} が開始",
@@ -2667,7 +2667,7 @@
       "shared": "共有",
       "automated": "自動実行",
       "couldNotLoad": "セッションを読み込めませんでした",
-      "kortixDidntRespond": "Kortix から応答がありませんでした。セッションは安全に保護されています。",
+      "kortixDidntRespond": "Orgentics から応答がありませんでした。セッションは安全に保護されています。",
       "noSessionsYet": "セッションはまだありません",
       "reviewPendingA11y": "レビュー、保留中 {{count}} 件",
       "needsYou": "対応が必要",
@@ -2697,7 +2697,7 @@
       "notSent": "未送信",
       "paused": "一時停止中",
       "readAtNextStep": "次のステップで読み取られます",
-      "disconnectedReason": "このセッションは Kortix との接続を失いました。続行するには新しいセッションを開始してください。",
+      "disconnectedReason": "このセッションは Orgentics との接続を失いました。続行するには新しいセッションを開始してください。",
       "steerFallback": {
         "unsupported": "このターンの終了を待機中です。このセッションは実行途中のメッセージを受け付けません。",
         "not_prompter": "このターンの終了を待機中です。別のメンバーが開始しました。",
@@ -3058,8 +3058,8 @@
       "subject": "件名",
       "channel": "チャンネル",
       "untitledSession": "無題のセッション",
-      "sessionSentBy": "Kortix セッション · {{agent}} が送信",
-      "sessionSourceSubtitle": "Kortix セッション",
+      "sessionSentBy": "Orgentics セッション · {{agent}} が送信",
+      "sessionSourceSubtitle": "Orgentics セッション",
       "agent": "エージェント",
       "sessionId": "セッション ID",
       "openSession": "セッションを開く",

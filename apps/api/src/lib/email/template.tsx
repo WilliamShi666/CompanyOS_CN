@@ -17,7 +17,7 @@ import { EMAIL_COLORS as C, EMAIL_FONT_SANS, EMAIL_LAYOUT as L } from './brand-t
 
 // Colors and fonts come from the brand kit (brand-tokens.generated.ts). Rules:
 // .agents/skills/kortix-brand/references/verbal/voice-and-tone.md section 5.5.
-export const BRAND_FOOTER = 'Kortix CompanyOS – the open-source operating system for your company';
+export const BRAND_FOOTER = 'Orgentics – the open-source operating system for your company';
 // The Brandmark PNG (the symbol) is 2000 x 1708. Outlook desktop ignores CSS
 // sizes and draws an <img> at its attribute size, so both attributes are set.
 const LOGO_HEIGHT = Math.round((L.logoWidth * 1708) / 2000);
@@ -68,7 +68,7 @@ const st = {
 const SOCIALS = [
   { href: 'https://x.com/kortix', icon: 'social-x.png', alt: 'X' },
   { href: 'https://linkedin.com/company/kortix', icon: 'social-linkedin.png', alt: 'LinkedIn' },
-  { href: 'https://github.com/kortix-ai/CompanyOS', icon: 'social-github.png', alt: 'GitHub' },
+  { href: 'https://github.com/WilliamShi666/Orgentics', icon: 'social-github.png', alt: 'GitHub' },
 ];
 
 // The web app's /download/<platform> route redirects to the App Store and
@@ -89,7 +89,7 @@ function Shell(props: { title: string; body: string; preview: string }) {
         <Container className="k-page" style={st.page}>
           <Section className="k-frame" style={st.frame}>
             <Section style={st.header}>
-              <Img src={L.logoUrl} alt="Kortix" width={L.logoWidth} height={LOGO_HEIGHT} style={{ display: 'block' }} />
+              <Img src={L.logoUrl} alt="Orgentics" width={L.logoWidth} height={LOGO_HEIGHT} style={{ display: 'block' }} />
             </Section>
 
             <Section className="k-card" style={st.card}>
