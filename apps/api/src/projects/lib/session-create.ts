@@ -1864,7 +1864,7 @@ async function insertSessionAndBindings(
   const { userId, body } = input;
   const created = await db.transaction(async (tx) => {
     if (
-      process.env.KORTIX_SANDBOX_ADMISSION_GATE !== '0' &&
+      config.KORTIX_SANDBOX_ADMISSION_GATE &&
       typeof (tx as { execute?: unknown }).execute === 'function'
     ) {
       await assertSandboxAdmission(tx as unknown as SandboxAdmissionTx, {

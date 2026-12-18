@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildDotenvxWarning, sanitizeEncryptedEnv } from './config-encrypted-env';
+import { buildDotenvxWarning, sanitizeEncryptedEnv } from './shared/config-encrypted-env';
 
 const SCHEMA_KEYS = new Set([
   'DATABASE_URL',

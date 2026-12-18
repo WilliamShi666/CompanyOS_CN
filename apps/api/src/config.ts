@@ -2,7 +2,7 @@ import { nextArchiveProblem } from './shared/audit-archive/stores';
 import { storageBackendProblem } from './shared/storage-public-base';
 import { hydrateEnvironmentSecret } from '@kortix/shared';
 import { z } from '@hono/zod-openapi';
-import { buildDotenvxWarning, sanitizeEncryptedEnv } from './config-encrypted-env';
+import { buildDotenvxWarning, sanitizeEncryptedEnv } from './shared/config-encrypted-env';
 import { SLACK_BOT_SCOPES } from './channels/slack-manifest';
 import {
   DEFAULT_LLM_GATEWAY_FALLBACK_POLICIES,
@@ -2085,6 +2085,10 @@ export const config = {
   KORTIX_STORAGE_S3_BUCKETS: env.KORTIX_STORAGE_S3_BUCKETS,
   KORTIX_STORAGE_S3_BUCKET_CREDENTIALS: env.KORTIX_STORAGE_S3_BUCKET_CREDENTIALS,
   KORTIX_PROJECT_SNAPSHOT_MAX_ARCHIVE_BYTES: env.KORTIX_PROJECT_SNAPSHOT_MAX_ARCHIVE_BYTES,
+
+  get KORTIX_SANDBOX_ADMISSION_GATE(): boolean {
+    return process.env.KORTIX_SANDBOX_ADMISSION_GATE !== '0';
+  },
 
   // Sandbox lifecycle intervals (minutes) — see schema comment above.
   KORTIX_SANDBOX_AUTOSTOP_MINUTES: env.KORTIX_SANDBOX_AUTOSTOP_MINUTES,
